@@ -13,6 +13,7 @@
 
 #include "core/format.h"
 #include "core/hotkey.h"
+#include "core/hotkey_registry.h"
 #include "core/ipc.h"
 #include "core/settings.h"
 #include "core/tray_logic.h"
@@ -49,7 +50,7 @@ struct Tray {
   HANDLE recorder = nullptr;  // child process handles, waited on by the message loop
   HANDLE settings_proc = nullptr;
   HWND recorder_wnd = nullptr;  // from the recorder's Hello
-  std::array<bool, kHotkeyActionCount> registered{};
+  HeldHotkeys held{};  // what is registered under each action id (id = action index + 1)
   std::wstring balloon_path;  // file selected when the last balloon is clicked; empty after a failure
 };
 
@@ -120,22 +121,24 @@ void show_balloon(Tray& t, const std::wstring& title, const std::wstring& body, 
   t.balloon_path = path;
 }
 
-bool register_hotkey(Tray& t, int id, Hotkey h) {
-  return !h.empty() && RegisterHotKey(t.msg_wnd, id, h.mods | MOD_NOREPEAT, h.vk);
+HotkeyOps hotkey_ops(Tray& t) {
+  return {[&t](HotkeyAction a, Hotkey h) {
+            return RegisterHotKey(t.msg_wnd, static_cast<int>(a) + 1, h.mods | MOD_NOREPEAT, h.vk) != FALSE;
+          },
+          [&t](HotkeyAction a) { UnregisterHotKey(t.msg_wnd, static_cast<int>(a) + 1); }};
 }
 
-void register_capture_hotkeys(Tray& t) {
-  for (int i = 0; i < kHotkeyActionCount; ++i) {
-    if (i == static_cast<int>(HotkeyAction::Stop)) continue;  // held only while a recorder exists
-    if (t.registered[i]) UnregisterHotKey(t.msg_wnd, i + 1);
-    t.registered[i] = register_hotkey(t, i + 1, t.settings.hotkeys[i]);
-  }
+// Registers the bindings from settings: the four capture keys always, Stop only while a recorder exists.
+void bind_hotkeys(Tray& t, bool with_stop) {
+  t.held = rebind_hotkeys(t.held, t.settings.hotkeys, with_stop, hotkey_ops(t));
 }
 
 void set_stop_hotkey(Tray& t, bool on) {
   constexpr int s = static_cast<int>(HotkeyAction::Stop);
-  if (t.registered[s]) UnregisterHotKey(t.msg_wnd, kStopHotkeyId);
-  t.registered[s] = on && register_hotkey(t, kStopHotkeyId, t.settings.hotkeys[s]);
+  if (!t.held[s].empty()) UnregisterHotKey(t.msg_wnd, kStopHotkeyId);
+  t.held[s] = {};
+  Hotkey h = t.settings.hotkeys[s];
+  if (on && !h.empty() && RegisterHotKey(t.msg_wnd, kStopHotkeyId, h.mods | MOD_NOREPEAT, h.vk)) t.held[s] = h;
 }
 
 // Returns the event to feed back once the current batch of actions is done (a child that failed to start).
@@ -182,8 +185,7 @@ void feed(Tray& t, const TrayEvent& e) {
 
 void reload(Tray& t) {
   t.settings = load_settings(settings_path());
-  register_capture_hotkeys(t);
-  if (t.ctl.recorder_running()) set_stop_hotkey(t, true);  // re-register Stop with the new binding
+  bind_hotkeys(t, t.ctl.recorder_running());  // releases every old binding before taking the new ones
   set_icon(t, t.ctl.recording());
   sync_autostart(t.settings.start_with_windows);
 }
@@ -236,14 +238,11 @@ void show_menu(Tray& t, int x, int y) {
 }
 
 LRESULT try_hotkey(Tray& t, const TryHotkeyMsg& m) {
-  constexpr UINT kMods = MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_WIN;
-  Hotkey h{m.mods, m.vk};
-  if (m.action >= static_cast<uint32_t>(kHotkeyActionCount) || (m.mods & ~kMods) || !hotkey_is_allowed(h)) {
-    return kHotkeyNotAllowed;
-  }
-  if (!RegisterHotKey(t.msg_wnd, kScratchHotkeyId, h.mods | MOD_NOREPEAT, h.vk)) return kHotkeyInUse;
-  UnregisterHotKey(t.msg_wnd, kScratchHotkeyId);
-  return kHotkeyOk;
+  return try_hotkey_reply(t.held, m, [&t](Hotkey h) {
+    if (!RegisterHotKey(t.msg_wnd, kScratchHotkeyId, h.mods | MOD_NOREPEAT, h.vk)) return false;
+    UnregisterHotKey(t.msg_wnd, kScratchHotkeyId);
+    return true;
+  });
 }
 
 LRESULT on_copydata(Tray& t, const COPYDATASTRUCT& cd) {
@@ -268,7 +267,7 @@ LRESULT on_copydata(Tray& t, const COPYDATASTRUCT& cd) {
       return TRUE;
     }
     case kCopyTryHotkey: {
-      if (cd.cbData != sizeof(TryHotkeyMsg) || !cd.lpData) return kHotkeyNotAllowed;
+      if (cd.cbData != sizeof(TryHotkeyMsg) || !cd.lpData) return kTryHotkeyNotAllowed;
       TryHotkeyMsg m;
       std::memcpy(&m, cd.lpData, sizeof m);
       return try_hotkey(t, m);
@@ -414,15 +413,13 @@ int run_tray() {
     t.taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
     t.icon = make_tray_icon(t.settings.theme, false, GetDpiForSystem());
     add_icon(t);
-    register_capture_hotkeys(t);
+    bind_hotkeys(t, false);
     refresh_autostart();
     code = message_loop(t);
 
     NOTIFYICONDATAW nid = icon_data(t);
     Shell_NotifyIconW(NIM_DELETE, &nid);
-    for (int i = 0; i < kHotkeyActionCount; ++i) {
-      if (t.registered[i]) UnregisterHotKey(t.msg_wnd, i + 1);
-    }
+    t.held = rebind_hotkeys(t.held, {}, false, hotkey_ops(t));  // release everything
   }
   if (t.recorder) CloseHandle(t.recorder);
   if (t.settings_proc) CloseHandle(t.settings_proc);

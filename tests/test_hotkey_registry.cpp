@@ -1,0 +1,85 @@
+#include <map>
+#include <utility>
+
+#include "check.h"
+#include "core/hotkey_registry.h"
+
+using namespace javil;
+
+namespace {
+
+// Behaves like RegisterHotKey: a combination held under any id (or by another app) cannot be taken again.
+struct FakeRegistry {
+  std::map<std::pair<UINT, UINT>, int> owner;  // (mods, vk) -> action index; -1 = another app
+  HotkeyOps ops() {
+    return {[this](HotkeyAction a, Hotkey h) {
+              auto key = std::make_pair(h.mods, h.vk);
+              if (owner.count(key)) return false;
+              owner[key] = static_cast<int>(a);
+              return true;
+            },
+            [this](HotkeyAction a) {
+              for (auto it = owner.begin(); it != owner.end();) {
+                it = it->second == static_cast<int>(a) ? owner.erase(it) : std::next(it);
+              }
+            }};
+  }
+};
+
+constexpr UINT AS = MOD_ALT | MOD_SHIFT;
+const Hotkey R{AS, 'R'}, D{AS, 'D'}, W{AS, 'W'}, F{AS, 'F'}, S{AS, 'S'}, X{AS, 'X'};
+
+HeldHotkeys keys(Hotkey region, Hotkey desktop, Hotkey window, Hotkey full, Hotkey stop) {
+  return {region, desktop, window, full, stop};
+}
+
+}  // namespace
+
+TEST(hotkey_rebind_initial_skips_stop) {
+  FakeRegistry reg;
+  HeldHotkeys held = rebind_hotkeys({}, keys(R, D, W, F, S), false, reg.ops());
+  CHECK(held == keys(R, D, W, F, {}));
+  CHECK_EQ(reg.owner.size(), (size_t)4);
+}
+TEST(hotkey_rebind_swap_keeps_both) {
+  FakeRegistry reg;
+  HeldHotkeys held = rebind_hotkeys({}, keys(R, D, W, F, S), false, reg.ops());
+  held = rebind_hotkeys(held, keys(W, D, R, F, S), false, reg.ops());  // Region and Window swap keys
+  CHECK(held == keys(W, D, R, F, {}));
+}
+TEST(hotkey_rebind_moved_key_is_kept) {
+  FakeRegistry reg;
+  HeldHotkeys held = rebind_hotkeys({}, keys(R, D, W, F, S), false, reg.ops());
+  held = rebind_hotkeys(held, keys(W, D, X, F, S), false, reg.ops());  // Region takes Window's old key
+  CHECK(held == keys(W, D, X, F, {}));
+}
+TEST(hotkey_rebind_old_stop_key_while_recording) {
+  FakeRegistry reg;
+  HeldHotkeys held = rebind_hotkeys({}, keys(R, D, W, F, S), true, reg.ops());
+  CHECK(held == keys(R, D, W, F, S));
+  held = rebind_hotkeys(held, keys(S, D, W, F, X), true, reg.ops());  // Region takes the old Stop key
+  CHECK(held == keys(S, D, W, F, X));
+  held = rebind_hotkeys(held, keys(S, D, W, F, X), false, reg.ops());  // recorder gone: Stop released
+  CHECK(held == keys(S, D, W, F, {}));
+  CHECK_EQ(reg.owner.size(), (size_t)4);
+}
+TEST(hotkey_rebind_other_app_key_left_empty) {
+  FakeRegistry reg;
+  reg.owner[{W.mods, W.vk}] = -1;
+  HeldHotkeys held = rebind_hotkeys({}, keys(R, D, W, F, S), false, reg.ops());
+  CHECK(held == keys(R, D, {}, F, {}));
+}
+TEST(hotkey_try_replies) {
+  HeldHotkeys held = keys(R, D, W, F, {});
+  auto free = [](Hotkey) { return true; };
+  auto taken = [](Hotkey) { return false; };
+  auto msg = [](HotkeyAction a, Hotkey h) { return TryHotkeyMsg{static_cast<uint32_t>(a), h.mods, h.vk}; };
+  CHECK_EQ(try_hotkey_reply(held, msg(HotkeyAction::Region, R), taken), kTryHotkeyOk);  // javil's own
+  CHECK_EQ(try_hotkey_reply(held, msg(HotkeyAction::Window, R), taken), kTryHotkeyOk);  // own, other action
+  CHECK_EQ(try_hotkey_reply(held, msg(HotkeyAction::Stop, X), free), kTryHotkeyOk);
+  CHECK_EQ(try_hotkey_reply(held, msg(HotkeyAction::Stop, X), taken), kTryHotkeyInUse);
+  CHECK_EQ(try_hotkey_reply(held, msg(HotkeyAction::Region, Hotkey{0, VK_ESCAPE}), free), kTryHotkeyNotAllowed);
+  CHECK_EQ(try_hotkey_reply(held, TryHotkeyMsg{9, AS, 'X'}, free), kTryHotkeyNotAllowed);
+  CHECK_EQ(try_hotkey_reply(held, TryHotkeyMsg{0, 0x8000, 'X'}, free), kTryHotkeyNotAllowed);
+}
+static_assert(kTryHotkeyOk != 0 && kTryHotkeyInUse != 0 && kTryHotkeyNotAllowed != 0, "0 must never mean success");

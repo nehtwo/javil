@@ -20,6 +20,7 @@ set(JAVIL_CORE_SOURCES
   src/core/format.cpp
   src/core/pixelart.cpp
   src/core/tray_logic.cpp
+  src/core/hotkey_registry.cpp
 )
 
 add_library(javil_core STATIC ${JAVIL_CORE_SOURCES})
@@ -68,6 +69,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_format.cpp
   tests/test_pixelart.cpp
   tests/test_tray_logic.cpp
+  tests/test_hotkey_registry.cpp
 )
 
 add_executable(javil_tests ${JAVIL_TEST_SOURCES})

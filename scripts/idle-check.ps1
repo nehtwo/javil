@@ -1,7 +1,9 @@
 # Measures the idle javil tray process (javil.exe with no arguments). Windows PowerShell 5.1.
-# Usage: .\scripts\idle-check.ps1 [-Seconds 60]
+# Usage: .\scripts\idle-check.ps1 [-Seconds 60] [-MaxThreads 1]
 # Prints one PASS or FAIL line per check and exits 1 if any check fails.
-param([int]$Seconds = 60)
+# Windows adds a few short-lived worker threads at start-up (measured: 4 threads 10 s after launch, 1 by 60 s),
+# so run this at least a minute after launching javil.
+param([int]$Seconds = 60, [int]$MaxThreads = 1)
 
 $ErrorActionPreference = 'Stop'
 $limitBytes = 5242880
@@ -67,9 +69,9 @@ Report ($privMax -lt $limitBytes) `
     ("private bytes under {0:N0} ({1:N0} -> {2:N0})" -f $limitBytes, $priv0, $priv1) `
     ("private bytes {0:N0} not under {1:N0} ({2:N0} -> {3:N0})" -f $privMax, $limitBytes, $priv0, $priv1)
 
-Report ($threads1 -le $threads0) `
-    ("thread count not higher ({0} -> {1})" -f $threads0, $threads1) `
-    ("thread count grew ({0} -> {1})" -f $threads0, $threads1)
+Report ([Math]::Max($threads0, $threads1) -le $MaxThreads) `
+    ("thread count at most {0} ({1} -> {2})" -f $MaxThreads, $threads0, $threads1) `
+    ("thread count above {0} ({1} -> {2})" -f $MaxThreads, $threads0, $threads1)
 
 $modules = @($p.Modules | ForEach-Object { $_.ModuleName.ToLowerInvariant() })
 $loaded = @($banned | Where-Object { $modules -contains $_ })

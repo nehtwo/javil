@@ -19,7 +19,7 @@ inline constexpr UINT WM_JAVIL_OPEN_SETTINGS = WM_APP + 3;  // second instance -
 inline constexpr ULONG_PTR kCopyRecorderHello = 1;     // payload: the recorder's HWND as uint64_t
 inline constexpr ULONG_PTR kCopyRecordingStarted = 2;  // no payload
 inline constexpr ULONG_PTR kCopyResult = 3;            // payload: RecordResultMsg
-inline constexpr ULONG_PTR kCopyTryHotkey = 4;         // payload: TryHotkeyMsg; reply is a TryHotkeyReply
+inline constexpr ULONG_PTR kCopyTryHotkey = 4;         // payload: TryHotkeyMsg; reply is a kTryHotkey* value
 
 struct RecordResultMsg {
   uint32_t ok;
@@ -37,6 +37,9 @@ struct TryHotkeyMsg {
   uint32_t vk;
 };
 
-enum TryHotkeyReply : LRESULT { kHotkeyOk = 0, kHotkeyInUse = 1, kHotkeyNotAllowed = 2 };
+// kCopyTryHotkey replies. 0 is never valid, so a dead tray or a failed SendMessage reads as a failure.
+inline constexpr LRESULT kTryHotkeyOk = 1;          // free (registered and released), or already javil's own
+inline constexpr LRESULT kTryHotkeyInUse = 2;       // held by another app
+inline constexpr LRESULT kTryHotkeyNotAllowed = 3;  // hotkey_is_allowed is false, or a malformed request
 
 }  // namespace javil
