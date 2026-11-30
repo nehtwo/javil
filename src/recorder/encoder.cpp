@@ -1,4 +1,5 @@
-// The Media Foundation side: an MP4 sink writer with one H.264 stream, fed NV12 D3D11 textures.
+// The Media Foundation side: an MP4 sink writer with an H.264 stream fed NV12 D3D11 textures, and optionally an AAC
+// stream fed 16-bit PCM.
 #include <windows.h>
 
 #include <codecapi.h>
@@ -6,6 +7,7 @@
 
 #include <atomic>
 
+#include "core/audio_mix.h"
 #include "core/video_logic.h"
 #include "recorder/video_parts.h"
 #include "recorder/video_session.h"
@@ -35,6 +37,28 @@ HRESULT set_video_common(IMFMediaType* t, EncodeChoice c) {
   t->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
   t->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
   return S_OK;
+}
+
+HRESULT set_audio_common(IMFMediaType* t, const GUID& subtype) {
+  HRESULT hr;
+  if (FAILED(hr = t->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio))) return hr;
+  if (FAILED(hr = t->SetGUID(MF_MT_SUBTYPE, subtype))) return hr;
+  if (FAILED(hr = t->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, kMixRate))) return hr;
+  if (FAILED(hr = t->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2))) return hr;
+  return t->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+}
+
+// AAC 192 kbps out, 16-bit PCM in.
+HRESULT add_audio_stream(IMFSinkWriter* w, DWORD& stream) {
+  ComPtr<IMFMediaType> out, in;
+  HRESULT hr;
+  if (FAILED(hr = MFCreateMediaType(&out)) || FAILED(hr = set_audio_common(out.Get(), MFAudioFormat_AAC))) return hr;
+  if (FAILED(hr = out->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24000))) return hr;
+  if (FAILED(hr = w->AddStream(out.Get(), &stream))) return hr;
+  if (FAILED(hr = MFCreateMediaType(&in)) || FAILED(hr = set_audio_common(in.Get(), MFAudioFormat_PCM))) return hr;
+  if (FAILED(hr = in->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 4))) return hr;
+  if (FAILED(hr = in->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, kMixRate * 4))) return hr;
+  return w->SetInputMediaType(stream, in.Get(), nullptr);
 }
 
 }  // namespace
@@ -107,7 +131,8 @@ void Encoder::abandon() {
   slots_.clear();
 }
 
-HRESULT Encoder::try_open(const std::wstring& path, EncodeChoice c, bool hardware) {
+HRESULT Encoder::try_open(const std::wstring& path, EncodeChoice c, bool hardware, bool audio, bool& audio_failed) {
+  audio_failed = false;
   writer_.Reset();
   ComPtr<IMFAttributes> attrs;
   HRESULT hr = MFCreateAttributes(&attrs, 4);
@@ -131,22 +156,37 @@ HRESULT Encoder::try_open(const std::wstring& path, EncodeChoice c, bool hardwar
   if (FAILED(hr = MFCreateMediaType(&in)) || FAILED(hr = set_video_common(in.Get(), c))) return hr;
   in->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
   if (FAILED(hr = w->SetInputMediaType(stream, in.Get(), nullptr))) return hr;
+  DWORD audio_stream = DWORD(-1);
+  if (audio && FAILED(hr = add_audio_stream(w.Get(), audio_stream))) {
+    audio_failed = true;
+    return hr;
+  }
   if (FAILED(hr = w->BeginWriting())) return hr;
   writer_ = std::move(w);
   stream_ = stream;
+  audio_stream_ = audio_stream;
   choice_ = c;
   return S_OK;
 }
 
-HRESULT Encoder::open(const Gpu& gpu, const std::wstring& path, Size src, EncodeChoice want, bool& stepped) {
+HRESULT Encoder::open(const Gpu& gpu, const std::wstring& path, Size src, EncodeChoice want, bool audio,
+                      bool& stepped) {
   device_ = gpu.device;
   HRESULT hr = MFCreateDXGIDeviceManager(&reset_token_, &manager_);
   if (FAILED(hr) || FAILED(hr = manager_->ResetDevice(gpu.device.Get(), reset_token_))) return hr;
   stepped = false;
+  audio_refused_ = false;
   for (bool hardware : {true, false}) {
     if (hardware && g_force_software) continue;
     for (std::optional<EncodeChoice> c = want; c; c = next_step_down(src, *c)) {
-      hr = try_open(path, *c, hardware);
+      bool audio_failed = false;
+      hr = try_open(path, *c, hardware, audio, audio_failed);
+      if (audio_failed) {  // the audio stream, not the video: the same writer without it, and no audio from now on
+        DeleteFileW(path.c_str());
+        audio = false;
+        audio_refused_ = true;
+        hr = try_open(path, *c, hardware, false, audio_failed);
+      }
       if (SUCCEEDED(hr)) {
         stepped = !(c->out == want.out && c->fps == want.fps);
         return S_OK;
@@ -229,6 +269,31 @@ HRESULT Encoder::write(Compositor& compositor, int64_t tick, DWORD wait_ms) {
   // From here the slot gets the sample back through Invoke once the last reference goes, even if the write fails.
   tracked.Reset();
   return writer_->WriteSample(stream_, sample.Get());
+}
+
+HRESULT Encoder::write_audio(int64_t first_frame, const std::vector<float>& stereo) {
+  if (!writer_ || audio_stream_ == DWORD(-1)) return E_UNEXPECTED;
+  const size_t frames = stereo.size() / 2;
+  if (frames == 0) return S_OK;
+  pcm_.resize(frames * 2);
+  for (size_t i = 0; i < pcm_.size(); ++i) pcm_[i] = pcm16(stereo[i]);
+  const DWORD bytes = DWORD(pcm_.size() * sizeof(int16_t));
+  ComPtr<IMFMediaBuffer> buffer;
+  ComPtr<IMFSample> sample;
+  BYTE* data = nullptr;
+  HRESULT hr = MFCreateMemoryBuffer(bytes, &buffer);
+  if (FAILED(hr) || FAILED(hr = buffer->Lock(&data, nullptr, nullptr))) return hr;
+  memcpy(data, pcm_.data(), bytes);
+  buffer->Unlock();
+  if (FAILED(hr = buffer->SetCurrentLength(bytes)) || FAILED(hr = MFCreateSample(&sample)) ||
+      FAILED(hr = sample->AddBuffer(buffer.Get())))
+    return hr;
+  // Both ends from frame numbers, so consecutive samples tile the timeline without rounding drift.
+  const int64_t start = frames_to_100ns(first_frame);
+  if (FAILED(hr = sample->SetSampleTime(start)) ||
+      FAILED(hr = sample->SetSampleDuration(frames_to_100ns(first_frame + int64_t(frames)) - start)))
+    return hr;
+  return writer_->WriteSample(audio_stream_, sample.Get());
 }
 
 HRESULT Encoder::finalize() {

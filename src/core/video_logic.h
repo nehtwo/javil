@@ -45,7 +45,7 @@ struct TargetSpec {
 };
 std::optional<TargetSpec> parse_target_spec(std::wstring_view spec);
 
-// The headless recording's result line: `saved=<path> out=<W>x<H> fps=<n> warnings=<hex>`.
-std::wstring format_record_result(const std::wstring& path, Size out, int fps, uint32_t warnings);
+// The headless recording's result line: `saved=<path> out=<W>x<H> fps=<n> warnings=<hex> audio=<0|1>`.
+std::wstring format_record_result(const std::wstring& path, Size out, int fps, uint32_t warnings, bool audio);
 
 }  // namespace javil

@@ -102,9 +102,10 @@ std::optional<TargetSpec> parse_target_spec(std::wstring_view spec) {
   return std::nullopt;
 }
 
-std::wstring format_record_result(const std::wstring& path, Size out, int fps, uint32_t warnings) {
+std::wstring format_record_result(const std::wstring& path, Size out, int fps, uint32_t warnings, bool audio) {
   wchar_t tail[96];
-  std::swprintf(tail, 96, L" out=%dx%d fps=%d warnings=0x%x", out.w, out.h, fps, unsigned(warnings));
+  std::swprintf(tail, 96, L" out=%dx%d fps=%d warnings=0x%x audio=%d", out.w, out.h, fps, unsigned(warnings),
+                audio ? 1 : 0);
   return L"saved=" + path + tail;
 }
 

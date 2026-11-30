@@ -1,0 +1,68 @@
+#pragma once
+// Pure logic of the recording's audio: the shared timeline, the mixer, and the small decisions around
+// capture sources. No WASAPI, no Media Foundation.
+#include <cstddef>
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace javil {
+
+// Every source is converted to this rate, stereo, and mixed into one track.
+constexpr int kMixRate = 48000;
+
+// Frames at kMixRate in `qpc_delta` counter units (rounded down, also for negative deltas). No overflow for any
+// realistic recording length.
+int64_t qpc_to_frames(int64_t qpc_delta, int64_t qpc_freq);
+// A QueryPerformanceCounter value in 100 ns units (WASAPI packet timestamps use those), without overflow.
+int64_t qpc_to_100ns(int64_t qpc, int64_t qpc_freq);
+// Media Foundation time (100 ns units) of frame `frames` at kMixRate.
+int64_t frames_to_100ns(int64_t frames);
+// One float sample as 16-bit PCM: clamped to [-1, 1], scaled by 32767, rounded.
+int16_t pcm16(float v);
+
+// Packets whose timestamp is within this many frames of where the source's previous packet ended are placed right
+// after it, so timestamp jitter never adds clicks (tiny gaps or dropped frames).
+constexpr int64_t kSnapFrames = kMixRate / 100;  // 10 ms
+// Where a packet goes on the timeline: `stamped` (its timestamp in frames), or `expected` (the end of the previous
+// packet, -1 for none) when the two are close and the device reported no discontinuity.
+int64_t place_packet(int64_t stamped, int64_t expected, bool discontinuity);
+
+// Mixes several sources, each pushed in its own pieces at their timeline positions, into one interleaved stereo float
+// stream at kMixRate. Thread-safe: capture threads push while the encoder side pulls.
+class AudioMixer {
+ public:
+  explicit AudioMixer(int sources, int64_t start = 0);
+  // Queues `frames` interleaved stereo frames of source `src` starting at timeline frame `start_frame`. Frames before
+  // position() are dropped, and so are frames that overlap data already queued for that source.
+  void push(int src, int64_t start_frame, const float* stereo, size_t frames);
+  // Replaces `out` with the mixed frames [position(), up_to) and returns their count (0 when up_to <= position()).
+  // Missing data is silence; the sum is clamped to [-1, 1].
+  size_t pull(int64_t up_to, std::vector<float>& out);
+  int64_t position() const;
+
+ private:
+  mutable std::mutex mu_;
+  int64_t position_;
+  std::vector<std::vector<float>> queued_;  // per source: interleaved frames from position_ on
+};
+
+// Capture sources, and the warning a failure to open one gives (0 on success).
+enum class AudioSource { Mic, System, App };
+uint32_t audio_open_warning(AudioSource source, int32_t hr);
+
+// A running process, for matching Settings::app_exe.
+struct ProcessEntry {
+  uint32_t pid;
+  uint32_t parent;
+  std::wstring exe;  // file name, as the snapshot reports it
+};
+// The process to record for `exe` (a file name, matched case-insensitively): one in `playing` (pids with an active
+// audio session), else one whose parent is not also a match (the root of an app's process tree, which process
+// loopback records whole), else the first match. 0 when nothing matches.
+uint32_t choose_app_pid(const std::vector<ProcessEntry>& procs, std::wstring_view exe,
+                        const std::vector<uint32_t>& playing);
+
+}  // namespace javil

@@ -1,8 +1,9 @@
 #pragma once
 // The recording's video path, recorder process only:
 // Windows.Graphics.Capture -> D3D11 canvas -> D3D11 video processor (scale + BGRA->NV12) -> Media Foundation sink
-// writer (H.264 High, MP4), all on the GPU, at a constant frame rate. d3d11, dxgi, mfplat, mfreadwrite and the WinRT
-// DLLs are delay-loaded; nothing here runs in the tray.
+// writer (H.264 High, MP4), all on the GPU, at a constant frame rate. With any audio setting on, it also records the
+// sound (AudioCapture) into an AAC track of the same file. d3d11, dxgi, mfplat, mfreadwrite, mmdevapi and the
+// WinRT DLLs are delay-loaded; nothing here runs in the tray.
 #include <windows.h>
 
 #include <cstdint>
@@ -27,19 +28,22 @@ class VideoSession {
   // Starts capturing and encoding `target` into `out_path`. Tick k of the constant frame rate is due at
   // qpc_start + k / fps seconds (QueryPerformanceCounter units) and gets sample time k / fps; the ticks between
   // qpc_start and the first captured frame repeat that frame. The calling thread must be an STA that pumps messages
-  // while recording (the capture items' Closed events arrive there). On failure nothing keeps running and the
-  // partial file is deleted.
+  // while recording (the capture items' Closed events arrive there). The sound sources settings.mic / system_sound /
+  // app_sound switch on are captured on the same timeline (timeline 0 = qpc_start) and written 200 ms behind real time;
+  // the audio track ends where the video ends. On failure nothing keeps running and the partial file is deleted.
   HRESULT start(const CaptureTarget& target, const Settings& settings, const std::wstring& out_path,
                 int64_t qpc_start);
-  // Stops the pacing thread and the capture, then finalizes the MP4. Safe to call twice.
+  // Stops the sound capture, the pacing thread and the video capture, writes the rest of the sound (silence up to the
+  // video's end), then finalizes the MP4. Safe to call twice.
   void stop();
   // stop() finalized a playable MP4.
   bool saved() const;
 
-  uint32_t warnings() const;  // Warning bits: StepDown, Hdr, DiskFull, WindowClosed, MonitorLost
+  // Warning bits: StepDown, Hdr, DiskFull, WindowClosed, MonitorLost, MicBlocked, AppNotRunning, AudioFailed
+  uint32_t warnings() const;
   EncodeChoice choice() const;
   IMFSinkWriter* writer();
-  DWORD audio_stream_index() const;  // (DWORD)-1 until an audio stream is added
+  DWORD audio_stream_index() const;  // (DWORD)-1 when the file has no audio stream
   // The recording ended on its own: the window closed, a monitor went away, the disk is full or a write failed.
   bool ended_by_source() const;
   // Signalled when ended_by_source() becomes true; owned by the session.

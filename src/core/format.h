@@ -23,6 +23,7 @@ enum Warning : uint32_t {
   WindowClosed = 32,
   MonitorLost = 64,
   SaveDirFallback = 128,
+  AudioFailed = 256,
 };
 
 struct SavedInfo {

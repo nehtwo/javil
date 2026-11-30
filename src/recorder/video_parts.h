@@ -71,7 +71,9 @@ class Capture {
   HRESULT open(const CaptureTarget& target, const std::vector<MonitorInfo>& monitors);
   // Window mode: the window's size when the recording starts (the item's size). Valid after open().
   Size window_size() const;
-  // Starts the sessions. `on_closed` gets WindowClosed or MonitorLost (on a WGC thread). `fps` caps the update rate.
+  // Starts the sessions. `on_closed` gets WindowClosed or MonitorLost, on the thread that called open() (the items'
+  // Closed events arrive there, so it must pump messages), while the capture's mutex is held: keep it short and
+  // lock-free. `fps` caps the update rate.
   HRESULT start(const Gpu& gpu, Compositor& compositor, std::function<void(uint32_t)> on_closed, int fps);
   // Waits until every session has delivered a frame, or `ms` elapse.
   bool wait_first_frames(DWORD ms);
@@ -88,16 +90,23 @@ class Encoder {
   Encoder();
   ~Encoder();
   // Opens `path` for `want`; if the encoder refuses, steps down (next_step_down from `src`), then tries the software
-  // encoder from `want` and steps down again. `stepped` is set when the result is not `want`.
-  HRESULT open(const Gpu& gpu, const std::wstring& path, Size src, EncodeChoice want, bool& stepped);
+  // encoder from `want` and steps down again. `stepped` is set when the result is not `want`. With `audio`, every
+  // writer also gets an AAC stream (48 kHz stereo, 192 kbps, fed 16-bit PCM); if the writer refuses that stream, the
+  // same writer is opened again without it (audio_refused()) and the video never steps down because of audio.
+  HRESULT open(const Gpu& gpu, const std::wstring& path, Size src, EncodeChoice want, bool audio, bool& stepped);
   EncodeChoice choice() const { return choice_; }
   IMFSinkWriter* writer() const { return writer_.Get(); }
+  DWORD audio_stream() const { return audio_stream_; }  // (DWORD)-1 without audio
+  bool audio_refused() const { return audio_refused_; }
   // NV12 frames: the pool starts at kMinFrames and grows to kMaxFrames while the encoder holds on to more.
   static constexpr size_t kMinFrames = 3;
   static constexpr size_t kMaxFrames = 8;
   // Renders the canvas into a free NV12 frame and writes it at tick `tick`. S_FALSE: every frame was still held by
   // the encoder after waiting up to `wait_ms`, so the tick was skipped.
   HRESULT write(Compositor& compositor, int64_t tick, DWORD wait_ms);
+  // Writes interleaved stereo float frames starting at timeline frame `first_frame` (kMixRate) to the audio stream,
+  // as 16-bit PCM. Call from one thread at a time (the pacing thread, then stop() after joining it).
+  HRESULT write_audio(int64_t first_frame, const std::vector<float>& stereo);
   HRESULT finalize();
   // Releases the writer without finalizing.
   void abandon();
@@ -105,7 +114,8 @@ class Encoder {
   struct Slot;
 
  private:
-  HRESULT try_open(const std::wstring& path, EncodeChoice c, bool hardware);
+  // `audio_failed` is set when the audio stream (not the video) was refused.
+  HRESULT try_open(const std::wstring& path, EncodeChoice c, bool hardware, bool audio, bool& audio_failed);
   HRESULT add_slot(Compositor& compositor);
 
   ComPtr<ID3D11Device> device_;
@@ -113,6 +123,9 @@ class Encoder {
   UINT reset_token_ = 0;
   ComPtr<IMFSinkWriter> writer_;
   DWORD stream_ = 0;
+  DWORD audio_stream_ = DWORD(-1);
+  bool audio_refused_ = false;
+  std::vector<int16_t> pcm_;  // write_audio's scratch
   EncodeChoice choice_{{0, 0}, 0};
   std::mutex mu_;
   std::vector<ComPtr<Slot>> slots_;  // guarded by mu_

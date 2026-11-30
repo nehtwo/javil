@@ -10,8 +10,10 @@
 #include <iterator>
 #include <thread>
 
+#include "core/audio_mix.h"
 #include "core/format.h"
 #include "core/video_logic.h"
+#include "recorder/audio_capture.h"
 #include "recorder/recorder_main.h"
 #include "recorder/video_parts.h"
 
@@ -21,6 +23,8 @@ namespace {
 
 constexpr ULONGLONG kMinFreeBytes = 200ull * 1024 * 1024;
 constexpr ULONGLONG kStartupBudgetMs = 2000;
+// The encoder side writes sound this far behind real time, so every source's packets have arrived.
+constexpr int64_t kAudioLagFrames = kMixRate / 5;  // 200 ms
 
 std::wstring folder_of(const std::wstring& path) {
   wchar_t full[MAX_PATH * 4];
@@ -33,11 +37,21 @@ std::wstring folder_of(const std::wstring& path) {
 }  // namespace
 
 struct VideoSession::Impl {
+  // First member, so it is destroyed last: MFShutdown runs only once every MF object below is released.
+  struct MfScope {
+    bool started = false;
+    ~MfScope() {
+      if (started) MFShutdown();
+    }
+  } mf;
   video::Gpu gpu;
   video::Compositor compositor;
   video::Capture capture;
   video::Encoder encoder;
-  bool mf_started = false;
+  AudioCapture audio;
+  bool has_audio = false;  // the file has an audio stream
+  std::vector<float> mix;  // the pacing thread's scratch
+  int64_t next_tick = 0;   // the first tick the pacing thread has not written; read after it is joined
   bool finalized = false;
   bool saved = false;
   std::wstring folder;
@@ -64,6 +78,14 @@ struct VideoSession::Impl {
   bool disk_low() const {
     ULARGE_INTEGER free{};
     return GetDiskFreeSpaceExW(folder.c_str(), &free, nullptr, nullptr) && free.QuadPart < kMinFreeBytes;
+  }
+
+  // Pulls the mixer up to timeline frame `up_to` and writes it (silence where no source had sound).
+  HRESULT write_audio_until(int64_t up_to) {
+    AudioMixer& m = audio.mixer();
+    const int64_t first = m.position();
+    if (m.pull(up_to, mix) == 0) return S_OK;
+    return encoder.write_audio(first, mix);
   }
 
   void pace();
@@ -121,6 +143,16 @@ void VideoSession::Impl::pace() {
     }
     if (catching_up && from == tick) catching_up = false;  // one on-time tick: caught up
     next = tick + 1;
+    if (has_audio) {  // the sound up to kAudioLagFrames ago
+      hr = write_audio_until(qpc_to_frames(now.QuadPart - qpc_start, qpc_freq) - kAudioLagFrames);
+      if (FAILED(hr)) {
+        wchar_t msg[96];
+        swprintf_s(msg, L"javil: audio write failed, hr=0x%08lX\n", static_cast<unsigned long>(hr));
+        OutputDebugStringW(msg);
+        end(write_failure_warning(hr));
+        break;
+      }
+    }
     if (now.QuadPart - last_disk_check >= qpc_freq) {
       last_disk_check = now.QuadPart;
       if (disk_low()) {
@@ -129,6 +161,7 @@ void VideoSession::Impl::pace() {
       }
     }
   }
+  next_tick = next;
   if (timer) CloseHandle(timer);
   CoUninitialize();
 }
@@ -139,7 +172,7 @@ VideoSession::~VideoSession() {
   stop();
   impl_->capture.stop();
   impl_->encoder.abandon();
-  if (impl_->mf_started) MFShutdown();
+  // MFShutdown runs when impl_ is destroyed, after every other member (Impl::mf).
 }
 
 HRESULT VideoSession::start(const CaptureTarget& target, const Settings& settings, const std::wstring& out_path,
@@ -156,6 +189,17 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
     if (i >= monitors.size()) return E_INVALIDARG;
     if (monitors[i].hdr) s.warnings |= Hdr;  // captured as SDR BGRA8 anyway
   }
+
+  // Sound first, so the timeline from qpc_start is real sound. Stopped again if anything below fails.
+  s.has_audio = s.audio.start(settings, target, qpc_start) == S_OK;
+  bool started = false;
+  struct StopAudioUnlessStarted {
+    AudioCapture& audio;
+    const bool& started;
+    ~StopAudioUnlessStarted() {
+      if (!started) audio.stop();
+    }
+  } audio_guard{s.audio, started};
   const bool window = target.mode == CaptureMode::Window;
   HMONITOR first_monitor = window ? MonitorFromWindow(reinterpret_cast<HWND>(target.hwnd), MONITOR_DEFAULTTONEAREST)
                            : target.monitors.empty() ? nullptr
@@ -173,11 +217,16 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
   if (canvas.w < 2 || canvas.h < 2) return E_INVALIDARG;
 
   if (FAILED(hr = MFStartup(MF_VERSION, MFSTARTUP_LITE))) return hr;
-  s.mf_started = true;
+  s.mf.started = true;
   bool stepped = false;
   const EncodeChoice want{output_size(canvas, settings.resolution), settings.fps};
-  if (FAILED(hr = s.encoder.open(s.gpu, out_path, canvas, want, stepped))) return hr;
+  if (FAILED(hr = s.encoder.open(s.gpu, out_path, canvas, want, s.has_audio, stepped))) return hr;
   if (stepped) s.warnings |= StepDown;
+  if (s.encoder.audio_refused()) {  // recorded without sound
+    s.warnings |= AudioFailed;
+    s.audio.stop();
+  }
+  s.has_audio = s.encoder.audio_stream() != DWORD(-1);
   s.choice = s.encoder.choice();
 
   // A window may grow while recording: room for the whole desktop, so its content is scaled rather than cropped.
@@ -192,25 +241,31 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
   }
   s.capture.wait_first_frames(1000);  // a covered or minimised window may send nothing; record black then
   s.pacer = std::thread([&s] { s.pace(); });
+  started = true;
   return S_OK;
 }
 
 void VideoSession::stop() {
   Impl& s = *impl_;
+  s.audio.stop();  // nothing reaches the mixer after this
   SetEvent(s.stop_event);
   if (s.pacer.joinable()) s.pacer.join();
   s.capture.stop();
   if (!s.finalized && s.encoder.writer()) {
     s.finalized = true;
+    if (s.has_audio && s.choice.fps > 0) {  // the rest of the sound, padded with silence to the video's end
+      const HRESULT hr = s.write_audio_until(s.next_tick * kMixRate / s.choice.fps);
+      if (FAILED(hr)) s.warnings |= write_failure_warning(hr);
+    }
     s.saved = SUCCEEDED(s.encoder.finalize());
     if (!s.saved && s.disk_low()) s.warnings |= DiskFull;
   }
 }
 
-uint32_t VideoSession::warnings() const { return impl_->warnings; }
+uint32_t VideoSession::warnings() const { return impl_->warnings | impl_->audio.warnings(); }
 EncodeChoice VideoSession::choice() const { return impl_->choice; }
 IMFSinkWriter* VideoSession::writer() { return impl_->encoder.writer(); }
-DWORD VideoSession::audio_stream_index() const { return DWORD(-1); }
+DWORD VideoSession::audio_stream_index() const { return impl_->encoder.audio_stream(); }
 bool VideoSession::saved() const { return impl_->saved; }
 bool VideoSession::ended_by_source() const { return impl_->ended; }
 HANDLE VideoSession::ended_event() const { return impl_->ended_event; }

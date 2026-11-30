@@ -1,0 +1,324 @@
+// WASAPI capture: one event-driven thread per source, all pushing 48 kHz stereo float into one AudioMixer.
+#include "recorder/audio_capture.h"
+
+#include <windows.h>
+
+#include <audioclient.h>
+#include <audioclientactivationparams.h>
+#include <audiopolicy.h>
+#include <mmdeviceapi.h>
+#include <tlhelp32.h>
+#include <wrl/client.h>
+
+#include <atomic>
+#include <thread>
+#include <vector>
+
+#include "core/format.h"
+
+using Microsoft::WRL::ComPtr;
+
+namespace javil {
+
+namespace {
+
+constexpr REFERENCE_TIME kBuffer = 10'000'000;  // 1 s: a late wake-up never loses sound
+constexpr DWORD kOpenTimeoutMs = 3000;
+enum : int { kMicSlot, kSystemSlot, kAppSlot, kSlots };
+
+// What every source is converted to (process loopback takes it as is: it has no mix format of its own).
+WAVEFORMATEX mix_format() {
+  WAVEFORMATEX f{};
+  f.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
+  f.nChannels = 2;
+  f.nSamplesPerSec = kMixRate;
+  f.wBitsPerSample = 32;
+  f.nBlockAlign = 8;
+  f.nAvgBytesPerSec = kMixRate * 8;
+  return f;
+}
+
+std::vector<ProcessEntry> running_processes() {
+  std::vector<ProcessEntry> procs;
+  const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snap == INVALID_HANDLE_VALUE) return procs;
+  PROCESSENTRY32W e{};
+  e.dwSize = sizeof e;
+  for (BOOL ok = Process32FirstW(snap, &e); ok; ok = Process32NextW(snap, &e))
+    procs.push_back({e.th32ProcessID, e.th32ParentProcessID, e.szExeFile});
+  CloseHandle(snap);
+  return procs;
+}
+
+// Processes with an active audio session on the default playback device.
+std::vector<uint32_t> playing_pids() {
+  std::vector<uint32_t> pids;
+  ComPtr<IMMDeviceEnumerator> devices;
+  ComPtr<IMMDevice> speakers;
+  ComPtr<IAudioSessionManager2> manager;
+  ComPtr<IAudioSessionEnumerator> sessions;
+  int count = 0;
+  if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&devices))) ||
+      FAILED(devices->GetDefaultAudioEndpoint(eRender, eConsole, &speakers)) ||
+      FAILED(speakers->Activate(__uuidof(IAudioSessionManager2), CLSCTX_INPROC_SERVER, nullptr,
+                                reinterpret_cast<void**>(manager.GetAddressOf()))) ||
+      FAILED(manager->GetSessionEnumerator(&sessions)) || FAILED(sessions->GetCount(&count)))
+    return pids;
+  for (int i = 0; i < count; ++i) {
+    ComPtr<IAudioSessionControl> control;
+    ComPtr<IAudioSessionControl2> control2;
+    AudioSessionState state = AudioSessionStateInactive;
+    DWORD pid = 0;
+    if (SUCCEEDED(sessions->GetSession(i, &control)) && SUCCEEDED(control->GetState(&state)) &&
+        state == AudioSessionStateActive && SUCCEEDED(control.As(&control2)) &&
+        SUCCEEDED(control2->GetProcessId(&pid)) && pid != 0)
+      pids.push_back(pid);
+  }
+  return pids;
+}
+
+// Signals an event when ActivateAudioInterfaceAsync completes. Agile: it is called on a worker thread.
+class ActivateHandler final : public IActivateAudioInterfaceCompletionHandler, public IAgileObject {
+ public:
+  ActivateHandler() : done_(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {}
+  HANDLE done() const { return done_; }
+
+  STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
+    if (riid == __uuidof(IUnknown) || riid == __uuidof(IActivateAudioInterfaceCompletionHandler)) {
+      *ppv = static_cast<IActivateAudioInterfaceCompletionHandler*>(this);
+    } else if (riid == __uuidof(IAgileObject)) {
+      *ppv = static_cast<IAgileObject*>(this);
+    } else {
+      *ppv = nullptr;
+      return E_NOINTERFACE;
+    }
+    AddRef();
+    return S_OK;
+  }
+  STDMETHODIMP_(ULONG) AddRef() override { return ++refs_; }
+  STDMETHODIMP_(ULONG) Release() override {
+    const ULONG n = --refs_;
+    if (n == 0) delete this;
+    return n;
+  }
+  STDMETHODIMP ActivateCompleted(IActivateAudioInterfaceAsyncOperation*) override {
+    SetEvent(done_);
+    return S_OK;
+  }
+
+ private:
+  ~ActivateHandler() { CloseHandle(done_); }
+  std::atomic<ULONG> refs_{1};
+  HANDLE done_;
+};
+
+// An IAudioClient that records `pid` and its child processes.
+HRESULT activate_process_loopback(uint32_t pid, ComPtr<IAudioClient>& client) {
+  AUDIOCLIENT_ACTIVATION_PARAMS params{};
+  params.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
+  params.ProcessLoopbackParams.TargetProcessId = pid;
+  params.ProcessLoopbackParams.ProcessLoopbackMode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
+  PROPVARIANT pv{};  // points at `params`: never PropVariantClear it
+  pv.vt = VT_BLOB;
+  pv.blob.cbSize = sizeof params;
+  pv.blob.pBlobData = reinterpret_cast<BYTE*>(&params);
+  ComPtr<ActivateHandler> handler;
+  handler.Attach(new ActivateHandler);
+  ComPtr<IActivateAudioInterfaceAsyncOperation> op;
+  HRESULT hr = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient), &pv,
+                                           handler.Get(), &op);
+  if (FAILED(hr)) return hr;
+  if (WaitForSingleObject(handler->done(), kOpenTimeoutMs) != WAIT_OBJECT_0) return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+  HRESULT activated = E_FAIL;
+  ComPtr<IUnknown> unknown;
+  if (FAILED(hr = op->GetActivateResult(&activated, &unknown))) return hr;
+  if (FAILED(activated)) return activated;
+  return unknown.As(&client);
+}
+
+}  // namespace
+
+struct AudioCapture::Impl {
+  struct Source {
+    AudioSource kind;
+    int slot;
+    uint32_t pid = 0;  // App only
+    HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    std::atomic<HRESULT> hr{E_PENDING};
+    std::atomic<bool> abandoned{false};  // start() stopped waiting for it
+    std::thread thread;
+    ~Source() { CloseHandle(ready); }
+  };
+
+  AudioMixer mixer{kSlots};
+  std::atomic<uint32_t> warnings{0};
+  HANDLE stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  int64_t qpc_start = 0;
+  int64_t qpc_freq = 1;
+  int64_t start_100ns = 0;
+  std::vector<std::unique_ptr<Source>> sources;
+  bool running = false;
+
+  ~Impl() { CloseHandle(stop_event); }
+
+  HRESULT open(Source& src, HANDLE packet, ComPtr<IAudioClient>& client, ComPtr<IAudioCaptureClient>& capture);
+  HRESULT pump(Source& src, HANDLE packet, IAudioCaptureClient* capture);
+  void run(Source& src);
+};
+
+HRESULT AudioCapture::Impl::open(Source& src, HANDLE packet, ComPtr<IAudioClient>& client,
+                                 ComPtr<IAudioCaptureClient>& capture) {
+  HRESULT hr;
+  DWORD flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+  if (src.kind == AudioSource::App) {
+    if (FAILED(hr = activate_process_loopback(src.pid, client))) return hr;
+    flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;  // our fixed format, no conversion flags
+  } else {
+    ComPtr<IMMDeviceEnumerator> devices;
+    ComPtr<IMMDevice> device;
+    if (FAILED(hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER,
+                                     IID_PPV_ARGS(&devices))))
+      return hr;
+    const bool mic = src.kind == AudioSource::Mic;
+    if (FAILED(hr = devices->GetDefaultAudioEndpoint(mic ? eCapture : eRender, eConsole, &device))) return hr;
+    if (FAILED(hr = device->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER, nullptr,
+                                     reinterpret_cast<void**>(client.GetAddressOf()))))
+      return hr;
+    flags |= AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+    if (!mic) flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
+  }
+  const WAVEFORMATEX format = mix_format();
+  if (FAILED(hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, kBuffer, 0, &format, nullptr))) return hr;
+  if (FAILED(hr = client->SetEventHandle(packet))) return hr;
+  if (FAILED(hr = client->GetService(IID_PPV_ARGS(&capture)))) return hr;
+  return client->Start();
+}
+
+// Moves every packet into the mixer until stopped. Fails when the device goes away.
+HRESULT AudioCapture::Impl::pump(Source& src, HANDLE packet, IAudioCaptureClient* capture) {
+  std::vector<float> zeros;
+  int64_t expected = -1;  // where the previous packet ended
+  const HANDLE waits[] = {stop_event, packet};
+  for (;;) {
+    if (WaitForMultipleObjects(2, waits, FALSE, INFINITE) != WAIT_OBJECT_0 + 1) return S_OK;
+    for (;;) {
+      BYTE* data = nullptr;
+      UINT32 frames = 0;
+      DWORD flags = 0;
+      UINT64 qpc_100ns = 0;
+      HRESULT hr = capture->GetBuffer(&data, &frames, &flags, nullptr, &qpc_100ns);
+      if (hr == AUDCLNT_S_BUFFER_EMPTY) break;
+      if (FAILED(hr)) return hr;
+      LARGE_INTEGER now{};
+      QueryPerformanceCounter(&now);
+      // The timestamp is when the first frame was recorded. If it is missing or far from when the packet arrived,
+      // the arrival time stands in for it.
+      const int64_t arrived = qpc_to_frames(now.QuadPart - qpc_start, qpc_freq) - int64_t(frames);
+      int64_t stamped = qpc_to_frames(int64_t(qpc_100ns) - start_100ns, 10'000'000);
+      if ((flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) || qpc_100ns == 0 || stamped < arrived - kMixRate ||
+          stamped > arrived + kMixRate)
+        stamped = arrived;
+      const int64_t at = place_packet(stamped, expected, (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0);
+      if (flags & AUDCLNT_BUFFERFLAGS_SILENT) {
+        zeros.assign(size_t(frames) * 2, 0.0f);
+        mixer.push(src.slot, at, zeros.data(), frames);
+      } else {
+        mixer.push(src.slot, at, reinterpret_cast<const float*>(data), frames);
+      }
+      expected = at + int64_t(frames);
+      if (FAILED(hr = capture->ReleaseBuffer(frames))) return hr;
+    }
+  }
+}
+
+void AudioCapture::Impl::run(Source& src) {
+  const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  const HANDLE packet = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+  {
+    ComPtr<IAudioClient> client;
+    ComPtr<IAudioCaptureClient> capture;
+    HRESULT hr = packet ? open(src, packet, client, capture) : HRESULT_FROM_WIN32(GetLastError());
+    src.hr = hr;
+    SetEvent(src.ready);
+    if (SUCCEEDED(hr) && !src.abandoned) {
+      SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+      if (FAILED(pump(src, packet, capture.Get()))) warnings |= AudioFailed;  // e.g. the device was unplugged
+    }
+    if (client) client->Stop();
+  }
+  if (packet) CloseHandle(packet);
+  if (SUCCEEDED(co)) CoUninitialize();
+}
+
+AudioCapture::AudioCapture() : impl_(std::make_unique<Impl>()) {}
+
+AudioCapture::~AudioCapture() { stop(); }
+
+HRESULT AudioCapture::start(const Settings& settings, const CaptureTarget& target, int64_t qpc_start) {
+  Impl& s = *impl_;
+  LARGE_INTEGER f{};
+  QueryPerformanceFrequency(&f);
+  s.qpc_freq = f.QuadPart;
+  s.qpc_start = qpc_start;
+  s.start_100ns = qpc_to_100ns(qpc_start, s.qpc_freq);
+
+  auto add = [&s](AudioSource kind, int slot, uint32_t pid) {
+    auto src = std::make_unique<Impl::Source>();
+    src->kind = kind;
+    src->slot = slot;
+    src->pid = pid;
+    s.sources.push_back(std::move(src));
+  };
+  if (settings.mic) add(AudioSource::Mic, kMicSlot, 0);
+  if (settings.system_sound) add(AudioSource::System, kSystemSlot, 0);
+  if (settings.app_sound) {
+    const std::vector<ProcessEntry> procs = running_processes();
+    uint32_t pid = 0;
+    if (!settings.app_exe.empty()) {
+      pid = choose_app_pid(procs, settings.app_exe, playing_pids());
+    } else {
+      for (const ProcessEntry& p : procs)
+        if (target.pid != 0 && p.pid == target.pid) pid = target.pid;
+    }
+    if (pid)
+      add(AudioSource::App, kAppSlot, pid);
+    else
+      s.warnings |= AppNotRunning;
+  }
+
+  for (auto& src : s.sources) {
+    Impl::Source* p = src.get();
+    p->thread = std::thread([&s, p] { s.run(*p); });
+  }
+  for (auto& src : s.sources) {
+    if (WaitForSingleObject(src->ready, 2 * kOpenTimeoutMs) != WAIT_OBJECT_0) {
+      src->abandoned = true;
+      s.warnings |= audio_open_warning(src->kind, HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+      continue;
+    }
+    const HRESULT hr = src->hr;
+    if (FAILED(hr)) {
+      wchar_t msg[96];
+      swprintf_s(msg, L"javil: audio source %d failed to open, hr=0x%08lX\n", int(src->kind),
+                 static_cast<unsigned long>(hr));
+      OutputDebugStringW(msg);
+      s.warnings |= audio_open_warning(src->kind, hr);
+    } else {
+      s.running = true;
+    }
+  }
+  return s.running ? S_OK : S_FALSE;
+}
+
+void AudioCapture::stop() {
+  Impl& s = *impl_;
+  SetEvent(s.stop_event);
+  for (auto& src : s.sources)
+    if (src->thread.joinable()) src->thread.join();
+}
+
+bool AudioCapture::running() const { return impl_->running; }
+uint32_t AudioCapture::warnings() const { return impl_->warnings; }
+AudioMixer& AudioCapture::mixer() { return impl_->mixer; }
+
+}  // namespace javil

@@ -85,9 +85,10 @@ TEST(video_parse_target_window) {
 }
 
 TEST(video_format_record_result) {
-  CHECK(format_record_result(L"C:\\v\\a.mp4", {1920, 1080}, 60, 0x24) ==
-        L"saved=C:\\v\\a.mp4 out=1920x1080 fps=60 warnings=0x24");
-  CHECK(format_record_result(L"b.mp4", {600, 400}, 30, 0) == L"saved=b.mp4 out=600x400 fps=30 warnings=0x0");
+  CHECK(format_record_result(L"C:\\v\\a.mp4", {1920, 1080}, 60, 0x24, true) ==
+        L"saved=C:\\v\\a.mp4 out=1920x1080 fps=60 warnings=0x24 audio=1");
+  CHECK(format_record_result(L"b.mp4", {600, 400}, 30, 0, false) ==
+        L"saved=b.mp4 out=600x400 fps=30 warnings=0x0 audio=0");
 }
 
 TEST(resolution_keys) {

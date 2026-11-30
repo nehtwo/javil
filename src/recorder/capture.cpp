@@ -66,14 +66,12 @@ struct Capture::Shared {
     }
   }
 
+  // On the thread that created the items (an STA that pumps messages). The callback runs under the mutex, so it
+  // never fires once stop() has returned; it only sets an atomic and an event.
   void on_item_closed() {
-    std::function<void(uint32_t)> cb;
-    {
-      std::lock_guard lock(mu);
-      if (stopped) return;
-      cb = on_closed;
-    }
-    if (cb) cb(window ? WindowClosed : MonitorLost);
+    std::lock_guard lock(mu);
+    if (stopped) return;
+    if (on_closed) on_closed(window ? WindowClosed : MonitorLost);
   }
 };
 

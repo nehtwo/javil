@@ -136,9 +136,11 @@ std::optional<CaptureTarget> target_from_spec(CaptureMode mode, const TargetSpec
 }
 
 // Headless recording (testing and diagnostics): --record <mode> --target <spec> --seconds <n> --out <file>
-// [--fps <n>] [--res <original|2160|1440|1080|720|480>] [--software]. Settings come from settings.ini; --fps and
-// --res override them for this run only. Prints `saved=<path> out=<W>x<H> fps=<n> warnings=<hex>` to the parent's
-// console and exits 0 once the file is saved.
+// [--fps <n>] [--res <original|2160|1440|1080|720|480>] [--software] [--mic] [--system] [--app <exe>]
+// [--app-pid <pid>]. Settings come from settings.ini; --fps and --res override them for this run only, and so do the
+// audio flags: when any of --mic, --system, --app, --app-pid is given, exactly those sources are on (--app-pid stands
+// in for the picked window's process). Prints `saved=<path> out=<W>x<H> fps=<n> warnings=<hex> audio=<0|1>` to the
+// parent's console and exits 0 once the file is saved.
 int run_record_headless(int argc, wchar_t** argv) {
   const auto mode = mode_from_key(argv[2]);
   const wchar_t* spec_arg = arg_value(argc, argv, L"--target");
@@ -158,6 +160,19 @@ int run_record_headless(int argc, wchar_t** argv) {
     if (!cap) return 1;
     settings.resolution = *cap;
   }
+  const wchar_t* app_arg = arg_value(argc, argv, L"--app");
+  const wchar_t* app_pid_arg = arg_value(argc, argv, L"--app-pid");
+  if (has_arg(argc, argv, L"--mic") || has_arg(argc, argv, L"--system") || app_arg || app_pid_arg) {
+    settings.mic = has_arg(argc, argv, L"--mic");
+    settings.system_sound = has_arg(argc, argv, L"--system");
+    settings.app_sound = app_arg || app_pid_arg;
+    settings.app_exe = app_arg ? app_arg : L"";
+  }
+  uint32_t app_pid = 0;
+  if (app_pid_arg) {
+    app_pid = uint32_t(std::wcstoul(app_pid_arg, nullptr, 10));
+    if (app_pid == 0) return 1;
+  }
   video_debug_force_software(has_arg(argc, argv, L"--software"));
   wchar_t full[MAX_PATH * 4];
   const DWORD n = GetFullPathNameW(out_arg, DWORD(std::size(full)), full, nullptr);
@@ -168,7 +183,8 @@ int run_record_headless(int argc, wchar_t** argv) {
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
   int rc = 3;
   {
-    const auto target = target_from_spec(*mode, *spec);
+    auto target = target_from_spec(*mode, *spec);
+    if (target && app_pid_arg) target->pid = app_pid;
     VideoSession session;
     LARGE_INTEGER start{}, freq{}, now{};
     QueryPerformanceFrequency(&freq);
@@ -189,7 +205,8 @@ int run_record_headless(int argc, wchar_t** argv) {
       session.stop();
       if (session.saved()) {
         const EncodeChoice c = session.choice();
-        write_line(nullptr, format_record_result(path, c.out, c.fps, session.warnings()) + L"\r\n");
+        write_line(nullptr, format_record_result(path, c.out, c.fps, session.warnings(),
+                                                  session.audio_stream_index() != DWORD(-1)) + L"\r\n");
         rc = 0;
       } else {
         rc = 4;

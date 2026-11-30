@@ -32,6 +32,7 @@ const wchar_t* warning_text(uint32_t bit) {
     case WindowClosed: return L"Window closed. Recording stopped.";
     case MonitorLost: return L"Screen disconnected. Recording stopped.";
     case SaveDirFallback: return L"Save folder unavailable. Saved to Videos\\javil instead.";
+    case AudioFailed: return L"Sound could not be recorded. Saved without it.";
   }
   return L"";
 }
@@ -75,7 +76,7 @@ std::wstring saved_body(const SavedInfo& info) {
   size_t slash = info.path.find_last_of(L"\\/");
   std::wstring name = slash == std::wstring::npos ? info.path : info.path.substr(slash + 1);
   std::wstring out = name + L" ... " + format_duration(info.duration_ms) + L" ... " + format_size(info.bytes);
-  for (uint32_t bit = 1; bit <= SaveDirFallback; bit <<= 1) {
+  for (uint32_t bit = 1; bit <= AudioFailed; bit <<= 1) {
     if (!(info.warnings & bit)) continue;
     out += L"\n";
     if (bit == StepDown) {
