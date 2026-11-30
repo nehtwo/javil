@@ -1,6 +1,12 @@
 #pragma once
 // Direct2D/DirectWrite painter used by the settings window, overlay and control bar.
 // Child processes only: the tray process never includes or calls this (d2d1/dwrite are delay-loaded).
+//
+// COM contract: Gfx never initialises COM. The process entry point owns it and must have initialised COM on the
+// calling thread before the first Gfx use, and every Gfx call must come from the thread that created the target.
+//  - settings process: STA (CoInitializeEx apartment-threaded; it needs IFileOpenDialog).
+//  - recorder process: winrt::init_apartment(winrt::apartment_type::single_threaded) on its UI thread before any Gfx.
+//  - --render-test: STA, initialised in main.cpp.
 #include <windows.h>
 
 #include <d2d1.h>

@@ -52,10 +52,9 @@ bool build_fonts(Shared& s) {
 }
 
 Shared& shared() {
-  static Shared s = [] {
+  // Intentionally never destroyed: releasing COM objects after the entry point's CoUninitialize would crash.
+  static Shared& s = *new Shared([] {
     Shared v;
-    // Apartment COM for WIC; harmless when the caller already initialised COM (S_FALSE / mode mismatch).
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, v.d2d.GetAddressOf()))) return v;
     if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5),
                                    reinterpret_cast<IUnknown**>(v.dwrite.GetAddressOf()))))
@@ -65,7 +64,7 @@ Shared& shared() {
       return v;
     v.ok = true;
     return v;
-  }();
+  }());
   return s;
 }
 
