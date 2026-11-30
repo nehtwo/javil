@@ -1,6 +1,7 @@
 #include "core/picker_logic.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cwchar>
 
 namespace javil {
@@ -152,6 +153,18 @@ PointI tag_row_position(RectI sel, Size row, RectI mon, int gap) {
     }
   }
   return {std::max(mon.l, std::min(x, mon.r - row.w)), y};
+}
+
+PointI drag_tag_position(RectI sel, PointI pointer, Size tag, RectI mon, int gap) {
+  // The corner nearest the pointer.
+  const bool right = std::abs(pointer.x - sel.r) < std::abs(pointer.x - sel.l);
+  const bool bottom = std::abs(pointer.y - sel.b) < std::abs(pointer.y - sel.t);
+  const PointI c{right ? sel.r : sel.l, bottom ? sel.b : sel.t};
+  auto fits = [&](int y) { return y >= mon.t && y + tag.h <= mon.b; };
+  const int outside = bottom ? c.y + gap : c.y - gap - tag.h;
+  const int inside = bottom ? c.y - gap - tag.h : c.y + gap;
+  const int x = right ? c.x - tag.w : c.x;
+  return {std::max(mon.l, std::min(x, mon.r - tag.w)), fits(outside) ? outside : inside};
 }
 
 std::wstring size_tag_text(RectI r) {

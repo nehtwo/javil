@@ -28,6 +28,8 @@ set(JAVIL_CORE_SOURCES
   src/core/picker_logic.cpp
   src/core/video_logic.cpp
   src/core/audio_mix.cpp
+  src/core/chime.cpp
+  src/core/session_logic.cpp
 )
 
 add_library(javil_core STATIC ${JAVIL_CORE_SOURCES})
@@ -106,6 +108,8 @@ set(JAVIL_TEST_SOURCES
   tests/test_picker_logic.cpp
   tests/test_video_logic.cpp
   tests/test_audio_mix.cpp
+  tests/test_chime.cpp
+  tests/test_session_logic.cpp
 )
 
 add_executable(javil_tests ${JAVIL_TEST_SOURCES})

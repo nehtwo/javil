@@ -70,6 +70,12 @@ TEST(tray_failed_result_notifies_failed) {   // ok=0 with a path or warnings is 
   RecordResultMsg p{}; wcscpy_s(p.path, L"C:\\v\\b.mp4");
   d.on(RecorderResult{p}); CHECK(count_of<NotifyFailed>(d.on(RecorderExited{})) == 1);
 }
+TEST(tray_recorder_failed_without_path_notifies_failed) {  // picker or start failure: no file, RecorderFailed
+  TrayController c; c.on(CaptureHotkey{HotkeyAction::Region});
+  RecordResultMsg r{}; r.warnings = RecorderFailed;
+  c.on(RecorderResult{r}); auto a = c.on(RecorderExited{});
+  CHECK(count_of<NotifyFailed>(a) == 1 && count_of<NotifySaved>(a) == 0 && has(a, UnregisterStop{}));
+}
 TEST(tray_stop_before_hello_is_sent_on_hello) {
   TrayController c; c.on(CaptureHotkey{HotkeyAction::Region});
   CHECK(!has(c.on(StopHotkey{}), SendStop{}));

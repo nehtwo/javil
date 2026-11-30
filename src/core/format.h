@@ -24,6 +24,8 @@ enum Warning : uint32_t {
   MonitorLost = 64,
   SaveDirFallback = 128,
   AudioFailed = 256,
+  // Not a balloon line: the recorder failed before anything usable was saved (the tray shows RECORDING FAILED).
+  RecorderFailed = 512,
 };
 
 struct SavedInfo {

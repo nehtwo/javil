@@ -42,6 +42,13 @@ TEST(control_bar_placement) {
   CHECK(control_bar_position({100, 500, 900, 1420}, bar, mon, 8) == PointI{350, 456});
   CHECK(control_bar_position({0, 0, 2560, 1420}, bar, mon, 8) == PointI{1130, 1376});
 }
+TEST(control_bar_inside_fallback_stays_on_monitor) {
+  // A desktop region taller than this monitor: the inside-bottom fallback is clamped to [mon.t, mon.b - bar.h].
+  RectI mon{0, 0, 2560, 1440};
+  Size bar{300, 36};
+  CHECK(control_bar_position({0, -500, 2560, 2000}, bar, mon, 8) == PointI{1130, 1404});
+  CHECK(control_bar_position({0, -900, 2560, -20}, bar, mon, 8) == PointI{1130, 0});  // far above it
+}
 TEST(region_start_off_monitor_uses_nearest) {
   // start in the dead area left of/above monitor 2's top (y<180), nearest is monitor 2
   auto r = region_for_drag({-100, 100}, {-50, 300}, CaptureMode::Region, mons);

@@ -115,7 +115,7 @@ PointI control_bar_position(RectI rec, Size bar, RectI mon, int gap) {
   int y = rec.b + gap;
   if (!fits(y)) {
     y = rec.t - gap - bar.h;
-    if (!fits(y)) y = rec.b - gap - bar.h;
+    if (!fits(y)) y = std::max(mon.t, std::min(rec.b - gap - bar.h, mon.b - bar.h));  // inside, on the monitor
   }
   return {x, y};
 }

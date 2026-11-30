@@ -82,6 +82,11 @@ class RegionSelect {
 // `sel`, `gap` below it, else above it, else inside at its bottom; always inside `mon` horizontally.
 PointI tag_row_position(RectI sel, Size row, RectI mon, int gap);
 
+// Top-left of the size tag while a selection is being dragged: at the corner of `sel` nearest `pointer`, outside it
+// (below a bottom corner, above a top corner), else inside that corner; aligned with the corner's side and always
+// inside `mon` horizontally.
+PointI drag_tag_position(RectI sel, PointI pointer, Size tag, RectI mon, int gap);
+
 // "1280 × 720" for even_rect(r).
 std::wstring size_tag_text(RectI r);
 // s, or its first max_chars - 3 characters followed by "..." when longer than max_chars.

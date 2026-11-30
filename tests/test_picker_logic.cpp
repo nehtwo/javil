@@ -216,3 +216,20 @@ TEST(picker_tag_row_position) {
   // Kept on the monitor horizontally.
   CHECK(tag_row_position({10, 100, 80, 400}, {200, 30}, mon, 12) == PointI{0, 412});
 }
+TEST(picker_drag_tag_follows_the_dragged_corner) {
+  const RectI mon{0, 0, 1920, 1080};
+  const RectI sel{100, 100, 600, 400};
+  // Bottom-right corner under the pointer: below it, right-aligned with it.
+  CHECK(drag_tag_position(sel, {600, 400}, {120, 20}, mon, 12) == PointI{480, 412});
+  // Top-left corner: above it, left-aligned with it.
+  CHECK(drag_tag_position(sel, {100, 100}, {120, 20}, mon, 12) == PointI{100, 68});
+  // Top-right and bottom-left.
+  CHECK(drag_tag_position(sel, {600, 100}, {120, 20}, mon, 12) == PointI{480, 68});
+  CHECK(drag_tag_position(sel, {100, 400}, {120, 20}, mon, 12) == PointI{100, 412});
+  // The pointer near a corner (not exactly on it) picks that corner.
+  CHECK(drag_tag_position(sel, {590, 395}, {120, 20}, mon, 12) == PointI{480, 412});
+  // No room outside: inside the corner instead; always on the monitor horizontally.
+  CHECK(drag_tag_position({0, 0, 1920, 1080}, {1920, 1080}, {120, 20}, mon, 12) == PointI{1800, 1048});
+  CHECK(drag_tag_position({0, 0, 1920, 1080}, {0, 0}, {120, 20}, mon, 12) == PointI{0, 12});
+  CHECK(drag_tag_position({-50, 100, 40, 300}, {-50, 300}, {120, 20}, mon, 12) == PointI{0, 312});
+}

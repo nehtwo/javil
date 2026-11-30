@@ -41,6 +41,8 @@ std::vector<size_t> monitors_touching(RectI r, std::span<const MonitorInfo> mons
 RectI even_rect(RectI r);
 bool is_usable_region(RectI r);
 std::optional<size_t> pick_window(PointI p, std::span<const WindowInfo> z_order_top_first);
+// Where the recording control bar goes: centred under `recorded`, else above it, else inside it at the bottom,
+// always on `monitor` (x and, for the inside fallback, y clamped to it).
 PointI control_bar_position(RectI recorded, Size bar, RectI monitor, int gap);
 
 }  // namespace javil
