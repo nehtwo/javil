@@ -103,9 +103,9 @@ inline void write_file(const std::wstring& path, std::wstring_view utf16_text) {
   static javil_test::Registrar JAVIL_CAT(reg_, name)(#name, &test_##name);  \
   static void test_##name()
 
-#define CHECK(expr)                                            \
-  do {                                                         \
-    if (!(expr)) javil_test::fail(__FILE__, __LINE__, #expr);  \
+#define CHECK(...)                                                              \
+  do {                                                                          \
+    if (!(__VA_ARGS__)) javil_test::fail(__FILE__, __LINE__, #__VA_ARGS__);     \
   } while (0)
 
 #define CHECK_EQ(a, b) javil_test::check_eq((a), (b), #a, #b, __FILE__, __LINE__)

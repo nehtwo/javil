@@ -12,6 +12,8 @@ add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 # Explicit source list: later tasks append to it.
 set(JAVIL_CORE_SOURCES
   src/core/os.cpp
+  src/core/theme.cpp
+  src/core/dither.cpp
 )
 
 add_library(javil_core STATIC ${JAVIL_CORE_SOURCES})
@@ -23,6 +25,7 @@ target_link_libraries(javil PRIVATE javil_core)
 set(JAVIL_TEST_SOURCES
   tests/test_main.cpp
   tests/test_os.cpp
+  tests/test_theme.cpp
 )
 
 add_executable(javil_tests ${JAVIL_TEST_SOURCES})
