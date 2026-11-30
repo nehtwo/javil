@@ -26,7 +26,10 @@ std::wstring hotkey_to_string(Hotkey h);
 // Case-insensitive; "NONE" gives an empty Hotkey; unknown text gives nullopt.
 std::optional<Hotkey> hotkey_from_string(std::wstring_view s);
 
-// Not a modifier key, not Escape, and (has a modifier or is PrintScreen).
+// Shift, Ctrl, Alt or Win (either side).
+bool is_modifier_vk(UINT vk);
+
+// Not a modifier key, not Escape, not exactly Alt+F4, and (has a modifier or is PrintScreen).
 bool hotkey_is_allowed(Hotkey h);
 
 // The other action already bound to `h`, if any. An empty `h` never conflicts.

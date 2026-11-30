@@ -29,6 +29,8 @@ namespace {
 constexpr UINT_PTR kBlinkTimer = 1;  // 500 ms repaint while a key box listens (animations on only)
 constexpr UINT_PTR kSavedTimer = 2;  // one-shot: hides [ SAVED ] after 1.5 s
 constexpr int kScrollStep = 20;      // design px per wheel line
+// Posted by the listening hook: wParam the virtual key, lParam the MOD_* bits held with it.
+constexpr UINT kMsgListenKey = WM_APP + 20;
 
 struct App {
   HWND hwnd = nullptr;
@@ -38,6 +40,7 @@ struct App {
   SettingsView v;
   std::wstring ini;
   KeyBoxState key_state;
+  HHOOK listen_hook = nullptr;  // WH_KEYBOARD_LL, only while a key box listens
   bool dragging = false;  // the volume slider has the mouse
   bool tracking_leave = false;
   int wheel_rest = 0;
@@ -107,7 +110,36 @@ void commit(App& a) {
   redraw(a);
 }
 
+UINT async_mods() {
+  UINT m = 0;
+  if (GetAsyncKeyState(VK_CONTROL) < 0) m |= MOD_CONTROL;
+  if (GetAsyncKeyState(VK_MENU) < 0) m |= MOD_ALT;
+  if (GetAsyncKeyState(VK_SHIFT) < 0) m |= MOD_SHIFT;
+  if (GetAsyncKeyState(VK_LWIN) < 0 || GetAsyncKeyState(VK_RWIN) < 0) m |= MOD_WIN;
+  return m;
+}
+
+// While a key box listens, takes every non-modifier key-down before RegisterHotKey sees it (so combinations held
+// by the tray or other apps reach the box instead of firing), posts it to the window and eats it. Modifiers,
+// key-ups and Alt+Tab pass through. It runs on this UI thread, inside the message loop, so it stays tiny.
+LRESULT CALLBACK listen_hook_proc(int code, WPARAM wp, LPARAM lp) {
+  App* a = g_app;
+  if (code == HC_ACTION && a && a->v.listening >= 0 && (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN)) {
+    const UINT vk = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lp)->vkCode;
+    const UINT mods = async_mods();
+    if (!is_modifier_vk(vk) && !(vk == VK_TAB && (mods & MOD_ALT))) {
+      PostMessageW(a->hwnd, kMsgListenKey, vk, LPARAM(mods));
+      return 1;
+    }
+  }
+  return CallNextHookEx(nullptr, code, wp, lp);
+}
+
 void stop_listening(App& a) {
+  if (a.listen_hook) {
+    UnhookWindowsHookEx(a.listen_hook);
+    a.listen_hook = nullptr;
+  }
   if (a.v.listening < 0) return;
   a.v.listening = -1;
   a.key_state.phase = KeyBoxState::Idle;
@@ -122,6 +154,7 @@ void start_listening(App& a, int key) {
   a.v.listen_ms = 0;
   a.v.key_message.clear();
   if (animations_on()) SetTimer(a.hwnd, kBlinkTimer, 500, nullptr);  // otherwise the caret stays steady
+  a.listen_hook = SetWindowsHookExW(WH_KEYBOARD_LL, listen_hook_proc, GetModuleHandleW(nullptr), 0);
   redraw(a);
 }
 
@@ -148,9 +181,14 @@ UINT current_mods() {
 }
 
 // One key-down while a key box listens.
-void feed_key(App& a, UINT vk) {
+void feed_key(App& a, UINT vk, UINT mods) {
+  if (vk == VK_F4 && mods == MOD_ALT) {  // Alt+F4 still closes Settings
+    stop_listening(a);
+    DestroyWindow(a.hwnd);
+    return;
+  }
   const int key = a.v.listening;
-  const KeyBoxOutcome o = on_key(a.key_state, vk, current_mods());
+  const KeyBoxOutcome o = on_key(a.key_state, vk, mods);
   if (o.kind == KeyBoxOutcome::None) return;
   stop_listening(a);
   if (o.kind == KeyBoxOutcome::Cancel) return;
@@ -260,11 +298,18 @@ void activate(App& a, CtlRef t, int x) {
   commit(a);
 }
 
+// The key message belongs to the key box that has focus, so it goes when focus moves elsewhere.
+void set_focus(App& a, int ctl) {
+  if (ctl == a.v.focus) return;
+  a.v.focus = ctl;
+  a.v.key_message.clear();
+}
+
 void move_focus(App& a, bool back) {
   const std::vector<int> stops = focus_stops(a.v.s);
   auto it = std::find(stops.begin(), stops.end(), a.v.focus);
   const int cur = it == stops.end() ? 0 : int(it - stops.begin());
-  a.v.focus = stops[size_t(focus_next(cur, int(stops.size()), back))];
+  set_focus(a, stops[size_t(focus_next(cur, int(stops.size()), back))]);
   scroll_to_focus(a);
   redraw(a);
 }
@@ -335,7 +380,7 @@ void on_lbuttondown(App& a, int x, int y) {
   if (a.v.listening >= 0 && t.ctl != kCtlKey0 + a.v.listening) stop_listening(a);
   if (t.ctl < 0) return;
   if (t.ctl != kCtlClose) {
-    a.v.focus = t.ctl;
+    set_focus(a, t.ctl);
     redraw(a);
   }
   activate(a, t, x);
@@ -411,7 +456,9 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN:
       if (a.v.listening >= 0) {
-        feed_key(a, UINT(wp));  // Alt combinations arrive as WM_SYSKEYDOWN; never let them reach DefWindowProc
+        // Keys come from the hook (kMsgListenKey); only if it couldn't be installed are they read here.
+        // Alt combinations arrive as WM_SYSKEYDOWN and never reach DefWindowProc while listening.
+        if (!a.listen_hook) feed_key(a, UINT(wp), current_mods());
         return 0;
       }
       if (msg == WM_SYSKEYDOWN) {
@@ -426,10 +473,14 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_KEYUP:
     case WM_SYSKEYUP:
       if (a.v.listening >= 0) {
-        if (wp == VK_SNAPSHOT) feed_key(a, VK_SNAPSHOT);  // PrintScreen often sends only a key-up
+        // Without the hook, PrintScreen often arrives only as a key-up.
+        if (!a.listen_hook && wp == VK_SNAPSHOT) feed_key(a, VK_SNAPSHOT, current_mods());
         return 0;
       }
       break;
+    case kMsgListenKey:
+      if (a.v.listening >= 0) feed_key(a, UINT(wp), UINT(lp));
+      return 0;
     case WM_LBUTTONDOWN:
       on_lbuttondown(a, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
       return 0;

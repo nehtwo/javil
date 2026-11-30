@@ -100,18 +100,21 @@ std::optional<Hotkey> hotkey_from_string(std::wstring_view text) {
   }
 }
 
-bool hotkey_is_allowed(Hotkey h) {
-  if (h.empty()) return false;
-  switch (h.vk) {
+bool is_modifier_vk(UINT vk) {
+  switch (vk) {
     case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT:
     case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:
     case VK_MENU: case VK_LMENU: case VK_RMENU:
     case VK_LWIN: case VK_RWIN:
-    case VK_ESCAPE:
-      return false;
+      return true;
     default:
-      break;
+      return false;
   }
+}
+
+bool hotkey_is_allowed(Hotkey h) {
+  if (h.empty() || is_modifier_vk(h.vk) || h.vk == VK_ESCAPE) return false;
+  if (h.mods == MOD_ALT && h.vk == VK_F4) return false;  // closes windows
   return h.mods != 0 || h.vk == VK_SNAPSHOT;
 }
 

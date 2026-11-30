@@ -40,6 +40,9 @@ TEST(hotkey_allowed) {
   CHECK(!hotkey_is_allowed({MOD_SHIFT, VK_SHIFT}));  // modifier-only
   CHECK(!hotkey_is_allowed({MOD_ALT, VK_ESCAPE}));
   CHECK(!hotkey_is_allowed({MOD_ALT, 0}));
+  CHECK(!hotkey_is_allowed({MOD_ALT, VK_F4}));                   // Alt+F4 closes windows; never a hotkey
+  CHECK(hotkey_is_allowed({MOD_ALT | MOD_SHIFT, VK_F4}));        // only exactly Alt+F4 is reserved
+  CHECK(hotkey_is_allowed({MOD_CONTROL, VK_F4}));
 }
 
 TEST(hotkey_conflict) {
@@ -59,4 +62,12 @@ TEST(hotkey_labels) {
   CHECK(action_label(HotkeyAction::Window) == L"RECORD WINDOW");
   CHECK(action_label(HotkeyAction::FullScreen) == L"RECORD FULL SCREEN");
   CHECK(action_label(HotkeyAction::Stop) == L"STOP RECORDING");
+}
+
+TEST(modifier_keys) {
+  for (UINT vk : {VK_SHIFT, VK_LSHIFT, VK_RSHIFT, VK_CONTROL, VK_LCONTROL, VK_RCONTROL, VK_MENU, VK_LMENU, VK_RMENU,
+                  VK_LWIN, VK_RWIN})
+    CHECK(is_modifier_vk(vk));
+  CHECK(!is_modifier_vk('W'));
+  CHECK(!is_modifier_vk(VK_SNAPSHOT));
 }
