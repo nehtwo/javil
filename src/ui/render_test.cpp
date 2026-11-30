@@ -9,6 +9,7 @@
 
 #include "core/dither.h"
 #include "ui/gfx.h"
+#include "ui/widgets.h"
 
 namespace javil {
 namespace {
@@ -33,7 +34,7 @@ int run_render_test(int argc, wchar_t** argv) {
   const Palette pal = palette_for(*theme);
 
   auto S = [&](int v) { return int(std::lround(double(v) * double(scale))); };
-  const int W = S(480), H = S(330) + 140;
+  const int W = S(480), H = S(330) + 140 + S(400);
 
   Gfx g;
   if (!g.init_wic(UINT(W), UINT(H))) return 3;
@@ -84,13 +85,69 @@ int run_render_test(int argc, wchar_t** argv) {
   g.fill({in.l, in.t + lh - S(2), in.l + m.w, in.t + lh}, pal.dither);
   y = box.b + S(8);
 
-  // Controls: normal and inverted (hover/focus).
-  const int bw = S(120), bh = S(24);
-  g.text(L"[ RECORD ]", {gut, y, gut + bw, y + bh}, pal.highlight, aligned(reg14, TextStyle::Center));
-  g.fill({gut + bw + gut, y, gut + 2 * bw + gut, y + bh}, pal.highlight);
-  g.text(L"[ STOP ]", {gut + bw + gut, y, gut + 2 * bw + gut, y + bh}, pal.base, aligned(bold14, TextStyle::Center));
-  g.text(L"[x] [ ] (*) ( )", {gut + 2 * bw + 2 * gut, y, W - gut, y + bh}, pal.highlight, reg14);
-  y += bh + gut;
+  // Widgets: normal, hover, focus and checked/selected states.
+  const int rowh = S(24), step = S(36), cw = S(100), cg = S(16);
+  y += S(4);  // room for the focus outline
+  auto cell = [&](int i, int row) { return RectI{gut + S(4) + i * (cw + cg), y + row * step, gut + S(4) + i * (cw + cg) + cw, y + row * step + rowh}; };
+
+  Button b0, b1, b2, b3, b4;
+  b0.label = L"RECORD";
+  b1.label = L"HOVER";  b1.hover = true;
+  b2.label = L"FOCUS";  b2.focus = true;
+  b3.label = L"PRIMARY"; b3.primary = true;
+  b4.label = L"PRIMARY"; b4.primary = true; b4.hover = true;
+  Button* btns[5] = {&b0, &b1, &b2, &b3, &b4};
+  for (int i = 0; i < 4; ++i) { btns[i]->rect = cell(i, 0); btns[i]->paint(g, pal, scale); }
+  b4.rect = cell(0, 1);
+  b4.paint(g, pal, scale);
+  Button pr;
+  pr.label = L"PRESSED"; pr.pressed = true; pr.rect = cell(1, 1);
+  pr.paint(g, pal, scale);
+
+  Checkbox c0, c1, c2, c3;
+  c0.label = L"OFF";
+  c1.label = L"ON";  c1.checked = true;
+  c2.label = L"HOVER"; c2.checked = true; c2.hover = true;
+  c3.label = L"FOCUS"; c3.focus = true;
+  Checkbox* cbs[4] = {&c0, &c1, &c2, &c3};
+  for (int i = 0; i < 4; ++i) { cbs[i]->rect = cell(i, 2); cbs[i]->paint(g, pal, scale); }
+
+  Radio r0, r1, r2, r3;
+  r0.label = L"OFF";
+  r1.label = L"ON";  r1.selected = true;
+  r2.label = L"HOVER"; r2.hover = true;
+  r3.label = L"FOCUS"; r3.selected = true; r3.focus = true;
+  Radio* rbs[4] = {&r0, &r1, &r2, &r3};
+  for (int i = 0; i < 4; ++i) { rbs[i]->rect = cell(i, 3); rbs[i]->paint(g, pal, scale); }
+
+  KeyBox k0, k1, k2;
+  k0.hotkey = {MOD_ALT | MOD_SHIFT, 'R'};
+  k1.state.phase = KeyBoxState::Listening; k1.focus = true; k1.listen_ms = 0;
+  k2.hotkey = {MOD_ALT | MOD_SHIFT, 'D'}; k2.hover = true;
+  k2.error = L"IN USE BY STOP";
+  KeyBox* kbs[3] = {&k0, &k1, &k2};
+  const int kw = (W - 2 * gut - 2 * cg - S(8)) / 3;
+  for (int i = 0; i < 3; ++i) {
+    kbs[i]->rect = {gut + S(4) + i * (kw + cg), y + 4 * step, gut + S(4) + i * (kw + cg) + kw, y + 4 * step + rowh};
+    kbs[i]->paint(g, pal, scale);
+  }
+
+  Slider s0, s1, s2;
+  s0.value = 0;
+  s1.value = 60; s1.hover = true;
+  s2.value = 100; s2.focus = true;
+  Slider* sls[3] = {&s0, &s1, &s2};
+  for (int i = 0; i < 3; ++i) {
+    sls[i]->rect = {gut + S(4) + i * (kw + cg), y + 5 * step + S(20), gut + S(4) + i * (kw + cg) + kw, y + 5 * step + S(20) + rowh};
+    sls[i]->paint(g, pal, scale);
+  }
+
+  ListPopup lp;
+  lp.rows = {L"ORIGINAL", L"1080P", L"720P"};
+  lp.selected = 1;
+  lp.rect = {gut + S(4), y + 6 * step + S(20), gut + S(4) + S(160), y + 6 * step + S(20) + 3 * S(24) + S(4)};
+  lp.paint(g, pal, scale);
+  y = lp.rect.b + gut;
 
   // Dither strips: five brightnesses with base/dither, then dither/highlight.
   const int dot = dot_size_px(scale);

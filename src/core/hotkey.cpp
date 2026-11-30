@@ -101,6 +101,7 @@ std::optional<Hotkey> hotkey_from_string(std::wstring_view text) {
 }
 
 bool hotkey_is_allowed(Hotkey h) {
+  if (h.empty()) return false;
   switch (h.vk) {
     case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT:
     case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:

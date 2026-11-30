@@ -21,6 +21,7 @@ set(JAVIL_CORE_SOURCES
   src/core/pixelart.cpp
   src/core/tray_logic.cpp
   src/core/hotkey_registry.cpp
+  src/core/widgets_logic.cpp
 )
 
 add_library(javil_core STATIC ${JAVIL_CORE_SOURCES})
@@ -47,6 +48,7 @@ add_executable(javil WIN32
   src/tray/tray_icon.cpp
   src/tray/autostart.cpp
   src/ui/gfx.cpp
+  src/ui/widgets.cpp
   src/ui/render_test.cpp
   src/recorder/recorder_stub.cpp  # temporary: replaced later
   res/javil.manifest
@@ -73,6 +75,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_pixelart.cpp
   tests/test_tray_logic.cpp
   tests/test_hotkey_registry.cpp
+  tests/test_widgets.cpp
 )
 
 add_executable(javil_tests ${JAVIL_TEST_SOURCES})

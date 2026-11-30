@@ -39,6 +39,7 @@ TEST(hotkey_allowed) {
   CHECK(hotkey_is_allowed({0, VK_SNAPSHOT}));        // PrintScreen alone is fine
   CHECK(!hotkey_is_allowed({MOD_SHIFT, VK_SHIFT}));  // modifier-only
   CHECK(!hotkey_is_allowed({MOD_ALT, VK_ESCAPE}));
+  CHECK(!hotkey_is_allowed({MOD_ALT, 0}));
 }
 
 TEST(hotkey_conflict) {
