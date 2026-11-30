@@ -44,3 +44,9 @@ TEST(caret_blinks_at_1hz) {
   CHECK(caret_visible_at(1000, true));
   CHECK(caret_visible_at(500, false));  // animations off: steady
 }
+
+TEST(list_hover_row_takes_the_inversion) {
+  CHECK_EQ(list_inverted_row(2, -1), 2);  // no hover: the current choice
+  CHECK_EQ(list_inverted_row(2, 0), 0);   // hover wins, so only one row is ever inverted
+  CHECK_EQ(list_inverted_row(-1, -1), -1);
+}

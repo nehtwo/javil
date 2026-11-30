@@ -6,14 +6,12 @@
 
 #include "core/os.h"
 #include "recorder/recorder_stub.h"
+#include "settings_app/settings_window.h"
 #include "tray/tray_app.h"
 #include "ui/render_test.h"
 
 namespace javil {
 namespace {
-
-// Stub: replaced by the settings window in a later task.
-int run_settings() { return 0; }
 
 bool is_recorder_mode(const wchar_t* m) {
   for (const wchar_t* ok : {L"region", L"desktop", L"window", L"screen"}) {
@@ -27,6 +25,27 @@ bool has_arg(int argc, wchar_t** argv, const wchar_t* arg) {
     if (std::wcscmp(argv[i], arg) == 0) return true;
   }
   return false;
+}
+
+const wchar_t* arg_value(int argc, wchar_t** argv, const wchar_t* name) {
+  for (int i = 1; i + 1 < argc; ++i)
+    if (std::wcscmp(argv[i], name) == 0) return argv[i + 1];
+  return nullptr;
+}
+
+// --render-settings <png> --theme <key> --scale <f>
+int run_render_settings(int argc, wchar_t** argv) {
+  const wchar_t* png = arg_value(argc, argv, L"--render-settings");
+  const wchar_t* theme_arg = arg_value(argc, argv, L"--theme");
+  const wchar_t* scale_arg = arg_value(argc, argv, L"--scale");
+  if (!png || !theme_arg || !scale_arg) return 2;
+  const auto theme = theme_from_key(theme_arg);
+  const float scale = std::wcstof(scale_arg, nullptr);
+  if (!theme || !(scale >= 0.5f && scale <= 8.0f)) return 2;
+  if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
+  const bool ok = render_settings_png(png, *theme, scale);
+  CoUninitialize();
+  return ok ? 0 : 3;
 }
 
 bool read_os_version(unsigned& major, unsigned& build) {
@@ -56,6 +75,7 @@ int run(int argc, wchar_t** argv) {
     CoUninitialize();
     return rc;
   }
+  if (std::wcscmp(argv[1], L"--render-settings") == 0) return run_render_settings(argc, argv);
   if (std::wcscmp(argv[1], L"--settings") == 0) return run_settings();
   if (std::wcscmp(argv[1], L"--record") == 0) {
     // A bare --record, an unknown mode or --target (not handled by the stub) never falls through to the tray.

@@ -1,0 +1,136 @@
+#include "check.h"
+#include "core/ipc.h"
+#include "core/settings.h"
+#include "core/settings_model.h"
+
+using namespace javil;
+
+namespace {
+
+std::array<Hotkey, kHotkeyActionCount> default_keys() { return default_settings().hotkeys; }
+
+// Answers like a tray that replied `reply`, and counts how often it was asked.
+struct FakeTray {
+  std::optional<LRESULT> reply;
+  int asked = 0;
+  std::function<std::optional<LRESULT>()> fn() {
+    return [this]() {
+      ++asked;
+      return reply;
+    };
+  }
+};
+
+}  // namespace
+
+TEST(rebind_conflict_never_asks_the_tray) {
+  FakeTray tray{kTryHotkeyOk};
+  const Hotkey stop_key{MOD_ALT | MOD_SHIFT, 'S'};
+  RebindVerdict v = decide_rebind(default_keys(), HotkeyAction::Region, stop_key, tray.fn());
+  CHECK(!v.save);
+  CHECK_EQ(v.message, std::wstring(L"ALREADY USED BY STOP RECORDING."));
+  CHECK_EQ(tray.asked, 0);
+}
+
+TEST(rebind_replies) {
+  const Hotkey q{MOD_CONTROL | MOD_SHIFT, 'Q'};
+  FakeTray ok{kTryHotkeyOk};
+  RebindVerdict v = decide_rebind(default_keys(), HotkeyAction::Region, q, ok.fn());
+  CHECK(v.save);
+  CHECK(v.message.empty());
+  CHECK_EQ(ok.asked, 1);
+
+  FakeTray in_use{kTryHotkeyInUse};
+  v = decide_rebind(default_keys(), HotkeyAction::Region, q, in_use.fn());
+  CHECK(!v.save);
+  CHECK_EQ(v.message, std::wstring(L"IN USE BY ANOTHER APP. PICK ANOTHER."));
+
+  FakeTray refused{kTryHotkeyNotAllowed};
+  v = decide_rebind(default_keys(), HotkeyAction::Region, q, refused.fn());
+  CHECK(!v.save);
+  CHECK_EQ(v.message, std::wstring(L"THAT KEY CAN'T BE A HOTKEY. PICK ANOTHER."));
+
+  FakeTray dead{LRESULT{0}};  // the send failed or timed out
+  v = decide_rebind(default_keys(), HotkeyAction::Region, q, dead.fn());
+  CHECK(!v.save);
+  CHECK_EQ(v.message, std::wstring(L"JAVIL DID NOT ANSWER. KEY NOT SAVED. TRY AGAIN."));
+
+  FakeTray odd{LRESULT{77}};
+  CHECK(!decide_rebind(default_keys(), HotkeyAction::Region, q, odd.fn()).save);
+}
+
+TEST(rebind_without_tray_saves) {
+  FakeTray none{std::nullopt};
+  RebindVerdict v = decide_rebind(default_keys(), HotkeyAction::Window, {MOD_CONTROL | MOD_ALT, 'W'}, none.fn());
+  CHECK(v.save);
+  CHECK_EQ(v.message, std::wstring(L"JAVIL IS NOT RUNNING. KEY SAVED, ACTIVE ON NEXT START."));
+}
+
+TEST(rebind_clear_and_own_key) {
+  FakeTray tray{kTryHotkeyInUse};
+  RebindVerdict v = decide_rebind(default_keys(), HotkeyAction::Stop, Hotkey{}, tray.fn());
+  CHECK(v.save);  // clearing needs nothing registered
+  CHECK(v.message.empty());
+  CHECK_EQ(tray.asked, 0);
+  // Its own current key is not a conflict; the tray (which holds it) answers OK.
+  FakeTray ok{kTryHotkeyOk};
+  CHECK(decide_rebind(default_keys(), HotkeyAction::Region, {MOD_ALT | MOD_SHIFT, 'R'}, ok.fn()).save);
+}
+
+TEST(rebind_messages_fit_the_slot) {
+  // The key message slot is one 12 px line across the card: 55 characters.
+  for (const wchar_t* m : {L"JAVIL IS NOT RUNNING. KEY SAVED, ACTIVE ON NEXT START.",
+                           L"JAVIL DID NOT ANSWER. KEY NOT SAVED. TRY AGAIN.",
+                           L"THAT KEY CAN'T BE A HOTKEY. PICK ANOTHER.", L"IN USE BY ANOTHER APP. PICK ANOTHER."}) {
+    CHECK(std::wstring_view(m).size() <= kKeyMessageChars);
+  }
+  for (int a = 0; a < kHotkeyActionCount; ++a) {
+    std::wstring m = L"ALREADY USED BY " + std::wstring(action_label(HotkeyAction(a))) + L".";
+    CHECK(m.size() <= kKeyMessageChars);
+  }
+}
+
+TEST(fps_radios_keep_saved_value) {
+  CHECK(fps_radio_values({24, 30, 60}, 60) == std::vector<int>{24, 30, 60});
+  CHECK(fps_radio_values({24, 30, 60}, 120) == std::vector<int>{24, 30, 60, 120});  // never rewrite settings
+  CHECK(fps_radio_values({24, 30, 60, 120}, 30) == std::vector<int>{24, 30, 60, 120});
+}
+
+TEST(elide_left_keeps_the_tail) {
+  CHECK_EQ(elide_left(L"C:\\Videos\\javil", 26), std::wstring(L"C:\\Videos\\javil"));
+  CHECK_EQ(elide_left(L"C:\\Users\\alex\\Videos\\javil", 20), std::wstring(L"...\\Videos\\javil"));
+  // No separator in the kept tail: cut mid-name.
+  CHECK_EQ(elide_left(L"C:\\abcdefghijklmnopqrstuvwxyz", 10), std::wstring(L"...tuvwxyz"));
+  CHECK(elide_left(L"C:\\Users\\someone\\a-very-long-folder-name\\clips", 26).size() <= 26);
+}
+
+TEST(app_choice_labels) {
+  CHECK_EQ(app_choice_label(L"", 38), std::wstring(L"RECORDED WINDOW'S APP"));
+  CHECK_EQ(app_choice_label(L"spotify.exe", 38), std::wstring(L"spotify.exe"));
+  CHECK_EQ(app_choice_label(L"averyveryverylongname.exe", 12), std::wstring(L"averyvery..."));
+}
+
+TEST(app_picker_rows_and_choice) {
+  const std::vector<std::wstring> apps{L"firefox.exe", L"spotify.exe"};
+  CHECK(app_picker_rows(apps) ==
+        std::vector<std::wstring>{L"RECORDED WINDOW'S APP", L"firefox.exe", L"spotify.exe"});
+  CHECK_EQ(app_picker_selected(apps, L""), 0);
+  CHECK_EQ(app_picker_selected(apps, L"spotify.exe"), 2);
+  CHECK_EQ(app_picker_selected(apps, L"vlc.exe"), -1);  // saved app not playing now
+  CHECK_EQ(app_picker_choice(apps, 0), std::wstring(L""));
+  CHECK_EQ(app_picker_choice(apps, 1), std::wstring(L"firefox.exe"));
+  CHECK(app_picker_rows({}) == std::vector<std::wstring>{L"RECORDED WINDOW'S APP"});
+  CHECK_EQ(std::wstring(kNoAppsNote), std::wstring(L"NO APPS PLAYING SOUND RIGHT NOW."));
+}
+
+TEST(exe_names_normalised) {
+  CHECK(normalize_exe_names({L"C:\\Program Files\\Spotify\\Spotify.exe", L"C:\\x\\firefox.exe",
+                             L"C:\\y\\FIREFOX.EXE", L"C:\\tools\\javil.exe", L"", L"C:\\z\\Discord.exe"}) ==
+        std::vector<std::wstring>{L"discord.exe", L"firefox.exe", L"spotify.exe"});
+}
+
+TEST(resolution_radio_order) {
+  CHECK_EQ(std::wstring(resolution_label(resolution_at(0))), std::wstring(L"ORIGINAL"));
+  CHECK_EQ(std::wstring(resolution_label(resolution_at(5))), std::wstring(L"480"));
+  CHECK_EQ(resolution_index(ResolutionCap::P1080), 3);
+}

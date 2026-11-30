@@ -1,0 +1,132 @@
+#include "core/settings_layout.h"
+
+#include <algorithm>
+
+#include "core/theme.h"
+
+namespace javil {
+namespace {
+
+constexpr int kGutter = 12;
+constexpr int kRow = 20;
+constexpr int kKeyPitch = 24;  // key boxes have their own 2 px border, so they sit 4 px apart
+constexpr int kCardL = kSettingsBorder + kGutter, kCardR = kSettingsW - kSettingsBorder - kGutter;  // 14, 430
+constexpr int kContentL = kCardL + 2 + 8, kContentR = kCardR - 2 - 8;                          // 24, 420
+constexpr int kCheckL = kContentL - 4;
+constexpr int kPopupRow = 24;  // ListPopup::row_height at scale 1
+
+RectI at(int x, int y, int w, int h = kRow) { return {x, y, x + w, y + h}; }
+// "( ) LABEL" or "[ ] LABEL" with the widget's 4 px insets.
+int mark_w(size_t label_chars) { return body_text_w(label_chars + 4) + 8; }
+
+// A card titled `title` starting at y, with `content_h` of rows; returns the first content row's y.
+int card(SettingsCard& c, std::wstring_view title, int y, int content_h) {
+  c.title = title;
+  c.legend = at(kCardL + 8, y, body_text_w(title.size()) + 8);
+  c.frame = {kCardL, y + 9, kCardR, y + 24 + content_h + 10};  // 8 px padding under the rows, then the border
+  return y + 24;
+}
+
+}  // namespace
+
+int body_text_w(size_t chars) { return int((chars * 42 + 4) / 5); }
+int small_text_w(size_t chars) { return int((chars * 36 + 4) / 5); }
+
+SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker_label_chars) {
+  SettingsLayout l;
+  l.title = {kSettingsBorder, kSettingsBorder, kSettingsW - kSettingsBorder, kSettingsTitleBottom};
+  l.close = {l.title.r - 2 - body_text_w(5) - 8, l.title.t, l.title.r - 2, l.title.b};
+
+  // Header: a dithered block and the wordmark (5x7 font at scale 3: 21 px high), the tagline under the wordmark.
+  const int top = kSettingsTitleBottom + kGutter;
+  l.mark = {kContentL, top, kContentL + 24, top + 21};
+  l.wordmark_x = l.mark.r + 8;
+  l.wordmark_y = top;
+  l.tagline = {l.wordmark_x, top + 24, kContentR, top + 40};
+
+  // RECORDING: resolution in three columns over two rows, then the frame rates.
+  int y = card(l.cards[0], L"RECORDING", l.tagline.b + 8, 3 * kRow);
+  const int opts = kContentL + body_text_w(12) + 3;  // after "RESOLUTION  "
+  l.res_label = at(kContentL, y, body_text_w(10));
+  l.fps_label = at(kContentL, y + 2 * kRow, body_text_w(10));
+  int col_x[3] = {opts, 0, 0}, col_w[3] = {0, 0, 0};
+  for (int i = 0; i < kResolutionCount; ++i)
+    col_w[i % 3] = std::max(col_w[i % 3], mark_w(resolution_label(resolution_at(i)).size()));
+  col_x[1] = col_x[0] + col_w[0] + 8;
+  col_x[2] = col_x[1] + col_w[1] + 8;
+  for (int i = 0; i < kResolutionCount; ++i) {
+    l.res[size_t(i)] = at(col_x[i % 3], y + (i / 3) * kRow, mark_w(resolution_label(resolution_at(i)).size()));
+  }
+  int x = opts;
+  for (int f : fps_values) {
+    const RectI r = at(x, y + 2 * kRow, mark_w(std::to_wstring(f).size()));
+    l.fps.push_back(r);
+    x = r.r + 8;
+  }
+
+  // AUDIO.
+  y = card(l.cards[1], L"AUDIO", l.cards[0].frame.b, 4 * kRow);
+  // Checkboxes start 4 px left of the content edge so their text (after the widget's 4 px inset) lines up with the
+  // row labels; the picker's "[" lines up with the checkbox label text.
+  l.mic = at(kCheckL, y, mark_w(10));                // MICROPHONE
+  l.app_sound = at(kCheckL, y + kRow, mark_w(17));   // APPLICATION SOUND
+  l.picker = at(kCheckL + 34, y + 2 * kRow, body_text_w(picker_label_chars + 4) + 8);
+  l.sys_sound = at(kCheckL, y + 3 * kRow, mark_w(17));  // ALL SYSTEM SOUNDS
+
+  // KEYBINDS: label, dotted leader, key box; then one 12 px message line across the card.
+  y = card(l.cards[2], L"KEYBINDS", l.cards[1].frame.b, 4 * kKeyPitch + kRow + 4 + 16);
+  const int box_l = kContentL + body_text_w(kKeyLeaderChars + 1) + 2;
+  for (int a = 0; a < kHotkeyActionCount; ++a) {
+    const size_t n = action_label(HotkeyAction(a)).size();
+    const int ry = y + a * kKeyPitch;
+    l.key_label[size_t(a)] = at(kContentL, ry, body_text_w(n));
+    l.key_dots[size_t(a)] = {kContentL + body_text_w(n + 1), ry, box_l - 4, ry + kRow};
+    l.key_box[size_t(a)] = {box_l, ry, kContentR, ry + kRow};
+  }
+  l.key_message = {kContentL, y + 4 * kKeyPitch + kRow + 4, kContentR, y + 4 * kKeyPitch + kRow + 4 + 16};
+
+  // GENERAL: theme radios in two columns, save folder, start with Windows, chime and volume.
+  y = card(l.cards[3], L"GENERAL", l.cards[2].frame.b, 6 * kRow);
+  const int th = kContentL + body_text_w(8) + 5;  // after "SAVE TO "
+  l.theme_label = at(kContentL, y, body_text_w(5));
+  int tw[2] = {0, 0};
+  for (int i = 0; i < 5; ++i) tw[i % 2] = std::max(tw[i % 2], mark_w(theme_label(ThemeId(i)).size()));
+  for (int i = 0; i < 5; ++i) {
+    const int cx = (i % 2 == 0) ? th : th + tw[0] + 8;
+    l.theme[size_t(i)] = at(cx, y + (i / 2) * kRow, mark_w(theme_label(ThemeId(i)).size()));
+  }
+  l.save_label = at(kContentL, y + 3 * kRow, body_text_w(7));
+  l.change = {kContentR - mark_w(6), y + 3 * kRow, kContentR, y + 4 * kRow};  // "[ CHANGE ]"
+  l.save_path = {th, y + 3 * kRow, l.change.l - 8, y + 4 * kRow};
+  l.save_path_chars = size_t((l.save_path.w() - 4) * 5 / 42);
+  l.autostart = at(kCheckL, y + 4 * kRow, mark_w(18));  // START WITH WINDOWS
+  l.chime = at(kCheckL, y + 5 * kRow, mark_w(10));      // SAVE CHIME
+  l.volume_label = at(l.chime.r + 16, y + 5 * kRow, body_text_w(6));
+  l.volume = at(l.volume_label.r + 8, y + 5 * kRow, 160);
+
+  // [ SAVED ] at the bottom right, 12 px bold.
+  const int sw = small_text_w(9) + 8;
+  l.saved = {kCardR - sw, l.cards[3].frame.b + 8, kCardR, l.cards[3].frame.b + 8 + kRow};
+  return l;
+}
+
+std::vector<RectI> settings_controls(const SettingsLayout& l) {
+  std::vector<RectI> v(l.res.begin(), l.res.end());
+  v.insert(v.end(), l.fps.begin(), l.fps.end());
+  for (RectI r : {l.mic, l.app_sound, l.picker, l.sys_sound}) v.push_back(r);
+  v.insert(v.end(), l.key_box.begin(), l.key_box.end());
+  v.insert(v.end(), l.theme.begin(), l.theme.end());
+  for (RectI r : {l.change, l.autostart, l.chime, l.volume}) v.push_back(r);
+  return v;
+}
+
+PopupPlacement picker_popup(const SettingsLayout& l, int rows, size_t widest_chars) {
+  const int w = std::min(std::max(l.picker.w(), body_text_w(widest_chars) + 16 + 4), kCardR - kCardL);
+  int left = std::max(kCardL, std::min(l.picker.l, kCardR - w));
+  const int t = l.picker.b + 4;
+  const int fit = (kSettingsH - kSettingsBorder - t - 4) / kPopupRow;
+  const int n = std::clamp(rows, 0, std::max(fit, 0));
+  return {{left, t, left + w, t + n * kPopupRow + 4}, n};
+}
+
+}  // namespace javil

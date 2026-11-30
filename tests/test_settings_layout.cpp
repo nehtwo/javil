@@ -1,0 +1,89 @@
+#include "check.h"
+#include "core/settings_layout.h"
+
+using namespace javil;
+
+namespace {
+
+RectI grow(RectI r, int by) { return {r.l - by, r.t - by, r.r + by, r.b + by}; }
+bool inside(RectI in, RectI out) { return in.l >= out.l && in.t >= out.t && in.r <= out.r && in.b <= out.b; }
+bool overlap(RectI a, RectI b) { return a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b; }
+// The area inside a card's 2 px border.
+RectI inner(RectI frame) { return {frame.l + 2, frame.t + 2, frame.r - 2, frame.b - 2}; }
+
+const std::vector<int> kAllFps{24, 30, 60, 120};
+
+}  // namespace
+
+TEST(settings_layout_controls_in_cards_with_focus_room) {
+  for (size_t picker : {size_t(21), kPickerLabelChars}) {
+    const SettingsLayout l = settings_layout(kAllFps, picker);
+    for (RectI c : settings_controls(l)) {
+      CHECK(c.w() > 0 && c.h() > 0);
+      bool in_card = false;
+      for (const SettingsCard& card : l.cards) in_card = in_card || inside(grow(c, kFocusMargin), inner(card.frame));
+      CHECK(in_card);
+    }
+  }
+}
+
+TEST(settings_layout_controls_do_not_overlap) {
+  const auto controls = settings_controls(settings_layout(kAllFps, kPickerLabelChars));
+  for (size_t i = 0; i < controls.size(); ++i)
+    for (size_t j = i + 1; j < controls.size(); ++j) CHECK(!overlap(controls[i], controls[j]));
+}
+
+TEST(settings_layout_fits_the_window) {
+  const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
+  const RectI body{kSettingsBorder, kSettingsTitleBottom, kSettingsW - kSettingsBorder, kSettingsH - kSettingsBorder};
+  CHECK_EQ(l.title.t, kSettingsBorder);
+  CHECK_EQ(l.title.b, kSettingsTitleBottom);
+  CHECK(inside(l.close, l.title));
+  for (const SettingsCard& c : l.cards) {
+    CHECK(inside(c.frame, body));
+    CHECK(inside(c.legend, {c.frame.l, c.frame.t - 10, c.frame.r, c.frame.t + 12}));
+    CHECK(c.legend.w() >= body_text_w(c.title.size()) + 8);
+  }
+  for (size_t i = 1; i < l.cards.size(); ++i) CHECK(l.cards[i].legend.t >= l.cards[i - 1].frame.b);
+  CHECK(l.cards[0].legend.t > l.tagline.b);
+  CHECK(l.saved.t >= l.cards[3].frame.b + 4);
+  CHECK(inside(grow(l.saved, 12), {0, 0, kSettingsW, kSettingsH - kSettingsBorder}));
+  CHECK(inside(l.key_message, inner(l.cards[2].frame)));
+  CHECK(l.key_message.w() >= small_text_w(kKeyMessageChars));
+  CHECK(l.key_message.t >= l.key_box[kHotkeyActionCount - 1].b + kFocusMargin);
+}
+
+TEST(settings_layout_fps_radios) {
+  CHECK_EQ(settings_layout({24, 30, 60}, 21).fps.size(), size_t(3));
+  const SettingsLayout l = settings_layout(kAllFps, 21);
+  CHECK_EQ(l.fps.size(), size_t(4));
+  CHECK_EQ(l.fps[3].w(), body_text_w(7) + 8);  // "( ) 120" plus the 4 px insets
+  CHECK_EQ(l.fps[0].l, l.res[0].l);
+}
+
+TEST(settings_layout_text_widths) {
+  CHECK_EQ(body_text_w(10), 84);
+  CHECK_EQ(body_text_w(12), 101);
+  CHECK_EQ(small_text_w(55), 396);
+  const SettingsLayout l = settings_layout(kAllFps, 21);
+  CHECK_EQ(l.picker.w(), body_text_w(21 + 4) + 8);
+  CHECK_EQ(l.save_path_chars, size_t((l.save_path.w() - 4) * 5 / 42));
+  CHECK(l.save_path_chars >= 20);
+  for (size_t a = 0; a < kHotkeyActionCount; ++a) CHECK(l.key_dots[a].r <= l.key_box[a].l - 4);
+}
+
+TEST(settings_popup_placement) {
+  const SettingsLayout l = settings_layout(kAllFps, 21);
+  PopupPlacement p = picker_popup(l, 3, 21);
+  CHECK_EQ(p.rows, 3);
+  CHECK_EQ(p.rect.t, l.picker.b + 4);
+  CHECK_EQ(p.rect.h(), 3 * 24 + 4);
+  CHECK(p.rect.w() >= l.picker.w());
+  p = picker_popup(l, 2, 40);  // wide rows push the popup left, never past the card edge
+  CHECK(p.rect.r <= l.cards[1].frame.r);
+  CHECK(p.rect.l >= l.cards[1].frame.l);
+  p = picker_popup(l, 100, 21);  // too many rows: cut to what fits
+  CHECK(p.rows < 100);
+  CHECK(p.rect.b <= kSettingsH - kSettingsBorder);
+  CHECK_EQ(p.rect.h(), p.rows * 24 + 4);
+}

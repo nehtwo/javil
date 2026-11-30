@@ -10,6 +10,8 @@ namespace javil {
 int radio_move(int current, int count, int delta);                 // wraps
 int slider_value_from_x(int x, int track_l, int track_r);          // 0..100, nearest 10, clamped
 int focus_next(int current, int count, bool shift);                // wraps
+// The one ListPopup row drawn inverted: the hovered row, else the selected one (-1: none).
+int list_inverted_row(int selected, int hover);
 
 struct KeyBoxState {
   enum Phase { Idle, Listening };

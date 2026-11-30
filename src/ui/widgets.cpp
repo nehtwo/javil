@@ -125,13 +125,19 @@ void ListPopup::paint(Gfx& g, const Palette& pal, float scale) {
   const int bd = S(2, scale), rh = row_height(scale);
   g.fill(rect, pal.base);
   g.frame(rect, pal.highlight, bd);
-  for (int i = 0; i < int(rows.size()); ++i) {
+  const int inv = list_inverted_row(selected, hover_row);
+  const int n = int(rows.size()) + (note.empty() ? 0 : 1);
+  for (int i = 0; i < n; ++i) {
     const RectI row{rect.l + bd, rect.t + bd + i * rh, rect.r - bd, rect.t + bd + (i + 1) * rh};
     if (row.b > rect.b - bd) break;
-    const bool sel = i == selected;
+    const RectI text_r{row.l + S(8, scale), row.t, row.r - S(8, scale), row.b};
+    if (i == int(rows.size())) {
+      text_centered(g, note, text_r, pal.dither, style(scale, false));
+      break;
+    }
+    const bool sel = i == inv;
     if (sel) g.fill(row, pal.highlight);
-    text_centered(g, rows[size_t(i)], {row.l + S(8, scale), row.t, row.r - S(8, scale), row.b},
-                  sel ? pal.base : pal.highlight, style(scale, false));
+    text_centered(g, rows[size_t(i)], text_r, sel ? pal.base : pal.highlight, style(scale, false));
   }
 }
 

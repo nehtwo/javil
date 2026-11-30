@@ -18,6 +18,8 @@ int slider_value_from_x(int x, int track_l, int track_r) {
 
 int focus_next(int current, int count, bool shift) { return radio_move(current, count, shift ? -1 : 1); }
 
+int list_inverted_row(int selected, int hover) { return hover >= 0 ? hover : selected; }
+
 bool caret_visible_at(uint64_t ms, bool animate) { return !animate || (ms / 500) % 2 == 0; }
 
 KeyBoxOutcome on_key(KeyBoxState& s, UINT vk, UINT mods) {

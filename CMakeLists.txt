@@ -22,6 +22,8 @@ set(JAVIL_CORE_SOURCES
   src/core/tray_logic.cpp
   src/core/hotkey_registry.cpp
   src/core/widgets_logic.cpp
+  src/core/settings_model.cpp
+  src/core/settings_layout.cpp
 )
 
 add_library(javil_core STATIC ${JAVIL_CORE_SOURCES})
@@ -50,6 +52,9 @@ add_executable(javil WIN32
   src/ui/gfx.cpp
   src/ui/widgets.cpp
   src/ui/render_test.cpp
+  src/settings_app/settings_window.cpp
+  src/settings_app/settings_view.cpp
+  src/settings_app/audio_apps.cpp
   src/recorder/recorder_stub.cpp  # temporary: replaced later
   res/javil.manifest
   res/javil.rc)
@@ -76,6 +81,8 @@ set(JAVIL_TEST_SOURCES
   tests/test_tray_logic.cpp
   tests/test_hotkey_registry.cpp
   tests/test_widgets.cpp
+  tests/test_settings_model.cpp
+  tests/test_settings_layout.cpp
 )
 
 add_executable(javil_tests ${JAVIL_TEST_SOURCES})

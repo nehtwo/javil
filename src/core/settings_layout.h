@@ -1,0 +1,63 @@
+#pragma once
+// Settings window layout in design px (100% scaling); the window multiplies every edge by its DPI scale.
+// Text widths assume IBM Plex Mono, whose advance is 0.6 em: 8.4 px a character at 14 px, 7.2 px at 12 px.
+#include <array>
+#include <string_view>
+#include <vector>
+
+#include "core/hotkey.h"
+#include "core/resolution.h"
+#include "core/settings_model.h"
+
+namespace javil {
+
+inline constexpr int kSettingsW = 444, kSettingsH = 660;
+inline constexpr int kSettingsBorder = 2, kSettingsTitleBottom = 26;  // title strip is y 2..26
+inline constexpr int kFocusMargin = 4;                               // the focus outline paints 4 px outside a rect
+inline constexpr size_t kPickerLabelChars = 38;                      // longest app picker label
+inline constexpr size_t kKeyLeaderChars = 25;                        // key label plus dotted leader
+
+int body_text_w(size_t chars);   // 14 px text, rounded up
+int small_text_w(size_t chars);  // 12 px text, rounded up
+
+struct SettingsCard {
+  RectI frame;   // 2 px border
+  RectI legend;  // base-filled title over the top border
+  std::wstring_view title;
+};
+
+struct SettingsLayout {
+  RectI title, close;
+  RectI mark;  // dithered block before the wordmark
+  int wordmark_x = 0, wordmark_y = 0;
+  RectI tagline;
+  std::array<SettingsCard, 4> cards{};
+  RectI res_label, fps_label;
+  std::array<RectI, kResolutionCount> res{};
+  std::vector<RectI> fps;
+  RectI mic, app_sound, picker, sys_sound;
+  std::array<RectI, kHotkeyActionCount> key_label{}, key_dots{}, key_box{};
+  RectI key_message;
+  RectI theme_label;
+  std::array<RectI, 5> theme{};
+  RectI save_label, save_path, change;
+  size_t save_path_chars = 0;  // characters that fit in save_path after its 4 px inset
+  RectI autostart, chime, volume_label, volume;
+  RectI saved;
+};
+
+// fps_values: the frame-rate radios in order. picker_label_chars: the app picker label's length, without brackets.
+SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker_label_chars);
+
+// Every control that takes clicks or focus (the slider included), for tests.
+std::vector<RectI> settings_controls(const SettingsLayout& l);
+
+struct PopupPlacement {
+  RectI rect;
+  int rows = 0;  // rows that fit
+};
+// The app picker's list under its button: 24 px rows inside a 2 px border, wide enough for the widest row, moved
+// left to stay inside the cards and cut to the rows that fit above the window's bottom edge.
+PopupPlacement picker_popup(const SettingsLayout& l, int rows, size_t widest_chars);
+
+}  // namespace javil

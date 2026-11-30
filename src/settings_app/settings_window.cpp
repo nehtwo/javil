@@ -1,0 +1,598 @@
+#include "settings_app/settings_window.h"
+
+#include <windows.h>
+#include <objbase.h>
+#include <shobjidl.h>
+#include <windowsx.h>
+#include <wrl/client.h>
+
+#include <algorithm>
+#include <cmath>
+#include <optional>
+
+#include "core/format.h"
+#include "core/ipc.h"
+#include "core/resolution.h"
+#include "core/settings.h"
+#include "core/settings_layout.h"
+#include "core/settings_model.h"
+#include "core/widgets_logic.h"
+#include "settings_app/settings_view.h"
+#include "ui/gfx.h"
+#include "ui/widgets.h"
+
+using Microsoft::WRL::ComPtr;
+
+namespace javil {
+namespace {
+
+constexpr UINT_PTR kBlinkTimer = 1;  // 500 ms repaint while a key box listens (animations on only)
+constexpr UINT_PTR kSavedTimer = 2;  // one-shot: hides [ SAVED ] after 1.5 s
+constexpr int kScrollStep = 20;      // design px per wheel line
+
+struct App {
+  HWND hwnd = nullptr;
+  Gfx gfx;
+  float scale = 1.0f;
+  int client_h = 0;  // physical px
+  SettingsView v;
+  std::wstring ini;
+  KeyBoxState key_state;
+  bool dragging = false;  // the volume slider has the mouse
+  bool tracking_leave = false;
+  int wheel_rest = 0;
+};
+
+App* g_app = nullptr;
+
+ViewMetrics metrics(const App& a) { return {a.scale, a.client_h, a.v.scroll}; }
+int S(const App& a, int v) { return int(std::lround(double(v) * double(a.scale))); }
+void redraw(App& a) { InvalidateRect(a.hwnd, nullptr, FALSE); }
+HWND find_tray() { return FindWindowExW(HWND_MESSAGE, nullptr, kTrayClass, nullptr); }
+
+bool animations_on() {
+  BOOL on = TRUE;
+  if (!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0)) on = TRUE;
+  return on != FALSE;
+}
+
+// Highest current refresh rate over the attached displays.
+int max_refresh_hz() {
+  int best = 0;
+  DISPLAY_DEVICEW dd{};
+  dd.cb = sizeof dd;
+  for (DWORD i = 0; EnumDisplayDevicesW(nullptr, i, &dd, 0); ++i, dd.cb = sizeof dd) {
+    if (!(dd.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)) continue;
+    DEVMODEW dm{};
+    dm.dmSize = sizeof dm;
+    if (EnumDisplaySettingsW(dd.DeviceName, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1)
+      best = std::max(best, int(dm.dmDisplayFrequency));
+  }
+  return best ? best : 60;
+}
+
+void relayout(SettingsView& v) {
+  v.layout = settings_layout(v.fps_values, app_choice_label(v.s.app_exe, kPickerLabelChars).size());
+}
+
+int max_scroll(const App& a) {
+  const int visible = int(double(a.client_h) / double(a.scale));
+  return std::max(0, kSettingsH - visible);
+}
+
+void set_scroll(App& a, int s) {
+  s = std::clamp(s, 0, max_scroll(a));
+  if (s != a.v.scroll) {
+    a.v.scroll = s;
+    redraw(a);
+  }
+}
+
+// Scrolls so the focused control and its outline are inside the content area.
+void scroll_to_focus(App& a) {
+  const RectI r = focus_rect(a.v, a.v.focus);
+  const int top = kSettingsTitleBottom + a.v.scroll;
+  const int bottom = int(double(a.client_h) / double(a.scale)) - kSettingsBorder + a.v.scroll;
+  if (r.t - kFocusMargin < top) set_scroll(a, r.t - kFocusMargin - kSettingsTitleBottom);
+  else if (r.b + kFocusMargin > bottom) set_scroll(a, a.v.scroll + (r.b + kFocusMargin - bottom));
+}
+
+// save_settings, then the tray reloads, then [ SAVED ] for 1.5 s.
+void commit(App& a) {
+  if (save_settings(a.ini, a.v.s)) {
+    if (HWND tray = find_tray()) PostMessageW(tray, WM_JAVIL_RELOAD, 0, 0);
+    a.v.saved_visible = true;
+    SetTimer(a.hwnd, kSavedTimer, 1500, nullptr);
+  }
+  redraw(a);
+}
+
+void stop_listening(App& a) {
+  if (a.v.listening < 0) return;
+  a.v.listening = -1;
+  a.key_state.phase = KeyBoxState::Idle;
+  KillTimer(a.hwnd, kBlinkTimer);
+  redraw(a);
+}
+
+void start_listening(App& a, int key) {
+  stop_listening(a);
+  a.v.listening = key;
+  a.key_state.phase = KeyBoxState::Listening;
+  a.v.listen_ms = 0;
+  a.v.key_message.clear();
+  if (animations_on()) SetTimer(a.hwnd, kBlinkTimer, 500, nullptr);  // otherwise the caret stays steady
+  redraw(a);
+}
+
+// kCopyTryHotkey to the tray: nullopt when javil isn't running, 0 when the send failed or timed out.
+std::optional<LRESULT> ask_tray(const App& a, int key, Hotkey h) {
+  HWND tray = find_tray();
+  if (!tray) return std::nullopt;
+  TryHotkeyMsg m{uint32_t(key), h.mods, h.vk};
+  COPYDATASTRUCT cd{kCopyTryHotkey, sizeof m, &m};
+  DWORD_PTR result = 0;
+  if (!SendMessageTimeoutW(tray, WM_COPYDATA, reinterpret_cast<WPARAM>(a.hwnd), reinterpret_cast<LPARAM>(&cd),
+                           SMTO_ABORTIFHUNG, 2000, &result))
+    return LRESULT{0};
+  return LRESULT(result);
+}
+
+UINT current_mods() {
+  UINT m = 0;
+  if (GetKeyState(VK_CONTROL) < 0) m |= MOD_CONTROL;
+  if (GetKeyState(VK_MENU) < 0) m |= MOD_ALT;
+  if (GetKeyState(VK_SHIFT) < 0) m |= MOD_SHIFT;
+  if (GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0) m |= MOD_WIN;
+  return m;
+}
+
+// One key-down while a key box listens.
+void feed_key(App& a, UINT vk) {
+  const int key = a.v.listening;
+  const KeyBoxOutcome o = on_key(a.key_state, vk, current_mods());
+  if (o.kind == KeyBoxOutcome::None) return;
+  stop_listening(a);
+  if (o.kind == KeyBoxOutcome::Cancel) return;
+  const Hotkey h = o.kind == KeyBoxOutcome::Clear ? Hotkey{} : o.hotkey;
+  const RebindVerdict r =
+      decide_rebind(a.v.s.hotkeys, HotkeyAction(key), h, [&] { return ask_tray(a, key, h); });
+  a.v.key_message = r.message;
+  if (r.save) {
+    a.v.s.hotkeys[size_t(key)] = h;
+    commit(a);
+  }
+  redraw(a);
+}
+
+void close_popup(App& a) {
+  if (!a.v.popup_open) return;
+  a.v.popup_open = false;
+  a.v.popup_hover = -1;
+  redraw(a);
+}
+
+void open_popup(App& a) {
+  a.v.popup_apps = apps_playing_sound();
+  a.v.popup_open = true;
+  a.v.popup_hover = std::max(0, app_picker_selected(a.v.popup_apps, a.v.s.app_exe));
+  redraw(a);
+}
+
+void pick_app(App& a, int row) {
+  const std::wstring exe = app_picker_choice(a.v.popup_apps, row);
+  close_popup(a);
+  if (exe == a.v.s.app_exe) return;
+  a.v.s.app_exe = exe;
+  relayout(a.v);
+  commit(a);
+}
+
+void pick_folder(App& a) {
+  ComPtr<IFileOpenDialog> dlg;
+  if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return;
+  DWORD opts = 0;
+  dlg->GetOptions(&opts);
+  dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+  dlg->SetTitle(L"SAVE CLIPS TO");
+  ComPtr<IShellItem> current;
+  if (SUCCEEDED(SHCreateItemFromParsingName(a.v.save_dir_shown.c_str(), nullptr, IID_PPV_ARGS(&current))))
+    dlg->SetFolder(current.Get());
+  if (FAILED(dlg->Show(a.hwnd))) return;  // cancelled
+  ComPtr<IShellItem> item;
+  if (FAILED(dlg->GetResult(&item))) return;
+  PWSTR path = nullptr;
+  if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) || !path) return;
+  const std::wstring dir = path;
+  CoTaskMemFree(path);
+  if (dir == a.v.save_dir_shown) return;
+  a.v.s.save_dir = dir;
+  a.v.save_dir_shown = dir;
+  commit(a);
+}
+
+void set_volume(App& a, int x) {
+  Slider sl;
+  sl.rect = metrics(a).content(a.v.layout.volume);
+  const int value = sl.value_at(x, a.scale);
+  if (value == a.v.s.chime_volume) return;
+  a.v.s.chime_volume = value;
+  commit(a);
+}
+
+// A click or Space/Enter on a control. x is the pointer's x for the slider, or -1 from the keyboard.
+void activate(App& a, CtlRef t, int x) {
+  Settings& s = a.v.s;
+  if (t.ctl >= kCtlKey0 && t.ctl < kCtlKey0 + kHotkeyActionCount) {
+    if (a.v.listening != t.ctl - kCtlKey0) start_listening(a, t.ctl - kCtlKey0);
+    return;
+  }
+  switch (t.ctl) {
+    case kCtlRes:
+      if (s.resolution == resolution_at(t.sub)) return;
+      s.resolution = resolution_at(t.sub);
+      break;
+    case kCtlFps:
+      if (s.fps == a.v.fps_values[size_t(t.sub)]) return;
+      s.fps = a.v.fps_values[size_t(t.sub)];
+      break;
+    case kCtlTheme:
+      if (s.theme == ThemeId(t.sub)) return;
+      s.theme = ThemeId(t.sub);
+      break;
+    case kCtlMic: s.mic = !s.mic; break;
+    case kCtlAppSound: set_app_sound(s, !s.app_sound); break;
+    case kCtlSysSound: set_system_sound(s, !s.system_sound); break;
+    case kCtlAutostart: s.start_with_windows = !s.start_with_windows; break;
+    case kCtlChime: s.chime = !s.chime; break;
+    case kCtlPicker: open_popup(a); return;
+    case kCtlChange: pick_folder(a); return;
+    case kCtlVolume:
+      if (x >= 0) {
+        a.dragging = true;
+        SetCapture(a.hwnd);
+        set_volume(a, x);
+      }
+      return;
+    case kCtlClose: DestroyWindow(a.hwnd); return;
+    default: return;
+  }
+  commit(a);
+}
+
+void move_focus(App& a, bool back) {
+  const std::vector<int> stops = focus_stops(a.v.s);
+  auto it = std::find(stops.begin(), stops.end(), a.v.focus);
+  const int cur = it == stops.end() ? 0 : int(it - stops.begin());
+  a.v.focus = stops[size_t(focus_next(cur, int(stops.size()), back))];
+  scroll_to_focus(a);
+  redraw(a);
+}
+
+// Arrow keys: move within a radio group or the slider; elsewhere Up/Down move focus.
+void arrow(App& a, int delta, bool vertical) {
+  Settings& s = a.v.s;
+  switch (a.v.focus) {
+    case kCtlRes: activate(a, {kCtlRes, radio_move(resolution_index(s.resolution), kResolutionCount, delta)}, -1); break;
+    case kCtlFps: {
+      auto it = std::find(a.v.fps_values.begin(), a.v.fps_values.end(), s.fps);
+      const int cur = it == a.v.fps_values.end() ? 0 : int(it - a.v.fps_values.begin());
+      activate(a, {kCtlFps, radio_move(cur, int(a.v.fps_values.size()), delta)}, -1);
+      break;
+    }
+    case kCtlTheme: activate(a, {kCtlTheme, radio_move(int(s.theme), 5, delta)}, -1); break;
+    case kCtlVolume: {
+      const int value = std::clamp(s.chime_volume + 10 * delta, 0, 100);
+      if (value != s.chime_volume) {
+        s.chime_volume = value;
+        commit(a);
+      }
+      break;
+    }
+    default:
+      if (vertical) move_focus(a, delta < 0);
+  }
+  scroll_to_focus(a);
+}
+
+void on_keydown(App& a, UINT vk) {
+  if (a.v.popup_open) {
+    const int rows = int(app_picker_rows(a.v.popup_apps).size());
+    if (vk == VK_UP || vk == VK_DOWN) {
+      a.v.popup_hover = radio_move(std::max(a.v.popup_hover, 0), rows, vk == VK_UP ? -1 : 1);
+      redraw(a);
+    } else if (vk == VK_RETURN || vk == VK_SPACE) {
+      pick_app(a, std::max(a.v.popup_hover, 0));
+    } else if (vk == VK_ESCAPE || vk == VK_TAB) {
+      close_popup(a);
+    }
+    return;
+  }
+  switch (vk) {
+    case VK_ESCAPE: DestroyWindow(a.hwnd); break;
+    case VK_TAB: move_focus(a, GetKeyState(VK_SHIFT) < 0); break;
+    case VK_SPACE:
+    case VK_RETURN:
+      if (a.v.focus != kCtlRes && a.v.focus != kCtlFps && a.v.focus != kCtlTheme && a.v.focus != kCtlVolume)
+        activate(a, {a.v.focus, 0}, -1);
+      break;
+    case VK_LEFT: arrow(a, -1, false); break;
+    case VK_RIGHT: arrow(a, 1, false); break;
+    case VK_UP: arrow(a, -1, true); break;
+    case VK_DOWN: arrow(a, 1, true); break;
+  }
+}
+
+void on_lbuttondown(App& a, int x, int y) {
+  const ViewMetrics m = metrics(a);
+  if (a.v.popup_open) {
+    const int row = hit_popup(a.v, m, x, y);
+    if (row >= 0) pick_app(a, row);
+    else if (row == -2) close_popup(a);  // a click outside closes it and does nothing else
+    return;
+  }
+  const CtlRef t = hit_settings(a.v, m, x, y);
+  if (a.v.listening >= 0 && t.ctl != kCtlKey0 + a.v.listening) stop_listening(a);
+  if (t.ctl < 0) return;
+  if (t.ctl != kCtlClose) {
+    a.v.focus = t.ctl;
+    redraw(a);
+  }
+  activate(a, t, x);
+}
+
+void on_mousemove(App& a, int x, int y) {
+  if (!a.tracking_leave) {
+    TRACKMOUSEEVENT tme{sizeof tme, TME_LEAVE, a.hwnd, 0};
+    a.tracking_leave = TrackMouseEvent(&tme) != FALSE;
+  }
+  if (a.dragging) {
+    set_volume(a, x);
+    return;
+  }
+  const ViewMetrics m = metrics(a);
+  if (a.v.popup_open) {
+    const int row = hit_popup(a.v, m, x, y);
+    if (row >= 0 && row != a.v.popup_hover) {
+      a.v.popup_hover = row;
+      redraw(a);
+    }
+    return;
+  }
+  const CtlRef t = hit_settings(a.v, m, x, y);
+  if (!(t == a.v.hover)) {
+    a.v.hover = t;
+    redraw(a);
+  }
+}
+
+void on_wheel(App& a, int delta) {
+  UINT lines = 3;
+  SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+  if (lines == WHEEL_PAGESCROLL) lines = 10;
+  a.wheel_rest += delta;
+  const int notches = a.wheel_rest / WHEEL_DELTA;
+  a.wheel_rest -= notches * WHEEL_DELTA;
+  if (notches) set_scroll(a, a.v.scroll - notches * int(lines) * kScrollStep);
+}
+
+// Window size for the current scale on the work area `work`: fixed width, as tall as fits (the rest scrolls).
+SIZE window_size(const App& a, const RECT& work) {
+  return {S(a, kSettingsW), std::min<LONG>(S(a, kSettingsH), work.bottom - work.top)};
+}
+
+RECT work_area_of(HMONITOR mon) {
+  MONITORINFO mi{};
+  mi.cbSize = sizeof mi;
+  GetMonitorInfoW(mon, &mi);
+  return mi.rcWork;
+}
+
+LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  App* ap = g_app;
+  if (!ap || !ap->hwnd) return DefWindowProcW(hwnd, msg, wp, lp);
+  App& a = *ap;
+  switch (msg) {
+    case WM_NCHITTEST: {
+      const LRESULT hit = DefWindowProcW(hwnd, msg, wp, lp);
+      if (hit != HTCLIENT) return hit;
+      POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+      ScreenToClient(hwnd, &pt);
+      if (pt.y < metrics(a).title_bottom() && hit_settings(a.v, metrics(a), pt.x, pt.y).ctl != kCtlClose)
+        return HTCAPTION;
+      return HTCLIENT;
+    }
+    case WM_NCLBUTTONDBLCLK:
+      if (wp == HTCAPTION) return 0;  // fixed size: no maximise
+      break;
+    case WM_SYSCOMMAND:
+      if ((wp & 0xFFF0) == SC_KEYMENU || (wp & 0xFFF0) == SC_MAXIMIZE) return 0;  // no menu, fixed size
+      break;
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN:
+      if (a.v.listening >= 0) {
+        feed_key(a, UINT(wp));  // Alt combinations arrive as WM_SYSKEYDOWN; never let them reach DefWindowProc
+        return 0;
+      }
+      if (msg == WM_SYSKEYDOWN) {
+        if (wp == VK_F4) {
+          DestroyWindow(hwnd);
+          return 0;
+        }
+        break;
+      }
+      on_keydown(a, UINT(wp));
+      return 0;
+    case WM_KEYUP:
+    case WM_SYSKEYUP:
+      if (a.v.listening >= 0) {
+        if (wp == VK_SNAPSHOT) feed_key(a, VK_SNAPSHOT);  // PrintScreen often sends only a key-up
+        return 0;
+      }
+      break;
+    case WM_LBUTTONDOWN:
+      on_lbuttondown(a, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+      return 0;
+    case WM_LBUTTONUP:
+      if (a.dragging) {
+        a.dragging = false;
+        ReleaseCapture();
+      }
+      return 0;
+    case WM_CAPTURECHANGED:
+      a.dragging = false;
+      return 0;
+    case WM_MOUSEMOVE:
+      on_mousemove(a, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+      return 0;
+    case WM_MOUSELEAVE:
+      a.tracking_leave = false;
+      if (a.v.hover.ctl >= 0) {
+        a.v.hover = {};
+        redraw(a);
+      }
+      return 0;
+    case WM_MOUSEWHEEL:
+      on_wheel(a, GET_WHEEL_DELTA_WPARAM(wp));
+      return 0;
+    case WM_ACTIVATE:
+      if (LOWORD(wp) == WA_INACTIVE) {
+        stop_listening(a);
+        close_popup(a);
+      }
+      break;  // DefWindowProc gives the window keyboard focus on activation
+    case WM_TIMER:
+      if (wp == kBlinkTimer) {
+        a.v.listen_ms += 500;
+        redraw(a);
+      } else if (wp == kSavedTimer) {
+        KillTimer(hwnd, kSavedTimer);
+        a.v.saved_visible = false;
+        redraw(a);
+      }
+      return 0;
+    case WM_SIZE:
+      a.client_h = HIWORD(lp);
+      a.gfx.resize(LOWORD(lp), HIWORD(lp));
+      set_scroll(a, a.v.scroll);
+      redraw(a);
+      return 0;
+    case WM_DPICHANGED: {
+      a.scale = float(HIWORD(wp)) / 96.0f;
+      const RECT* r = reinterpret_cast<const RECT*>(lp);
+      const SIZE sz = window_size(a, work_area_of(MonitorFromRect(r, MONITOR_DEFAULTTONEAREST)));
+      SetWindowPos(hwnd, nullptr, r->left, r->top, sz.cx, sz.cy, SWP_NOZORDER | SWP_NOACTIVATE);
+      a.gfx.set_scale(a.scale);
+      set_scroll(a, a.v.scroll);
+      redraw(a);
+      return 0;
+    }
+    case WM_ERASEBKGND:
+      return 1;
+    case WM_PAINT: {
+      PAINTSTRUCT ps;
+      BeginPaint(hwnd, &ps);
+      a.gfx.begin();
+      paint_settings(a.gfx, a.v, metrics(a));
+      const HRESULT hr = a.gfx.end();
+      EndPaint(hwnd, &ps);
+      if (hr == D2DERR_RECREATE_TARGET) redraw(a);
+      return 0;
+    }
+    case WM_DESTROY:
+      stop_listening(a);
+      KillTimer(hwnd, kSavedTimer);
+      PostQuitMessage(0);
+      return 0;
+  }
+  return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+int run_window(App& a) {
+  HINSTANCE inst = GetModuleHandleW(nullptr);
+  WNDCLASSEXW wc{};
+  wc.cbSize = sizeof wc;
+  wc.lpfnWndProc = wnd_proc;
+  wc.hInstance = inst;
+  wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+  wc.hIcon = static_cast<HICON>(LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON),
+                                           GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR));
+  wc.hIconSm = static_cast<HICON>(LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
+                                             GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
+  wc.lpszClassName = kSettingsClass;
+  if (!RegisterClassExW(&wc)) return 1;
+
+  a.ini = settings_path();
+  a.v.s = load_settings(a.ini);
+  a.v.fps_values = fps_radio_values(fps_choices(max_refresh_hz()), a.v.s.fps);
+  a.v.save_dir_shown = a.v.s.save_dir.empty() ? default_save_dir() : a.v.s.save_dir;
+  relayout(a.v);
+
+  // Created hidden on the cursor's monitor so GetDpiForWindow gives that monitor's scale, then sized and centred.
+  POINT cursor{};
+  GetCursorPos(&cursor);
+  const RECT work = work_area_of(MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY));
+  HWND hwnd = CreateWindowExW(0, kSettingsClass, L"JAVIL SETTINGS", WS_POPUP | WS_MINIMIZEBOX, work.left, work.top, 1,
+                              1, nullptr, nullptr, inst, nullptr);
+  if (!hwnd) return 1;
+  a.hwnd = hwnd;
+  a.scale = float(GetDpiForWindow(hwnd)) / 96.0f;
+  const SIZE sz = window_size(a, work);
+  SetWindowPos(hwnd, nullptr, work.left + (work.right - work.left - sz.cx) / 2,
+               work.top + (work.bottom - work.top - sz.cy) / 2, sz.cx, sz.cy, SWP_NOZORDER | SWP_NOACTIVATE);
+  if (!a.gfx.init_hwnd(hwnd)) {
+    DestroyWindow(hwnd);
+    return 1;
+  }
+  a.gfx.set_scale(a.scale);
+  ShowWindow(hwnd, SW_SHOW);
+  SetForegroundWindow(hwnd);
+
+  MSG msg;
+  while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    TranslateMessage(&msg);
+    DispatchMessageW(&msg);
+  }
+  return 0;
+}
+
+}  // namespace
+
+int run_settings() {
+  if (HWND existing = FindWindowW(kSettingsClass, nullptr)) {  // only one settings window
+    SetForegroundWindow(existing);
+    return 0;
+  }
+  if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
+  int rc = 1;
+  {
+    App app;  // its Gfx and COM objects are released here, before CoUninitialize
+    g_app = &app;
+    rc = run_window(app);
+    g_app = nullptr;
+  }
+  CoUninitialize();
+  return rc;
+}
+
+bool render_settings_png(const std::wstring& path, ThemeId theme, float scale) {
+  SettingsView v;
+  v.s = default_settings();
+  v.s.theme = theme;
+  v.fps_values = {24, 30, 60, 120};
+  v.save_dir_shown = default_save_dir();
+  relayout(v);
+  const SettingsLayout& l = v.layout;
+  if (l.saved.b + 12 > kSettingsH - kSettingsBorder) return false;  // content overflowed the window
+  const int w = int(std::lround(kSettingsW * double(scale))), h = int(std::lround(kSettingsH * double(scale)));
+  Gfx g;
+  if (!g.init_wic(UINT(w), UINT(h))) return false;
+  g.set_scale(scale);
+  g.set_aliased_text(true);
+  g.begin();
+  paint_settings(g, v, {scale, h, 0});
+  if (FAILED(g.end())) return false;
+  return g.save_png(path);
+}
+
+}  // namespace javil

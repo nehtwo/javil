@@ -1,0 +1,60 @@
+#pragma once
+// Pure decisions behind the settings window: rebind outcomes and the text shown on its controls.
+#include <windows.h>
+
+#include <array>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "core/hotkey.h"
+#include "core/settings.h"
+
+namespace javil {
+
+// The key message slot under the key boxes holds one 12 px line across the card.
+inline constexpr size_t kKeyMessageChars = 55;
+
+struct RebindVerdict {
+  bool save = false;     // store the proposed hotkey
+  std::wstring message;  // shown in the key message slot; empty clears it
+};
+
+// A KeyBox proposed `h` for `self` (an empty `h` is Backspace: clear). A binding another action already has is
+// refused without asking the tray. Otherwise `ask_tray` runs once: nullopt means javil isn't running (save anyway,
+// it applies on the next start); else the kTryHotkey* reply, with 0 for a failed or timed-out send.
+RebindVerdict decide_rebind(const std::array<Hotkey, kHotkeyActionCount>& keys, HotkeyAction self, Hotkey h,
+                            const std::function<std::optional<LRESULT>()>& ask_tray);
+
+// The frame-rate radios: the offered choices, plus the saved value if it isn't among them (sorted), so a 120 fps
+// setting on a 60 Hz setup still shows as selected and is never rewritten.
+std::vector<int> fps_radio_values(const std::vector<int>& choices, int saved);
+
+// `s` if it fits in max_chars, else "..." and the tail, starting at a backslash when the tail holds one.
+std::wstring elide_left(const std::wstring& s, size_t max_chars);
+
+// The app picker button's text (without brackets): RECORDED WINDOW'S APP, or the exe, cut with "..." to fit.
+std::wstring app_choice_label(const std::wstring& exe, size_t max_chars);
+
+inline constexpr wchar_t kRecordedWindowsApp[] = L"RECORDED WINDOW'S APP";
+inline constexpr wchar_t kNoAppsNote[] = L"NO APPS PLAYING SOUND RIGHT NOW.";
+
+// Picker rows: RECORDED WINDOW'S APP, then the apps playing sound.
+std::vector<std::wstring> app_picker_rows(const std::vector<std::wstring>& apps);
+// Row of the saved choice: 0 for the recorded window's app, -1 if the saved exe isn't playing right now.
+int app_picker_selected(const std::vector<std::wstring>& apps, const std::wstring& exe);
+// The app_exe value for a picked row.
+std::wstring app_picker_choice(const std::vector<std::wstring>& apps, int row);
+
+// Full image paths to unique, sorted, lower-case file names, without javil.exe and empty entries.
+std::vector<std::wstring> normalize_exe_names(const std::vector<std::wstring>& paths);
+
+// Resolution radios in display order: ORIGINAL 2160 1440 1080 720 480.
+inline constexpr int kResolutionCount = 6;
+ResolutionCap resolution_at(int i);
+int resolution_index(ResolutionCap cap);
+std::wstring_view resolution_label(ResolutionCap cap);
+
+}  // namespace javil

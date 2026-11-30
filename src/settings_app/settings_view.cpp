@@ -1,0 +1,241 @@
+#include "settings_app/settings_view.h"
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+
+#include "core/dither.h"
+#include "core/settings_model.h"
+#include "ui/widgets.h"
+
+namespace javil {
+namespace {
+
+constexpr wchar_t kTagline[] = L"SCREEN RECORDER .......... IDLE, AS USUAL";
+
+struct Placed {
+  CtlRef ref;
+  std::unique_ptr<Widget> w;
+};
+
+template <class T>
+T& add(std::vector<Placed>& out, CtlRef ref, RectI rect) {
+  auto w = std::make_unique<T>();
+  T& r = *w;
+  r.rect = rect;
+  out.push_back({ref, std::move(w)});
+  return r;
+}
+
+int resolution_selected(const Settings& s) { return resolution_index(s.resolution); }
+
+int fps_selected(const SettingsView& v) {
+  auto it = std::find(v.fps_values.begin(), v.fps_values.end(), v.s.fps);
+  return it == v.fps_values.end() ? -1 : int(it - v.fps_values.begin());
+}
+
+// Every control in the scrolled content, with hover and focus applied.
+std::vector<Placed> content_widgets(const SettingsView& v, const ViewMetrics& m) {
+  const SettingsLayout& l = v.layout;
+  std::vector<Placed> out;
+  const int res_sel = resolution_selected(v.s);
+  for (int i = 0; i < kResolutionCount; ++i) {
+    Radio& r = add<Radio>(out, {kCtlRes, i}, m.content(l.res[size_t(i)]));
+    r.label = resolution_label(resolution_at(i));
+    r.selected = i == res_sel;
+    r.focus = r.selected && v.focus == kCtlRes;
+  }
+  const int fps_sel = fps_selected(v);
+  for (int i = 0; i < int(l.fps.size()); ++i) {
+    Radio& r = add<Radio>(out, {kCtlFps, i}, m.content(l.fps[size_t(i)]));
+    r.label = std::to_wstring(v.fps_values[size_t(i)]);
+    r.selected = i == fps_sel;
+    r.focus = r.selected && v.focus == kCtlFps;
+  }
+  auto check = [&](int ctl, RectI rect, const wchar_t* label, bool on) {
+    Checkbox& c = add<Checkbox>(out, {ctl, 0}, m.content(rect));
+    c.label = label;
+    c.checked = on;
+    c.focus = v.focus == ctl;
+  };
+  check(kCtlMic, l.mic, L"MICROPHONE", v.s.mic);
+  check(kCtlAppSound, l.app_sound, L"APPLICATION SOUND", v.s.app_sound);
+  Button& picker = add<Button>(out, {kCtlPicker, 0}, m.content(l.picker));
+  picker.label = app_choice_label(v.s.app_exe, kPickerLabelChars);
+  picker.focus = v.focus == kCtlPicker;
+  picker.pressed = v.popup_open;
+  check(kCtlSysSound, l.sys_sound, L"ALL SYSTEM SOUNDS", v.s.system_sound);
+  for (int a = 0; a < kHotkeyActionCount; ++a) {
+    KeyBox& k = add<KeyBox>(out, {kCtlKey0 + a, 0}, m.content(l.key_box[size_t(a)]));
+    k.hotkey = v.s.hotkeys[size_t(a)];
+    k.state.phase = v.listening == a ? KeyBoxState::Listening : KeyBoxState::Idle;
+    k.listen_ms = v.listen_ms;
+    k.focus = v.focus == kCtlKey0 + a;
+  }
+  for (int i = 0; i < 5; ++i) {
+    Radio& r = add<Radio>(out, {kCtlTheme, i}, m.content(l.theme[size_t(i)]));
+    r.label = theme_label(ThemeId(i));
+    r.selected = v.s.theme == ThemeId(i);
+    r.focus = r.selected && v.focus == kCtlTheme;
+  }
+  Button& change = add<Button>(out, {kCtlChange, 0}, m.content(l.change));
+  change.label = L"CHANGE";
+  change.focus = v.focus == kCtlChange;
+  check(kCtlAutostart, l.autostart, L"START WITH WINDOWS", v.s.start_with_windows);
+  check(kCtlChime, l.chime, L"SAVE CHIME", v.s.chime);
+  if (v.s.chime) {
+    Slider& sl = add<Slider>(out, {kCtlVolume, 0}, m.content(l.volume));
+    sl.value = v.s.chime_volume;
+    sl.focus = v.focus == kCtlVolume;
+  }
+  for (Placed& p : out) p.w->hover = !v.popup_open && p.ref == v.hover;
+  return out;
+}
+
+ListPopup make_popup(const SettingsView& v, const ViewMetrics& m) {
+  ListPopup lp;
+  lp.rows = app_picker_rows(v.popup_apps);
+  if (v.popup_apps.empty()) lp.note = kNoAppsNote;
+  lp.rect = m.content(settings_popup(v).rect);
+  lp.selected = app_picker_selected(v.popup_apps, v.s.app_exe);
+  lp.hover_row = v.popup_hover;
+  return lp;
+}
+
+Button close_button(const SettingsView& v, const ViewMetrics& m) {
+  Button b;
+  b.rect = m.fixed(v.layout.close);
+  b.label = L"X";
+  b.primary = true;  // dither fill and bold base text, like the strip; inverts on hover
+  b.hover = !v.popup_open && v.hover == CtlRef{kCtlClose, 0};
+  return b;
+}
+
+}  // namespace
+
+int ViewMetrics::S(int v) const { return int(std::lround(double(v) * double(scale))); }
+RectI ViewMetrics::fixed(RectI r) const { return {S(r.l), S(r.t), S(r.r), S(r.b)}; }
+RectI ViewMetrics::content(RectI r) const { return {S(r.l), S(r.t - scroll), S(r.r), S(r.b - scroll)}; }
+
+std::vector<int> focus_stops(const Settings& s) {
+  std::vector<int> v;
+  for (int c = kCtlRes; c <= kCtlVolume; ++c)
+    if (c != kCtlVolume || s.chime) v.push_back(c);
+  return v;
+}
+
+PopupPlacement settings_popup(const SettingsView& v) {
+  const std::vector<std::wstring> rows = app_picker_rows(v.popup_apps);
+  size_t widest = 0;
+  for (const auto& r : rows) widest = std::max(widest, r.size());
+  int n = int(rows.size());
+  if (v.popup_apps.empty()) {
+    widest = std::max(widest, std::wstring_view(kNoAppsNote).size());
+    ++n;
+  }
+  return picker_popup(v.layout, n, widest);
+}
+
+int hit_popup(const SettingsView& v, const ViewMetrics& m, int x, int y) {
+  const ListPopup lp = make_popup(v, m);
+  if (!lp.contains(x, y)) return -2;
+  return lp.hit_test(x, y, m.scale);
+}
+
+CtlRef hit_settings(const SettingsView& v, const ViewMetrics& m, int x, int y) {
+  if (y < m.title_bottom()) {
+    return close_button(v, m).contains(x, y) ? CtlRef{kCtlClose, 0} : CtlRef{};
+  }
+  if (y >= m.content_bottom()) return {};
+  for (const Placed& p : content_widgets(v, m))
+    if (p.w->contains(x, y)) return p.ref;
+  return {};
+}
+
+RectI focus_rect(const SettingsView& v, int ctl) {
+  const SettingsLayout& l = v.layout;
+  if (ctl == kCtlRes) return l.res[size_t(resolution_selected(v.s))];
+  if (ctl == kCtlFps) {
+    const int i = fps_selected(v);
+    return l.fps[size_t(i < 0 ? 0 : i)];
+  }
+  if (ctl >= kCtlKey0 && ctl < kCtlKey0 + kHotkeyActionCount) return l.key_box[size_t(ctl - kCtlKey0)];
+  switch (ctl) {
+    case kCtlMic: return l.mic;
+    case kCtlAppSound: return l.app_sound;
+    case kCtlPicker: return l.picker;
+    case kCtlSysSound: return l.sys_sound;
+    case kCtlTheme: return l.theme[size_t(v.s.theme)];
+    case kCtlChange: return l.change;
+    case kCtlAutostart: return l.autostart;
+    case kCtlChime: return l.chime;
+    case kCtlVolume: return l.volume;
+  }
+  return l.title;
+}
+
+void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
+  const Palette pal = palette_for(v.s.theme);
+  const SettingsLayout& l = v.layout;
+  const float sc = m.scale;
+  const int W = m.S(kSettingsW), bd = m.S(2);
+  const TextStyle body{14.0f * sc, false, TextStyle::Left}, bold{14.0f * sc, true, TextStyle::Left};
+  const TextStyle note_st{12.0f * sc, false, TextStyle::Left}, tag_st{12.0f * sc, true, TextStyle::Left};
+  auto inset = [&](RectI r) { return RectI{r.l + m.S(4), r.t, r.r, r.b}; };
+
+  g.fill({0, 0, W, m.client_h}, pal.base);
+
+  // Header.
+  const int dot = dot_size_px(sc);
+  g.dither_fill(m.content(l.mark), pal.base, pal.dither, 0.5f, dot);
+  const RectI wm = m.content({l.wordmark_x, l.wordmark_y, l.wordmark_x, l.wordmark_y});
+  g.pixel_text("javil", wm.l, wm.t, dot, pal.highlight);
+  g.text(kTagline, m.content(l.tagline), pal.dither, note_st);
+
+  // Cards.
+  for (const SettingsCard& c : l.cards) {
+    g.frame(m.content(c.frame), pal.highlight, bd);
+    const RectI lg = m.content(c.legend);
+    g.fill(lg, pal.base);
+    g.text(c.title, inset(lg), pal.highlight, bold);
+  }
+  g.text(L"RESOLUTION", m.content(l.res_label), pal.highlight, body);
+  g.text(L"FRAME RATE", m.content(l.fps_label), pal.highlight, body);
+  for (int a = 0; a < kHotkeyActionCount; ++a) {
+    g.text(action_label(HotkeyAction(a)), m.content(l.key_label[size_t(a)]), pal.highlight, body);
+    const size_t n = action_label(HotkeyAction(a)).size();  // label, a space, then dots up to the leader column
+    const size_t dots = kKeyLeaderChars > n + 1 ? kKeyLeaderChars - n - 1 : 0;
+    g.text(std::wstring(dots, L'.'), m.content(l.key_dots[size_t(a)]), pal.dither, body);
+  }
+  if (!v.key_message.empty()) g.text(v.key_message, m.content(l.key_message), pal.highlight, tag_st);
+  g.text(L"THEME", m.content(l.theme_label), pal.highlight, body);
+  g.text(L"SAVE TO", m.content(l.save_label), pal.highlight, body);
+  g.text(elide_left(v.save_dir_shown, l.save_path_chars), inset(m.content(l.save_path)), pal.highlight, body);
+  if (v.s.chime) g.text(L"VOLUME", m.content(l.volume_label), pal.highlight, body);
+  if (v.saved_visible) {
+    const RectI t = m.content(l.saved);
+    g.fill(t, pal.highlight);
+    TextStyle st = tag_st;
+    st.align = TextStyle::Center;
+    g.text(L"[ SAVED ]", t, pal.base, st);
+  }
+
+  // Controls; the focused one last so its outline sits on top of its neighbours.
+  std::vector<Placed> ws = content_widgets(v, m);
+  for (Placed& p : ws)
+    if (!p.w->focus) p.w->paint(g, pal, sc);
+  for (Placed& p : ws)
+    if (p.w->focus) p.w->paint(g, pal, sc);
+  if (v.popup_open) make_popup(v, m).paint(g, pal, sc);
+
+  // Fixed chrome over the scrolled content: the title strip and the window border.
+  const RectI title = m.fixed(l.title);
+  g.fill(title, pal.dither);
+  TextStyle title_st = bold;
+  title_st.align = TextStyle::Center;
+  g.text(L"JAVIL SETTINGS", title, pal.base, title_st);
+  close_button(v, m).paint(g, pal, sc);
+  g.frame({0, 0, W, m.client_h}, pal.highlight, bd);
+}
+
+}  // namespace javil
