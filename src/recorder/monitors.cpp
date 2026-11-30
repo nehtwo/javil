@@ -33,9 +33,9 @@ void mark_hdr(std::vector<MonitorInfo>& mons) {
   ComPtr<IDXGIFactory1> factory;
   if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return;
   ComPtr<IDXGIAdapter1> adapter;
-  for (UINT a = 0; factory->EnumAdapters1(a, &adapter) != DXGI_ERROR_NOT_FOUND; ++a) {
+  for (UINT a = 0; SUCCEEDED(factory->EnumAdapters1(a, &adapter)); ++a) {
     ComPtr<IDXGIOutput> output;
-    for (UINT o = 0; adapter->EnumOutputs(o, &output) != DXGI_ERROR_NOT_FOUND; ++o) {
+    for (UINT o = 0; SUCCEEDED(adapter->EnumOutputs(o, &output)); ++o) {
       ComPtr<IDXGIOutput6> out6;
       DXGI_OUTPUT_DESC1 desc{};
       if (FAILED(output.As(&out6)) || FAILED(out6->GetDesc1(&desc))) continue;

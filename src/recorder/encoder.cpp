@@ -1,0 +1,242 @@
+// The Media Foundation side: an MP4 sink writer with one H.264 stream, fed NV12 D3D11 textures.
+#include <windows.h>
+
+#include <codecapi.h>
+#include <mfapi.h>
+
+#include <atomic>
+
+#include "core/video_logic.h"
+#include "recorder/video_parts.h"
+#include "recorder/video_session.h"
+
+namespace javil {
+
+namespace {
+std::atomic<bool> g_force_software{false};
+}
+
+void video_debug_force_software(bool on) { g_force_software = on; }
+
+namespace video {
+
+namespace {
+
+HRESULT set_video_common(IMFMediaType* t, EncodeChoice c) {
+  HRESULT hr;
+  if (FAILED(hr = t->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video))) return hr;
+  if (FAILED(hr = t->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive))) return hr;
+  if (FAILED(hr = MFSetAttributeSize(t, MF_MT_FRAME_SIZE, UINT32(c.out.w), UINT32(c.out.h)))) return hr;
+  if (FAILED(hr = MFSetAttributeRatio(t, MF_MT_FRAME_RATE, UINT32(c.fps), 1))) return hr;
+  if (FAILED(hr = MFSetAttributeRatio(t, MF_MT_PIXEL_ASPECT_RATIO, 1, 1))) return hr;
+  // What the video processor produces: BT.709, studio range.
+  t->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709);
+  t->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709);
+  t->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
+  t->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
+  return S_OK;
+}
+
+}  // namespace
+
+// One NV12 frame, its sample, and the callback that hands the sample back once the writer lets go of it
+// (IMFTrackedSample), so a frame the encoder still reads is never rendered over. Reference-counted: a sample in
+// flight keeps its slot alive even past the Encoder.
+struct Encoder::Slot : IMFAsyncCallback {
+  ComPtr<ID3D11Texture2D> texture;
+  ComPtr<ID3D11VideoProcessorOutputView> view;
+
+  // The sample while the slot is free; null while the writer holds it.
+  ComPtr<IMFSample> take() {
+    std::lock_guard lock(mu_);
+    return std::move(sample_);
+  }
+  void give(ComPtr<IMFSample> s) {
+    std::lock_guard lock(mu_);
+    sample_ = std::move(s);
+  }
+  bool free() {
+    std::lock_guard lock(mu_);
+    return sample_ != nullptr;
+  }
+
+  STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
+    if (riid == __uuidof(IUnknown) || riid == __uuidof(IMFAsyncCallback)) {
+      *ppv = static_cast<IMFAsyncCallback*>(this);
+      AddRef();
+      return S_OK;
+    }
+    *ppv = nullptr;
+    return E_NOINTERFACE;
+  }
+  STDMETHODIMP_(ULONG) AddRef() override { return ++refs_; }
+  STDMETHODIMP_(ULONG) Release() override {
+    const ULONG n = --refs_;
+    if (n == 0) delete this;
+    return n;
+  }
+  STDMETHODIMP GetParameters(DWORD*, DWORD*) override { return E_NOTIMPL; }
+  STDMETHODIMP Invoke(IMFAsyncResult* result) override {
+    ComPtr<IUnknown> obj;
+    ComPtr<IMFSample> back;
+    if (SUCCEEDED(result->GetObject(&obj)) && SUCCEEDED(obj.As(&back))) give(std::move(back));
+    return S_OK;
+  }
+
+ private:
+  virtual ~Slot() = default;
+  std::atomic<ULONG> refs_{1};
+  std::mutex mu_;
+  ComPtr<IMFSample> sample_;
+};
+
+Encoder::Encoder() = default;
+
+Encoder::~Encoder() { abandon(); }
+
+void Encoder::abandon() {
+  writer_.Reset();
+  // The writer is gone, so every sample comes back to its slot; wait briefly so the frames are freed now.
+  std::lock_guard lock(mu_);
+  for (int waited = 0; waited < 500; ++waited) {
+    bool all = true;
+    for (auto& s : slots_) all = all && s->free();
+    if (all) break;
+    Sleep(1);
+  }
+  slots_.clear();
+}
+
+HRESULT Encoder::try_open(const std::wstring& path, EncodeChoice c, bool hardware) {
+  writer_.Reset();
+  ComPtr<IMFAttributes> attrs;
+  HRESULT hr = MFCreateAttributes(&attrs, 4);
+  if (FAILED(hr)) return hr;
+  attrs->SetUnknown(MF_SINK_WRITER_D3D_MANAGER, manager_.Get());
+  attrs->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, hardware ? TRUE : FALSE);
+  // WriteSample never blocks the pacing thread; the NV12 pool bounds how many frames the encoder can hold.
+  attrs->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
+  attrs->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MPEG4);
+  ComPtr<IMFSinkWriter> w;
+  if (FAILED(hr = MFCreateSinkWriterFromURL(path.c_str(), nullptr, attrs.Get(), &w))) return hr;
+
+  ComPtr<IMFMediaType> out, in;
+  if (FAILED(hr = MFCreateMediaType(&out)) || FAILED(hr = set_video_common(out.Get(), c))) return hr;
+  out->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
+  out->SetUINT32(MF_MT_AVG_BITRATE, bitrate_for(c.out, c.fps));
+  out->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High);
+  DWORD stream = 0;
+  if (FAILED(hr = w->AddStream(out.Get(), &stream))) return hr;
+
+  if (FAILED(hr = MFCreateMediaType(&in)) || FAILED(hr = set_video_common(in.Get(), c))) return hr;
+  in->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
+  if (FAILED(hr = w->SetInputMediaType(stream, in.Get(), nullptr))) return hr;
+  if (FAILED(hr = w->BeginWriting())) return hr;
+  writer_ = std::move(w);
+  stream_ = stream;
+  choice_ = c;
+  return S_OK;
+}
+
+HRESULT Encoder::open(const Gpu& gpu, const std::wstring& path, Size src, EncodeChoice want, bool& stepped) {
+  device_ = gpu.device;
+  HRESULT hr = MFCreateDXGIDeviceManager(&reset_token_, &manager_);
+  if (FAILED(hr) || FAILED(hr = manager_->ResetDevice(gpu.device.Get(), reset_token_))) return hr;
+  stepped = false;
+  for (bool hardware : {true, false}) {
+    if (hardware && g_force_software) continue;
+    for (std::optional<EncodeChoice> c = want; c; c = next_step_down(src, *c)) {
+      hr = try_open(path, *c, hardware);
+      if (SUCCEEDED(hr)) {
+        stepped = !(c->out == want.out && c->fps == want.fps);
+        return S_OK;
+      }
+      DeleteFileW(path.c_str());  // a refused writer can leave an empty file behind
+    }
+  }
+  return hr;
+}
+
+HRESULT Encoder::add_slot(Compositor& compositor) {
+  ComPtr<Slot> slot;
+  slot.Attach(new Slot);
+  D3D11_TEXTURE2D_DESC td{};
+  td.Width = UINT(choice_.out.w);
+  td.Height = UINT(choice_.out.h);
+  td.MipLevels = 1;
+  td.ArraySize = 1;
+  td.Format = DXGI_FORMAT_NV12;
+  td.SampleDesc.Count = 1;
+  td.Usage = D3D11_USAGE_DEFAULT;
+  td.BindFlags = D3D11_BIND_RENDER_TARGET;
+  HRESULT hr = device_->CreateTexture2D(&td, nullptr, &slot->texture);
+  if (FAILED(hr) || FAILED(hr = compositor.make_output_view(slot->texture.Get(), &slot->view))) return hr;
+  ComPtr<IMFMediaBuffer> buffer;
+  if (FAILED(hr = MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D), slot->texture.Get(), 0, FALSE, &buffer)))
+    return hr;
+  // A new DXGI buffer reports length 0; some encoders then drop the sample.
+  ComPtr<IMF2DBuffer> buffer2d;
+  DWORD length = 0;
+  if (FAILED(hr = buffer.As(&buffer2d)) || FAILED(hr = buffer2d->GetContiguousLength(&length)) ||
+      FAILED(hr = buffer->SetCurrentLength(length)))
+    return hr;
+  ComPtr<IMFTrackedSample> tracked;
+  ComPtr<IMFSample> sample;
+  if (FAILED(hr = MFCreateTrackedSample(&tracked)) || FAILED(hr = tracked.As(&sample)) ||
+      FAILED(hr = sample->AddBuffer(buffer.Get())))
+    return hr;
+  slot->give(std::move(sample));
+  slots_.push_back(std::move(slot));
+  return S_OK;
+}
+
+HRESULT Encoder::write(Compositor& compositor, int64_t tick, DWORD wait_ms) {
+  ComPtr<Slot> slot;
+  ComPtr<IMFSample> sample;
+  const ULONGLONG give_up = GetTickCount64() + wait_ms;
+  for (;;) {
+    {
+      std::lock_guard lock(mu_);
+      for (auto& s : slots_)
+        if ((sample = s->take())) {
+          slot = s;
+          break;
+        }
+      if (!slot && slots_.size() < kMaxFrames) {
+        const size_t want = slots_.empty() ? kMinFrames : slots_.size() + 1;
+        while (slots_.size() < want) {
+          const HRESULT hr = add_slot(compositor);
+          if (FAILED(hr)) return hr;
+        }
+        slot = slots_.back();
+        sample = slot->take();
+      }
+    }
+    if (slot) break;
+    if (GetTickCount64() >= give_up) return S_FALSE;
+    Sleep(1);
+  }
+  HRESULT hr = compositor.blit(slot->view.Get());
+  if (SUCCEEDED(hr)) hr = sample->SetSampleTime(tick_time_100ns(tick, choice_.fps));
+  if (SUCCEEDED(hr)) hr = sample->SetSampleDuration(tick_duration_100ns(choice_.fps));
+  ComPtr<IMFTrackedSample> tracked;
+  if (SUCCEEDED(hr)) hr = sample.As(&tracked);
+  if (SUCCEEDED(hr)) hr = tracked->SetAllocator(slot.Get(), nullptr);
+  if (FAILED(hr)) {
+    slot->give(std::move(sample));
+    return hr;
+  }
+  // From here the slot gets the sample back through Invoke once the last reference goes, even if the write fails.
+  tracked.Reset();
+  return writer_->WriteSample(stream_, sample.Get());
+}
+
+HRESULT Encoder::finalize() {
+  if (!writer_) return E_UNEXPECTED;
+  const HRESULT hr = writer_->Finalize();
+  abandon();
+  return hr;
+}
+
+}  // namespace video
+}  // namespace javil

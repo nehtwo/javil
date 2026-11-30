@@ -1,0 +1,48 @@
+#pragma once
+// Pure logic of the video pipeline: constant-frame-rate pacing, monitor-to-canvas crops, and the headless
+// --record arguments. No D3D, no Media Foundation.
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "core/resolution.h"
+#include "core/selection.h"
+
+namespace javil {
+
+// Tick k is due at qpc_start + k * freq / fps. Ticks before qpc_start are -1.
+int64_t tick_at(int64_t qpc_now, int64_t qpc_start, int64_t freq, int fps);
+int64_t tick_due_qpc(int64_t tick, int64_t qpc_start, int64_t freq, int fps);
+// Media Foundation sample time and duration (100 ns units) of tick k at a constant frame rate.
+int64_t tick_time_100ns(int64_t tick, int fps);
+int64_t tick_duration_100ns(int fps);
+// The pacing thread is at tick `now` and the next unwritten tick is `next` (<= now). Returns the first tick to write:
+// `next` while at most `max_repeats` ticks were missed (they repeat the latest frame), else `now` (no backlog).
+// max_repeats < 0: no limit.
+int64_t catch_up_from(int64_t next, int64_t now, int64_t max_repeats);
+
+// One CopySubresourceRegion: `src` in the monitor frame's texture, `dst` its top-left on the canvas.
+struct CanvasCopy {
+  RectI src;
+  PointI dst;
+};
+// The part of `target` (virtual-desktop px) that a monitor at `monitor` shows, clamped to the frame texture's size
+// (`texture`, which can lag behind a mode change). nullopt when nothing overlaps.
+std::optional<CanvasCopy> monitor_copy(RectI monitor, RectI target, Size texture);
+
+// --target <spec>: `monitor:<i>`, `rect:<l>,<t>,<r>,<b>` (virtual-desktop px, r > l, b > t), `window:<hex hwnd>`
+// (an optional 0x prefix, non-zero).
+struct TargetSpec {
+  enum class Kind { Monitor, Rect, Window } kind;
+  size_t monitor = 0;
+  RectI rect{0, 0, 0, 0};
+  uint64_t hwnd = 0;
+};
+std::optional<TargetSpec> parse_target_spec(std::wstring_view spec);
+
+// The headless recording's result line: `saved=<path> out=<W>x<H> fps=<n> warnings=<hex>`.
+std::wstring format_record_result(const std::wstring& path, Size out, int fps, uint32_t warnings);
+
+}  // namespace javil

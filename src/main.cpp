@@ -1,15 +1,21 @@
 #include <windows.h>
+#include <dwmapi.h>
 #include <objbase.h>
 
 #include <cstdlib>
 #include <cwchar>
+#include <iterator>
+#include <optional>
 #include <string>
+#include <vector>
 
 #include "core/os.h"
 #include "core/picker_logic.h"
 #include "core/settings.h"
+#include "core/video_logic.h"
 #include "recorder/recorder_main.h"
 #include "recorder/recorder_stub.h"
+#include "recorder/video_session.h"
 #include "settings_app/settings_window.h"
 #include "tray/tray_app.h"
 #include "ui/render_test.h"
@@ -52,9 +58,19 @@ int run_render_settings(int argc, wchar_t** argv) {
   return ok ? 0 : 3;
 }
 
-// Writes one UTF-8 line to `path`, or to the parent's console when path is null.
+// Writes one UTF-8 line to `path`; when path is null, to redirected stdout or else the parent's console.
 bool write_line(const wchar_t* path, const std::wstring& line) {
+  const int len = WideCharToMultiByte(CP_UTF8, 0, line.c_str(), int(line.size()), nullptr, 0, nullptr, nullptr);
+  std::string utf8(size_t(len > 0 ? len : 0), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, line.c_str(), int(line.size()), utf8.data(), len, nullptr, nullptr);
   if (!path) {
+    // Redirected output (a pipe or a file) gets UTF-8; otherwise the parent's console, if any.
+    const HANDLE std_out = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (std_out && std_out != INVALID_HANDLE_VALUE &&
+        (GetFileType(std_out) == FILE_TYPE_PIPE || GetFileType(std_out) == FILE_TYPE_DISK)) {
+      DWORD n = 0;
+      return WriteFile(std_out, utf8.data(), DWORD(utf8.size()), &n, nullptr) != FALSE;
+    }
     if (!AttachConsole(ATTACH_PARENT_PROCESS)) return false;
     HANDLE out = CreateFileW(L"CONOUT$", GENERIC_WRITE, FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
     if (out == INVALID_HANDLE_VALUE) return false;
@@ -63,9 +79,6 @@ bool write_line(const wchar_t* path, const std::wstring& line) {
     CloseHandle(out);
     return ok;
   }
-  const int len = WideCharToMultiByte(CP_UTF8, 0, line.c_str(), int(line.size()), nullptr, 0, nullptr, nullptr);
-  std::string utf8(size_t(len > 0 ? len : 0), '\0');
-  WideCharToMultiByte(CP_UTF8, 0, line.c_str(), int(line.size()), utf8.data(), len, nullptr, nullptr);
   HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (f == INVALID_HANDLE_VALUE) return false;
   DWORD n = 0;
@@ -86,6 +99,105 @@ int run_pick(int argc, wchar_t** argv) {
   return write_line(arg_value(argc, argv, L"--out"), (target ? format_target(*target) : L"CANCELLED") + L"\r\n")
              ? 0
              : 3;
+}
+
+// What a --target spec points at, as the picker would have returned it.
+std::optional<CaptureTarget> target_from_spec(CaptureMode mode, const TargetSpec& spec) {
+  const std::vector<MonitorInfo> mons = enumerate_monitors(false);
+  CaptureTarget t{mode, {0, 0, 0, 0}, 0, 0, {}};
+  switch (spec.kind) {
+    case TargetSpec::Kind::Monitor:
+      if (mode == CaptureMode::Window || spec.monitor >= mons.size()) return std::nullopt;
+      t.rect = mons[spec.monitor].bounds;
+      t.monitors = {spec.monitor};
+      return t;
+    case TargetSpec::Kind::Rect:
+      if (mode == CaptureMode::Window) return std::nullopt;
+      t.rect = even_rect(spec.rect);
+      t.monitors = monitors_touching(t.rect, mons);
+      if (t.monitors.empty() || !(t.rect.w() >= 2 && t.rect.h() >= 2)) return std::nullopt;
+      return t;
+    case TargetSpec::Kind::Window: {
+      const HWND hwnd = reinterpret_cast<HWND>(spec.hwnd);
+      if (!IsWindow(hwnd)) return std::nullopt;
+      RECT r{};
+      if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof r))) GetWindowRect(hwnd, &r);
+      DWORD pid = 0;
+      GetWindowThreadProcessId(hwnd, &pid);
+      t.mode = CaptureMode::Window;
+      t.rect = {r.left, r.top, r.right, r.bottom};
+      t.hwnd = spec.hwnd;
+      t.pid = pid;
+      t.monitors = monitors_touching(t.rect, mons);
+      return t;
+    }
+  }
+  return std::nullopt;
+}
+
+// Headless recording (testing and diagnostics): --record <mode> --target <spec> --seconds <n> --out <file>
+// [--fps <n>] [--res <original|2160|1440|1080|720|480>] [--software]. Settings come from settings.ini; --fps and
+// --res override them for this run only. Prints `saved=<path> out=<W>x<H> fps=<n> warnings=<hex>` to the parent's
+// console and exits 0 once the file is saved.
+int run_record_headless(int argc, wchar_t** argv) {
+  const auto mode = mode_from_key(argv[2]);
+  const wchar_t* spec_arg = arg_value(argc, argv, L"--target");
+  const wchar_t* seconds_arg = arg_value(argc, argv, L"--seconds");
+  const wchar_t* out_arg = arg_value(argc, argv, L"--out");
+  if (!mode || !spec_arg || !seconds_arg || !out_arg) return 1;
+  const auto spec = parse_target_spec(spec_arg);
+  const double seconds = std::wcstod(seconds_arg, nullptr);
+  if (!spec || !(seconds > 0 && seconds <= 24 * 3600)) return 1;
+  Settings settings = load_settings(settings_path());
+  if (const wchar_t* fps = arg_value(argc, argv, L"--fps")) {
+    settings.fps = int(std::wcstol(fps, nullptr, 10));
+    if (settings.fps < 1 || settings.fps > 240) return 1;
+  }
+  if (const wchar_t* res = arg_value(argc, argv, L"--res")) {
+    const auto cap = resolution_from_key(res);
+    if (!cap) return 1;
+    settings.resolution = *cap;
+  }
+  video_debug_force_software(has_arg(argc, argv, L"--software"));
+  wchar_t full[MAX_PATH * 4];
+  const DWORD n = GetFullPathNameW(out_arg, DWORD(std::size(full)), full, nullptr);
+  if (n == 0 || n >= std::size(full)) return 1;
+  const std::wstring path(full, n);
+
+  // An STA, as winrt::init_apartment(single_threaded) would make; WGC delivers frames on its own threads.
+  if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
+  int rc = 3;
+  {
+    const auto target = target_from_spec(*mode, *spec);
+    VideoSession session;
+    LARGE_INTEGER start{}, freq{}, now{};
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&start);
+    if (target && SUCCEEDED(session.start(*target, settings, path, start.QuadPart))) {
+      const int64_t end = start.QuadPart + int64_t(seconds * double(freq.QuadPart));
+      for (;;) {
+        QueryPerformanceCounter(&now);
+        if (now.QuadPart >= end) break;
+        const DWORD ms = DWORD((end - now.QuadPart) * 1000 / freq.QuadPart) + 1;
+        const HANDLE ended = session.ended_event();
+        // Pump: the capture items' Closed events are delivered to this (STA) thread.
+        const DWORD r = MsgWaitForMultipleObjects(1, &ended, FALSE, ms, QS_ALLINPUT);
+        if (r == WAIT_OBJECT_0) break;
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+      }
+      session.stop();
+      if (session.saved()) {
+        const EncodeChoice c = session.choice();
+        write_line(nullptr, format_record_result(path, c.out, c.fps, session.warnings()) + L"\r\n");
+        rc = 0;
+      } else {
+        rc = 4;
+      }
+    }
+  }
+  CoUninitialize();
+  return rc;
 }
 
 bool read_os_version(unsigned& major, unsigned& build) {
@@ -119,8 +231,10 @@ int run(int argc, wchar_t** argv) {
   if (std::wcscmp(argv[1], L"--settings") == 0) return run_settings();
   if (std::wcscmp(argv[1], L"--pick") == 0) return run_pick(argc, argv);
   if (std::wcscmp(argv[1], L"--record") == 0) {
-    // A bare --record, an unknown mode or --target (not handled by the stub) never falls through to the tray.
-    if (argc < 3 || !is_recorder_mode(argv[2]) || has_arg(argc, argv, L"--target")) return 1;
+    // A bare --record or an unknown mode never falls through to the tray. Without --target it is still the stub the
+    // tray talks to (for now); with --target it records headless.
+    if (argc < 3 || !is_recorder_mode(argv[2])) return 1;
+    if (has_arg(argc, argv, L"--target")) return run_record_headless(argc, argv);
     return run_recorder_stub(argv[2]);
   }
   return 1;  // unknown arguments

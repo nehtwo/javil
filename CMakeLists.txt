@@ -26,10 +26,14 @@ set(JAVIL_CORE_SOURCES
   src/core/settings_layout.cpp
   src/core/selection.cpp
   src/core/picker_logic.cpp
+  src/core/video_logic.cpp
 )
 
 add_library(javil_core STATIC ${JAVIL_CORE_SOURCES})
 target_include_directories(javil_core PUBLIC src)
+
+add_executable(javil_probe tools/probe.cpp)
+target_link_libraries(javil_probe PRIVATE mfplat mfreadwrite mfuuid ole32 windowscodecs)
 
 add_executable(javil_icongen tools/icongen.cpp)
 target_link_libraries(javil_icongen PRIVATE javil_core)
@@ -42,8 +46,9 @@ add_custom_command(OUTPUT ${JAVIL_ICO}
 add_custom_target(javil_ico DEPENDS ${JAVIL_ICO})
 
 # Heavy DLLs the tray process must never load (d3d11.dll, mfplat.dll, ...). Later tasks append the DLLs they import.
-# /DELAYLOAD of a DLL that is not imported gives LNK4199, so the list starts empty.
-set(JAVIL_DELAYLOAD_DLLS d2d1.dll dwrite.dll dxgi.dll dwmapi.dll)
+# /DELAYLOAD of a DLL that is not imported gives LNK4199, so list only what `dumpbin /imports` shows.
+set(JAVIL_DELAYLOAD_DLLS d2d1.dll dwrite.dll dxgi.dll dwmapi.dll d3d11.dll mfplat.dll mfreadwrite.dll oleaut32.dll
+  api-ms-win-core-winrt-l1-1-0.dll api-ms-win-core-winrt-error-l1-1-1.dll)
 # windowscodecs.dll is reached only through CoCreateInstance (no import to delay-load); only Gfx creates the WIC factory.
 
 add_executable(javil WIN32
@@ -60,9 +65,16 @@ add_executable(javil WIN32
   src/recorder/recorder_stub.cpp  # temporary: replaced later
   src/recorder/monitors.cpp
   src/recorder/overlay.cpp
+  src/recorder/capture.cpp
+  src/recorder/compositor.cpp
+  src/recorder/encoder.cpp
+  src/recorder/video_session.cpp
   res/javil.manifest
   res/javil.rc)
-target_link_libraries(javil PRIVATE javil_core imm32 d2d1 dwrite dxgi dwmapi ole32 uuid)
+# runtimeobject, not windowsapp: windowsapp.lib would also re-route kernel32/user32 imports through api-set DLLs.
+# C++/WinRT needs RoGetActivationFactory and RoOriginateLanguageException from it, and oleaut32 for error info.
+target_link_libraries(javil PRIVATE javil_core imm32 d2d1 dwrite dxgi dwmapi ole32 uuid
+  d3d11 mfplat mfreadwrite mfuuid runtimeobject)
 if(JAVIL_DELAYLOAD_DLLS)
   foreach(dll IN LISTS JAVIL_DELAYLOAD_DLLS)
     target_link_options(javil PRIVATE /DELAYLOAD:${dll})
@@ -89,6 +101,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_settings_layout.cpp
   tests/test_selection.cpp
   tests/test_picker_logic.cpp
+  tests/test_video_logic.cpp
 )
 
 add_executable(javil_tests ${JAVIL_TEST_SOURCES})

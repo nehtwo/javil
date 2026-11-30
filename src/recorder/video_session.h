@@ -1,0 +1,56 @@
+#pragma once
+// The recording's video path, recorder process only:
+// Windows.Graphics.Capture -> D3D11 canvas -> D3D11 video processor (scale + BGRA->NV12) -> Media Foundation sink
+// writer (H.264 High, MP4), all on the GPU, at a constant frame rate. d3d11, dxgi, mfplat, mfreadwrite and the WinRT
+// DLLs are delay-loaded; nothing here runs in the tray.
+#include <windows.h>
+
+#include <cstdint>
+#include <memory>
+#include <string>
+
+#include "core/picker_logic.h"  // CaptureTarget
+#include "core/resolution.h"    // EncodeChoice
+#include "core/settings.h"
+
+struct IMFSinkWriter;
+
+namespace javil {
+
+class VideoSession {
+ public:
+  VideoSession();
+  ~VideoSession();
+  VideoSession(const VideoSession&) = delete;
+  VideoSession& operator=(const VideoSession&) = delete;
+
+  // Starts capturing and encoding `target` into `out_path`. Tick k of the constant frame rate is due at
+  // qpc_start + k / fps seconds (QueryPerformanceCounter units) and gets sample time k / fps; the ticks between
+  // qpc_start and the first captured frame repeat that frame. The calling thread must be an STA that pumps messages
+  // while recording (the capture items' Closed events arrive there). On failure nothing keeps running and the
+  // partial file is deleted.
+  HRESULT start(const CaptureTarget& target, const Settings& settings, const std::wstring& out_path,
+                int64_t qpc_start);
+  // Stops the pacing thread and the capture, then finalizes the MP4. Safe to call twice.
+  void stop();
+  // stop() finalized a playable MP4.
+  bool saved() const;
+
+  uint32_t warnings() const;  // Warning bits: StepDown, Hdr, DiskFull, WindowClosed, MonitorLost
+  EncodeChoice choice() const;
+  IMFSinkWriter* writer();
+  DWORD audio_stream_index() const;  // (DWORD)-1 until an audio stream is added
+  // The recording ended on its own: the window closed, a monitor went away, the disk is full or a write failed.
+  bool ended_by_source() const;
+  // Signalled when ended_by_source() becomes true; owned by the session.
+  HANDLE ended_event() const;
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+// Debug only (javil.exe --record ... --software): skip hardware encoders, to exercise the software fallback.
+void video_debug_force_software(bool on);
+
+}  // namespace javil

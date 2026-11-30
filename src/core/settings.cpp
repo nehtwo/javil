@@ -95,12 +95,17 @@ void set_system_sound(Settings& s, bool on) {
   if (on) s.app_sound = false;
 }
 
+std::optional<ResolutionCap> resolution_from_key(std::wstring_view key) {
+  for (const auto& e : kRes)
+    if (key == e.key) return e.cap;
+  return std::nullopt;
+}
+
 Settings load_settings(const std::wstring& p) {
   Settings s = default_settings();
 
   if (auto v = read_raw(p, L"recording", L"resolution")) {
-    for (const auto& e : kRes)
-      if (*v == e.key) s.resolution = e.cap;
+    if (auto cap = resolution_from_key(*v)) s.resolution = *cap;
   }
   if (auto v = read_raw(p, L"recording", L"fps")) {
     if (auto n = parse_int(*v); n && std::find(std::begin(kFps), std::end(kFps), *n) != std::end(kFps)) s.fps = *n;

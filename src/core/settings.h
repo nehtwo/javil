@@ -1,6 +1,8 @@
 #pragma once
 #include <array>
+#include <optional>
 #include <string>
+#include <string_view>
 
 #include "core/hotkey.h"
 #include "core/theme.h"
@@ -22,6 +24,8 @@ struct Settings {
 };
 
 Settings default_settings();
+// "original", "2160", "1440", "1080", "720", "480" (the ini's resolution values).
+std::optional<ResolutionCap> resolution_from_key(std::wstring_view key);
 // Missing file or invalid keys fall back to defaults, key by key.
 Settings load_settings(const std::wstring& ini_path);
 // Creates the parent folder; the file is UTF-16LE.
