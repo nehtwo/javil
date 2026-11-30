@@ -24,6 +24,7 @@ set(JAVIL_CORE_SOURCES
   src/core/widgets_logic.cpp
   src/core/settings_model.cpp
   src/core/settings_layout.cpp
+  src/core/selection.cpp
 )
 
 add_library(javil_core STATIC ${JAVIL_CORE_SOURCES})
@@ -83,6 +84,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_widgets.cpp
   tests/test_settings_model.cpp
   tests/test_settings_layout.cpp
+  tests/test_selection.cpp
 )
 
 add_executable(javil_tests ${JAVIL_TEST_SOURCES})
