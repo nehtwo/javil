@@ -1,4 +1,5 @@
 #include "check.h"
+#include "core/format.h"
 #include "core/settings.h"
 #include "core/video_logic.h"
 
@@ -104,4 +105,14 @@ TEST(video_catch_up_from) {
   CHECK_EQ(catch_up_from(10, 18, 8), 10);
   CHECK_EQ(catch_up_from(10, 19, 8), 19);  // too far behind: no backlog, jump to now
   CHECK_EQ(catch_up_from(0, 21, -1), 0);   // start-up: every tick since qpc_start
+}
+
+TEST(video_write_failure_warning) {
+  // Any failed write or blit mid-recording is reported as DiskFull ("Disk full. Saved what fit."), the spec's
+  // row for "disk full / write error".
+  CHECK_EQ(write_failure_warning(int32_t(0x80070070)), uint32_t(DiskFull));  // ERROR_DISK_FULL
+  CHECK_EQ(write_failure_warning(int32_t(0x80004005)), uint32_t(DiskFull));  // E_FAIL
+  CHECK_EQ(write_failure_warning(int32_t(0x887A0005)), uint32_t(DiskFull));  // DXGI_ERROR_DEVICE_REMOVED
+  CHECK_EQ(write_failure_warning(0), 0u);                                    // S_OK
+  CHECK_EQ(write_failure_warning(1), 0u);                                    // S_FALSE: a skipped tick
 }

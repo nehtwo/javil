@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cwchar>
 
+#include "core/format.h"
+
 namespace javil {
 
 int64_t tick_at(int64_t qpc_now, int64_t qpc_start, int64_t freq, int fps) {
@@ -21,6 +23,8 @@ int64_t tick_duration_100ns(int fps) { return 10'000'000 / fps; }
 int64_t catch_up_from(int64_t next, int64_t now, int64_t max_repeats) {
   return max_repeats < 0 || now - next <= max_repeats ? next : now;
 }
+
+uint32_t write_failure_warning(int32_t hr) { return hr < 0 ? uint32_t(DiskFull) : 0u; }
 
 std::optional<CanvasCopy> monitor_copy(RectI monitor, RectI target, Size texture) {
   const RectI inter{std::max(monitor.l, target.l), std::max(monitor.t, target.t), std::min(monitor.r, target.r),

@@ -22,6 +22,9 @@ int64_t tick_duration_100ns(int fps);
 // `next` while at most `max_repeats` ticks were missed (they repeat the latest frame), else `now` (no backlog).
 // max_repeats < 0: no limit.
 int64_t catch_up_from(int64_t next, int64_t now, int64_t max_repeats);
+// The Warning bit for a failed frame write (blit or WriteSample) during recording, given its HRESULT: DiskFull for
+// any failure (the spec's "disk full / write error" row), 0 for success codes (S_FALSE is a skipped tick).
+uint32_t write_failure_warning(int32_t hr);
 
 // One CopySubresourceRegion: `src` in the monitor frame's texture, `dst` its top-left on the canvas.
 struct CanvasCopy {

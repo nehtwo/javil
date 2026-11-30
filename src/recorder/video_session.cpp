@@ -111,9 +111,12 @@ void VideoSession::Impl::pace() {
       const ULONGLONG left = catching_up ? startup_deadline - std::min(GetTickCount64(), startup_deadline) : 0;
       hr = encoder.write(compositor, t, DWORD(left));
     }
-    if (FAILED(hr)) {
-      end(hr == HRESULT_FROM_WIN32(ERROR_DISK_FULL) || hr == HRESULT_FROM_WIN32(ERROR_HANDLE_DISK_FULL) ? DiskFull
-                                                                                                     : 0u);
+    if (FAILED(hr)) {  // keep what is written, stop, and say so
+      wchar_t msg[96];
+      swprintf_s(msg, L"javil: frame write failed at tick %lld, hr=0x%08lX\n", static_cast<long long>(tick),
+                 static_cast<unsigned long>(hr));
+      OutputDebugStringW(msg);
+      end(write_failure_warning(hr));
       break;
     }
     if (catching_up && from == tick) catching_up = false;  // one on-time tick: caught up
