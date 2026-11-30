@@ -66,11 +66,21 @@ HANDLE start_process(const std::wstring& exe, const std::wstring& args) {
   STARTUPINFOW si{};
   si.cb = sizeof si;
   PROCESS_INFORMATION pi{};
-  if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+  // Suspended until it may take the foreground: the overlay or the settings window comes to the front from a
+  // hotkey (the tray holds the foreground right while it handles the hotkey or the menu click).
+  if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr, nullptr, &si,
+                      &pi)) {
     return nullptr;
   }
+  if (!AllowSetForegroundWindow(pi.dwProcessId))  // the tray had no foreground right to pass on
+    OutputDebugStringW(L"javil: AllowSetForegroundWindow failed; the child may open behind other windows\n");
+  const bool resumed = ResumeThread(pi.hThread) != DWORD(-1);
   CloseHandle(pi.hThread);
-  AllowSetForegroundWindow(pi.dwProcessId);  // the child's window may take the foreground
+  if (!resumed) {  // never leave a suspended child behind
+    TerminateProcess(pi.hProcess, 1);
+    CloseHandle(pi.hProcess);
+    return nullptr;
+  }
   return pi.hProcess;
 }
 
