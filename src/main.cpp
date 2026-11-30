@@ -3,8 +3,12 @@
 
 #include <cstdlib>
 #include <cwchar>
+#include <string>
 
 #include "core/os.h"
+#include "core/picker_logic.h"
+#include "core/settings.h"
+#include "recorder/recorder_main.h"
 #include "recorder/recorder_stub.h"
 #include "settings_app/settings_window.h"
 #include "tray/tray_app.h"
@@ -48,6 +52,42 @@ int run_render_settings(int argc, wchar_t** argv) {
   return ok ? 0 : 3;
 }
 
+// Writes one UTF-8 line to `path`, or to the parent's console when path is null.
+bool write_line(const wchar_t* path, const std::wstring& line) {
+  if (!path) {
+    if (!AttachConsole(ATTACH_PARENT_PROCESS)) return false;
+    HANDLE out = CreateFileW(L"CONOUT$", GENERIC_WRITE, FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (out == INVALID_HANDLE_VALUE) return false;
+    DWORD n = 0;
+    const bool ok = WriteConsoleW(out, line.c_str(), DWORD(line.size()), &n, nullptr) != FALSE;
+    CloseHandle(out);
+    return ok;
+  }
+  const int len = WideCharToMultiByte(CP_UTF8, 0, line.c_str(), int(line.size()), nullptr, 0, nullptr, nullptr);
+  std::string utf8(size_t(len > 0 ? len : 0), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, line.c_str(), int(line.size()), utf8.data(), len, nullptr, nullptr);
+  HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (f == INVALID_HANDLE_VALUE) return false;
+  DWORD n = 0;
+  const bool ok = WriteFile(f, utf8.data(), DWORD(utf8.size()), &n, nullptr) != FALSE;
+  CloseHandle(f);
+  return ok;
+}
+
+// Debug entry: --pick <region|desktop|window|screen> [--out <file>] [--capturable]. Runs the picker and prints the
+// CaptureTarget (or CANCELLED) as one line. --capturable leaves the overlay visible to screen capture.
+int run_pick(int argc, wchar_t** argv) {
+  const auto mode = argc >= 3 ? mode_from_key(argv[2]) : std::nullopt;
+  if (!mode) return 1;
+  picker_debug_allow_capture(has_arg(argc, argv, L"--capturable"));
+  if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
+  const std::optional<CaptureTarget> target = run_picker(*mode, load_settings(settings_path()));
+  CoUninitialize();
+  return write_line(arg_value(argc, argv, L"--out"), (target ? format_target(*target) : L"CANCELLED") + L"\r\n")
+             ? 0
+             : 3;
+}
+
 bool read_os_version(unsigned& major, unsigned& build) {
   using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
   HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
@@ -77,6 +117,7 @@ int run(int argc, wchar_t** argv) {
   }
   if (std::wcscmp(argv[1], L"--render-settings") == 0) return run_render_settings(argc, argv);
   if (std::wcscmp(argv[1], L"--settings") == 0) return run_settings();
+  if (std::wcscmp(argv[1], L"--pick") == 0) return run_pick(argc, argv);
   if (std::wcscmp(argv[1], L"--record") == 0) {
     // A bare --record, an unknown mode or --target (not handled by the stub) never falls through to the tray.
     if (argc < 3 || !is_recorder_mode(argv[2]) || has_arg(argc, argv, L"--target")) return 1;

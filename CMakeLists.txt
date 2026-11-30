@@ -25,6 +25,7 @@ set(JAVIL_CORE_SOURCES
   src/core/settings_model.cpp
   src/core/settings_layout.cpp
   src/core/selection.cpp
+  src/core/picker_logic.cpp
 )
 
 add_library(javil_core STATIC ${JAVIL_CORE_SOURCES})
@@ -42,7 +43,7 @@ add_custom_target(javil_ico DEPENDS ${JAVIL_ICO})
 
 # Heavy DLLs the tray process must never load (d3d11.dll, mfplat.dll, ...). Later tasks append the DLLs they import.
 # /DELAYLOAD of a DLL that is not imported gives LNK4199, so the list starts empty.
-set(JAVIL_DELAYLOAD_DLLS d2d1.dll dwrite.dll)
+set(JAVIL_DELAYLOAD_DLLS d2d1.dll dwrite.dll dxgi.dll dwmapi.dll)
 # windowscodecs.dll is reached only through CoCreateInstance (no import to delay-load); only Gfx creates the WIC factory.
 
 add_executable(javil WIN32
@@ -57,9 +58,11 @@ add_executable(javil WIN32
   src/settings_app/settings_view.cpp
   src/settings_app/audio_apps.cpp
   src/recorder/recorder_stub.cpp  # temporary: replaced later
+  src/recorder/monitors.cpp
+  src/recorder/overlay.cpp
   res/javil.manifest
   res/javil.rc)
-target_link_libraries(javil PRIVATE javil_core imm32 d2d1 dwrite ole32 uuid)
+target_link_libraries(javil PRIVATE javil_core imm32 d2d1 dwrite dxgi dwmapi ole32 uuid)
 if(JAVIL_DELAYLOAD_DLLS)
   foreach(dll IN LISTS JAVIL_DELAYLOAD_DLLS)
     target_link_options(javil PRIVATE /DELAYLOAD:${dll})
@@ -85,6 +88,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_settings_model.cpp
   tests/test_settings_layout.cpp
   tests/test_selection.cpp
+  tests/test_picker_logic.cpp
 )
 
 add_executable(javil_tests ${JAVIL_TEST_SOURCES})
