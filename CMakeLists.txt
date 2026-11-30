@@ -1,0 +1,30 @@
+cmake_minimum_required(VERSION 3.25)
+project(javil LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)
+
+add_compile_options(/W4 /permissive- /utf-8)
+add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+
+# Explicit source list: later tasks append to it.
+set(JAVIL_CORE_SOURCES
+  src/core/os.cpp
+)
+
+add_library(javil_core STATIC ${JAVIL_CORE_SOURCES})
+target_include_directories(javil_core PUBLIC src)
+
+add_executable(javil WIN32 src/main.cpp res/javil.manifest)
+target_link_libraries(javil PRIVATE javil_core)
+
+set(JAVIL_TEST_SOURCES
+  tests/test_main.cpp
+  tests/test_os.cpp
+)
+
+add_executable(javil_tests ${JAVIL_TEST_SOURCES})
+target_include_directories(javil_tests PRIVATE tests)
+target_link_libraries(javil_tests PRIVATE javil_core)
