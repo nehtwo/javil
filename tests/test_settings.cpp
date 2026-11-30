@@ -43,11 +43,23 @@ TEST(settings_roundtrip) {
 
 TEST(settings_unicode_save_dir_roundtrip) {
   // The file does not exist yet: save_settings must create it as UTF-16, not ANSI.
+  // Characters are outside cp1252, so an ANSI file could not round-trip them.
   auto tmp = javil_test::tmp_path(L"uni.ini");
+  DeleteFileW(tmp.c_str());
   auto s = default_settings();
-  s.save_dir = L"D:\\Vid\u00e9os\\clips";
+  s.save_dir = L"D:\\\u0412\u0438\u0434\u0435\u043e\\\u4e2d\u6587";
   CHECK(save_settings(tmp, s));
   CHECK(load_settings(tmp).save_dir == s.save_dir);
+  unsigned char head[2] = {0, 0};
+  DWORD got = 0;
+  HANDLE h = CreateFileW(tmp.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
+                         nullptr);
+  CHECK(h != INVALID_HANDLE_VALUE);
+  if (h != INVALID_HANDLE_VALUE) {
+    ReadFile(h, head, 2, &got, nullptr);
+    CloseHandle(h);
+  }
+  CHECK(got == 2 && head[0] == 0xFF && head[1] == 0xFE);
   DeleteFileW(tmp.c_str());
 }
 
