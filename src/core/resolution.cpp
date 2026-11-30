@@ -1,0 +1,70 @@
+#include "core/resolution.h"
+
+#include <algorithm>
+
+namespace javil {
+
+int cap_height(ResolutionCap cap) {
+  switch (cap) {
+    case ResolutionCap::P2160: return 2160;
+    case ResolutionCap::P1440: return 1440;
+    case ResolutionCap::P1080: return 1080;
+    case ResolutionCap::P720: return 720;
+    case ResolutionCap::P480: return 480;
+    case ResolutionCap::Original: break;
+  }
+  return 0;
+}
+
+static int even_min2(int v) { return std::max(2, v & ~1); }
+
+Size output_size(Size src, ResolutionCap cap) {
+  int c = cap_height(cap);
+  int w = src.w, h = src.h;
+  if (c != 0 && src.h > c) {
+    h = c;
+    w = (int)((long long)src.w * c / src.h);
+  }
+  return {even_min2(w), even_min2(h)};
+}
+
+uint32_t bitrate_for(Size out, int fps) {
+  long long bps = (long long)out.w * out.h * fps * 12 / 100;  // 0.12 bits per pixel
+  return (uint32_t)std::clamp(bps, 4'000'000LL, 60'000'000LL);
+}
+
+std::optional<EncodeChoice> next_step_down(Size src, EncodeChoice current) {
+  static const ResolutionCap caps[] = {ResolutionCap::P2160, ResolutionCap::P1440, ResolutionCap::P1080,
+                                       ResolutionCap::P720, ResolutionCap::P480};
+  for (ResolutionCap c : caps) {
+    if (cap_height(c) < current.out.h) return EncodeChoice{output_size(src, c), current.fps};
+  }
+  static const int steps[] = {120, 60, 30, 24};
+  for (int f : steps) {
+    if (f < current.fps) return EncodeChoice{current.out, f};
+  }
+  return std::nullopt;
+}
+
+std::vector<int> fps_choices(int max_refresh_hz) {
+  std::vector<int> v{24, 30};
+  if (max_refresh_hz >= 60) v.push_back(60);
+  if (max_refresh_hz >= 120) v.push_back(120);
+  return v;
+}
+
+RectI fit_rect(Size content, Size box) {
+  if (content.w <= 0 || content.h <= 0 || box.w <= 0 || box.h <= 0) return {0, 0, 0, 0};
+  int w, h;
+  if ((long long)content.w * box.h > (long long)content.h * box.w) {
+    w = box.w;
+    h = (int)((long long)content.h * box.w / content.w);
+  } else {
+    h = box.h;
+    w = (int)((long long)content.w * box.h / content.h);
+  }
+  int l = (box.w - w) / 2, t = (box.h - h) / 2;
+  return {l, t, l + w, t + h};
+}
+
+}  // namespace javil
