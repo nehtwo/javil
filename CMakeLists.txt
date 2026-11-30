@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(javil LANGUAGES CXX)
+project(javil LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -18,13 +18,27 @@ set(JAVIL_CORE_SOURCES
   src/core/settings.cpp
   src/core/resolution.cpp
   src/core/format.cpp
+  src/core/pixelart.cpp
 )
 
 add_library(javil_core STATIC ${JAVIL_CORE_SOURCES})
 target_include_directories(javil_core PUBLIC src)
 
-add_executable(javil WIN32 src/main.cpp res/javil.manifest)
+add_executable(javil_icongen tools/icongen.cpp)
+target_link_libraries(javil_icongen PRIVATE javil_core)
+
+set(JAVIL_ICO ${CMAKE_BINARY_DIR}/javil.ico)
+add_custom_command(OUTPUT ${JAVIL_ICO}
+  COMMAND javil_icongen ${JAVIL_ICO}
+  DEPENDS javil_icongen
+  COMMENT "Generating javil.ico")
+add_custom_target(javil_ico DEPENDS ${JAVIL_ICO})
+
+add_executable(javil WIN32 src/main.cpp res/javil.manifest res/javil.rc)
 target_link_libraries(javil PRIVATE javil_core)
+target_include_directories(javil PRIVATE ${CMAKE_BINARY_DIR})  # lets rc.exe find javil.ico
+set_source_files_properties(res/javil.rc PROPERTIES OBJECT_DEPENDS ${JAVIL_ICO})
+add_dependencies(javil javil_ico)
 
 set(JAVIL_TEST_SOURCES
   tests/test_main.cpp
@@ -34,6 +48,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_settings.cpp
   tests/test_resolution.cpp
   tests/test_format.cpp
+  tests/test_pixelart.cpp
 )
 
 add_executable(javil_tests ${JAVIL_TEST_SOURCES})
