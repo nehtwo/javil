@@ -1,0 +1,61 @@
+#include <array>
+
+#include "check.h"
+#include "core/hotkey.h"
+
+using namespace javil;
+
+TEST(hotkey_strings) {
+  Hotkey h{MOD_ALT | MOD_SHIFT, 'R'};
+  CHECK(hotkey_to_string(h) == L"ALT+SHIFT+R");
+  CHECK(hotkey_from_string(L"alt+shift+r") == h);
+  CHECK(hotkey_to_string(Hotkey{MOD_CONTROL | MOD_WIN, VK_F5}) == L"CTRL+WIN+F5");
+  CHECK(hotkey_to_string(Hotkey{}) == L"NONE");
+  CHECK(hotkey_from_string(L"NONE") == Hotkey{});
+  CHECK(!hotkey_from_string(L"ALT+BANANA"));
+}
+
+TEST(hotkey_key_names) {
+  CHECK(hotkey_from_string(L"PRTSC") == (Hotkey{0, VK_SNAPSHOT}));
+  CHECK(hotkey_from_string(L"ctrl+num7") == (Hotkey{MOD_CONTROL, VK_NUMPAD7}));
+  CHECK(hotkey_from_string(L"ALT+PGUP") == (Hotkey{MOD_ALT, VK_PRIOR}));
+  CHECK(hotkey_from_string(L"ALT+PGDN") == (Hotkey{MOD_ALT, VK_NEXT}));
+  CHECK(hotkey_from_string(L"ALT+F24") == (Hotkey{MOD_ALT, VK_F24}));
+  CHECK(hotkey_to_string(Hotkey{MOD_ALT, 0xBA}) == L"ALT+VK_BA");
+  CHECK(!hotkey_from_string(L""));
+  CHECK(!hotkey_from_string(L"ALT+"));
+  CHECK(!hotkey_from_string(L"ALT+SHIFT"));
+  CHECK(!hotkey_from_string(L"R+ALT"));
+  // Round trip a sample of named keys with all modifiers.
+  for (UINT vk : {(UINT)'A', (UINT)'0', (UINT)VK_F1, (UINT)VK_SPACE, (UINT)VK_PAUSE, (UINT)VK_LEFT, (UINT)VK_NUMPAD0}) {
+    Hotkey h{MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_WIN, vk};
+    CHECK(hotkey_from_string(hotkey_to_string(h)) == h);
+  }
+}
+
+TEST(hotkey_allowed) {
+  CHECK(hotkey_is_allowed({MOD_ALT, 'R'}));
+  CHECK(!hotkey_is_allowed({0, 'R'}));               // needs a modifier
+  CHECK(hotkey_is_allowed({0, VK_SNAPSHOT}));        // PrintScreen alone is fine
+  CHECK(!hotkey_is_allowed({MOD_SHIFT, VK_SHIFT}));  // modifier-only
+  CHECK(!hotkey_is_allowed({MOD_ALT, VK_ESCAPE}));
+}
+
+TEST(hotkey_conflict) {
+  std::array<Hotkey, 5> k{{{MOD_ALT | MOD_SHIFT, 'R'},
+                           {MOD_ALT | MOD_SHIFT, 'D'},
+                           {MOD_ALT | MOD_SHIFT, 'W'},
+                           {MOD_ALT | MOD_SHIFT, 'F'},
+                           {MOD_ALT | MOD_SHIFT, 'S'}}};
+  CHECK(find_conflict(k, HotkeyAction::Region, {MOD_ALT | MOD_SHIFT, 'W'}) == HotkeyAction::Window);
+  CHECK(!find_conflict(k, HotkeyAction::Region, {MOD_ALT | MOD_SHIFT, 'R'}));
+  CHECK(!find_conflict(k, HotkeyAction::Region, Hotkey{}));
+}
+
+TEST(hotkey_labels) {
+  CHECK(action_label(HotkeyAction::Region) == L"RECORD REGION");
+  CHECK(action_label(HotkeyAction::DesktopRegion) == L"RECORD DESKTOP REGION");
+  CHECK(action_label(HotkeyAction::Window) == L"RECORD WINDOW");
+  CHECK(action_label(HotkeyAction::FullScreen) == L"RECORD FULL SCREEN");
+  CHECK(action_label(HotkeyAction::Stop) == L"STOP RECORDING");
+}

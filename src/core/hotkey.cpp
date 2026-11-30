@@ -1,0 +1,126 @@
+#include "core/hotkey.h"
+
+#include <cwchar>
+#include <vector>
+
+namespace javil {
+namespace {
+
+struct KeyName {
+  UINT vk;
+  std::wstring name;
+};
+
+const std::vector<KeyName>& key_names() {
+  static const std::vector<KeyName> table = [] {
+    std::vector<KeyName> t;
+    for (wchar_t c = L'A'; c <= L'Z'; ++c) t.push_back({(UINT)c, std::wstring(1, c)});
+    for (wchar_t c = L'0'; c <= L'9'; ++c) t.push_back({(UINT)c, std::wstring(1, c)});
+    for (int i = 1; i <= 24; ++i) t.push_back({(UINT)(VK_F1 + i - 1), L"F" + std::to_wstring(i)});
+    for (int i = 0; i <= 9; ++i) t.push_back({(UINT)(VK_NUMPAD0 + i), L"NUM" + std::to_wstring(i)});
+    t.push_back({VK_SNAPSHOT, L"PRTSC"});
+    t.push_back({VK_SPACE, L"SPACE"});
+    t.push_back({VK_INSERT, L"INSERT"});
+    t.push_back({VK_DELETE, L"DELETE"});
+    t.push_back({VK_HOME, L"HOME"});
+    t.push_back({VK_END, L"END"});
+    t.push_back({VK_PRIOR, L"PGUP"});
+    t.push_back({VK_NEXT, L"PGDN"});
+    t.push_back({VK_UP, L"UP"});
+    t.push_back({VK_DOWN, L"DOWN"});
+    t.push_back({VK_LEFT, L"LEFT"});
+    t.push_back({VK_RIGHT, L"RIGHT"});
+    t.push_back({VK_PAUSE, L"PAUSE"});
+    return t;
+  }();
+  return table;
+}
+
+std::wstring upper(std::wstring_view s) {
+  std::wstring r(s);
+  for (auto& c : r) {
+    if (c >= L'a' && c <= L'z') c = (wchar_t)(c - L'a' + L'A');
+  }
+  return r;
+}
+
+}  // namespace
+
+std::wstring_view action_label(HotkeyAction a) {
+  switch (a) {
+    case HotkeyAction::Region: return L"RECORD REGION";
+    case HotkeyAction::DesktopRegion: return L"RECORD DESKTOP REGION";
+    case HotkeyAction::Window: return L"RECORD WINDOW";
+    case HotkeyAction::FullScreen: return L"RECORD FULL SCREEN";
+    case HotkeyAction::Stop: return L"STOP RECORDING";
+  }
+  return L"";
+}
+
+std::wstring hotkey_to_string(Hotkey h) {
+  if (h.empty()) return L"NONE";
+  std::wstring s;
+  if (h.mods & MOD_CONTROL) s += L"CTRL+";
+  if (h.mods & MOD_ALT) s += L"ALT+";
+  if (h.mods & MOD_SHIFT) s += L"SHIFT+";
+  if (h.mods & MOD_WIN) s += L"WIN+";
+  for (const auto& k : key_names()) {
+    if (k.vk == h.vk) return s + k.name;
+  }
+  wchar_t buf[16];
+  std::swprintf(buf, 16, L"VK_%X", h.vk);
+  return s + buf;
+}
+
+std::optional<Hotkey> hotkey_from_string(std::wstring_view text) {
+  const std::wstring s = upper(text);
+  if (s == L"NONE") return Hotkey{};
+  Hotkey h;
+  size_t pos = 0;
+  while (true) {
+    const size_t plus = s.find(L'+', pos);
+    const bool last = plus == std::wstring::npos;
+    const std::wstring tok = s.substr(pos, last ? std::wstring::npos : plus - pos);
+    if (tok.empty()) return std::nullopt;
+    if (last) {
+      for (const auto& k : key_names()) {
+        if (k.name == tok) {
+          h.vk = k.vk;
+          return h;
+        }
+      }
+      return std::nullopt;
+    }
+    if (tok == L"CTRL") h.mods |= MOD_CONTROL;
+    else if (tok == L"ALT") h.mods |= MOD_ALT;
+    else if (tok == L"SHIFT") h.mods |= MOD_SHIFT;
+    else if (tok == L"WIN") h.mods |= MOD_WIN;
+    else return std::nullopt;
+    pos = plus + 1;
+  }
+}
+
+bool hotkey_is_allowed(Hotkey h) {
+  switch (h.vk) {
+    case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT:
+    case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:
+    case VK_MENU: case VK_LMENU: case VK_RMENU:
+    case VK_LWIN: case VK_RWIN:
+    case VK_ESCAPE:
+      return false;
+    default:
+      break;
+  }
+  return h.mods != 0 || h.vk == VK_SNAPSHOT;
+}
+
+std::optional<HotkeyAction> find_conflict(const std::array<Hotkey, kHotkeyActionCount>& keys, HotkeyAction self,
+                                          Hotkey h) {
+  if (h.empty()) return std::nullopt;
+  for (int i = 0; i < kHotkeyActionCount; ++i) {
+    if (i != (int)self && keys[(size_t)i] == h) return (HotkeyAction)i;
+  }
+  return std::nullopt;
+}
+
+}  // namespace javil
