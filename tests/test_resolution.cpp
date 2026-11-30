@@ -32,6 +32,9 @@ TEST(step_down_ladder) {
 }
 TEST(fps_choices_rule) {
   CHECK(fps_choices(60) == std::vector<int>{24, 30, 60});
+  CHECK(fps_choices(50) == std::vector<int>{24, 30, 60});  // 60 is always offered; only 120 needs >= 120 Hz
+  CHECK(fps_choices(119) == std::vector<int>{24, 30, 60});
+  CHECK(fps_choices(120) == std::vector<int>{24, 30, 60, 120});
   CHECK(fps_choices(270) == std::vector<int>{24, 30, 60, 120});
 }
 TEST(fit_rect_letterbox) {

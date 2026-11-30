@@ -47,8 +47,8 @@ std::optional<EncodeChoice> next_step_down(Size src, EncodeChoice current) {
 }
 
 std::vector<int> fps_choices(int max_refresh_hz) {
-  std::vector<int> v{24, 30};
-  if (max_refresh_hz >= 60) v.push_back(60);
+  // 24, 30 and 60 are always offered (a 60 fps clip of a slower display just repeats frames); 120 needs >= 120 Hz.
+  std::vector<int> v{24, 30, 60};
   if (max_refresh_hz >= 120) v.push_back(120);
   return v;
 }
