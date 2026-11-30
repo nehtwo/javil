@@ -1,0 +1,128 @@
+#include "core/format.h"
+
+#include <shlobj.h>
+
+#include <cstdarg>
+#include <cstdio>
+
+namespace javil {
+
+namespace {
+
+std::wstring fmt(const wchar_t* f, ...) {
+  wchar_t buf[128];
+  va_list ap;
+  va_start(ap, f);
+  _vsnwprintf_s(buf, _TRUNCATE, f, ap);
+  va_end(ap);
+  return buf;
+}
+
+std::wstring join_path(const std::wstring& dir, const std::wstring& name) {
+  if (!dir.empty() && dir.back() != L'\\' && dir.back() != L'/') return dir + L"\\" + name;
+  return dir + name;
+}
+
+const wchar_t* warning_text(uint32_t bit) {
+  switch (bit) {
+    case MicBlocked: return L"Microphone blocked by Windows privacy settings. Recorded without it.";
+    case AppNotRunning: return L"Chosen app was not running. Recorded without its sound.";
+    case Hdr: return L"HDR is on for this screen. Colours may look washed out.";
+    case DiskFull: return L"Disk full. Saved what fit.";
+    case WindowClosed: return L"Window closed. Recording stopped.";
+    case MonitorLost: return L"Screen disconnected. Recording stopped.";
+    case SaveDirFallback: return L"Save folder unavailable. Saved to Videos\\javil instead.";
+  }
+  return L"";
+}
+
+}  // namespace
+
+std::wstring clip_filename(const SYSTEMTIME& t) {
+  return fmt(L"javil_%04d-%02d-%02d_%02d-%02d-%02d.mp4", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+}
+
+std::wstring unique_clip_path(const std::wstring& dir, const SYSTEMTIME& t,
+                              const std::function<bool(const std::wstring&)>& exists) {
+  std::wstring name = clip_filename(t);
+  std::wstring path = join_path(dir, name);
+  if (!exists(path)) return path;
+  std::wstring stem = name.substr(0, name.size() - 4);  // strip ".mp4"
+  for (int n = 2;; ++n) {
+    path = join_path(dir, stem + L"_" + std::to_wstring(n) + L".mp4");
+    if (!exists(path)) return path;
+  }
+}
+
+std::wstring format_duration(int64_t ms) {
+  if (ms < 0) ms = 0;
+  int64_t s = ms / 1000;
+  int64_t h = s / 3600, m = (s / 60) % 60, sec = s % 60;
+  if (h > 0) return fmt(L"%lld:%02lld:%02lld", h, m, sec);
+  return fmt(L"%02lld:%02lld", m, sec);
+}
+
+std::wstring format_size(uint64_t bytes) {
+  constexpr uint64_t KiB = 1024, MiB = KiB * 1024, GiB = MiB * 1024;
+  if (bytes < MiB) return std::to_wstring((bytes + KiB / 2) / KiB) + L" KB";
+  if (bytes < GiB) return std::to_wstring((bytes + MiB / 2) / MiB) + L" MB";
+  return fmt(L"%.1f GB", (double)bytes / (double)GiB);
+}
+
+std::wstring saved_title() { return L"CLIP SAVED"; }
+
+std::wstring saved_body(const SavedInfo& info) {
+  size_t slash = info.path.find_last_of(L"\\/");
+  std::wstring name = slash == std::wstring::npos ? info.path : info.path.substr(slash + 1);
+  std::wstring out = name + L" ... " + format_duration(info.duration_ms) + L" ... " + format_size(info.bytes);
+  for (uint32_t bit = 1; bit <= SaveDirFallback; bit <<= 1) {
+    if (!(info.warnings & bit)) continue;
+    out += L"\n";
+    if (bit == StepDown) {
+      out += L"Too big for this graphics card. Recorded at " + std::to_wstring(info.out_w) + L" × " +
+             std::to_wstring(info.out_h) + L", " + std::to_wstring(info.fps) + L" fps.";
+    } else {
+      out += warning_text(bit);
+    }
+  }
+  return out;
+}
+
+std::wstring failed_title() { return L"RECORDING FAILED"; }
+std::wstring failed_body() { return L"Recorder stopped unexpectedly. Try again."; }
+
+SaveDirChoice choose_save_dir(const std::wstring& configured, const std::wstring& default_dir,
+                              const std::function<bool(const std::wstring&)>& ensure) {
+  if (configured.empty()) {
+    ensure(default_dir);
+    return {default_dir, false};
+  }
+  if (ensure(configured)) return {configured, false};
+  ensure(default_dir);
+  return {default_dir, true};
+}
+
+std::wstring default_save_dir() {
+  PWSTR videos = nullptr;
+  std::wstring dir;
+  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Videos, 0, nullptr, &videos)) && videos) dir = videos;
+  CoTaskMemFree(videos);
+  if (dir.empty()) return L"javil";
+  return join_path(dir, L"javil");
+}
+
+bool ensure_dir(const std::wstring& dir) {
+  if (dir.empty()) return false;
+  int rc = SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr);
+  if (rc != ERROR_SUCCESS && rc != ERROR_ALREADY_EXISTS && rc != ERROR_FILE_EXISTS) return false;
+  DWORD attr = GetFileAttributesW(dir.c_str());
+  if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY)) return false;
+  std::wstring probe = join_path(dir, L".javil-write-test-" + std::to_wstring(GetCurrentProcessId()) + L".tmp");
+  HANDLE h = CreateFileW(probe.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                         FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  CloseHandle(h);
+  return true;
+}
+
+}  // namespace javil
