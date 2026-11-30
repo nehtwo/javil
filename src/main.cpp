@@ -4,14 +4,28 @@
 #include <cwchar>
 
 #include "core/os.h"
+#include "recorder/recorder_stub.h"
+#include "tray/tray_app.h"
 
 namespace javil {
 namespace {
 
-// Stubs: replaced by the tray, settings and recorder entry points in later tasks.
-int run_tray() { return 0; }
+// Stub: replaced by the settings window in a later task.
 int run_settings() { return 0; }
-int run_recorder(const wchar_t* /*mode*/) { return 0; }
+
+bool is_recorder_mode(const wchar_t* m) {
+  for (const wchar_t* ok : {L"region", L"desktop", L"window", L"screen"}) {
+    if (std::wcscmp(m, ok) == 0) return true;
+  }
+  return false;
+}
+
+bool has_arg(int argc, wchar_t** argv, const wchar_t* arg) {
+  for (int i = 1; i < argc; ++i) {
+    if (std::wcscmp(argv[i], arg) == 0) return true;
+  }
+  return false;
+}
 
 bool read_os_version(unsigned& major, unsigned& build) {
   using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
@@ -33,9 +47,14 @@ int run(int argc, wchar_t** argv) {
     MessageBoxW(nullptr, L"JAVIL NEEDS WINDOWS 11. THIS IS NOT WINDOWS 11.", L"javil", MB_OK | MB_ICONERROR);
     return 1;
   }
-  if (argc >= 2 && std::wcscmp(argv[1], L"--settings") == 0) return run_settings();
-  if (argc >= 3 && std::wcscmp(argv[1], L"--record") == 0) return run_recorder(argv[2]);
-  return run_tray();
+  if (argc < 2) return run_tray();
+  if (std::wcscmp(argv[1], L"--settings") == 0) return run_settings();
+  if (std::wcscmp(argv[1], L"--record") == 0) {
+    // A bare --record, an unknown mode or --target (not handled by the stub) never falls through to the tray.
+    if (argc < 3 || !is_recorder_mode(argv[2]) || has_arg(argc, argv, L"--target")) return 1;
+    return run_recorder_stub(argv[2]);
+  }
+  return 1;  // unknown arguments
 }
 
 }  // namespace

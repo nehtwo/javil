@@ -19,6 +19,7 @@ set(JAVIL_CORE_SOURCES
   src/core/resolution.cpp
   src/core/format.cpp
   src/core/pixelart.cpp
+  src/core/tray_logic.cpp
 )
 
 add_library(javil_core STATIC ${JAVIL_CORE_SOURCES})
@@ -34,8 +35,25 @@ add_custom_command(OUTPUT ${JAVIL_ICO}
   COMMENT "Generating javil.ico")
 add_custom_target(javil_ico DEPENDS ${JAVIL_ICO})
 
-add_executable(javil WIN32 src/main.cpp res/javil.manifest res/javil.rc)
+# Heavy DLLs the tray process must never load (d3d11.dll, mfplat.dll, ...). Later tasks append the DLLs they import.
+# /DELAYLOAD of a DLL that is not imported gives LNK4199, so the list starts empty.
+set(JAVIL_DELAYLOAD_DLLS)
+
+add_executable(javil WIN32
+  src/main.cpp
+  src/tray/tray_app.cpp
+  src/tray/tray_icon.cpp
+  src/tray/autostart.cpp
+  src/recorder/recorder_stub.cpp  # temporary: replaced later
+  res/javil.manifest
+  res/javil.rc)
 target_link_libraries(javil PRIVATE javil_core)
+if(JAVIL_DELAYLOAD_DLLS)
+  foreach(dll IN LISTS JAVIL_DELAYLOAD_DLLS)
+    target_link_options(javil PRIVATE /DELAYLOAD:${dll})
+  endforeach()
+  target_link_libraries(javil PRIVATE delayimp.lib)
+endif()
 target_include_directories(javil PRIVATE ${CMAKE_BINARY_DIR})  # lets rc.exe find javil.ico
 set_source_files_properties(res/javil.rc PROPERTIES OBJECT_DEPENDS ${JAVIL_ICO})
 add_dependencies(javil javil_ico)
@@ -49,6 +67,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_resolution.cpp
   tests/test_format.cpp
   tests/test_pixelart.cpp
+  tests/test_tray_logic.cpp
 )
 
 add_executable(javil_tests ${JAVIL_TEST_SOURCES})
