@@ -1,0 +1,105 @@
+#include "check.h"
+#include "core/settings.h"
+
+using namespace javil;
+
+TEST(settings_defaults) {
+  auto s = default_settings();
+  CHECK(s.resolution == ResolutionCap::Original);
+  CHECK_EQ(s.fps, 60);
+  CHECK(!s.mic && !s.app_sound && !s.system_sound);
+  CHECK(s.theme == ThemeId::Monochrome);
+  CHECK(!s.start_with_windows && !s.chime);
+  CHECK_EQ(s.chime_volume, 60);
+  CHECK(hotkey_to_string(s.hotkeys[(int)HotkeyAction::Stop]) == L"ALT+SHIFT+S");
+}
+
+TEST(settings_roundtrip) {
+  auto tmp = javil_test::tmp_path(L"rt.ini");
+  auto s = default_settings();
+  s.resolution = ResolutionCap::P720;
+  s.fps = 120;
+  s.mic = true;
+  set_app_sound(s, true);
+  s.app_exe = L"spotify.exe";
+  s.theme = ThemeId::Paper;
+  s.chime_volume = 30;
+  s.chime = true;
+  s.start_with_windows = true;
+  s.hotkeys[0] = Hotkey{};
+  CHECK(save_settings(tmp, s));
+  auto r = load_settings(tmp);
+  CHECK(r.resolution == ResolutionCap::P720);
+  CHECK_EQ(r.fps, 120);
+  CHECK(r.mic && r.app_sound && !r.system_sound);
+  CHECK(r.app_exe == L"spotify.exe");
+  CHECK(r.theme == ThemeId::Paper);
+  CHECK_EQ(r.chime_volume, 30);
+  CHECK(r.chime && r.start_with_windows);
+  CHECK(r.hotkeys[0].empty());
+  CHECK(r.hotkeys[4] == s.hotkeys[4]);
+  DeleteFileW(tmp.c_str());
+}
+
+TEST(settings_unicode_save_dir_roundtrip) {
+  // The file does not exist yet: save_settings must create it as UTF-16, not ANSI.
+  auto tmp = javil_test::tmp_path(L"uni.ini");
+  auto s = default_settings();
+  s.save_dir = L"D:\\Vid\u00e9os\\clips";
+  CHECK(save_settings(tmp, s));
+  CHECK(load_settings(tmp).save_dir == s.save_dir);
+  DeleteFileW(tmp.c_str());
+}
+
+TEST(settings_creates_parent_folder) {
+  auto dir = javil_test::tmp_path(L"newdir");
+  auto path = dir + L"\\sub\\s.ini";
+  CHECK(save_settings(path, default_settings()));
+  CHECK_EQ(load_settings(path).fps, 60);
+  DeleteFileW(path.c_str());
+}
+
+TEST(settings_garbage_falls_back_per_key) {
+  auto tmp = javil_test::tmp_path(L"garbage.ini");
+  javil_test::write_file(tmp,
+                         L"[recording]\nfps=77\nresolution=8k\n[general]\ntheme=pink\nchime_volume=900\nchime=yes\n"
+                         L"[keys]\nregion=ALT+BANANA\n");
+  auto r = load_settings(tmp);
+  CHECK_EQ(r.fps, 60);
+  CHECK(r.resolution == ResolutionCap::Original);
+  CHECK(r.theme == ThemeId::Monochrome);
+  CHECK_EQ(r.chime_volume, 100);
+  CHECK(!r.chime);
+  CHECK(hotkey_to_string(r.hotkeys[0]) == L"ALT+SHIFT+R");
+  DeleteFileW(tmp.c_str());
+}
+
+TEST(settings_empty_or_none_key_is_unbound) {
+  auto tmp = javil_test::tmp_path(L"none.ini");
+  javil_test::write_file(tmp, L"[keys]\nregion=\nstop=NONE\n");
+  auto r = load_settings(tmp);
+  CHECK(r.hotkeys[(int)HotkeyAction::Region].empty());
+  CHECK(r.hotkeys[(int)HotkeyAction::Stop].empty());
+  CHECK(hotkey_to_string(r.hotkeys[(int)HotkeyAction::Window]) == L"ALT+SHIFT+W");
+  DeleteFileW(tmp.c_str());
+}
+
+TEST(settings_missing_file_is_defaults) { CHECK_EQ(load_settings(L"C:\\nope\\x.ini").fps, 60); }
+
+TEST(settings_audio_exclusive) {
+  auto tmp = javil_test::tmp_path(L"audio.ini");
+  auto s = default_settings();
+  set_app_sound(s, true);
+  set_system_sound(s, true);
+  CHECK(!s.app_sound && s.system_sound);
+  javil_test::write_file(tmp, L"[audio]\napplication=1\nsystem=1\n");
+  auto r = load_settings(tmp);
+  CHECK(!r.app_sound && r.system_sound);
+  DeleteFileW(tmp.c_str());
+}
+
+TEST(settings_path_is_under_appdata) {
+  auto p = settings_path();
+  const std::wstring tail = L"\\javil\\settings.ini";
+  CHECK(p.size() > tail.size() && p.substr(p.size() - tail.size()) == tail);
+}

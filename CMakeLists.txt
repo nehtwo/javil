@@ -15,6 +15,7 @@ set(JAVIL_CORE_SOURCES
   src/core/theme.cpp
   src/core/dither.cpp
   src/core/hotkey.cpp
+  src/core/settings.cpp
 )
 
 add_library(javil_core STATIC ${JAVIL_CORE_SOURCES})
@@ -28,6 +29,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_os.cpp
   tests/test_theme.cpp
   tests/test_hotkey.cpp
+  tests/test_settings.cpp
 )
 
 add_executable(javil_tests ${JAVIL_TEST_SOURCES})
