@@ -47,7 +47,7 @@ add_executable(javil WIN32
   src/recorder/recorder_stub.cpp  # temporary: replaced later
   res/javil.manifest
   res/javil.rc)
-target_link_libraries(javil PRIVATE javil_core)
+target_link_libraries(javil PRIVATE javil_core imm32)
 if(JAVIL_DELAYLOAD_DLLS)
   foreach(dll IN LISTS JAVIL_DELAYLOAD_DLLS)
     target_link_options(javil PRIVATE /DELAYLOAD:${dll})

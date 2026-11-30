@@ -1,5 +1,6 @@
 #include "tray/tray_app.h"
 
+#include <imm.h>
 #include <shellapi.h>
 #include <windowsx.h>
 
@@ -401,6 +402,9 @@ int run_tray() {
     return 0;
   }
 
+  // No text input happens here. Without this, opening the tray menu starts Text Services (TSF), which leaves
+  // extra modules and thread-pool threads behind in the resident process.
+  ImmDisableIME(static_cast<DWORD>(-1));
   Tray t;
   t.inst = GetModuleHandleW(nullptr);
   t.settings = load_settings(settings_path());
