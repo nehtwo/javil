@@ -51,7 +51,7 @@ add_custom_target(javil_ico DEPENDS ${JAVIL_ICO})
 # Heavy DLLs the tray process must never load (d3d11.dll, mfplat.dll, ...). Later tasks append the DLLs they import.
 # /DELAYLOAD of a DLL that is not imported gives LNK4199, so list only what `dumpbin /imports` shows.
 set(JAVIL_DELAYLOAD_DLLS d2d1.dll dwrite.dll dxgi.dll dwmapi.dll d3d11.dll mfplat.dll mfreadwrite.dll oleaut32.dll
-  mmdevapi.dll
+  mmdevapi.dll winmm.dll
   api-ms-win-core-winrt-l1-1-0.dll api-ms-win-core-winrt-error-l1-1-1.dll)
 # windowscodecs.dll is reached only through CoCreateInstance (no import to delay-load); only Gfx creates the WIC factory.
 
@@ -66,7 +66,8 @@ add_executable(javil WIN32
   src/settings_app/settings_window.cpp
   src/settings_app/settings_view.cpp
   src/settings_app/audio_apps.cpp
-  src/recorder/recorder_stub.cpp  # temporary: replaced later
+  src/recorder/recorder_main.cpp
+  src/recorder/session_ui.cpp
   src/recorder/monitors.cpp
   src/recorder/overlay.cpp
   src/recorder/capture.cpp
@@ -79,7 +80,7 @@ add_executable(javil WIN32
 # runtimeobject, not windowsapp: windowsapp.lib would also re-route kernel32/user32 imports through api-set DLLs.
 # C++/WinRT needs RoGetActivationFactory and RoOriginateLanguageException from it, and oleaut32 for error info.
 target_link_libraries(javil PRIVATE javil_core imm32 d2d1 dwrite dxgi dwmapi ole32 uuid
-  d3d11 mfplat mfreadwrite mfuuid runtimeobject mmdevapi)
+  d3d11 mfplat mfreadwrite mfuuid runtimeobject mmdevapi winmm)
 if(JAVIL_DELAYLOAD_DLLS)
   foreach(dll IN LISTS JAVIL_DELAYLOAD_DLLS)
     target_link_options(javil PRIVATE /DELAYLOAD:${dll})

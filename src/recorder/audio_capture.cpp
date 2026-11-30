@@ -141,14 +141,23 @@ HRESULT activate_process_loopback(uint32_t pid, ComPtr<IAudioClient>& client) {
 
 struct AudioCapture::Impl {
   struct Source {
+    // Opening -> Ready (the source thread finished opening; `hr` says how) or Opening -> Abandoned (wait_open() or
+    // stop() gave up on it: never joined, never pumps). Both sides leave Opening with compare-exchange, so exactly
+    // one of them wins.
+    enum class State { Opening, Ready, Abandoned };
     AudioSource kind;
     int slot;
     uint32_t pid = 0;  // App only
-    HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    HANDLE settled = CreateEventW(nullptr, TRUE, FALSE, nullptr);  // wakes wait_open() when opening finishes
     std::atomic<HRESULT> hr{E_PENDING};
-    std::atomic<bool> abandoned{false};  // start() stopped waiting for it: never joined, never pumps
+    std::atomic<State> state{State::Opening};
     std::thread thread;
-    ~Source() { CloseHandle(ready); }
+    ~Source() { CloseHandle(settled); }
+    // Opening -> `to`; false when the other side got there first.
+    bool leave_opening(State to) {
+      State expected = State::Opening;
+      return state.compare_exchange_strong(expected, to);
+    }
   };
 
   AudioMixer mixer{kSlots};
@@ -158,6 +167,7 @@ struct AudioCapture::Impl {
   int64_t qpc_freq = 1;
   int64_t start_100ns = 0;
   std::vector<std::shared_ptr<Source>> sources;
+  ULONGLONG open_deadline = 0;  // GetTickCount64
   bool running = false;
 
   ~Impl() { CloseHandle(stop_event); }
@@ -240,8 +250,9 @@ void AudioCapture::Impl::run(Source& src) {
     ComPtr<IAudioCaptureClient> capture;
     HRESULT hr = packet ? open(src, packet, client, capture) : HRESULT_FROM_WIN32(GetLastError());
     src.hr = hr;
-    SetEvent(src.ready);
-    if (SUCCEEDED(hr) && !src.abandoned) {
+    const bool kept = src.leave_opening(Impl::Source::State::Ready);  // false: given up on, so never pump
+    SetEvent(src.settled);
+    if (SUCCEEDED(hr) && kept) {
       SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
       if (FAILED(pump(src, packet, capture.Get()))) warnings |= AudioFailed;  // e.g. the device was unplugged
     }
@@ -255,7 +266,7 @@ AudioCapture::AudioCapture() : impl_(std::make_shared<Impl>()) {}
 
 AudioCapture::~AudioCapture() { stop(); }
 
-HRESULT AudioCapture::start(const Settings& settings, const CaptureTarget& target, int64_t qpc_start) {
+void AudioCapture::open(const Settings& settings, const CaptureTarget& target, int64_t qpc_start) {
   Impl& s = *impl_;
   LARGE_INTEGER f{};
   QueryPerformanceFrequency(&f);
@@ -289,15 +300,20 @@ HRESULT AudioCapture::start(const Settings& settings, const CaptureTarget& targe
 
   // All sources open in parallel. Each thread shares ownership of everything it touches, so one stuck in the audio
   // stack can be left behind (detached) without blocking stop() or touching freed memory.
+  s.open_deadline = GetTickCount64() + kOpenDeadlineMs;
   for (auto& src : s.sources) src->thread = std::thread([self = impl_, src] { self->run(*src); });
-  const ULONGLONG deadline = GetTickCount64() + kOpenDeadlineMs;
+}
+
+HRESULT AudioCapture::wait_open() {
+  Impl& s = *impl_;
   for (auto& src : s.sources) {
     const ULONGLONG now = GetTickCount64();
-    if (WaitForSingleObject(src->ready, DWORD(deadline > now ? deadline - now : 0)) != WAIT_OBJECT_0) {
-      src->abandoned = true;
+    WaitForSingleObject(src->settled, DWORD(s.open_deadline > now ? s.open_deadline - now : 0));
+    if (src->leave_opening(Impl::Source::State::Abandoned)) {  // still opening at the deadline
       s.warnings |= audio_open_warning(src->kind, HRESULT_FROM_WIN32(ERROR_TIMEOUT));
       continue;
     }
+    if (src->state == Impl::Source::State::Abandoned) continue;  // stop() gave up on it already
     const HRESULT hr = src->hr;
     if (FAILED(hr)) {
       wchar_t msg[96];
@@ -317,8 +333,10 @@ void AudioCapture::stop() {
   SetEvent(s.stop_event);
   for (auto& src : s.sources) {
     if (!src->thread.joinable()) continue;
-    if (src->abandoned)
-      src->thread.detach();  // still stuck opening; it exits on its own if that ever returns
+    // Still opening (stop() before wait_open() finished), or given up on: it exits on its own if opening ever
+    // returns, and never pumps.
+    if (src->leave_opening(Impl::Source::State::Abandoned) || src->state == Impl::Source::State::Abandoned)
+      src->thread.detach();
     else
       src->thread.join();
   }

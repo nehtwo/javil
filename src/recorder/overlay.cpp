@@ -89,6 +89,7 @@ struct Picker {
   size_t bar_monitor = 0;
   int bar_hover = -1;  // index into mode_bar_parts()
   bool record_hover = false;
+  bool record_pressed = false;  // [ RECORD ] pressed, waiting for the release
   bool pressed = false;  // Window / Screen: a press waiting for its release
   PointI last{0, 0};
   bool zorder_locked = false;
@@ -118,10 +119,14 @@ size_t monitor_for(const Picker& pk, PointI p) {
 
 // ---- windows -------------------------------------------------------------------------------------------------------
 
+// nullptr if the window cannot be created or cannot be kept out of screen capture (it is never shown then).
 HWND make_window(const wchar_t* cls, DWORD ex, RectI r) {
   HWND h = CreateWindowExW(ex | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, cls, L"javil", WS_POPUP, r.l, r.t, r.w(), r.h(),
                            nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
-  if (h && !g_allow_capture) SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE);
+  if (h && !g_allow_capture && !SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE)) {
+    DestroyWindow(h);
+    return nullptr;
+  }
   return h;
 }
 
@@ -225,7 +230,17 @@ void layout_bar(Picker& pk) {
 
 void layout_tags(Picker& pk) {
   const auto& sel = pk.sel.rect();
-  if (is_region_mode(pk.mode) && sel && !is_empty(*sel)) {
+  if (is_region_mode(pk.mode) && sel && !is_empty(*sel) && pk.sel.active()) {  // dragging: the tag follows the corner
+    const RectI r = *sel;
+    const size_t mi = monitor_for(pk, pk.last);
+    const float s = pk.scales[mi];
+    std::wstring text = size_tag_text(r);
+    const Size tag{pk.size_tag.gfx.measure(text, tag_style(s)).w + 2 * S(8, s), S(20, s)};
+    const PointI at = drag_tag_position(r, pk.last, tag, pk.mons[mi].bounds, S(12, s));
+    show_piece(pk.size_tag, {at.x, at.y, at.x + tag.w, at.y + tag.h}, s, std::move(text));
+    hide_piece(pk.record);
+    pk.record_hover = pk.record_pressed = false;
+  } else if (is_region_mode(pk.mode) && sel && !is_empty(*sel)) {
     const RectI r = *sel;
     const size_t mi = monitor_for(pk, {r.r - 1, r.b - 1});
     const float s = pk.scales[mi];
@@ -244,12 +259,12 @@ void layout_tags(Picker& pk) {
       show_piece(pk.record, {at.x, by, at.x + btn.w, by + btn.h}, s, L"RECORD");
     } else {
       hide_piece(pk.record);
-      pk.record_hover = false;
+      pk.record_hover = pk.record_pressed = false;
     }
   } else {
     hide_piece(pk.size_tag);
     hide_piece(pk.record);
-    pk.record_hover = false;
+    pk.record_hover = pk.record_pressed = false;
   }
 
   if (pk.mode == CaptureMode::Window && pk.hover_window) {
@@ -427,11 +442,11 @@ void confirm_region(Picker& pk) {
   finish(pk, CaptureTarget{pk.mode, r, 0, pid_at(pk, centre(r)), monitors_touching(r, pk.mons)});
 }
 
+// Picks from the snapshot the press refreshed, so the click takes the window that was framed.
 void confirm_window(Picker& pk, PointI p) {
-  const auto ws = enumerate_windows(pk.input);  // fresh: the snapshot may be stale by now
-  const auto i = pick_window(p, ws);
+  const auto i = pick_window(p, pk.windows);
   if (!i) return;
-  const WindowInfo& w = ws[*i];
+  const WindowInfo& w = pk.windows[*i];
   finish(pk, CaptureTarget{CaptureMode::Window, w.bounds, w.hwnd, w.pid, monitors_touching(w.bounds, pk.mons)});
 }
 
@@ -470,16 +485,22 @@ void on_down(Picker& pk, PointI p) {
       finish(pk, std::nullopt);  // [ ESC ]
     return;
   }
-  if (on_record(pk, p)) {
-    confirm_region(pk);
+  SetCapture(pk.input);
+  if (on_record(pk, p)) {  // fires on the release, inside the button
+    pk.record_pressed = true;
+    InvalidateRect(pk.record.hwnd, nullptr, FALSE);
     return;
   }
-  SetCapture(pk.input);
   if (is_region_mode(pk.mode)) {
     pk.sel.press(p, grip_hit_size(pk));
     apply(pk);
   } else {
     pk.pressed = true;
+    if (pk.mode == CaptureMode::Window) {  // the window framed now is the one the release picks
+      pk.windows = enumerate_windows(pk.input);
+      pk.hover_window = pick_window(p, pk.windows);
+      apply(pk);
+    }
   }
 }
 
@@ -526,7 +547,11 @@ void on_move(Picker& pk, PointI p) {
 
 void on_up(Picker& pk, PointI p) {
   pk.last = p;
-  if (pk.sel.active()) {
+  if (pk.record_pressed) {
+    pk.record_pressed = false;
+    InvalidateRect(pk.record.hwnd, nullptr, FALSE);
+    if (on_record(pk, p)) confirm_region(pk);
+  } else if (pk.sel.active()) {
     pk.sel.release(p);
     apply(pk);
   } else if (pk.pressed) {
@@ -600,6 +625,7 @@ void paint_piece(Picker& pk, Piece& p) {
       b.label = p.text;
       b.primary = true;
       b.hover = pk.record_hover;
+      b.pressed = pk.record_pressed;
       b.paint(g, pk.pal, s);
       break;
     }
@@ -674,7 +700,7 @@ LRESULT CALLBACK overlay_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         pk->sel.release(pk->last);
         apply(*pk);
       }
-      if (is_input) pk->pressed = false;
+      if (is_input) pk->pressed = pk->record_pressed = false;
       return 0;
     case WM_TIMER:
       if (is_input && wp == kApplyTimer) apply(*pk);
@@ -755,11 +781,19 @@ void close_windows(Picker& pk) {
 
 void picker_debug_allow_capture(bool on) { g_allow_capture = on; }
 
-std::optional<CaptureTarget> run_picker(CaptureMode initial, const Settings& settings) {
+void cancel_picker() {
+  if (g_picker) finish(*g_picker, std::nullopt);
+}
+
+std::optional<CaptureTarget> run_picker(CaptureMode initial, const Settings& settings, bool& failed) {
+  failed = false;
   Picker pk;
   pk.pal = palette_for(settings.theme);
   pk.mons = enumerate_monitors(false);  // HDR is not needed to pick, and dxgi would delay the overlay
-  if (pk.mons.empty() || !register_classes()) return std::nullopt;
+  if (pk.mons.empty() || !register_classes()) {
+    failed = true;
+    return std::nullopt;
+  }
   pk.desk = desktop_bounds(pk.mons);
   pk.sel = RegionSelect(initial, pk.mons);
   pk.base_brush = CreateSolidBrush(RGB(pk.pal.base.r, pk.pal.base.g, pk.pal.base.b));
@@ -768,10 +802,18 @@ std::optional<CaptureTarget> run_picker(CaptureMode initial, const Settings& set
   g_picker = &pk;
   if (open_windows(pk, initial)) {
     MSG msg;
-    while (!pk.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    while (!pk.done) {
+      const BOOL got = GetMessageW(&msg, nullptr, 0, 0);
+      if (got == 0) {
+        PostQuitMessage(int(msg.wParam));  // leave WM_QUIT for the caller's loop
+        break;
+      }
+      if (got < 0) break;
       TranslateMessage(&msg);
       DispatchMessageW(&msg);
     }
+  } else {
+    failed = true;
   }
   pk.done = true;
   close_windows(pk);

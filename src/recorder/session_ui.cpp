@@ -1,0 +1,353 @@
+// The recording border and control bar.
+//
+//  - border: one topmost window over the target grown by 2px on each side, shaped with SetWindowRgn to the 2px ring
+//    and filled with `highlight`. Layered and transparent to the mouse, so clicks on it reach the app underneath.
+//  - bar: a Gfx-drawn topmost tool window that never activates. `dither` fill and `base` bold text like the picker's
+//    mode bar; `[ STOP ]` inverts to `highlight` on hover and stops on a release inside it. The dot is drawn as an
+//    aliased disc (IBM Plex Mono has no U+25CF); its place is kept while it blinks off, so the text never shifts.
+//    A one-shot timer re-armed for the next whole second is the only redraw.
+#include "recorder/session_ui.h"
+
+#include <windows.h>
+#include <windowsx.h>
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+
+#include "core/selection.h"
+#include "core/session_logic.h"
+#include "ui/gfx.h"
+
+namespace javil {
+
+namespace {
+
+constexpr wchar_t kBorderClass[] = L"javil.session.border";
+constexpr wchar_t kBarClass[] = L"javil.session.bar";
+constexpr UINT_PTR kTickTimer = 1;
+
+int S(int v, float scale) { return int(std::lround(double(v) * double(scale))); }
+bool inside(const RectI& r, int x, int y) { return x >= r.l && x < r.r && y >= r.t && y < r.b; }
+
+TextStyle bar_style(float s) { return {14.0f * s, true, TextStyle::Left}; }
+
+bool animations_on() {
+  BOOL on = TRUE;
+  if (!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0)) on = TRUE;
+  return on != FALSE;
+}
+
+// The monitor the bar belongs to: the one under the bottom centre of `r`, else the nearest one.
+RectI monitor_for(const RectI& r) {
+  POINT p{r.l + r.w() / 2, r.b - 1};
+  MONITORINFO mi{};
+  mi.cbSize = sizeof mi;
+  if (GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &mi))
+    return {mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right, mi.rcMonitor.bottom};
+  return r;
+}
+
+// Created hidden and excluded from capture, or nullptr.
+HWND make_window(const wchar_t* cls, DWORD ex, RectI r, void* self) {
+  HWND h = CreateWindowExW(ex | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, cls, L"javil", WS_POPUP, r.l,
+                           r.t, std::max(r.w(), 1), std::max(r.h(), 1), nullptr, nullptr, GetModuleHandleW(nullptr),
+                           self);
+  if (h && !SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE)) {
+    DestroyWindow(h);
+    return nullptr;
+  }
+  return h;
+}
+
+}  // namespace
+
+struct SessionUi::Impl {
+  Palette pal{};
+  CaptureTarget target{};
+  std::function<void()> on_stop;
+  HWND border = nullptr;
+  HWND bar = nullptr;
+  HBRUSH highlight_brush = nullptr;
+  Gfx gfx;
+  float scale = 1.0f;
+  RectI bar_rect{0, 0, 0, 0};  // screen px
+  RectI monitor{0, 0, 0, 0};
+  RectI stop_rect{0, 0, 0, 0};  // bar-local
+  std::wstring label;           // `REC 00:42`
+  bool hover = false, pressed = false, tracking = false;
+  int64_t qpc_start = 0, qpc_freq = 1;
+  bool shown = false;
+
+  int64_t elapsed_ms() const {
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    return (now.QuadPart - qpc_start) * 1000 / qpc_freq;
+  }
+  // `[ STOP ]` and the text before it, with the dot's place in front.
+  std::wstring text() const { return label + L"  " + control_bar_stop_label(); }
+  int dot_size() const { return S(8, scale); }
+  int text_x() const { return S(12, scale) + dot_size() + S(8, scale); }
+
+  void layout();
+  void paint();
+  void tick();
+  LRESULT bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp);
+};
+
+namespace {
+
+LRESULT CALLBACK border_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+  auto* s = reinterpret_cast<SessionUi::Impl*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+  switch (msg) {
+    case WM_NCCREATE:
+      SetWindowLongPtrW(h, GWLP_USERDATA,
+                        reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
+      break;
+    case WM_NCHITTEST:
+      return HTTRANSPARENT;
+    case WM_MOUSEACTIVATE:
+      return MA_NOACTIVATE;
+    case WM_DPICHANGED:
+      return 0;  // physical px: keep the size and place it was given
+    case WM_ERASEBKGND:
+      return 1;
+    case WM_PAINT: {
+      PAINTSTRUCT ps;
+      HDC dc = BeginPaint(h, &ps);
+      RECT rc;
+      GetClientRect(h, &rc);
+      if (s) FillRect(dc, &rc, s->highlight_brush);
+      EndPaint(h, &ps);
+      return 0;
+    }
+  }
+  return DefWindowProcW(h, msg, wp, lp);
+}
+
+LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+  if (msg == WM_NCCREATE)
+    SetWindowLongPtrW(h, GWLP_USERDATA,
+                      reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
+  auto* s = reinterpret_cast<SessionUi::Impl*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+  if (!s || s->bar != h) return DefWindowProcW(h, msg, wp, lp);
+  return s->bar_proc(h, msg, wp, lp);
+}
+
+bool register_classes() {
+  WNDCLASSEXW wc{};
+  wc.cbSize = sizeof wc;
+  wc.hInstance = GetModuleHandleW(nullptr);
+  wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+  wc.lpfnWndProc = border_proc;
+  wc.lpszClassName = kBorderClass;
+  if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
+  wc.lpfnWndProc = bar_proc;
+  wc.lpszClassName = kBarClass;
+  return RegisterClassExW(&wc) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
+}
+
+}  // namespace
+
+// Sizes the bar for the current label and places it by control_bar_position.
+void SessionUi::Impl::layout() {
+  const std::wstring t = text();
+  const Size m = gfx.measure(t, bar_style(scale));
+  const Size size{text_x() + m.w + S(12, scale), S(28, scale)};
+  // Clear of the border around a region; a window or screen has none.
+  const bool framed = border != nullptr;
+  const int bw = framed ? S(2, scale) : 0;
+  const RectI around{target.rect.l - bw, target.rect.t - bw, target.rect.r + bw, target.rect.b + bw};
+  const PointI at = control_bar_position(around, size, monitor, S(8, scale));
+  const RectI r{at.x, at.y, at.x + size.w, at.y + size.h};
+  const int before = gfx.measure(label + L"  ", bar_style(scale)).w;
+  const int stop_w = gfx.measure(control_bar_stop_label(), bar_style(scale)).w;
+  stop_rect = {text_x() + before - S(4, scale), 0, text_x() + before + stop_w + S(4, scale), size.h};
+  if (r != bar_rect) {
+    SetWindowPos(bar, nullptr, r.l, r.t, r.w(), r.h(), SWP_NOZORDER | SWP_NOACTIVATE);
+    if (r.w() != bar_rect.w() || r.h() != bar_rect.h()) gfx.resize(UINT(r.w()), UINT(r.h()));
+    bar_rect = r;
+  }
+}
+
+void SessionUi::Impl::paint() {
+  const RectI r{0, 0, bar_rect.w(), bar_rect.h()};
+  const int64_t ms = elapsed_ms();
+  gfx.begin();
+  gfx.fill(r, pal.dither);
+  if (rec_dot_on(ms, animations_on())) {  // an aliased disc, row by row on whole pixels
+    const int d = dot_size(), x0 = S(12, scale), y0 = (r.h() - d) / 2;
+    const double rad = d / 2.0;
+    for (int y = 0; y < d; ++y) {
+      const double dy = y + 0.5 - rad;
+      const int half = int(std::lround(std::sqrt(std::max(0.0, rad * rad - dy * dy))));
+      const int cx = x0 + d / 2;
+      gfx.fill({cx - half, y0 + y, cx + half, y0 + y + 1}, pal.base);
+    }
+  }
+  gfx.text(text(), {text_x(), 0, r.r, r.b}, pal.base, bar_style(scale));
+  if (hover || pressed) {  // `[ STOP ]` inverts
+    gfx.fill(stop_rect, pal.highlight);
+    gfx.text(control_bar_stop_label(), {stop_rect.l + S(4, scale), 0, stop_rect.r, r.b}, pal.base,
+             bar_style(scale));
+  }
+  gfx.end();
+}
+
+void SessionUi::Impl::tick() {
+  const int64_t ms = elapsed_ms();
+  std::wstring next = control_bar_label(ms);
+  if (next != label) {
+    label = std::move(next);
+    layout();  // wider once an hour has passed
+  }
+  InvalidateRect(bar, nullptr, FALSE);
+  SetTimer(bar, kTickTimer, ms_to_next_second(ms), nullptr);
+}
+
+LRESULT SessionUi::Impl::bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+  switch (msg) {
+    case WM_MOUSEACTIVATE:
+      return MA_NOACTIVATE;
+    case WM_DPICHANGED:
+      return 0;
+    case WM_ERASEBKGND:
+      return 1;
+    case WM_PAINT: {
+      PAINTSTRUCT ps;
+      BeginPaint(h, &ps);
+      paint();
+      EndPaint(h, &ps);
+      return 0;
+    }
+    case WM_TIMER:
+      if (wp == kTickTimer) tick();
+      return 0;
+    case WM_MOUSEMOVE: {
+      if (!tracking) {
+        TRACKMOUSEEVENT tme{sizeof tme, TME_LEAVE, h, 0};
+        tracking = TrackMouseEvent(&tme) != FALSE;
+      }
+      const bool over = inside(stop_rect, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+      if (over != hover) {
+        hover = over;
+        InvalidateRect(h, nullptr, FALSE);
+      }
+      return 0;
+    }
+    case WM_MOUSELEAVE:
+      tracking = false;
+      if (hover) {
+        hover = false;
+        InvalidateRect(h, nullptr, FALSE);
+      }
+      return 0;
+    case WM_LBUTTONDOWN:
+      if (inside(stop_rect, GET_X_LPARAM(lp), GET_Y_LPARAM(lp))) {
+        pressed = true;
+        SetCapture(h);
+        InvalidateRect(h, nullptr, FALSE);
+      }
+      return 0;
+    case WM_LBUTTONUP:
+      if (pressed) {
+        pressed = false;
+        ReleaseCapture();
+        InvalidateRect(h, nullptr, FALSE);
+        if (inside(stop_rect, GET_X_LPARAM(lp), GET_Y_LPARAM(lp)) && on_stop) on_stop();
+      }
+      return 0;
+    case WM_CAPTURECHANGED:
+      if (pressed) {
+        pressed = false;
+        InvalidateRect(h, nullptr, FALSE);
+      }
+      return 0;
+  }
+  return DefWindowProcW(h, msg, wp, lp);
+}
+
+SessionUi::SessionUi() : impl_(std::make_unique<Impl>()) {}
+
+SessionUi::~SessionUi() { destroy(); }
+
+void SessionUi::create(const CaptureTarget& target, ThemeId theme, std::function<void()> on_stop) {
+  Impl& s = *impl_;
+  s.pal = palette_for(theme);
+  s.target = target;
+  s.on_stop = std::move(on_stop);
+  LARGE_INTEGER f{};
+  QueryPerformanceFrequency(&f);
+  s.qpc_freq = f.QuadPart;
+  if (!register_classes()) return;
+  s.monitor = monitor_for(target.rect);
+
+  // The bar first: placed on its monitor so GetDpiForWindow reports that monitor's scale.
+  s.bar = make_window(kBarClass, 0, {s.monitor.l, s.monitor.t, s.monitor.l + 1, s.monitor.t + 1}, &s);
+  if (s.bar) {
+    s.scale = float(GetDpiForWindow(s.bar)) / 96.0f;
+    s.bar_rect = {s.monitor.l, s.monitor.t, s.monitor.l + 1, s.monitor.t + 1};
+    if (s.gfx.init_hwnd(s.bar)) {
+      s.label = control_bar_label(0);
+      s.layout();
+    } else {
+      DestroyWindow(s.bar);
+      s.bar = nullptr;
+    }
+  }
+
+  if (target.mode == CaptureMode::Region || target.mode == CaptureMode::Desktop) {
+    const int bw = S(2, s.scale);
+    const RectI r = target.rect;
+    const RectI o{r.l - bw, r.t - bw, r.r + bw, r.b + bw};
+    s.highlight_brush = CreateSolidBrush(RGB(s.pal.highlight.r, s.pal.highlight.g, s.pal.highlight.b));
+    s.border = make_window(kBorderClass, WS_EX_LAYERED | WS_EX_TRANSPARENT, o, &s);
+    if (s.border && SetLayeredWindowAttributes(s.border, 0, 255, LWA_ALPHA)) {
+      HRGN ring = CreateRectRgn(0, 0, o.w(), o.h());
+      HRGN hole = CreateRectRgn(bw, bw, o.w() - bw, o.h() - bw);
+      CombineRgn(ring, ring, hole, RGN_DIFF);
+      DeleteObject(hole);
+      SetWindowRgn(s.border, ring, FALSE);  // the system owns `ring` now
+    } else if (s.border) {
+      DestroyWindow(s.border);
+      s.border = nullptr;
+    }
+    if (s.bar) s.layout();  // clear of the border
+  }
+}
+
+bool SessionUi::has_bar() const { return impl_->bar != nullptr; }
+bool SessionUi::has_border() const { return impl_->border != nullptr; }
+HWND SessionUi::bar_window() const { return impl_->bar; }
+HWND SessionUi::border_window() const { return impl_->border; }
+
+void SessionUi::show(int64_t qpc_start) {
+  Impl& s = *impl_;
+  s.qpc_start = qpc_start;
+  if (s.border) SetWindowPos(s.border, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+  if (s.bar) {
+    SetWindowPos(s.bar, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    s.tick();
+  }
+  s.shown = true;
+}
+
+void SessionUi::destroy() {
+  Impl& s = *impl_;
+  if (s.bar) {
+    KillTimer(s.bar, kTickTimer);
+    HWND bar = s.bar;
+    s.bar = nullptr;  // bar_proc ignores it from here
+    DestroyWindow(bar);
+  }
+  if (s.border) {
+    DestroyWindow(s.border);
+    s.border = nullptr;
+  }
+  if (s.highlight_brush) {
+    DeleteObject(s.highlight_brush);
+    s.highlight_brush = nullptr;
+  }
+}
+
+}  // namespace javil

@@ -12,6 +12,7 @@
 
 #include "core/audio_mix.h"
 #include "core/format.h"
+#include "core/session_logic.h"
 #include "core/video_logic.h"
 #include "recorder/audio_capture.h"
 #include "recorder/recorder_main.h"
@@ -103,6 +104,7 @@ void VideoSession::Impl::pace() {
   LARGE_INTEGER now{};
   QueryPerformanceCounter(&now);
   int64_t last_disk_check = now.QuadPart;
+  bool write_failed = false;
   for (;;) {
     const int64_t due = tick_due_qpc(next, qpc_start, qpc_freq, fps);
     QueryPerformanceCounter(&now);
@@ -140,6 +142,7 @@ void VideoSession::Impl::pace() {
                  static_cast<unsigned long>(hr));
       OutputDebugStringW(msg);
       end(write_failure_warning(hr));
+      write_failed = true;
       break;
     }
     if (catching_up && from == tick) catching_up = false;  // one on-time tick: caught up
@@ -152,6 +155,7 @@ void VideoSession::Impl::pace() {
         swprintf_s(msg, L"javil: audio write failed, hr=0x%08lX\n", static_cast<unsigned long>(hr));
         OutputDebugStringW(msg);
         end(write_failure_warning(hr));
+        write_failed = true;
         break;
       }
     }
@@ -163,6 +167,9 @@ void VideoSession::Impl::pace() {
       }
     }
   }
+  // Stopped (or the source ended) before the first tick was written: one frame, so the file can be finalized.
+  if (video_end_tick == 0 && !write_failed && encoder.write(compositor, 0, DWORD(kStartupBudgetMs)) == S_OK)
+    video_end_tick = 1;
   if (timer) CloseHandle(timer);
   CoUninitialize();
 }
@@ -191,8 +198,10 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
     if (monitors[i].hdr) s.warnings |= Hdr;  // captured as SDR BGRA8 anyway
   }
 
-  // Sound first, so the timeline from qpc_start is real sound. Stopped again if anything below fails.
-  s.has_audio = s.audio.start(settings, target, qpc_start) == S_OK;
+  // Sound first, so the timeline from qpc_start is real sound. The sources open while the GPU, capture and Media
+  // Foundation are set up below; only the encoder waits for them (it needs to know whether there is sound), so a
+  // slow or hung audio device never delays those steps. Stopped again if anything below fails.
+  s.audio.open(settings, target, qpc_start);
   bool started = false;
   struct StopAudioUnlessStarted {
     AudioCapture& audio;
@@ -219,6 +228,7 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
 
   if (FAILED(hr = MFStartup(MF_VERSION, MFSTARTUP_LITE))) return hr;
   s.mf.started = true;
+  s.has_audio = s.audio.wait_open() == S_OK;
   bool stepped = false;
   const EncodeChoice want{output_size(canvas, settings.resolution), settings.fps};
   if (FAILED(hr = s.encoder.open(s.gpu, out_path, canvas, want, s.has_audio, stepped))) return hr;
@@ -268,6 +278,7 @@ EncodeChoice VideoSession::choice() const { return impl_->choice; }
 IMFSinkWriter* VideoSession::writer() { return impl_->encoder.writer(); }
 DWORD VideoSession::audio_stream_index() const { return impl_->encoder.audio_stream(); }
 bool VideoSession::saved() const { return impl_->saved; }
+int64_t VideoSession::duration_ms() const { return clip_duration_ms(impl_->video_end_tick, impl_->choice.fps); }
 bool VideoSession::ended_by_source() const { return impl_->ended; }
 HANDLE VideoSession::ended_event() const { return impl_->ended_event; }
 

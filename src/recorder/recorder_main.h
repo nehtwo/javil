@@ -21,8 +21,16 @@ std::vector<MonitorInfo> enumerate_monitors(bool query_hdr = true);
 std::vector<WindowInfo> enumerate_windows(HWND exclude_owner);
 
 // Shows the overlay on every monitor and returns what the user picked; nullopt when cancelled (Esc, Alt+F4, a
-// display change). COM (STA) must be initialised on the calling thread; every overlay window lives on it.
-std::optional<CaptureTarget> run_picker(CaptureMode initial, const Settings& settings);
+// display change, cancel_picker) or when the overlay could not be shown (`failed` is then true: class registration,
+// window creation, a window that cannot be excluded from capture, the dot bitmap or Direct2D failed). COM (STA)
+// must be initialised on the calling thread; every overlay window lives on it.
+std::optional<CaptureTarget> run_picker(CaptureMode initial, const Settings& settings, bool& failed);
+// Cancels the picker running on this thread (from a message it dispatches, e.g. the tray's Stop); no-op otherwise.
+void cancel_picker();
+
+// javil.exe --record <mode>: the picker, then the recording with its border and control bar, then the result to the
+// tray (when there is one). Initialises COM (STA) itself; returns the process exit code (0: saved or cancelled).
+int run_recorder(CaptureMode initial);
 
 // Debug only (javil.exe --pick --capturable): skip WDA_EXCLUDEFROMCAPTURE so screenshots can show the overlay.
 void picker_debug_allow_capture(bool on);

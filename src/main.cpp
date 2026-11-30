@@ -14,7 +14,6 @@
 #include "core/settings.h"
 #include "core/video_logic.h"
 #include "recorder/recorder_main.h"
-#include "recorder/recorder_stub.h"
 #include "recorder/video_session.h"
 #include "settings_app/settings_window.h"
 #include "tray/tray_app.h"
@@ -88,17 +87,18 @@ bool write_line(const wchar_t* path, const std::wstring& line) {
 }
 
 // Debug entry: --pick <region|desktop|window|screen> [--out <file>] [--capturable]. Runs the picker and prints the
-// CaptureTarget (or CANCELLED) as one line. --capturable leaves the overlay visible to screen capture.
+// CaptureTarget (or CANCELLED, or FAILED when the overlay could not be shown) as one line. --capturable leaves the
+// overlay visible to screen capture.
 int run_pick(int argc, wchar_t** argv) {
   const auto mode = argc >= 3 ? mode_from_key(argv[2]) : std::nullopt;
   if (!mode) return 1;
   picker_debug_allow_capture(has_arg(argc, argv, L"--capturable"));
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
-  const std::optional<CaptureTarget> target = run_picker(*mode, load_settings(settings_path()));
+  bool failed = false;
+  const std::optional<CaptureTarget> target = run_picker(*mode, load_settings(settings_path()), failed);
   CoUninitialize();
-  return write_line(arg_value(argc, argv, L"--out"), (target ? format_target(*target) : L"CANCELLED") + L"\r\n")
-             ? 0
-             : 3;
+  const std::wstring line = target ? format_target(*target) : failed ? L"FAILED" : L"CANCELLED";
+  return write_line(arg_value(argc, argv, L"--out"), line + L"\r\n") ? 0 : 3;
 }
 
 // What a --target spec points at, as the picker would have returned it.
@@ -248,11 +248,11 @@ int run(int argc, wchar_t** argv) {
   if (std::wcscmp(argv[1], L"--settings") == 0) return run_settings();
   if (std::wcscmp(argv[1], L"--pick") == 0) return run_pick(argc, argv);
   if (std::wcscmp(argv[1], L"--record") == 0) {
-    // A bare --record or an unknown mode never falls through to the tray. Without --target it is still the stub the
-    // tray talks to (for now); with --target it records headless.
+    // A bare --record or an unknown mode never falls through to the tray. With --target it records headless;
+    // without it, it is the recorder the tray starts: picker, recording, result.
     if (argc < 3 || !is_recorder_mode(argv[2])) return 1;
     if (has_arg(argc, argv, L"--target")) return run_record_headless(argc, argv);
-    return run_recorder_stub(argv[2]);
+    return run_recorder(*mode_from_key(argv[2]));
   }
   return 1;  // unknown arguments
 }

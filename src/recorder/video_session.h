@@ -30,7 +30,8 @@ class VideoSession {
   // qpc_start and the first captured frame repeat that frame. The calling thread must be an STA that pumps messages
   // while recording (the capture items' Closed events arrive there). The sound sources settings.mic / system_sound /
   // app_sound switch on are captured on the same timeline (timeline 0 = qpc_start) and written 200 ms behind real time;
-  // the audio track ends where the video ends. On failure nothing keeps running and the partial file is deleted.
+  // the audio track ends where the video ends. At least one frame is written before a stop or a source ending is
+  // honoured, so the file always finalizes. On failure nothing keeps running and the partial file is deleted.
   HRESULT start(const CaptureTarget& target, const Settings& settings, const std::wstring& out_path,
                 int64_t qpc_start);
   // Stops the sound capture, the pacing thread and the video capture, writes the rest of the sound (silence up to the
@@ -38,6 +39,8 @@ class VideoSession {
   void stop();
   // stop() finalized a playable MP4.
   bool saved() const;
+  // The clip's length: the video ticks written (the last one included) at the chosen frame rate. Valid after stop().
+  int64_t duration_ms() const;
 
   // Warning bits: StepDown, Hdr, DiskFull, WindowClosed, MonitorLost, MicBlocked, AppNotRunning, AudioFailed
   uint32_t warnings() const;
