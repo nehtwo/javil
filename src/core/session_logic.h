@@ -13,10 +13,11 @@ namespace javil {
 // `REC 00:42` (format_duration of the elapsed time). The bar reads `● REC 00:42  [ STOP ]`; the dot is drawn.
 std::wstring control_bar_label(int64_t elapsed_ms);
 std::wstring control_bar_stop_label();  // `[ STOP ]`
-// The dot is on for a second, off for a second (never faster than 1 Hz); always on when animations are off.
+// The dot blinks at 1 Hz: on for 500 ms, off for 500 ms; always on when animations are off.
 bool rec_dot_on(int64_t elapsed_ms, bool animate);
-// Milliseconds from `elapsed_ms` to the next whole second (1..1000): the bar's only timer.
-unsigned ms_to_next_second(int64_t elapsed_ms);
+// Milliseconds from `elapsed_ms` to the bar's next redraw, its only timer: the next 500 ms step while the dot blinks
+// (whole seconds fall on these steps, so the clock text stays exact), else the next whole second.
+unsigned ms_to_next_tick(int64_t elapsed_ms, bool animate);
 // Length of a constant-frame-rate clip of `frames` frames.
 int64_t clip_duration_ms(int64_t frames, int fps);
 

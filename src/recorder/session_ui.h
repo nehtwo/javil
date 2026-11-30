@@ -20,14 +20,16 @@ class SessionUi {
   SessionUi(const SessionUi&) = delete;
   SessionUi& operator=(const SessionUi&) = delete;
 
-  // Creates the windows, hidden. `on_stop` runs (on this thread) when [ STOP ] is clicked. COM (STA) must be
+  // Creates the windows, hidden. `on_stop` runs (on this thread) when [ STOP ] is clicked, or when the bar is closed
+  // or destroyed by anything but destroy(). COM (STA) must be
   // initialised on this thread (the bar draws with Gfx).
   void create(const CaptureTarget& target, ThemeId theme, std::function<void()> on_stop);
   // The control bar exists (created and excluded from capture). Without it the recording can only be stopped from
   // the tray.
   bool has_bar() const;
   bool has_border() const;
-  // Shows the windows; the bar's clock counts from `qpc_start` and redraws once a second (its only timer).
+  // Shows the windows; the bar's clock counts from `qpc_start`. The bar redraws every 500 ms while its dot blinks
+  // (1 Hz), every second when animations are off: its only timer.
   void show(int64_t qpc_start);
   // Destroys every window. Safe to call twice.
   void destroy();

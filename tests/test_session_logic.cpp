@@ -10,17 +10,24 @@ TEST(control_bar_label_text) {
   CHECK_EQ(control_bar_label(3'723'000), std::wstring(L"REC 1:02:03"));
   CHECK_EQ(control_bar_stop_label(), std::wstring(L"[ STOP ]"));
 }
-TEST(rec_dot_blinks_once_a_second) {  // on for a second, off for a second: never faster than 1 Hz
+TEST(rec_dot_blinks_at_1_hz) {  // on 500 ms, off 500 ms: one blink a second, never faster
   CHECK(rec_dot_on(0, true));
-  CHECK(rec_dot_on(999, true));
-  CHECK(!rec_dot_on(1000, true));
-  CHECK(rec_dot_on(2000, true));
-  CHECK(rec_dot_on(1000, false));  // animations off: steady
+  CHECK(rec_dot_on(499, true));
+  CHECK(!rec_dot_on(500, true));
+  CHECK(!rec_dot_on(999, true));
+  CHECK(rec_dot_on(1000, true));
+  CHECK(!rec_dot_on(1500, true));
+  CHECK(rec_dot_on(500, false));  // animations off: steady
+  CHECK(rec_dot_on(1500, false));
 }
-TEST(ms_to_next_second_tick) {
-  CHECK_EQ(ms_to_next_second(0), 1000u);
-  CHECK_EQ(ms_to_next_second(250), 750u);
-  CHECK_EQ(ms_to_next_second(1999), 1u);
+TEST(bar_ticks_on_half_seconds_while_blinking) {  // the next redraw: the next 500 ms step, or whole second when steady
+  CHECK_EQ(ms_to_next_tick(0, true), 500u);
+  CHECK_EQ(ms_to_next_tick(250, true), 250u);
+  CHECK_EQ(ms_to_next_tick(500, true), 500u);
+  CHECK_EQ(ms_to_next_tick(999, true), 1u);
+  CHECK_EQ(ms_to_next_tick(0, false), 1000u);
+  CHECK_EQ(ms_to_next_tick(250, false), 750u);
+  CHECK_EQ(ms_to_next_tick(1999, false), 1u);
 }
 TEST(clip_duration_from_frames) {
   CHECK_EQ(clip_duration_ms(0, 60), int64_t(0));

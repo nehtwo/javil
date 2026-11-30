@@ -5,7 +5,10 @@
 //  - bar: a Gfx-drawn topmost tool window that never activates. `dither` fill and `base` bold text like the picker's
 //    mode bar; `[ STOP ]` inverts to `highlight` on hover and stops on a release inside it. The dot is drawn as an
 //    aliased disc (IBM Plex Mono has no U+25CF); its place is kept while it blinks off, so the text never shifts.
-//    A one-shot timer re-armed for the next whole second is the only redraw.
+//    The dot blinks at 1 Hz (500 ms on, 500 ms off; steady when animations are off). A one-shot timer re-armed for
+//    the next 500 ms step (the next whole second when steady) is the only redraw; the clock text changes on whole
+//    seconds, which fall on those steps.
+//    Closing or destroying the bar from outside stops the recording, so it is never left running without its Stop.
 #include "recorder/session_ui.h"
 
 #include <windows.h>
@@ -110,6 +113,9 @@ LRESULT CALLBACK border_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
       return MA_NOACTIVATE;
     case WM_DPICHANGED:
       return 0;  // physical px: keep the size and place it was given
+    case WM_DESTROY:
+      if (s && s->border == h) s->border = nullptr;  // closed from outside: no dangling handle
+      break;
     case WM_ERASEBKGND:
       return 1;
     case WM_PAINT: {
@@ -132,6 +138,17 @@ LRESULT CALLBACK bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
   auto* s = reinterpret_cast<SessionUi::Impl*>(GetWindowLongPtrW(h, GWLP_USERDATA));
   if (!s || s->bar != h) return DefWindowProcW(h, msg, wp, lp);
   return s->bar_proc(h, msg, wp, lp);
+}
+
+// Shapes `border` (w x h) to a `bw`-px ring. False when any step fails (the window keeps its old shape then).
+bool shape_as_ring(HWND border, int w, int h, int bw) {
+  HRGN ring = CreateRectRgn(0, 0, w, h);
+  HRGN hole = CreateRectRgn(bw, bw, w - bw, h - bw);
+  bool ok = ring && hole && CombineRgn(ring, ring, hole, RGN_DIFF) >= SIMPLEREGION;
+  if (hole) DeleteObject(hole);
+  if (ok) ok = SetWindowRgn(border, ring, FALSE) != 0;  // on success the system owns `ring`
+  if (!ok && ring) DeleteObject(ring);
+  return ok;
 }
 
 bool register_classes() {
@@ -202,11 +219,19 @@ void SessionUi::Impl::tick() {
     layout();  // wider once an hour has passed
   }
   InvalidateRect(bar, nullptr, FALSE);
-  SetTimer(bar, kTickTimer, ms_to_next_second(ms), nullptr);
+  SetTimer(bar, kTickTimer, ms_to_next_tick(ms, animations_on()), nullptr);
 }
 
 LRESULT SessionUi::Impl::bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
   switch (msg) {
+    case WM_CLOSE:  // e.g. Alt+F4 or another app closing it: the same as [ STOP ]; destroy() removes the bar
+      if (on_stop) on_stop();
+      return 0;
+    case WM_DESTROY:  // destroyed by anything but destroy() (which detaches first): stop rather than run on without it
+      KillTimer(h, kTickTimer);
+      bar = nullptr;
+      if (on_stop) on_stop();
+      return 0;
     case WM_MOUSEACTIVATE:
       return MA_NOACTIVATE;
     case WM_DPICHANGED:
@@ -291,8 +316,9 @@ void SessionUi::create(const CaptureTarget& target, ThemeId theme, std::function
       s.label = control_bar_label(0);
       s.layout();
     } else {
-      DestroyWindow(s.bar);
-      s.bar = nullptr;
+      HWND bar = s.bar;
+      s.bar = nullptr;  // detached first, so its WM_DESTROY is not taken for a stop
+      DestroyWindow(bar);
     }
   }
 
@@ -302,13 +328,10 @@ void SessionUi::create(const CaptureTarget& target, ThemeId theme, std::function
     const RectI o{r.l - bw, r.t - bw, r.r + bw, r.b + bw};
     s.highlight_brush = CreateSolidBrush(RGB(s.pal.highlight.r, s.pal.highlight.g, s.pal.highlight.b));
     s.border = make_window(kBorderClass, WS_EX_LAYERED | WS_EX_TRANSPARENT, o, &s);
-    if (s.border && SetLayeredWindowAttributes(s.border, 0, 255, LWA_ALPHA)) {
-      HRGN ring = CreateRectRgn(0, 0, o.w(), o.h());
-      HRGN hole = CreateRectRgn(bw, bw, o.w() - bw, o.h() - bw);
-      CombineRgn(ring, ring, hole, RGN_DIFF);
-      DeleteObject(hole);
-      SetWindowRgn(s.border, ring, FALSE);  // the system owns `ring` now
-    } else if (s.border) {
+    // Without its ring shape the border would be a solid rectangle over the recorded area: any failure here drops
+    // the border (the recording goes on without it).
+    if (s.border && !(s.highlight_brush && SetLayeredWindowAttributes(s.border, 0, 255, LWA_ALPHA) &&
+                      shape_as_ring(s.border, o.w(), o.h(), bw))) {
       DestroyWindow(s.border);
       s.border = nullptr;
     }
@@ -324,9 +347,10 @@ HWND SessionUi::border_window() const { return impl_->border; }
 void SessionUi::show(int64_t qpc_start) {
   Impl& s = *impl_;
   s.qpc_start = qpc_start;
-  if (s.border) SetWindowPos(s.border, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+  constexpr UINT kShow = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+  if (s.border) SetWindowPos(s.border, HWND_TOPMOST, 0, 0, 0, 0, kShow);
   if (s.bar) {
-    SetWindowPos(s.bar, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    SetWindowPos(s.bar, HWND_TOPMOST, 0, 0, 0, 0, kShow);
     s.tick();
   }
   s.shown = true;

@@ -20,12 +20,13 @@ std::wstring control_bar_label(int64_t elapsed_ms) { return L"REC " + format_dur
 std::wstring control_bar_stop_label() { return L"[ STOP ]"; }
 
 bool rec_dot_on(int64_t elapsed_ms, bool animate) {
-  return !animate || elapsed_ms < 0 || (elapsed_ms / 1000) % 2 == 0;
+  return !animate || elapsed_ms < 0 || (elapsed_ms / 500) % 2 == 0;
 }
 
-unsigned ms_to_next_second(int64_t elapsed_ms) {
+unsigned ms_to_next_tick(int64_t elapsed_ms, bool animate) {
   if (elapsed_ms < 0) elapsed_ms = 0;
-  return unsigned(1000 - elapsed_ms % 1000);
+  const int64_t step = animate ? 500 : 1000;
+  return unsigned(step - elapsed_ms % step);
 }
 
 int64_t clip_duration_ms(int64_t frames, int fps) {

@@ -92,8 +92,8 @@ uint64_t file_size(const std::wstring& path) {
   return (uint64_t(a.nFileSizeHigh) << 32) | a.nFileSizeLow;
 }
 
-// Only after the file is finalized, so it can never be in the recording. winmm.dll is delay-loaded: this is the
-// only thing that loads it, and only in the recorder.
+// Only after the file is finalized (and the result sent), so it can never be in the recording. winmm.dll is
+// delay-loaded: this is the only thing that loads it, and only in the recorder.
 void play_chime(int volume) {
   if (volume <= 0) return;
   const std::vector<uint8_t> wav = make_wav(synth_chime(48000, float(volume) / 100.0f), 48000);
@@ -167,8 +167,9 @@ int record(CaptureMode initial, TrayLink& link) {
     link.send_result(failed_result(warnings, path));
     return 5;
   }
-  if (settings.chime) play_chime(settings.chime_volume);
+  // The result first, so the tray never waits on the chime; the tray shows the balloon when this process exits.
   link.send_result(saved_result(path, warnings, session.duration_ms(), file_size(path), session.choice()));
+  if (settings.chime) play_chime(settings.chime_volume);
   return 0;
 }
 
