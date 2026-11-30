@@ -131,8 +131,8 @@ void Encoder::abandon() {
   slots_.clear();
 }
 
-HRESULT Encoder::try_open(const std::wstring& path, EncodeChoice c, bool hardware, bool audio, bool& audio_failed) {
-  audio_failed = false;
+HRESULT Encoder::try_open(const std::wstring& path, EncodeChoice c, bool hardware, bool audio, Refused& refused) {
+  refused = Refused::Video;
   writer_.Reset();
   ComPtr<IMFAttributes> attrs;
   HRESULT hr = MFCreateAttributes(&attrs, 4);
@@ -158,10 +158,14 @@ HRESULT Encoder::try_open(const std::wstring& path, EncodeChoice c, bool hardwar
   if (FAILED(hr = w->SetInputMediaType(stream, in.Get(), nullptr))) return hr;
   DWORD audio_stream = DWORD(-1);
   if (audio && FAILED(hr = add_audio_stream(w.Get(), audio_stream))) {
-    audio_failed = true;
+    refused = Refused::AudioStream;
     return hr;
   }
-  if (FAILED(hr = w->BeginWriting())) return hr;
+  if (FAILED(hr = w->BeginWriting())) {
+    refused = Refused::BeginWriting;
+    return hr;
+  }
+  refused = Refused::Nothing;
   writer_ = std::move(w);
   stream_ = stream;
   audio_stream_ = audio_stream;
@@ -176,16 +180,26 @@ HRESULT Encoder::open(const Gpu& gpu, const std::wstring& path, Size src, Encode
   if (FAILED(hr) || FAILED(hr = manager_->ResetDevice(gpu.device.Get(), reset_token_))) return hr;
   stepped = false;
   audio_refused_ = false;
+  bool begin_retried = false;
   for (bool hardware : {true, false}) {
     if (hardware && g_force_software) continue;
     for (std::optional<EncodeChoice> c = want; c; c = next_step_down(src, *c)) {
-      bool audio_failed = false;
-      hr = try_open(path, *c, hardware, audio, audio_failed);
-      if (audio_failed) {  // the audio stream, not the video: the same writer without it, and no audio from now on
+      Refused refused = Refused::Nothing;
+      hr = try_open(path, *c, hardware, audio, refused);
+      if (refused == Refused::AudioStream) {  // the audio stream, not the video: the same writer without it, no audio
         DeleteFileW(path.c_str());
         audio = false;
         audio_refused_ = true;
-        hr = try_open(path, *c, hardware, false, audio_failed);
+        hr = try_open(path, *c, hardware, false, refused);
+      } else if (refused == Refused::BeginWriting && audio && !begin_retried) {
+        // Audio or video? Once, the same choice without audio tells.
+        begin_retried = true;
+        DeleteFileW(path.c_str());
+        const HRESULT without = try_open(path, *c, hardware, false, refused);
+        if (SUCCEEDED(without)) {
+          audio_refused_ = true;
+          hr = without;
+        }
       }
       if (SUCCEEDED(hr)) {
         stepped = !(c->out == want.out && c->fps == want.fps);

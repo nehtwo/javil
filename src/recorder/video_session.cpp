@@ -51,7 +51,7 @@ struct VideoSession::Impl {
   AudioCapture audio;
   bool has_audio = false;  // the file has an audio stream
   std::vector<float> mix;  // the pacing thread's scratch
-  int64_t next_tick = 0;   // the first tick the pacing thread has not written; read after it is joined
+  int64_t video_end_tick = 0;  // the tick after the last one written; the pacing thread's, read after the join
   bool finalized = false;
   bool saved = false;
   std::wstring folder;
@@ -132,6 +132,7 @@ void VideoSession::Impl::pace() {
     for (int64_t t = from; t <= tick && SUCCEEDED(hr); ++t) {
       const ULONGLONG left = catching_up ? startup_deadline - std::min(GetTickCount64(), startup_deadline) : 0;
       hr = encoder.write(compositor, t, DWORD(left));
+      if (hr == S_OK) video_end_tick = t + 1;  // S_FALSE: skipped, not in the file
     }
     if (FAILED(hr)) {  // keep what is written, stop, and say so
       wchar_t msg[96];
@@ -143,8 +144,9 @@ void VideoSession::Impl::pace() {
     }
     if (catching_up && from == tick) catching_up = false;  // one on-time tick: caught up
     next = tick + 1;
-    if (has_audio) {  // the sound up to kAudioLagFrames ago
-      hr = write_audio_until(qpc_to_frames(now.QuadPart - qpc_start, qpc_freq) - kAudioLagFrames);
+    if (has_audio) {  // the sound up to kAudioLagFrames ago, never past the video written so far
+      const int64_t lagged = qpc_to_frames(now.QuadPart - qpc_start, qpc_freq) - kAudioLagFrames;
+      hr = write_audio_until(std::min(lagged, video_end_tick * kMixRate / fps));
       if (FAILED(hr)) {
         wchar_t msg[96];
         swprintf_s(msg, L"javil: audio write failed, hr=0x%08lX\n", static_cast<unsigned long>(hr));
@@ -161,7 +163,6 @@ void VideoSession::Impl::pace() {
       }
     }
   }
-  next_tick = next;
   if (timer) CloseHandle(timer);
   CoUninitialize();
 }
@@ -254,7 +255,7 @@ void VideoSession::stop() {
   if (!s.finalized && s.encoder.writer()) {
     s.finalized = true;
     if (s.has_audio && s.choice.fps > 0) {  // the rest of the sound, padded with silence to the video's end
-      const HRESULT hr = s.write_audio_until(s.next_tick * kMixRate / s.choice.fps);
+      const HRESULT hr = s.write_audio_until(s.video_end_tick * kMixRate / s.choice.fps);
       if (FAILED(hr)) s.warnings |= write_failure_warning(hr);
     }
     s.saved = SUCCEEDED(s.encoder.finalize());

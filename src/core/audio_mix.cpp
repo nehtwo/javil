@@ -41,7 +41,10 @@ int16_t pcm16(float v) {
 int64_t place_packet(int64_t stamped, int64_t expected, bool discontinuity) {
   if (expected < 0 || discontinuity) return stamped;
   const int64_t off = stamped - expected;
-  return (off >= -kSnapFrames && off <= kSnapFrames) ? expected : stamped;
+  if (off > kResyncFrames || off < -kResyncFrames) return stamped;  // a jump
+  if (off > kSnapFrames) return expected + 1;                       // drift: one frame toward the timestamp
+  if (off < -kSnapFrames) return expected - 1;
+  return expected;  // jitter
 }
 
 AudioMixer::AudioMixer(int sources, int64_t start) : position_(start), queued_(size_t(std::max(sources, 0))) {}

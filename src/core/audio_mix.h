@@ -25,9 +25,12 @@ int16_t pcm16(float v);
 
 // Packets whose timestamp is within this many frames of where the source's previous packet ended are placed right
 // after it, so timestamp jitter never adds clicks (tiny gaps or dropped frames).
-constexpr int64_t kSnapFrames = kMixRate / 100;  // 10 ms
-// Where a packet goes on the timeline: `stamped` (its timestamp in frames), or `expected` (the end of the previous
-// packet, -1 for none) when the two are close and the device reported no discontinuity.
+constexpr int64_t kSnapFrames = kMixRate / 1000;  // 1 ms
+// Beyond kSnapFrames and up to this many, the placement moves one frame per packet toward the timestamp, so a device
+// clock that drifts against QPC is followed inaudibly. Further off is a jump: the packet goes where its timestamp says.
+constexpr int64_t kResyncFrames = kMixRate / 20;  // 50 ms
+// Where a packet goes on the timeline, given `stamped` (its timestamp in frames) and `expected` (the end of the
+// previous packet, -1 for none): see kSnapFrames and kResyncFrames. A discontinuity always goes to `stamped`.
 int64_t place_packet(int64_t stamped, int64_t expected, bool discontinuity);
 
 // Mixes several sources, each pushed in its own pieces at their timeline positions, into one interleaved stereo float

@@ -1,3 +1,5 @@
+#include <algorithm>
+
 #include "check.h"
 #include "core/audio_mix.h"
 #include "core/format.h"
@@ -86,9 +88,35 @@ TEST(mix_place_packet) {
   CHECK_EQ(place_packet(1002, 1000, false), 1000);
   CHECK_EQ(place_packet(998, 1000, false), 1000);
   CHECK_EQ(place_packet(1000 + kSnapFrames, 1000, false), 1000);
-  // Further off (loopback resuming after silence, or drift): resync to the timestamp.
-  CHECK_EQ(place_packet(1001 + kSnapFrames, 1000, false), 1001 + kSnapFrames);
-  CHECK_EQ(place_packet(999 - kSnapFrames, 1000, false), 999 - kSnapFrames);
+  CHECK_EQ(place_packet(1000 - kSnapFrames, 1000, false), 1000);
+  // Further off, but not a jump: one frame toward the timestamp (clock drift, corrected inaudibly).
+  CHECK_EQ(place_packet(1001 + kSnapFrames, 1000, false), 1001);
+  CHECK_EQ(place_packet(999 - kSnapFrames, 1000, false), 999);
+  CHECK_EQ(place_packet(1000 + kResyncFrames, 1000, false), 1001);
+  CHECK_EQ(place_packet(1000 - kResyncFrames, 1000, false), 999);
+  // A jump (loopback resuming after silence, a glitch): resync to the timestamp.
+  CHECK_EQ(place_packet(1001 + kResyncFrames, 1000, false), 1001 + kResyncFrames);
+  CHECK_EQ(place_packet(999 - kResyncFrames, 1000, false), 999 - kResyncFrames);
+  CHECK_EQ(place_packet(1000 + 2880, 1000, false), 1000 + 2880);  // 60 ms
+}
+
+TEST(mix_place_packet_drift_converges) {
+  // A device clock 200 ppm fast against QPC (more than any real device), 10 ms packets, one hour: never a hard
+  // resync, and the placement stays within a couple of frames past the snap window.
+  for (const double ppm : {200.0, -200.0}) {
+    int64_t expected = -1, hard = 0, worst = 0;
+    const int64_t frames = 480;
+    for (int64_t k = 0; k < 360'000; ++k) {
+      const int64_t stamped = int64_t(double(k * frames) * (1.0 + ppm * 1e-6)) + 7;
+      const int64_t at = place_packet(stamped, expected, false);
+      if (expected >= 0 && at == stamped && at != expected && (at - expected > 1 || expected - at > 1)) ++hard;
+      const int64_t off = stamped - at;
+      worst = std::max(worst, off < 0 ? -off : off);
+      expected = at + frames;
+    }
+    CHECK_EQ(hard, 0);
+    CHECK(worst <= kSnapFrames + 2);
+  }
 }
 
 TEST(mix_open_warning) {

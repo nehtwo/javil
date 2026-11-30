@@ -91,8 +91,10 @@ class Encoder {
   ~Encoder();
   // Opens `path` for `want`; if the encoder refuses, steps down (next_step_down from `src`), then tries the software
   // encoder from `want` and steps down again. `stepped` is set when the result is not `want`. With `audio`, every
-  // writer also gets an AAC stream (48 kHz stereo, 192 kbps, fed 16-bit PCM); if the writer refuses that stream, the
-  // same writer is opened again without it (audio_refused()) and the video never steps down because of audio.
+  // writer also gets an AAC stream (48 kHz stereo, 192 kbps, fed 16-bit PCM). If the writer refuses that stream, the
+  // same choice is opened again without it and audio stays off (audio_refused()). The first time BeginWriting fails
+  // with audio on, the same choice is also tried once without audio: if that works, audio was the cause
+  // (audio_refused()); if not, stepping down goes on with audio.
   HRESULT open(const Gpu& gpu, const std::wstring& path, Size src, EncodeChoice want, bool audio, bool& stepped);
   EncodeChoice choice() const { return choice_; }
   IMFSinkWriter* writer() const { return writer_.Get(); }
@@ -114,8 +116,9 @@ class Encoder {
   struct Slot;
 
  private:
-  // `audio_failed` is set when the audio stream (not the video) was refused.
-  HRESULT try_open(const std::wstring& path, EncodeChoice c, bool hardware, bool audio, bool& audio_failed);
+  // Which step refused a writer.
+  enum class Refused { Nothing, Video, AudioStream, BeginWriting };
+  HRESULT try_open(const std::wstring& path, EncodeChoice c, bool hardware, bool audio, Refused& refused);
   HRESULT add_slot(Compositor& compositor);
 
   ComPtr<ID3D11Device> device_;

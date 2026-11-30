@@ -23,7 +23,8 @@ namespace javil {
 namespace {
 
 constexpr REFERENCE_TIME kBuffer = 10'000'000;  // 1 s: a late wake-up never loses sound
-constexpr DWORD kOpenTimeoutMs = 3000;
+constexpr DWORD kOpenTimeoutMs = 3000;       // process loopback activation
+constexpr ULONGLONG kOpenDeadlineMs = 6000;  // all sources together: start() gives up on the rest after this
 enum : int { kMicSlot, kSystemSlot, kAppSlot, kSlots };
 
 // What every source is converted to (process loopback takes it as is: it has no mix format of its own).
@@ -145,7 +146,7 @@ struct AudioCapture::Impl {
     uint32_t pid = 0;  // App only
     HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     std::atomic<HRESULT> hr{E_PENDING};
-    std::atomic<bool> abandoned{false};  // start() stopped waiting for it
+    std::atomic<bool> abandoned{false};  // start() stopped waiting for it: never joined, never pumps
     std::thread thread;
     ~Source() { CloseHandle(ready); }
   };
@@ -156,7 +157,7 @@ struct AudioCapture::Impl {
   int64_t qpc_start = 0;
   int64_t qpc_freq = 1;
   int64_t start_100ns = 0;
-  std::vector<std::unique_ptr<Source>> sources;
+  std::vector<std::shared_ptr<Source>> sources;
   bool running = false;
 
   ~Impl() { CloseHandle(stop_event); }
@@ -250,7 +251,7 @@ void AudioCapture::Impl::run(Source& src) {
   if (SUCCEEDED(co)) CoUninitialize();
 }
 
-AudioCapture::AudioCapture() : impl_(std::make_unique<Impl>()) {}
+AudioCapture::AudioCapture() : impl_(std::make_shared<Impl>()) {}
 
 AudioCapture::~AudioCapture() { stop(); }
 
@@ -263,7 +264,7 @@ HRESULT AudioCapture::start(const Settings& settings, const CaptureTarget& targe
   s.start_100ns = qpc_to_100ns(qpc_start, s.qpc_freq);
 
   auto add = [&s](AudioSource kind, int slot, uint32_t pid) {
-    auto src = std::make_unique<Impl::Source>();
+    auto src = std::make_shared<Impl::Source>();
     src->kind = kind;
     src->slot = slot;
     src->pid = pid;
@@ -286,12 +287,13 @@ HRESULT AudioCapture::start(const Settings& settings, const CaptureTarget& targe
       s.warnings |= AppNotRunning;
   }
 
+  // All sources open in parallel. Each thread shares ownership of everything it touches, so one stuck in the audio
+  // stack can be left behind (detached) without blocking stop() or touching freed memory.
+  for (auto& src : s.sources) src->thread = std::thread([self = impl_, src] { self->run(*src); });
+  const ULONGLONG deadline = GetTickCount64() + kOpenDeadlineMs;
   for (auto& src : s.sources) {
-    Impl::Source* p = src.get();
-    p->thread = std::thread([&s, p] { s.run(*p); });
-  }
-  for (auto& src : s.sources) {
-    if (WaitForSingleObject(src->ready, 2 * kOpenTimeoutMs) != WAIT_OBJECT_0) {
+    const ULONGLONG now = GetTickCount64();
+    if (WaitForSingleObject(src->ready, DWORD(deadline > now ? deadline - now : 0)) != WAIT_OBJECT_0) {
       src->abandoned = true;
       s.warnings |= audio_open_warning(src->kind, HRESULT_FROM_WIN32(ERROR_TIMEOUT));
       continue;
@@ -313,8 +315,13 @@ HRESULT AudioCapture::start(const Settings& settings, const CaptureTarget& targe
 void AudioCapture::stop() {
   Impl& s = *impl_;
   SetEvent(s.stop_event);
-  for (auto& src : s.sources)
-    if (src->thread.joinable()) src->thread.join();
+  for (auto& src : s.sources) {
+    if (!src->thread.joinable()) continue;
+    if (src->abandoned)
+      src->thread.detach();  // still stuck opening; it exits on its own if that ever returns
+    else
+      src->thread.join();
+  }
 }
 
 bool AudioCapture::running() const { return impl_->running; }
