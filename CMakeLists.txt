@@ -38,17 +38,20 @@ add_custom_target(javil_ico DEPENDS ${JAVIL_ICO})
 
 # Heavy DLLs the tray process must never load (d3d11.dll, mfplat.dll, ...). Later tasks append the DLLs they import.
 # /DELAYLOAD of a DLL that is not imported gives LNK4199, so the list starts empty.
-set(JAVIL_DELAYLOAD_DLLS)
+set(JAVIL_DELAYLOAD_DLLS d2d1.dll dwrite.dll)
+# windowscodecs.dll is reached only through CoCreateInstance (no import to delay-load); only Gfx creates the WIC factory.
 
 add_executable(javil WIN32
   src/main.cpp
   src/tray/tray_app.cpp
   src/tray/tray_icon.cpp
   src/tray/autostart.cpp
+  src/ui/gfx.cpp
+  src/ui/render_test.cpp
   src/recorder/recorder_stub.cpp  # temporary: replaced later
   res/javil.manifest
   res/javil.rc)
-target_link_libraries(javil PRIVATE javil_core imm32)
+target_link_libraries(javil PRIVATE javil_core imm32 d2d1 dwrite ole32 uuid)
 if(JAVIL_DELAYLOAD_DLLS)
   foreach(dll IN LISTS JAVIL_DELAYLOAD_DLLS)
     target_link_options(javil PRIVATE /DELAYLOAD:${dll})

@@ -1,0 +1,331 @@
+#include "ui/gfx.h"
+
+#include <algorithm>
+#include <cmath>
+#include <tuple>
+#include <vector>
+
+#include "core/dither.h"
+#include "ui/resource_ids.h"
+
+using Microsoft::WRL::ComPtr;
+
+namespace javil {
+namespace {
+
+// Process-wide factories and the embedded Plex Mono collection, created on first use (never at start-up).
+struct Shared {
+  ComPtr<ID2D1Factory> d2d;
+  ComPtr<IDWriteFactory5> dwrite;
+  ComPtr<IDWriteInMemoryFontFileLoader> loader;
+  ComPtr<IDWriteFontCollection1> fonts;
+  ComPtr<IWICImagingFactory> wic;
+  bool ok = false;
+};
+
+bool load_resource(int id, const void*& data, DWORD& size) {
+  HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA);
+  if (!res) return false;
+  HGLOBAL h = LoadResource(nullptr, res);
+  if (!h) return false;
+  data = LockResource(h);
+  size = SizeofResource(nullptr, res);
+  return data && size;
+}
+
+bool build_fonts(Shared& s) {
+  if (FAILED(s.dwrite->CreateInMemoryFontFileLoader(&s.loader))) return false;
+  if (FAILED(s.dwrite->RegisterFontFileLoader(s.loader.Get()))) return false;
+  ComPtr<IDWriteFontSetBuilder1> builder;
+  if (FAILED(s.dwrite->CreateFontSetBuilder(&builder))) return false;
+  for (int id : {IDR_FONT_REGULAR, IDR_FONT_BOLD}) {
+    const void* data = nullptr;
+    DWORD size = 0;
+    if (!load_resource(id, data, size)) return false;
+    ComPtr<IDWriteFontFile> file;
+    if (FAILED(s.loader->CreateInMemoryFontFileReference(s.dwrite.Get(), data, size, nullptr, &file))) return false;
+    if (FAILED(builder->AddFontFile(file.Get()))) return false;
+  }
+  ComPtr<IDWriteFontSet> set;
+  if (FAILED(builder->CreateFontSet(&set))) return false;
+  return SUCCEEDED(s.dwrite->CreateFontCollectionFromFontSet(set.Get(), &s.fonts));
+}
+
+Shared& shared() {
+  static Shared s = [] {
+    Shared v;
+    // Apartment COM for WIC; harmless when the caller already initialised COM (S_FALSE / mode mismatch).
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, v.d2d.GetAddressOf()))) return v;
+    if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5),
+                                   reinterpret_cast<IUnknown**>(v.dwrite.GetAddressOf()))))
+      return v;
+    if (!build_fonts(v)) return v;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&v.wic))))
+      return v;
+    v.ok = true;
+    return v;
+  }();
+  return s;
+}
+
+D2D1_COLOR_F color_of(Rgb c) { return D2D1::ColorF(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, 1.0f); }
+D2D1_RECT_F rect_f(RectI r) { return D2D1::RectF(float(r.l), float(r.t), float(r.r), float(r.b)); }
+
+}  // namespace
+
+bool Gfx::DitherKey::operator<(const DitherKey& o) const {
+  auto k = [](const DitherKey& d) {
+    return std::make_tuple(d.dark.r, d.dark.g, d.dark.b, d.light.r, d.light.g, d.light.b, d.brightness, d.dot);
+  };
+  return k(*this) < k(o);
+}
+
+Gfx::Gfx() = default;
+Gfx::~Gfx() = default;
+
+bool Gfx::init_hwnd(HWND hwnd) {
+  Shared& s = shared();
+  if (!s.ok) return false;
+  hwnd_ = hwnd;
+  wic_bitmap_.Reset();
+  RECT rc{};
+  GetClientRect(hwnd, &rc);
+  w_ = UINT(std::max<LONG>(rc.right, 1));
+  h_ = UINT(std::max<LONG>(rc.bottom, 1));
+  return create_target();
+}
+
+bool Gfx::init_wic(UINT w, UINT h) {
+  Shared& s = shared();
+  if (!s.ok) return false;
+  hwnd_ = nullptr;
+  w_ = w;
+  h_ = h;
+  wic_bitmap_.Reset();
+  if (FAILED(s.wic->CreateBitmap(w, h, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnDemand, &wic_bitmap_)))
+    return false;
+  return create_target();
+}
+
+bool Gfx::create_target() {
+  Shared& s = shared();
+  rt_.Reset();
+  hwnd_rt_.Reset();
+  brush_.Reset();
+  dither_brushes_.clear();
+  if (hwnd_) {
+    // dpi 96: one DIP is one physical pixel, so every coordinate stays on whole pixels.
+    D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), 96.0f,
+        96.0f);
+    D2D1_HWND_RENDER_TARGET_PROPERTIES hp = D2D1::HwndRenderTargetProperties(hwnd_, D2D1::SizeU(w_, h_));
+    if (FAILED(s.d2d->CreateHwndRenderTarget(props, hp, &hwnd_rt_))) return false;
+    rt_ = hwnd_rt_;
+  } else {
+    if (!wic_bitmap_) return false;
+    D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+        96.0f, 96.0f);
+    ComPtr<ID2D1RenderTarget> rt;
+    if (FAILED(s.d2d->CreateWicBitmapRenderTarget(wic_bitmap_.Get(), props, &rt))) return false;
+    rt_ = rt;
+  }
+  rt_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+  if (FAILED(rt_->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), &brush_))) return false;
+  apply_text_mode();
+  return true;
+}
+
+void Gfx::set_aliased_text(bool on) {
+  aliased_text_ = on;
+  apply_text_mode();
+}
+
+void Gfx::apply_text_mode() {
+  if (!rt_) return;
+  Shared& s = shared();
+  if (aliased_text_) {
+    if (!aliased_params_) {
+      // Gamma 1, no contrast boost, no ClearType: coverage is on/off, so text pixels are the exact text colour.
+      s.dwrite->CreateCustomRenderingParams(1.0f, 0.0f, 0.0f, DWRITE_PIXEL_GEOMETRY_FLAT,
+                                            DWRITE_RENDERING_MODE_ALIASED, &aliased_params_);
+    }
+    rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_ALIASED);
+    if (aliased_params_) rt_->SetTextRenderingParams(aliased_params_.Get());
+  } else {
+    rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    rt_->SetTextRenderingParams(nullptr);
+  }
+}
+
+void Gfx::begin() {
+  if (!rt_ && (hwnd_ || wic_bitmap_)) create_target();
+  if (rt_) rt_->BeginDraw();
+}
+
+HRESULT Gfx::end() {
+  if (!rt_) return E_FAIL;
+  HRESULT hr = rt_->EndDraw();
+  if (hr == D2DERR_RECREATE_TARGET) {
+    rt_.Reset();
+    hwnd_rt_.Reset();
+    brush_.Reset();
+    dither_brushes_.clear();
+  }
+  return hr;
+}
+
+void Gfx::resize(UINT w, UINT h) {
+  w_ = std::max<UINT>(w, 1);
+  h_ = std::max<UINT>(h, 1);
+  dither_brushes_.clear();
+  if (hwnd_rt_) {
+    hwnd_rt_->Resize(D2D1::SizeU(w_, h_));
+  } else if (wic_bitmap_) {
+    init_wic(w_, h_);
+  }
+}
+
+void Gfx::set_color(Rgb c) { brush_->SetColor(color_of(c)); }
+
+void Gfx::fill(RectI r, Rgb c) {
+  if (!rt_ || r.w() <= 0 || r.h() <= 0) return;
+  set_color(c);
+  rt_->FillRectangle(rect_f(r), brush_.Get());
+}
+
+void Gfx::frame(RectI r, Rgb c, int px) {
+  if (px <= 0 || r.w() <= 0 || r.h() <= 0) return;
+  px = std::min({px, r.w(), r.h()});
+  fill({r.l, r.t, r.r, r.t + px}, c);
+  fill({r.l, r.b - px, r.r, r.b}, c);
+  fill({r.l, r.t + px, r.l + px, r.b - px}, c);
+  fill({r.r - px, r.t + px, r.r, r.b - px}, c);
+}
+
+void Gfx::dither_fill(RectI r, Rgb dark, Rgb light, float brightness, int dot) {
+  if (!rt_ || r.w() <= 0 || r.h() <= 0) return;
+  dot = std::max(dot, 1);
+  const DitherKey key{dark, light, brightness, dot};
+  auto it = dither_brushes_.find(key);
+  if (it == dither_brushes_.end()) {
+    // One 4x4-cell tile (the Bayer matrix repeats every 4 cells), tiled from the rect's top-left.
+    const int side = 4 * dot;
+    std::vector<uint32_t> px(size_t(side) * size_t(side));
+    for (int y = 0; y < side; ++y)
+      for (int x = 0; x < side; ++x)
+        px[size_t(y) * size_t(side) + size_t(x)] = bgra(dither_is_light(x / dot, y / dot, brightness) ? light : dark);
+    ComPtr<ID2D1Bitmap> bmp;
+    D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.0f, 96.0f);
+    if (FAILED(rt_->CreateBitmap(D2D1::SizeU(UINT(side), UINT(side)), px.data(), UINT(side * 4), bp, &bmp))) return;
+    ComPtr<ID2D1BitmapBrush> bb;
+    D2D1_BITMAP_BRUSH_PROPERTIES props = D2D1::BitmapBrushProperties(
+        D2D1_EXTEND_MODE_WRAP, D2D1_EXTEND_MODE_WRAP, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+    if (FAILED(rt_->CreateBitmapBrush(bmp.Get(), props, &bb))) return;
+    if (dither_brushes_.size() >= 16) dither_brushes_.clear();
+    it = dither_brushes_.emplace(key, bb).first;
+  }
+  ID2D1BitmapBrush* bb = it->second.Get();
+  bb->SetTransform(D2D1::Matrix3x2F::Translation(float(r.l), float(r.t)));
+  rt_->FillRectangle(rect_f(r), bb);
+}
+
+IDWriteTextFormat* Gfx::format_for(const TextStyle& st) {
+  const unsigned long long key = (static_cast<unsigned long long>(std::lround(st.size_px * 100.0f)) << 8) |
+                                 (st.bold ? 4u : 0u) | static_cast<unsigned>(st.align);
+  auto it = formats_.find(key);
+  if (it != formats_.end()) return it->second.Get();
+  Shared& s = shared();
+  if (!s.ok) return nullptr;
+  ComPtr<IDWriteTextFormat> f;
+  if (FAILED(s.dwrite->CreateTextFormat(L"IBM Plex Mono", s.fonts.Get(),
+                                        st.bold ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_REGULAR,
+                                        DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, st.size_px, L"en-us",
+                                        &f)))
+    return nullptr;
+  f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+  f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+  f->SetTextAlignment(st.align == TextStyle::Center  ? DWRITE_TEXT_ALIGNMENT_CENTER
+                      : st.align == TextStyle::Right ? DWRITE_TEXT_ALIGNMENT_TRAILING
+                                                     : DWRITE_TEXT_ALIGNMENT_LEADING);
+  return formats_.emplace(key, f).first->second.Get();
+}
+
+void Gfx::text(std::wstring_view s, RectI r, Rgb c, TextStyle st) {
+  if (!rt_ || s.empty() || r.w() <= 0 || r.h() <= 0) return;
+  IDWriteTextFormat* f = format_for(st);
+  if (!f) return;
+  set_color(c);
+  rt_->DrawText(s.data(), UINT32(s.size()), f, rect_f(r), brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+}
+
+Size Gfx::measure(std::wstring_view s, TextStyle st) {
+  IDWriteTextFormat* f = format_for(st);
+  if (!f) return {0, 0};
+  ComPtr<IDWriteTextLayout> layout;
+  if (FAILED(shared().dwrite->CreateTextLayout(s.data(), UINT32(s.size()), f, 100000.0f, 100000.0f, &layout)))
+    return {0, 0};
+  DWRITE_TEXT_METRICS m{};
+  layout->GetMetrics(&m);
+  return {int(std::ceil(m.widthIncludingTrailingWhitespace)), int(std::ceil(m.height))};
+}
+
+void Gfx::pixel_text(std::string_view s, int x, int y, int scale, Rgb c) {
+  if (!rt_ || scale < 1) return;
+  for (char ch : s) {
+    if (const auto* g = glyph5x7(ch)) {
+      for (int row = 0; row < 7; ++row)
+        for (int col = 0; col < 5; ++col)
+          if ((*g)[size_t(row)][col] == '#')
+            fill({x + col * scale, y + row * scale, x + (col + 1) * scale, y + (row + 1) * scale}, c);
+    }
+    x += 6 * scale;
+  }
+}
+
+void Gfx::pixel_art(const char* const* rows, int n, int x, int y, int scale, const Palette& p) {
+  if (!rt_ || scale < 1) return;
+  for (int row = 0; row < n; ++row) {
+    for (int col = 0; rows[row][col]; ++col) {
+      Rgb c{};
+      switch (rows[row][col]) {
+        case 'B': c = p.base; break;
+        case 'D': c = p.dither; break;
+        case 'H': c = p.highlight; break;
+        case 'X': c = ((col + row) & 1) ? p.dither : p.base; break;
+        default: continue;  // '.' transparent
+      }
+      fill({x + col * scale, y + row * scale, x + (col + 1) * scale, y + (row + 1) * scale}, c);
+    }
+  }
+}
+
+bool Gfx::save_png(const std::wstring& path) {
+  Shared& s = shared();
+  if (!s.ok || !wic_bitmap_) return false;
+  ComPtr<IWICStream> stream;
+  if (FAILED(s.wic->CreateStream(&stream))) return false;
+  if (FAILED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE))) return false;
+  ComPtr<IWICBitmapEncoder> enc;
+  if (FAILED(s.wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc))) return false;
+  if (FAILED(enc->Initialize(stream.Get(), WICBitmapEncoderNoCache))) return false;
+  ComPtr<IWICBitmapFrameEncode> frame;
+  if (FAILED(enc->CreateNewFrame(&frame, nullptr))) return false;
+  if (FAILED(frame->Initialize(nullptr))) return false;
+  if (FAILED(frame->SetSize(w_, h_))) return false;
+  WICPixelFormatGUID fmt = GUID_WICPixelFormat24bppBGR;  // every pixel is opaque, so drop alpha
+  if (FAILED(frame->SetPixelFormat(&fmt))) return false;
+  ComPtr<IWICFormatConverter> conv;
+  if (FAILED(s.wic->CreateFormatConverter(&conv))) return false;
+  if (FAILED(conv->Initialize(wic_bitmap_.Get(), GUID_WICPixelFormat24bppBGR, WICBitmapDitherTypeNone, nullptr, 0.0,
+                              WICBitmapPaletteTypeCustom)))
+    return false;
+  if (FAILED(frame->WriteSource(conv.Get(), nullptr))) return false;
+  if (FAILED(frame->Commit())) return false;
+  if (FAILED(enc->Commit())) return false;
+  return SUCCEEDED(stream->Commit(STGC_DEFAULT));
+}
+
+}  // namespace javil

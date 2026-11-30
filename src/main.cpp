@@ -6,6 +6,7 @@
 #include "core/os.h"
 #include "recorder/recorder_stub.h"
 #include "tray/tray_app.h"
+#include "ui/render_test.h"
 
 namespace javil {
 namespace {
@@ -48,6 +49,7 @@ int run(int argc, wchar_t** argv) {
     return 1;
   }
   if (argc < 2) return run_tray();
+  if (std::wcscmp(argv[1], L"--render-test") == 0) return run_render_test(argc, argv);
   if (std::wcscmp(argv[1], L"--settings") == 0) return run_settings();
   if (std::wcscmp(argv[1], L"--record") == 0) {
     // A bare --record, an unknown mode or --target (not handled by the stub) never falls through to the tray.
