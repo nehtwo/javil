@@ -4,7 +4,7 @@ A screen recorder that lives in the Windows tray. Press a hotkey, pick what to r
 
 ```
 C:\> JAVIL.EXE
-Idle cost: 0 % CPU, about 1.5 MB of memory. Recording cost: measured below. Editing: not included.
+Idle cost: no CPU time, about 1.5 MB of private bytes. Recording cost: measured below. Editing: not included.
 ```
 
 javil is one portable `.exe` of about 1.1 MB. It has no installer, no runtime to install, no network access and no
@@ -20,7 +20,8 @@ square corners.
 ## Install
 
 1. Download `javil.exe` and put it anywhere you like.
-2. Run it. A tray icon appears (it may be under the `^` hidden icons arrow).
+2. Run it. A tray icon appears (it may be under the `^` hidden icons arrow). The first time, a **JAVIL IS RUNNING**
+   notification says so.
 
 The `.exe` is not code-signed, so Windows SmartScreen may say "Windows protected your PC" and name an unknown
 publisher. Choose **More info**, then **Run anyway**. Code signing needs a paid certificate and is not part of v1.
@@ -60,8 +61,12 @@ The border and the bar are never in the video.
 | Record full screen | Alt+Shift+F |
 | Stop recording | Alt+Shift+S |
 
-The Stop hotkey is only held while a recording runs, so idle javil does not take Alt+Shift+S from other apps. If
-another app already owns a combination, Settings says so and you pick another.
+The Stop hotkey is only held while a recording runs, so idle javil does not take Alt+Shift+S from other apps.
+
+If another app already owns a combination when javil starts, that one key does nothing and the others still work.
+Settings shows it: the key box is shaded and a line such as `RECORD WINDOW: IN USE BY ANOTHER APP. PICK ANOTHER.`
+appears under the keys. Click the box and press a different combination. When you pick a new combination that
+another app owns, Settings refuses it the same way and keeps the old one.
 
 ## Settings
 
@@ -77,7 +82,8 @@ Open Settings from the tray menu (or launch `javil.exe` a second time). Changes 
 - **Save to:** the folder for clips.
 - **Start with Windows:** off by default.
 - **Save chime:** a short synthesised chime when a clip is saved. Off by default. It plays after recording has
-  stopped, so it is never in the video.
+  stopped, so it is never in the video. While it is on, a volume slider sets its loudness (default 60 of 100); the
+  new volume is saved when you let go of the slider.
 
 Settings are stored in `%APPDATA%\javil\settings.ini`.
 
@@ -87,9 +93,18 @@ Settings are stored in `%APPDATA%\javil\settings.ini`.
 `javil_2026-11-30_14-03-22.mp4`. The **CLIP SAVED** notification shows the name, length and size; click it to open
 the folder with the file selected.
 
-If the output is too large for the encoder, javil steps the resolution down, then the frame rate, until it is
-accepted, and says so in the notification. Protected video (streaming services) records as black. That is a Windows
-rule.
+If the output is too large for the encoder, javil steps the resolution down (never wider than 4096 pixels), then the
+frame rate, until it is accepted, and says so in the notification. Some graphics cards only take sizes that are
+multiples of 16; javil then records a few pixels smaller without a note. Protected video (streaming services) records
+as black. That is a Windows rule.
+
+While recording, the PC does not sleep and the screen does not turn off. If you sign out, restart or shut down
+during a recording, javil stops it and saves the clip first (Windows may show "Saving recording" for a moment).
+Quitting javil from the tray menu while recording stops the recording and waits for the clip to be saved.
+
+If a recording fails, the **RECORDING FAILED** notification says why when javil knows: for example the save folder
+cannot be written, graphics capture is not available, or the Media Feature Pack is missing. Windows N editions do not
+include it; install it from Settings > Apps > Optional features.
 
 ## Resource use
 
@@ -98,7 +113,7 @@ Measured on one Windows 11 desktop with an NVIDIA graphics card, a 1440p monitor
 | | Measured |
 |---|---|
 | Executable size | 1.13 MB (1,181,184 bytes) |
-| Idle: CPU time over 60 s | 0 (unchanged) |
+| Idle: CPU time used over 60 s | none (the total does not change) |
 | Idle: private bytes | about 1.5 MB (1.47 to 1.54 MB) |
 | Idle: threads | 1 (Windows briefly adds up to 3 or 4 after start-up) |
 | Idle after 3 recordings and 3 Settings sessions | same as above |
@@ -106,9 +121,13 @@ Measured on one Windows 11 desktop with an NVIDIA graphics card, a 1440p monitor
 | Recording: private bytes | about 200 MB, released when it stops |
 | Settings open | about 62 MB, released when it closes |
 
+Memory figures are private bytes (`Get-Process` PrivateMemorySize64, Process Explorer's Private Bytes). Task
+Manager's Memory column shows a different measure (the private working set), so its numbers will not match these.
+
 How it stays small: the resident tray process only uses basic Windows APIs. Capture, encoding, the picker and the
 Settings window run in short-lived copies of the same `.exe` that exit when they finish. Nothing polls while idle,
-and no keyboard hook is used. `scripts\idle-check.ps1` checks these numbers.
+and the tray process uses no keyboard hook (hotkeys are registered with Windows; Settings uses a hook only while a
+key box waits for a new combination). `scripts\idle-check.ps1` checks these numbers.
 
 These are one machine's numbers. Other GPUs will differ. See `docs/gpu-test-checklist.md` if you can test on AMD or
 Intel.
@@ -124,7 +143,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
 Output goes to `build\`: `javil.exe`, `javil_probe.exe` (prints a clip's size, fps and audio) and
-`javil_tests.exe`. The CRT is linked statically.
+`javil_tests.exe`. The CRT is linked statically. `javil_probe.exe` is a build output only; give it to testers
+alongside `javil.exe` (see `docs/gpu-test-checklist.md`).
+
+## Diagnostics
+
+`javil.exe` has a few command-line modes for testing. None of them is needed for normal use.
+
+| Command | What it does |
+|---|---|
+| `javil.exe --settings` | Opens Settings (as the tray menu does). |
+| `javil.exe --record <region\|desktop\|window\|screen>` | Runs the picker and records, as a hotkey does. |
+| `javil.exe --record <mode> --target <spec> --seconds <n> --out <file.mp4> [--fps <n>] [--res <original\|2160\|1440\|1080\|720\|480>] [--software] [--mic] [--system] [--app <exe>] [--app-pid <pid>]` | Records without the picker or any window. `<spec>` is `monitor:<i>`, `rect:<l>,<t>,<r>,<b>` or `window:<hex hwnd>`. `--software` skips hardware encoders. Prints `saved=<path> out=<W>x<H> fps=<n> warnings=<hex> audio=<0\|1>`, or `failed hr=<hex> warnings=<hex>` (exit code 3); exit code 5 means Media Foundation is missing. |
+| `javil.exe --pick <mode> [--out <file>] [--capturable]` | Runs the picker only and prints what was picked. `--capturable` lets screenshots show the overlay. |
+| `javil.exe --render-test <file.png> --theme <key> --scale <f>` | Draws the widget sampler into a PNG. |
+| `javil.exe --render-settings <file.png> --theme <key> --scale <f>` | Draws the Settings window into a PNG. |
+
+Theme keys: `monochrome`, `bluescreen`, `terminal`, `radiation`, `paper`. The `warnings` value is the sum of the
+notification bits in `src/core/format.h`.
 
 ## Licences
 

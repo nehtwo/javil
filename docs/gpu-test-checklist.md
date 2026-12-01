@@ -10,7 +10,8 @@ Needs Windows 11. The `.exe` is unsigned: on the SmartScreen warning choose More
 
 1. Note your GPU and driver version (Task Manager > Performance > GPU).
 2. Note your monitor resolution and refresh rate (Settings > System > Display).
-3. Put `javil.exe` and `javil_probe.exe` in one folder. Run `javil.exe`.
+3. Put `javil.exe` and `javil_probe.exe` in one folder. Run `javil.exe`. `javil_probe.exe` is not part of a normal
+   javil download: it is built next to `javil.exe` (in `build\`) and the owner sends it to testers with the exe.
 4. Open Task Manager > Details and add the CPU column for `javil.exe`, so you can watch the recorder process.
 5. Open Settings from the tray menu. Leave everything else at its default unless a step says otherwise.
 
