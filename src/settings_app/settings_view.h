@@ -43,7 +43,8 @@ struct SettingsView {
   CtlRef hover;
   int listening = -1;  // the key box (HotkeyAction index) waiting for keys
   uint64_t listen_ms = 0;
-  std::wstring key_message;
+  std::wstring key_message;  // the last rebind's outcome; cleared when focus moves
+  uint32_t keys_in_use = 0;  // capture keys (bit = HotkeyAction) another app held when the tray registered them
   bool saved_visible = false;
   bool popup_open = false;
   std::vector<std::wstring> popup_apps;  // apps playing sound when the picker opened

@@ -42,6 +42,7 @@ struct App {
   KeyBoxState key_state;
   HHOOK listen_hook = nullptr;  // WH_KEYBOARD_LL, only while a key box listens
   bool dragging = false;  // the volume slider has the mouse
+  int drag_start_volume = 0;
   bool tracking_leave = false;
   int wheel_rest = 0;
 };
@@ -52,12 +53,6 @@ ViewMetrics metrics(const App& a) { return {a.scale, a.client_h, a.v.scroll}; }
 int S(const App& a, int v) { return int(std::lround(double(v) * double(a.scale))); }
 void redraw(App& a) { InvalidateRect(a.hwnd, nullptr, FALSE); }
 HWND find_tray() { return FindWindowExW(HWND_MESSAGE, nullptr, kTrayClass, nullptr); }
-
-bool animations_on() {
-  BOOL on = TRUE;
-  if (!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0)) on = TRUE;
-  return on != FALSE;
-}
 
 // Highest current refresh rate over the attached displays.
 int max_refresh_hz() {
@@ -158,6 +153,16 @@ void start_listening(App& a, int key) {
   redraw(a);
 }
 
+// Capture keys the tray could not register (another app had them when it started or reloaded). 0 when javil isn't
+// running or doesn't answer: nothing is shown then.
+uint32_t query_keys_not_held(const Settings& s) {
+  HWND tray = find_tray();
+  if (!tray) return 0;
+  DWORD_PTR reply = 0;
+  if (!SendMessageTimeoutW(tray, WM_JAVIL_QUERY_HELD, 0, 0, SMTO_ABORTIFHUNG, 2000, &reply)) return 0;
+  return keys_not_held(s.hotkeys, LRESULT(reply));
+}
+
 // kCopyTryHotkey to the tray: nullopt when javil isn't running, 0 when the send failed or timed out.
 std::optional<LRESULT> ask_tray(const App& a, int key, Hotkey h) {
   HWND tray = find_tray();
@@ -198,6 +203,7 @@ void feed_key(App& a, UINT vk, UINT mods) {
   a.v.key_message = r.message;
   if (r.save) {
     a.v.s.hotkeys[size_t(key)] = h;
+    a.v.keys_in_use &= ~(1u << key);  // the tray holds the new key (or it is cleared, or javil isn't running)
     commit(a);
   }
   redraw(a);
@@ -249,13 +255,22 @@ void pick_folder(App& a) {
   commit(a);
 }
 
+// While dragging the volume slider: the value follows the pointer; it is saved once, on release (end_drag).
 void set_volume(App& a, int x) {
   Slider sl;
   sl.rect = metrics(a).content(a.v.layout.volume);
   const int value = sl.value_at(x, a.scale);
   if (value == a.v.s.chime_volume) return;
   a.v.s.chime_volume = value;
-  commit(a);
+  redraw(a);
+}
+
+// The button went up or the capture was lost: commit if the value moved. Runs once per drag.
+void end_drag(App& a) {
+  if (!a.dragging) return;
+  a.dragging = false;
+  if (GetCapture() == a.hwnd) ReleaseCapture();  // its WM_CAPTURECHANGED finds dragging already false
+  if (a.v.s.chime_volume != a.drag_start_volume) commit(a);
 }
 
 // A click or Space/Enter on a control. x is the pointer's x for the slider, or -1 from the keyboard.
@@ -288,6 +303,7 @@ void activate(App& a, CtlRef t, int x) {
     case kCtlVolume:
       if (x >= 0) {
         a.dragging = true;
+        a.drag_start_volume = a.v.s.chime_volume;
         SetCapture(a.hwnd);
         set_volume(a, x);
       }
@@ -485,13 +501,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       on_lbuttondown(a, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
       return 0;
     case WM_LBUTTONUP:
-      if (a.dragging) {
-        a.dragging = false;
-        ReleaseCapture();
-      }
-      return 0;
     case WM_CAPTURECHANGED:
-      a.dragging = false;
+      end_drag(a);
       return 0;
     case WM_MOUSEMOVE:
       on_mousemove(a, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
@@ -577,6 +588,8 @@ int run_window(App& a) {
   a.v.s = load_settings(a.ini);
   a.v.fps_values = fps_radio_values(fps_choices(max_refresh_hz()), a.v.s.fps);
   a.v.save_dir_shown = a.v.s.save_dir.empty() ? default_save_dir() : a.v.s.save_dir;
+  // Asked once, at open: later rebinds tell their own outcome, and a reload posted after a commit would race it.
+  a.v.keys_in_use = query_keys_not_held(a.v.s);
   relayout(a.v);
 
   // Created hidden on the cursor's monitor so GetDpiForWindow gives that monitor's scale, then sized and centred.

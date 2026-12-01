@@ -11,6 +11,10 @@
 
 namespace javil {
 
+// Windows animation effects (SPI_GETCLIENTAREAANIMATION); true when the setting can't be read. Every blink and
+// caret in javil's UI holds still when this is false.
+bool animations_on();
+
 struct Widget {
   RectI rect{0, 0, 0, 0};
   bool hover = false, focus = false;
@@ -48,6 +52,7 @@ struct KeyBox : Widget {
   Hotkey hotkey{};
   KeyBoxState state{};
   std::wstring error;      // shown on a line under the box
+  bool in_use = false;     // another app holds this combination: drawn on `dither`, like a refused key
   uint64_t listen_ms = 0;  // ms since listening started; the owning window updates it from its own timer
 
   // 1 Hz caret; steady when Windows animation effects are off.

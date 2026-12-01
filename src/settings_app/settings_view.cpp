@@ -71,6 +71,7 @@ std::vector<Placed> content_widgets(const SettingsView& v, const ViewMetrics& m)
     k.state.phase = v.listening == a ? KeyBoxState::Listening : KeyBoxState::Idle;
     k.listen_ms = v.listen_ms;
     k.focus = v.focus == kCtlKey0 + a;
+    k.in_use = (v.keys_in_use & (1u << a)) != 0;
   }
   for (int i = 0; i < 5; ++i) {
     Radio& r = add<Radio>(out, {kCtlTheme, i}, m.content(l.theme[size_t(i)]));
@@ -207,7 +208,8 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
     const size_t dots = kKeyLeaderChars > n + 1 ? kKeyLeaderChars - n - 1 : 0;
     g.text(std::wstring(dots, L'.'), m.content(l.key_dots[size_t(a)]), pal.dither, body);
   }
-  if (!v.key_message.empty()) g.text(v.key_message, m.content(l.key_message), pal.highlight, tag_st);
+  const std::wstring key_line = v.key_message.empty() ? keys_in_use_message(v.keys_in_use) : v.key_message;
+  if (!key_line.empty()) g.text(key_line, m.content(l.key_message), pal.highlight, tag_st);
   g.text(L"THEME", m.content(l.theme_label), pal.highlight, body);
   g.text(L"SAVE TO", m.content(l.save_label), pal.highlight, body);
   g.text(elide_left(v.save_dir_shown, l.save_path_chars), inset(m.content(l.save_path)), pal.highlight, body);

@@ -64,16 +64,21 @@ void Radio::paint(Gfx& g, const Palette& pal, float scale) {
   if (focus) paint_focus(g, pal, scale);
 }
 
+bool animations_on() {
+  BOOL on = TRUE;
+  if (!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0)) on = TRUE;
+  return on != FALSE;
+}
+
 bool KeyBox::caret_visible(uint64_t ms_since_listen) const {
-  BOOL anim = TRUE;
-  if (!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &anim, 0)) anim = TRUE;
-  return caret_visible_at(ms_since_listen, anim != FALSE);
+  return caret_visible_at(ms_since_listen, animations_on());
 }
 
 void KeyBox::paint(Gfx& g, const Palette& pal, float scale) {
   const bool inv = inverted();
-  const Rgb fg = inv ? pal.base : pal.highlight;
-  g.fill(rect, inv ? pal.highlight : pal.base);
+  const bool err = in_use && !inv && state.phase != KeyBoxState::Listening;
+  const Rgb fg = inv || err ? pal.base : pal.highlight;
+  g.fill(rect, inv ? pal.highlight : err ? pal.dither : pal.base);
   g.frame(rect, pal.highlight, S(2, scale));
   const RectI in{rect.l + S(8, scale), rect.t, rect.r - S(8, scale), rect.b};
   const TextStyle st = style(scale, false);

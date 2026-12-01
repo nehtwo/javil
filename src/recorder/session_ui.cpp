@@ -21,6 +21,7 @@
 #include "core/selection.h"
 #include "core/session_logic.h"
 #include "ui/gfx.h"
+#include "ui/widgets.h"  // animations_on
 
 namespace javil {
 
@@ -31,15 +32,8 @@ constexpr wchar_t kBarClass[] = L"javil.session.bar";
 constexpr UINT_PTR kTickTimer = 1;
 
 int S(int v, float scale) { return int(std::lround(double(v) * double(scale))); }
-bool inside(const RectI& r, int x, int y) { return x >= r.l && x < r.r && y >= r.t && y < r.b; }
 
 TextStyle bar_style(float s) { return {14.0f * s, true, TextStyle::Left}; }
-
-bool animations_on() {
-  BOOL on = TRUE;
-  if (!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0)) on = TRUE;
-  return on != FALSE;
-}
 
 // The monitor the bar belongs to: the one under the bottom centre of `r`, else the nearest one.
 RectI monitor_for(const RectI& r) {
@@ -253,7 +247,7 @@ LRESULT SessionUi::Impl::bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         TRACKMOUSEEVENT tme{sizeof tme, TME_LEAVE, h, 0};
         tracking = TrackMouseEvent(&tme) != FALSE;
       }
-      const bool over = inside(stop_rect, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+      const bool over = contains(stop_rect, {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
       if (over != hover) {
         hover = over;
         InvalidateRect(h, nullptr, FALSE);
@@ -268,7 +262,7 @@ LRESULT SessionUi::Impl::bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
       }
       return 0;
     case WM_LBUTTONDOWN:
-      if (inside(stop_rect, GET_X_LPARAM(lp), GET_Y_LPARAM(lp))) {
+      if (contains(stop_rect, {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)})) {
         pressed = true;
         SetCapture(h);
         InvalidateRect(h, nullptr, FALSE);
@@ -279,7 +273,7 @@ LRESULT SessionUi::Impl::bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         pressed = false;
         ReleaseCapture();
         InvalidateRect(h, nullptr, FALSE);
-        if (inside(stop_rect, GET_X_LPARAM(lp), GET_Y_LPARAM(lp)) && on_stop) on_stop();
+        if (contains(stop_rect, {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}) && on_stop) on_stop();
       }
       return 0;
     case WM_CAPTURECHANGED:
