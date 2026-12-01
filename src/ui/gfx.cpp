@@ -113,6 +113,8 @@ bool Gfx::create_target() {
   hwnd_rt_.Reset();
   brush_.Reset();
   dither_brushes_.clear();
+  cover_brushes_.clear();
+  slots_.clear();
   grid_.bitmap.Reset();
   if (hwnd_) {
     // dpi 96: one DIP is one physical pixel, so every coordinate stays on whole pixels.
@@ -172,6 +174,8 @@ HRESULT Gfx::end() {
     hwnd_rt_.Reset();
     brush_.Reset();
     dither_brushes_.clear();
+    cover_brushes_.clear();
+    slots_.clear();
     grid_.bitmap.Reset();
   }
   return hr;
@@ -235,7 +239,7 @@ void Gfx::dither_fill(RectI r, Rgb dark, Rgb light, float brightness, int dot) {
 
 IDWriteTextFormat* Gfx::format_for(const TextStyle& st) {
   const unsigned long long key = (static_cast<unsigned long long>(std::lround(st.size_px * 100.0f)) << 8) |
-                                 (st.bold ? 4u : 0u) | static_cast<unsigned>(st.align);
+                                 (st.wrap ? 8u : 0u) | (st.bold ? 4u : 0u) | static_cast<unsigned>(st.align);
   auto it = formats_.find(key);
   if (it != formats_.end()) return it->second.Get();
   Shared& s = shared();
@@ -246,7 +250,7 @@ IDWriteTextFormat* Gfx::format_for(const TextStyle& st) {
                                         DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, st.size_px, L"en-us",
                                         &f)))
     return nullptr;
-  f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+  f->SetWordWrapping(st.wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
   f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
   f->SetTextAlignment(st.align == TextStyle::Center  ? DWRITE_TEXT_ALIGNMENT_CENTER
                       : st.align == TextStyle::Right ? DWRITE_TEXT_ALIGNMENT_TRAILING
@@ -271,6 +275,19 @@ Size Gfx::measure(std::wstring_view s, TextStyle st) {
   DWRITE_TEXT_METRICS m{};
   layout->GetMetrics(&m);
   return {int(std::ceil(m.widthIncludingTrailingWhitespace)), int(std::ceil(m.height))};
+}
+
+Size Gfx::measure_wrapped(std::wstring_view s, TextStyle st, int max_w) {
+  st.wrap = true;
+  IDWriteTextFormat* f = format_for(st);
+  if (!f) return {0, 0};
+  ComPtr<IDWriteTextLayout> layout;
+  if (FAILED(shared().dwrite->CreateTextLayout(s.data(), UINT32(s.size()), f, float(std::max(max_w, 1)), 100000.0f,
+                                               &layout)))
+    return {0, 0};
+  DWRITE_TEXT_METRICS m{};
+  layout->GetMetrics(&m);
+  return {int(std::ceil(m.width)), int(std::ceil(m.height))};
 }
 
 void Gfx::pixel_text(std::string_view s, int x, int y, int scale, Rgb c) {
@@ -324,6 +341,64 @@ void Gfx::cell_grid(int x, int y, int dot, int cols, int rows, const std::vector
   }
   const D2D1_RECT_F dst = D2D1::RectF(float(x), float(y), float(x + cols * dot), float(y + rows * dot));
   rt_->DrawBitmap(gr.bitmap.Get(), dst, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+}
+
+void Gfx::pixels(int slot, int w, int h, const std::vector<uint32_t>& px, float x, float y, float scale) {
+  if (!rt_ || w <= 0 || h <= 0 || px.size() != size_t(w) * size_t(h) || scale <= 0) return;
+  PixelSlot& ps = slots_[slot];
+  if (!ps.bitmap || ps.w != w || ps.h != h || ps.px != px) {
+    ps.bitmap.Reset();
+    D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.0f, 96.0f);
+    if (FAILED(rt_->CreateBitmap(D2D1::SizeU(UINT(w), UINT(h)), px.data(), UINT(w * 4), bp, &ps.bitmap))) return;
+    ps.px = px;
+    ps.w = w;
+    ps.h = h;
+  }
+  rt_->DrawBitmap(ps.bitmap.Get(), D2D1::RectF(x, y, x + float(w) * scale, y + float(h) * scale), 1.0f,
+                  D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+}
+
+void Gfx::dither_cover(RectI r, Rgb c, float coverage, int dot) {
+  if (!rt_ || r.w() <= 0 || r.h() <= 0 || coverage <= 0.0f) return;
+  if (coverage >= 1.0f) {
+    fill(r, c);
+    return;
+  }
+  dot = std::max(dot, 1);
+  // 17 distinct patterns exist for a 4x4 Bayer matrix; key on the level so the cache stays small.
+  const float level = std::floor(coverage * 16.0f + 0.5f) / 16.0f;
+  const DitherKey key{c, Rgb{0, 0, 0}, level, dot};
+  auto it = cover_brushes_.find(key);
+  if (it == cover_brushes_.end()) {
+    const int side = 4 * dot;
+    std::vector<uint32_t> px(size_t(side) * size_t(side));
+    for (int y = 0; y < side; ++y)
+      for (int x = 0; x < side; ++x)
+        px[size_t(y) * size_t(side) + size_t(x)] = dither_is_light(x / dot, y / dot, level) ? bgra(c) : 0u;
+    ComPtr<ID2D1Bitmap> bmp;
+    D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.0f, 96.0f);
+    if (FAILED(rt_->CreateBitmap(D2D1::SizeU(UINT(side), UINT(side)), px.data(), UINT(side * 4), bp, &bmp))) return;
+    ComPtr<ID2D1BitmapBrush> bb;
+    D2D1_BITMAP_BRUSH_PROPERTIES props = D2D1::BitmapBrushProperties(
+        D2D1_EXTEND_MODE_WRAP, D2D1_EXTEND_MODE_WRAP, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+    if (FAILED(rt_->CreateBitmapBrush(bmp.Get(), props, &bb))) return;
+    if (cover_brushes_.size() >= 64) cover_brushes_.clear();
+    it = cover_brushes_.emplace(key, bb).first;
+  }
+  it->second->SetTransform(D2D1::Matrix3x2F::Identity());  // cells counted from the target's origin
+  rt_->FillRectangle(rect_f(r), it->second.Get());
+}
+
+void Gfx::set_transform(float s, float fx, float fy, float tx, float ty) {
+  if (!rt_) return;
+  rt_->SetTransform(D2D1::Matrix3x2F::Translation(-fx, -fy) * D2D1::Matrix3x2F::Scale(s, s) *
+                    D2D1::Matrix3x2F::Translation(tx, ty));
+}
+
+void Gfx::reset_transform() {
+  if (rt_) rt_->SetTransform(D2D1::Matrix3x2F::Identity());
 }
 
 bool Gfx::save_png(const std::wstring& path) {

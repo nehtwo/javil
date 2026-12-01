@@ -34,6 +34,9 @@ struct MenuSettings {
 struct OpenSettingsRequest {  // a second javil.exe was launched
   bool operator==(const OpenSettingsRequest&) const = default;
 };
+struct StartupIntro {  // javil was started by hand (not by Windows at sign-in)
+  bool operator==(const StartupIntro&) const = default;
+};
 struct RecorderHello {
   bool operator==(const RecorderHello&) const = default;
 };
@@ -52,8 +55,8 @@ struct SettingsExited {
 };
 
 using TrayEvent = std::variant<CaptureHotkey, StopHotkey, TrayLeftClick, MenuCapture, MenuStop, MenuSettings,
-                               OpenSettingsRequest, RecorderHello, RecordingStarted, RecorderResult, RecorderExited,
-                               SettingsExited>;
+                               OpenSettingsRequest, StartupIntro, RecorderHello, RecordingStarted, RecorderResult,
+                               RecorderExited, SettingsExited>;
 
 // Actions the tray process carries out.
 struct SpawnRecorder {
@@ -64,6 +67,7 @@ struct SendStop {
   bool operator==(const SendStop&) const = default;
 };
 struct SpawnSettings {
+  bool intro = false;  // play the start-up intro before Settings opens
   bool operator==(const SpawnSettings&) const = default;
 };
 struct FocusSettings {
@@ -113,7 +117,7 @@ class TrayController {
  private:
   std::vector<TrayAction> capture(HotkeyAction a);
   std::vector<TrayAction> stop();
-  std::vector<TrayAction> open_settings();
+  std::vector<TrayAction> open_settings(bool intro = false);
   std::vector<TrayAction> recorder_exited();
 
   bool recorder_running_ = false;

@@ -31,6 +31,9 @@ set(JAVIL_CORE_SOURCES
   src/core/chime.cpp
   src/core/session_logic.cpp
   src/core/backdrop.cpp
+  src/core/wordmark.cpp
+  src/core/gabriel.cpp
+  src/core/intro_logic.cpp
 )
 
 add_library(javil_core STATIC ${JAVIL_CORE_SOURCES})
@@ -67,6 +70,8 @@ add_executable(javil WIN32
   src/settings_app/settings_window.cpp
   src/settings_app/settings_view.cpp
   src/settings_app/audio_apps.cpp
+  src/settings_app/intro_view.cpp
+  src/settings_app/intro_window.cpp
   src/recorder/recorder_main.cpp
   src/recorder/session_ui.cpp
   src/recorder/monitors.cpp
@@ -116,6 +121,9 @@ set(JAVIL_TEST_SOURCES
   tests/test_chime.cpp
   tests/test_session_logic.cpp
   tests/test_backdrop.cpp
+  tests/test_wordmark.cpp
+  tests/test_gabriel.cpp
+  tests/test_intro_logic.cpp
 )
 
 add_executable(javil_tests ${JAVIL_TEST_SOURCES})

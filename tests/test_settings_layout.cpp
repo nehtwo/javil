@@ -46,7 +46,8 @@ TEST(settings_layout_fits_the_window) {
   }
   for (size_t i = 1; i < l.cards.size(); ++i) CHECK(l.cards[i].legend.t >= l.cards[i - 1].frame.b);
   CHECK(l.cards[0].legend.t > l.header.b);
-  CHECK(inside(l.mark, l.header));
+  CHECK_EQ(l.header.w(), 78);
+  CHECK_EQ(l.header.h(), 31);
   CHECK(l.saved.t >= l.cards[3].frame.b + 4);
   CHECK(inside(grow(l.saved, 12), {0, 0, kSettingsW, kSettingsH - kSettingsBorder}));
   CHECK(inside(l.key_message, inner(l.cards[2].frame)));

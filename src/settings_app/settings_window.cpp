@@ -17,6 +17,7 @@
 #include "core/settings_layout.h"
 #include "core/settings_model.h"
 #include "core/widgets_logic.h"
+#include "settings_app/intro_window.h"
 #include "settings_app/settings_view.h"
 #include "ui/gfx.h"
 #include "ui/widgets.h"
@@ -628,12 +629,16 @@ int run_window(App& a) {
 
 }  // namespace
 
-int run_settings() {
+int run_settings(bool intro) {
   if (HWND existing = FindWindowW(kSettingsClass, nullptr)) {  // only one settings window
     SetForegroundWindow(existing);
     return 0;
   }
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
+  if (intro && run_intro() == IntroResult::Quit) {
+    CoUninitialize();
+    return 0;
+  }
   int rc = 1;
   {
     App app;  // its Gfx and COM objects are released here, before CoUninitialize

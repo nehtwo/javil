@@ -7,8 +7,9 @@
 
 namespace javil {
 
-// Runs the window until it closes (initialises COM STA itself). Returns the process exit code.
-int run_settings();
+// Runs the window until it closes (initialises COM STA itself). Returns the process exit code. With `intro`, the
+// start-up intro plays first; closing the intro (rather than finishing or skipping it) ends without Settings.
+int run_settings(bool intro = false);
 
 // --render-settings: the window's client area from default settings in `theme`, at `scale`, with aliased text and
 // fixed content (all four frame rates, the picker's default label, no live audio query). Caller owns COM (STA).

@@ -171,10 +171,12 @@ std::optional<TrayEvent> apply(Tray& t, const TrayAction& a) {
         } else if constexpr (std::is_same_v<T, SendStop>) {
           if (t.recorder_wnd) PostMessageW(t.recorder_wnd, WM_JAVIL_STOP, 0, 0);  // never SendMessage: no deadlock
         } else if constexpr (std::is_same_v<T, SpawnSettings>) {
-          t.settings_proc = start_process(own_exe_path(), L"--settings");
+          t.settings_proc = start_process(own_exe_path(), x.intro ? L"--settings --intro" : L"--settings");
           if (!t.settings_proc) return SettingsExited{};
         } else if constexpr (std::is_same_v<T, FocusSettings>) {
-          if (HWND w = FindWindowW(kSettingsClass, nullptr)) SetForegroundWindow(w);
+          HWND w = FindWindowW(kSettingsClass, nullptr);
+          if (!w) w = FindWindowW(kIntroClass, nullptr);  // Settings is still showing its intro
+          if (w) SetForegroundWindow(w);
         } else if constexpr (std::is_same_v<T, RegisterStop>) {
           set_stop_hotkey(t, true);
         } else if constexpr (std::is_same_v<T, UnregisterStop>) {
@@ -450,7 +452,7 @@ std::wstring own_exe_path() {
   }
 }
 
-int run_tray() {
+int run_tray(bool autostart) {
   HANDLE mutex = CreateMutexW(nullptr, FALSE, kMutexName);
   if (!mutex) return 1;
   if (GetLastError() == ERROR_ALREADY_EXISTS) {  // a tray is already running: it opens Settings
@@ -486,6 +488,7 @@ int run_tray() {
       show_balloon(t, first_run_title(), first_run_body(t.settings.hotkeys[size_t(HotkeyAction::Region)]), L"");
       save_settings(ini, t.settings);
     }
+    if (!autostart) feed(t, StartupIntro{});  // opened by hand: the intro, then Settings
     code = message_loop(t);
 
     NOTIFYICONDATAW nid = icon_data(t);

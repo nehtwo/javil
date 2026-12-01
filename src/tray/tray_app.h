@@ -8,7 +8,8 @@
 namespace javil {
 
 // The resident tray process (javil.exe with no arguments). Returns the process exit code.
-int run_tray();
+// `autostart`: started by Windows at sign-in (the Run entry passes --autostart), so no intro.
+int run_tray(bool autostart);
 
 // Full path of the running javil.exe.
 std::wstring own_exe_path();

@@ -34,6 +34,7 @@ struct TextStyle {
   float size_px = 14;
   bool bold = false;
   Align align = Left;
+  bool wrap = false;  // word-wrap inside the rect (lines centred vertically as a block)
 };
 
 class Gfx {
@@ -62,11 +63,22 @@ class Gfx {
   void dither_fill(RectI r, Rgb dark, Rgb light, float brightness, int dot);
   void text(std::wstring_view s, RectI r, Rgb c, TextStyle st);
   Size measure(std::wstring_view s, TextStyle st);
+  // Size of `s` word-wrapped to `max_w` px.
+  Size measure_wrapped(std::wstring_view s, TextStyle st, int max_w);
   void pixel_text(std::string_view s, int x, int y, int scale, Rgb c);
   void pixel_art(const char* const* rows, int n, int x, int y, int scale, const Palette& p);
   // A cols x rows grid of dot x dot cells from (x, y): `on` where cells[i] is nonzero, else `off`. The bitmap is
   // kept until the arguments change, so repainting the same grid is a single draw call.
   void cell_grid(int x, int y, int dot, int cols, int rows, const std::vector<uint8_t>& cells, Rgb off, Rgb on);
+  // A w x h premultiplied-BGRA image (0 = transparent) drawn at (x, y), each pixel `scale` px square, nearest
+  // neighbour. The bitmap for `slot` is kept until `px` changes, so a still image costs one draw call.
+  void pixels(int slot, int w, int h, const std::vector<uint32_t>& px, float x, float y, float scale);
+  // `c` on the dot x dot cells of r where dither_is_light(cell, coverage), cells counted from the target's (0, 0);
+  // the other cells are left as they are.
+  void dither_cover(RectI r, Rgb c, float coverage, int dot);
+  // Everything drawn next is scaled by `s` about (fx, fy), and (fx, fy) lands on (tx, ty). Until reset_transform.
+  void set_transform(float s, float fx, float fy, float tx, float ty);
+  void reset_transform();
   bool save_png(const std::wstring& path);  // WIC target only; call after end()
 
  private:
@@ -93,6 +105,13 @@ class Gfx {
   Microsoft::WRL::ComPtr<IDWriteRenderingParams> aliased_params_;
   std::map<unsigned long long, Microsoft::WRL::ComPtr<IDWriteTextFormat>> formats_;
   std::map<DitherKey, Microsoft::WRL::ComPtr<ID2D1BitmapBrush>> dither_brushes_;
+  std::map<DitherKey, Microsoft::WRL::ComPtr<ID2D1BitmapBrush>> cover_brushes_;  // light = transparent
+  struct PixelSlot {
+    Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;
+    std::vector<uint32_t> px;
+    int w = 0, h = 0;
+  };
+  std::map<int, PixelSlot> slots_;
   struct CellGrid {
     Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;
     std::vector<uint8_t> cells;

@@ -50,6 +50,7 @@ std::vector<TrayAction> TrayController::on(const TrayEvent& e) {
   if (std::holds_alternative<MenuSettings>(e) || std::holds_alternative<OpenSettingsRequest>(e)) {
     return open_settings();
   }
+  if (std::holds_alternative<StartupIntro>(e)) return settings_running_ ? std::vector<TrayAction>{} : open_settings(true);
   if (std::holds_alternative<RecorderHello>(e)) {
     if (!recorder_running_) return {};
     hello_ = true;
@@ -97,10 +98,10 @@ std::vector<TrayAction> TrayController::stop() {
   return {SendStop{}};
 }
 
-std::vector<TrayAction> TrayController::open_settings() {
+std::vector<TrayAction> TrayController::open_settings(bool intro) {
   if (settings_running_) return {FocusSettings{}};
   settings_running_ = true;
-  return {SpawnSettings{}};
+  return {SpawnSettings{intro}};
 }
 
 std::vector<TrayAction> TrayController::recorder_exited() {

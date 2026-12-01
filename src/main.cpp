@@ -15,6 +15,7 @@
 #include "core/video_logic.h"
 #include "recorder/recorder_main.h"
 #include "recorder/video_session.h"
+#include "settings_app/intro_window.h"
 #include "settings_app/settings_window.h"
 #include "tray/tray_app.h"
 #include "ui/render_test.h"
@@ -58,6 +59,27 @@ int run_render_settings(int argc, wchar_t** argv) {
 }
 
 // Writes one UTF-8 line to `path`; when path is null, to redirected stdout or else the parent's console.
+// --render-intro <file.png> --theme <key> --scale <f> --ms <n> [--hover <0..1>] [--zoom-ms <n>] [--quote <i>]
+int run_render_intro(int argc, wchar_t** argv) {
+  const wchar_t* png = arg_value(argc, argv, L"--render-intro");
+  const wchar_t* theme_arg = arg_value(argc, argv, L"--theme");
+  const wchar_t* scale_arg = arg_value(argc, argv, L"--scale");
+  const wchar_t* ms_arg = arg_value(argc, argv, L"--ms");
+  if (!png || !theme_arg || !scale_arg || !ms_arg) return 2;
+  const auto theme = theme_from_key(theme_arg);
+  const float scale = std::wcstof(scale_arg, nullptr);
+  if (!theme || !(scale >= 0.5f && scale <= 8.0f)) return 2;
+  const wchar_t* hover = arg_value(argc, argv, L"--hover");
+  const wchar_t* zoom = arg_value(argc, argv, L"--zoom-ms");
+  const wchar_t* quote = arg_value(argc, argv, L"--quote");
+  if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
+  const bool ok = render_intro_png(png, *theme, scale, std::wcstoll(ms_arg, nullptr, 10),
+                                   hover ? std::wcstof(hover, nullptr) : 0.0f,
+                                   zoom ? std::wcstoll(zoom, nullptr, 10) : -1, quote ? _wtoi(quote) : 0);
+  CoUninitialize();
+  return ok ? 0 : 3;
+}
+
 bool write_line(const wchar_t* path, const std::wstring& line) {
   const int len = WideCharToMultiByte(CP_UTF8, 0, line.c_str(), int(line.size()), nullptr, 0, nullptr, nullptr);
   std::string utf8(size_t(len > 0 ? len : 0), '\0');
@@ -258,7 +280,7 @@ int run(int argc, wchar_t** argv) {
     MessageBoxW(nullptr, L"JAVIL NEEDS WINDOWS 11. THIS IS NOT WINDOWS 11.", L"javil", MB_OK | MB_ICONERROR);
     return 1;
   }
-  if (argc < 2) return run_tray();
+  if (argc < 2) return run_tray(false);
   if (std::wcscmp(argv[1], L"--render-test") == 0) {
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
     const int rc = run_render_test(argc, argv);
@@ -266,7 +288,9 @@ int run(int argc, wchar_t** argv) {
     return rc;
   }
   if (std::wcscmp(argv[1], L"--render-settings") == 0) return run_render_settings(argc, argv);
-  if (std::wcscmp(argv[1], L"--settings") == 0) return run_settings();
+  if (std::wcscmp(argv[1], L"--render-intro") == 0) return run_render_intro(argc, argv);
+  if (std::wcscmp(argv[1], L"--settings") == 0) return run_settings(has_arg(argc, argv, L"--intro"));
+  if (std::wcscmp(argv[1], L"--autostart") == 0) return run_tray(true);
   if (std::wcscmp(argv[1], L"--pick") == 0) return run_pick(argc, argv);
   if (std::wcscmp(argv[1], L"--record") == 0) {
     // A bare --record or an unknown mode never falls through to the tray. With --target it records headless;

@@ -57,7 +57,7 @@ TEST(tray_crash_notifies_failed) {
   auto a = c.on(RecorderExited{}); CHECK(count_of<NotifyFailed>(a) == 1 && has(a, IconIdle{}));
 }
 TEST(tray_settings_single) {
-  TrayController c; CHECK(has(c.on(MenuSettings{}), SpawnSettings{}));
+  TrayController c; CHECK(has(c.on(MenuSettings{}), SpawnSettings{false}));
   CHECK(has(c.on(OpenSettingsRequest{}), FocusSettings{}));
   c.on(SettingsExited{}); CHECK(has(c.on(MenuSettings{}), SpawnSettings{}));
 }
@@ -127,4 +127,13 @@ TEST(tray_first_run_notice) {
   CHECK(first_run_body(Hotkey{MOD_CONTROL | MOD_WIN, VK_SNAPSHOT}) ==
         L"It lives in the hidden icons area. Ctrl+Win+PrintScreen records a region.");
   CHECK(first_run_body(Hotkey{}) == L"It lives in the hidden icons area.");  // Region unbound
+}
+
+TEST(tray_startup_intro_spawns_settings_with_the_intro_once) {
+  TrayController c;
+  CHECK(has(c.on(StartupIntro{}), SpawnSettings{true}));
+  CHECK(c.on(StartupIntro{}).empty());  // already running: nothing more
+  CHECK(has(c.on(MenuSettings{}), FocusSettings{}));
+  c.on(SettingsExited{});
+  CHECK(has(c.on(MenuSettings{}), SpawnSettings{false}));  // the menu never replays the intro
 }

@@ -33,14 +33,25 @@ std::vector<uint8_t> backdrop_cells(const ToneMap& t, int cols, int rows, float 
   if (cols <= 0 || rows <= 0) return {};
   std::vector<uint8_t> cells(size_t(cols) * size_t(rows), 0);
   if (t.w <= 0 || t.h <= 0 || !t.packed) return cells;
-  // Cover: the larger of the two ratios fills the grid; the other axis overflows and is cropped evenly.
+  // Cover: the larger of the two ratios fills the grid; the other axis overflows and is cropped evenly. Each cell
+  // takes the average tone of the map pixels it covers (or the one under its centre when it is smaller than one).
   const double s = std::max(double(cols) / t.w, double(rows) / t.h);
   const double ox = (t.w - cols / s) / 2.0, oy = (t.h - rows / s) / 2.0;
   for (int cy = 0; cy < rows; ++cy) {
-    const int ty = int(std::floor(oy + (cy + 0.5) / s));
+    const double sy0 = oy + cy / s, sy1 = oy + (cy + 1) / s;
+    int y0 = int(std::floor(sy0)), y1 = int(std::ceil(sy1));
+    if (y1 - y0 <= 1) y0 = y1 = int(std::floor((sy0 + sy1) / 2.0)), ++y1;
     for (int cx = 0; cx < cols; ++cx) {
-      const int tx = int(std::floor(ox + (cx + 0.5) / s));
-      const float ink = float(t.tone(tx, ty)) / 15.0f * strength;
+      const double sx0 = ox + cx / s, sx1 = ox + (cx + 1) / s;
+      int x0 = int(std::floor(sx0)), x1 = int(std::ceil(sx1));
+      if (x1 - x0 <= 1) x0 = x1 = int(std::floor((sx0 + sx1) / 2.0)), ++x1;
+      int sum = 0, n = 0;
+      for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x) {
+          sum += t.tone(x, y);
+          ++n;
+        }
+      const float ink = (n ? float(sum) / float(n) : 0.0f) / 15.0f * strength;
       cells[size_t(cy) * size_t(cols) + size_t(cx)] = dither_is_light(cx, cy, ink) ? 1 : 0;
     }
   }

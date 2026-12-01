@@ -7,7 +7,7 @@ C:\> JAVIL.EXE
 Idle cost: no CPU time, about 1.5 MB of private bytes. Recording cost: measured below. Editing: not included.
 ```
 
-javil is one portable `.exe` of about 1.2 MB. It has no installer, no runtime to install, no network access and no
+javil is one portable `.exe` of about 1.3 MB. It has no installer, no runtime to install, no network access and no
 telemetry. It draws its own interface in the QRush style: three flat colours per theme, dithering, IBM Plex Mono,
 square corners.
 
@@ -20,14 +20,29 @@ square corners.
 ## Install
 
 1. Download `javil.exe` and put it anywhere you like.
-2. Run it. A tray icon appears (it may be under the `^` hidden icons arrow). The first time, a **JAVIL IS RUNNING**
-   notification says so.
+2. Run it. The intro plays (see below), then Settings opens, and a tray icon appears (it may be under the `^`
+   hidden icons arrow). The first time, a **JAVIL IS RUNNING** notification says so.
 
 The `.exe` is not code-signed, so Windows SmartScreen may say "Windows protected your PC" and name an unknown
 publisher. Choose **More info**, then **Run anyway**. Code signing needs a paid certificate and is not part of v1.
 
 For the **CLIP SAVED** notification to appear, Windows notifications must be on (Settings > System >
 Notifications).
+
+## Intro
+
+When you start javil yourself, a short intro plays before Settings opens. It does not play when javil starts with
+Windows, or when you open Settings from the tray.
+
+- The Annunciation woodcut fills the window, dithered in your theme's colours (Monochrome on a first run).
+- Words of the angel Gabriel, from the Douay-Rheims Bible, sit in the middle with their verse, the Javil wordmark
+  above them. A new one
+  appears every 7 seconds, at random; click the quote for another.
+- A parchment scroll below the quote unrolls as a loading bar (about 2.5 seconds; nothing is really loading) and then reads
+  **Onward**. Point at it and it grows and pulses; click it (or press Enter) and the view zooms into the wordmark
+  while the rest dissolves, then Settings opens.
+- Esc skips straight to Settings. Alt+F4 closes the intro without opening Settings. Drag the picture to move the
+  window. With Windows animation effects off, the pulse and zoom are left out.
 
 ## Use
 
@@ -116,7 +131,7 @@ Measured on one Windows 11 desktop with an NVIDIA graphics card, a 1440p monitor
 
 | | Measured |
 |---|---|
-| Executable size | 1.18 MB (1,241,088 bytes) |
+| Executable size | 1.33 MB (1,394,176 bytes) |
 | Idle: CPU time used over 60 s | none (the total does not change) |
 | Idle: private bytes | about 1.5 MB (1.47 to 1.54 MB) |
 | Idle: threads | 1 (Windows briefly adds up to 3 or 4 after start-up) |
@@ -156,14 +171,16 @@ alongside `javil.exe` (see `docs/gpu-test-checklist.md`).
 
 | Command | What it does |
 |---|---|
-| `javil.exe --settings` | Opens Settings (as the tray menu does). |
+| `javil.exe --settings [--intro]` | Opens Settings (as the tray menu does); with `--intro`, the intro plays first. |
+| `javil.exe --autostart` | Starts the tray without the intro, as Windows does at sign-in when Start with Windows is on. |
 | `javil.exe --record <region\|desktop\|window\|screen>` | Runs the picker and records, as a hotkey does. |
 | `javil.exe --record <mode> --target <spec> --seconds <n> --out <file.mp4> [--fps <n>] [--res <original\|2160\|1440\|1080\|720\|480>] [--quality <standard\|high\|max>] [--software] [--mic] [--system] [--app <exe>] [--app-pid <pid>]` | Records without the picker or any window. `<spec>` is `monitor:<i>`, `rect:<l>,<t>,<r>,<b>` or `window:<hex hwnd>`. `--software` skips hardware encoders. Prints `saved=<path> out=<W>x<H> fps=<n> warnings=<hex> audio=<0\|1>`, or `failed hr=<hex> warnings=<hex>` (exit code 3); exit code 5 means Media Foundation is missing. |
 | `javil.exe --pick <mode> [--out <file>] [--capturable]` | Runs the picker only and prints what was picked. `--capturable` lets screenshots show the overlay. |
 | `javil.exe --render-test <file.png> --theme <key> --scale <f>` | Draws the widget sampler into a PNG. |
 | `javil.exe --render-settings <file.png> --theme <key> --scale <f>` | Draws the Settings window into a PNG. |
+| `javil.exe --render-intro <file.png> --theme <key> --scale <f> --ms <n> [--hover <0..1>] [--zoom-ms <n>] [--quote <i>]` | Draws one frame of the intro, `--ms` after it opened (2500 and later: unrolled), into a PNG. |
 
-Theme keys: `monochrome`, `bluescreen`, `terminal`, `radiation`, `paper`. The `warnings` value is the sum of the
+Theme keys: `mono`, `bluescreen`, `terminal`, `radiation`, `paper`. The `warnings` value is the sum of the
 notification bits in `src/core/format.h`.
 
 ## Licences
@@ -172,4 +189,5 @@ javil is released under the MIT License. See `LICENSE`.
 
 javil embeds IBM Plex Mono (regular and bold) under the SIL Open Font License 1.1. See `THIRD_PARTY_NOTICES.md` and
 `res/fonts/IBMPlexMono-LICENSE.txt`. The Settings background art comes from Pixabay under the Pixabay Content
-License; see `THIRD_PARTY_NOTICES.md`.
+License. The Javil wordmark and the intro's "Onward" are set in Jacquard 24 (SIL Open Font License 1.1), and the
+intro's quotes are from the Douay-Rheims Bible (public domain). See `THIRD_PARTY_NOTICES.md`.

@@ -7,6 +7,7 @@
 #include "core/backdrop.h"
 #include "core/dither.h"
 #include "core/settings_model.h"
+#include "core/wordmark.h"
 #include "ui/resource_ids.h"
 #include "ui/widgets.h"
 
@@ -17,14 +18,6 @@ namespace {
 // cells and read as dither rather than a flat block. Text never relies on it: labels and controls sit on base plates.
 constexpr float kBackdropStrength = 0.9f;
 
-const ToneMap* backdrop_art() {
-  static const std::optional<ToneMap> art = [] {
-    const void* data = nullptr;
-    DWORD size = 0;
-    return load_rcdata(IDR_BACKDROP, data, size) ? parse_tone_map(data, size) : std::nullopt;
-  }();
-  return art ? &*art : nullptr;
-}
 
 struct Placed {
   CtlRef ref;
@@ -133,6 +126,15 @@ Button close_button(const SettingsView& v, const ViewMetrics& m) {
 
 }  // namespace
 
+const ToneMap* backdrop_art() {
+  static const std::optional<ToneMap> art = [] {
+    const void* data = nullptr;
+    DWORD size = 0;
+    return load_rcdata(IDR_BACKDROP, data, size) ? parse_tone_map(data, size) : std::nullopt;
+  }();
+  return art ? &*art : nullptr;
+}
+
 int ViewMetrics::S(int v) const { return int(std::lround(double(v) * double(scale))); }
 RectI ViewMetrics::fixed(RectI r) const { return {S(r.l), S(r.t), S(r.r), S(r.b)}; }
 RectI ViewMetrics::content(RectI r) const { return {S(r.l), S(r.t - scroll), S(r.r), S(r.b - scroll)}; }
@@ -208,7 +210,6 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
 
   // Backdrop: the art dithered in base and dither (never highlight) under the title strip, fixed while the content
   // scrolls. Every label and control then gets a base plate, so text never sits on the art.
-  const int dot = dot_size_px(sc);
   if (const ToneMap* art = backdrop_art()) {
     const int top = m.title_bottom(), art_dot = std::max(1, m.S(2));
     const int cols = (W + art_dot - 1) / art_dot, rows = (m.client_h - top + art_dot - 1) / art_dot;
@@ -226,10 +227,17 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
   if (v.s.chime) plate(m.content(l.volume_label));
   for (const Placed& p : ws) plate(p.w->rect);
 
-  // Header.
-  g.dither_fill(m.content(l.mark), pal.base, pal.dither, 0.5f, dot);
-  const RectI wm = m.content({l.wordmark_x, l.wordmark_y, l.wordmark_x, l.wordmark_y});
-  g.pixel_text("javil", wm.l, wm.t, dot, pal.highlight);
+  // Header: the Javil wordmark in the highlight colour, fading lower down as in the intro.
+  {
+    WordStyle st;
+    st.fill_top = 1.0f;
+    st.fill_bottom = 0.7f;
+    const WordLayers wl = word_layers(javil_wordmark(), 1, st);
+    std::vector<uint32_t> px(wl.px.size());
+    for (size_t i = 0; i < wl.px.size(); ++i) px[i] = wl.px[i] == WordLayers::Fill ? bgra(pal.highlight) : 0u;
+    const RectI h = m.content(l.header);
+    g.pixels(1, wl.w, wl.h, px, float(h.l), float(h.t), sc);
+  }
 
   // Cards.
   for (const SettingsCard& c : l.cards) {

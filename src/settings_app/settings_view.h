@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "core/backdrop.h"
 #include "core/settings.h"
 #include "core/settings_layout.h"
 #include "ui/gfx.h"
@@ -64,6 +65,9 @@ struct ViewMetrics {
   int title_bottom() const { return S(kSettingsTitleBottom); }
   int content_bottom() const { return client_h - S(kSettingsBorder); }
 };
+
+// The woodcut tone map embedded in javil.exe (res/backdrop.bin), read once; nullptr if it is missing.
+const ToneMap* backdrop_art();
 
 void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m);
 
