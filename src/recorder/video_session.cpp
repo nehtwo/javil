@@ -215,16 +215,29 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
                            : target.monitors.empty() ? nullptr
                                                      : reinterpret_cast<HMONITOR>(monitors[target.monitors[0]].id);
 
+  // A window that is gone by now closed; any other refusal from D3D11 or Windows.Graphics.Capture is the GPU path.
+  const auto capture_failed = [&] {
+    return window && !IsWindow(reinterpret_cast<HWND>(target.hwnd)) ? uint32_t(WindowClosed) : uint32_t(GpuFailed);
+  };
   HRESULT hr = video::create_gpu(first_monitor, s.gpu);
-  if (FAILED(hr)) return hr;
-  if (FAILED(hr = s.capture.open(target, monitors))) return hr;
+  if (FAILED(hr)) {
+    s.warnings |= GpuFailed;
+    return hr;
+  }
+  if (FAILED(hr = s.capture.open(target, monitors))) {
+    s.warnings |= capture_failed();
+    return hr;
+  }
   const RectI rect = even_rect(target.rect);
   Size canvas{rect.w(), rect.h()};
   if (window) {
     const Size ws = s.capture.window_size();
     canvas = {ws.w & ~1, ws.h & ~1};
   }
-  if (canvas.w < 2 || canvas.h < 2) return E_INVALIDARG;
+  if (canvas.w < 2 || canvas.h < 2) {  // an item with no size: capture refused this window, or it is gone
+    if (window) s.warnings |= capture_failed();
+    return E_INVALIDARG;
+  }
 
   if (FAILED(hr = MFStartup(MF_VERSION, MFSTARTUP_LITE))) return hr;
   s.mf.started = true;
@@ -245,6 +258,7 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
   hr = s.compositor.init(s.gpu, canvas, s.choice.out, window, {desk.w(), desk.h()});
   if (SUCCEEDED(hr)) hr = s.capture.start(s.gpu, s.compositor, [&s](uint32_t w) { s.end(w); }, s.choice.fps);
   if (FAILED(hr)) {
+    s.warnings |= capture_failed();
     s.capture.stop();
     s.encoder.abandon();
     DeleteFileW(out_path.c_str());

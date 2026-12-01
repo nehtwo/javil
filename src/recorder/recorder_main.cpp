@@ -120,6 +120,10 @@ void wait_for_stop(const VideoSession& session) {
 
 int record(CaptureMode initial, TrayLink& link) {
   const Settings settings = load_settings(settings_path());
+  if (!media_foundation_present()) {  // before the picker: nothing could be recorded anyway
+    link.send_result(failed_result(MediaMissing, L""));
+    return 6;
+  }
 
   g_stop.picking = true;
   bool pick_failed = false;
@@ -132,6 +136,10 @@ int record(CaptureMode initial, TrayLink& link) {
 
   uint32_t warnings = 0;
   const SaveDirChoice dir = choose_save_dir(settings.save_dir, default_save_dir(), ensure_dir);
+  if (!dir.usable) {  // neither the chosen folder nor Videos\javil can be written
+    link.send_result(failed_result(SaveFailed, L""));
+    return 7;
+  }
   if (dir.fell_back) warnings |= SaveDirFallback;
   SYSTEMTIME now{};
   GetLocalTime(&now);
@@ -148,7 +156,7 @@ int record(CaptureMode initial, TrayLink& link) {
   LARGE_INTEGER qpc_start{};
   QueryPerformanceCounter(&qpc_start);
   const HRESULT hr = session.start(*target, settings, path, qpc_start.QuadPart);
-  if (FAILED(hr)) {  // no file exists (start deletes a partial one): the folder or the GPU path failed
+  if (FAILED(hr)) {  // no file exists (start deletes a partial one); session.warnings() names the cause it knows
     wchar_t msg[96];
     swprintf_s(msg, L"javil: recording failed to start, hr=0x%08lX\n", static_cast<unsigned long>(hr));
     OutputDebugStringW(msg);
@@ -174,6 +182,15 @@ int record(CaptureMode initial, TrayLink& link) {
 }
 
 }  // namespace
+
+bool media_foundation_present() {
+  for (const wchar_t* dll : {L"mfplat.dll", L"mfreadwrite.dll"}) {
+    HMODULE m = LoadLibraryExW(dll, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!m) return false;
+    FreeLibrary(m);
+  }
+  return true;
+}
 
 int run_recorder(CaptureMode initial) {
   // An STA, as winrt::init_apartment(single_threaded) would make; WGC delivers frames on its own threads.

@@ -42,7 +42,8 @@ class VideoSession {
   // The clip's length: the video ticks written (the last one included) at the chosen frame rate. Valid after stop().
   int64_t duration_ms() const;
 
-  // Warning bits: StepDown, Hdr, DiskFull, WindowClosed, MonitorLost, MicBlocked, AppNotRunning, AudioFailed
+  // Warning bits: StepDown, Hdr, DiskFull, WriteFailed, WindowClosed, MonitorLost, MicBlocked, AppNotRunning,
+  // AudioFailed; after a failed start(), GpuFailed or WindowClosed when that was the cause.
   uint32_t warnings() const;
   EncodeChoice choice() const;
   IMFSinkWriter* writer();

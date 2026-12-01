@@ -140,7 +140,8 @@ std::optional<CaptureTarget> target_from_spec(CaptureMode mode, const TargetSpec
 // [--app-pid <pid>]. Settings come from settings.ini; --fps and --res override them for this run only, and so do the
 // audio flags: when any of --mic, --system, --app, --app-pid is given, exactly those sources are on (--app-pid stands
 // in for the picked window's process). Prints `saved=<path> out=<W>x<H> fps=<n> warnings=<hex> audio=<0|1>` to the
-// parent's console and exits 0 once the file is saved.
+// parent's console and exits 0 once the file is saved. A start that fails prints `failed hr=<hex> warnings=<hex>` and
+// exits 3; no Media Foundation (N editions) exits 5.
 int run_record_headless(int argc, wchar_t** argv) {
   const auto mode = mode_from_key(argv[2]);
   const wchar_t* spec_arg = arg_value(argc, argv, L"--target");
@@ -174,6 +175,7 @@ int run_record_headless(int argc, wchar_t** argv) {
     if (app_pid == 0) return 1;
   }
   video_debug_force_software(has_arg(argc, argv, L"--software"));
+  if (!media_foundation_present()) return 5;
   wchar_t full[MAX_PATH * 4];
   const DWORD n = GetFullPathNameW(out_arg, DWORD(std::size(full)), full, nullptr);
   if (n == 0 || n >= std::size(full)) return 1;
@@ -189,7 +191,14 @@ int run_record_headless(int argc, wchar_t** argv) {
     LARGE_INTEGER start{}, freq{}, now{};
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&start);
-    if (target && SUCCEEDED(session.start(*target, settings, path, start.QuadPart))) {
+    const HRESULT started = target ? session.start(*target, settings, path, start.QuadPart) : E_INVALIDARG;
+    if (target && FAILED(started)) {
+      wchar_t line[96];
+      swprintf_s(line, L"failed hr=0x%08lX warnings=0x%x\r\n", static_cast<unsigned long>(started),
+                 unsigned(session.warnings()));
+      write_line(nullptr, line);
+    }
+    if (SUCCEEDED(started)) {
       const int64_t end = start.QuadPart + int64_t(seconds * double(freq.QuadPart));
       for (;;) {
         QueryPerformanceCounter(&now);

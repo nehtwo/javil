@@ -32,6 +32,10 @@ void cancel_picker();
 // tray (when there is one). Initialises COM (STA) itself; returns the process exit code (0: saved or cancelled).
 int run_recorder(CaptureMode initial);
 
+// mfplat.dll and mfreadwrite.dll are in System32. Windows N editions without the Media Feature Pack lack them, and
+// the first delay-loaded Media Foundation call would crash the recorder: check before recording.
+bool media_foundation_present();
+
 // Debug only (javil.exe --pick --capturable): skip WDA_EXCLUDEFROMCAPTURE so screenshots can show the overlay.
 void picker_debug_allow_capture(bool on);
 
