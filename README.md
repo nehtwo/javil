@@ -164,5 +164,7 @@ notification bits in `src/core/format.h`.
 
 ## Licences
 
+javil is released under the MIT License. See `LICENSE`.
+
 javil embeds IBM Plex Mono (regular and bold) under the SIL Open Font License 1.1. See `THIRD_PARTY_NOTICES.md` and
 `res/fonts/IBMPlexMono-LICENSE.txt`.
