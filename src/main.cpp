@@ -261,5 +261,9 @@ int run(int argc, wchar_t** argv) {
 }  // namespace javil
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+  // First: every later LoadLibrary (the delay-load helper's d3d11, dxgi, d2d1, mfplat, ... included) searches
+  // System32 only, never the folder a portable javil.exe was dropped in (DLL planting). Static imports get the same
+  // rule from /DEPENDENTLOADFLAG in CMakeLists.txt.
+  SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
   return javil::run(__argc, __wargv);
 }

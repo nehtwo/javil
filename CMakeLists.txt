@@ -87,6 +87,9 @@ if(JAVIL_DELAYLOAD_DLLS)
   endforeach()
   target_link_libraries(javil PRIVATE delayimp.lib)
 endif()
+# 0x800 = LOAD_LIBRARY_SEARCH_SYSTEM32: the loader resolves javil.exe's own imports from System32, never from the
+# folder the portable exe sits in. main.cpp's SetDefaultDllDirectories covers delay-loads and LoadLibrary.
+target_link_options(javil PRIVATE /DEPENDENTLOADFLAG:0x800)
 target_include_directories(javil PRIVATE ${CMAKE_BINARY_DIR})  # lets rc.exe find javil.ico
 set_source_files_properties(res/javil.rc PROPERTIES OBJECT_DEPENDS ${JAVIL_ICO})
 add_dependencies(javil javil_ico)
