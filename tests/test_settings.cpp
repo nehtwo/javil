@@ -115,3 +115,15 @@ TEST(settings_path_is_under_appdata) {
   const std::wstring tail = L"\\javil\\settings.ini";
   CHECK(p.size() > tail.size() && p.substr(p.size() - tail.size()) == tail);
 }
+
+TEST(settings_disallowed_keys_fall_back_to_defaults) {  // a hand-edited ini can't bind what Settings refuses
+  auto tmp = javil_test::tmp_path(L"badkeys.ini");
+  javil_test::write_file(tmp, L"[keys]\nregion=A\nwindow=ALT+F4\ndesktop_region=CTRL+ALT+X\nfull_screen=PRTSC\nstop=\n");
+  auto r = load_settings(tmp);
+  CHECK(hotkey_to_string(r.hotkeys[(int)HotkeyAction::Region]) == L"ALT+SHIFT+R");   // no modifier
+  CHECK(hotkey_to_string(r.hotkeys[(int)HotkeyAction::Window]) == L"ALT+SHIFT+W");   // Alt+F4
+  CHECK(hotkey_to_string(r.hotkeys[(int)HotkeyAction::DesktopRegion]) == L"CTRL+ALT+X");  // allowed: kept
+  CHECK(hotkey_to_string(r.hotkeys[(int)HotkeyAction::FullScreen]) == L"PRTSC");     // PrintScreen alone is allowed
+  CHECK(r.hotkeys[(int)HotkeyAction::Stop].empty());                                  // unbound stays unbound
+  DeleteFileW(tmp.c_str());
+}

@@ -14,8 +14,6 @@ constexpr const wchar_t* kModeKeys[] = {L"region", L"desktop", L"window", L"scre
 constexpr wchar_t kBarPrefix[] = L"REC MODE  ";
 constexpr wchar_t kBarEsc[] = L"[ ESC ]";
 
-bool inside(const RectI& r, PointI p) { return p.x >= r.l && p.x < r.r && p.y >= r.t && p.y < r.b; }
-
 RectI clamp_rect(RectI r, const RectI& c) {
   return {std::clamp(r.l, c.l, c.r), std::clamp(r.t, c.t, c.b), std::clamp(r.r, c.l, c.r), std::clamp(r.b, c.t, c.b)};
 }
@@ -77,7 +75,7 @@ RectI grip_rect(RectI r, Grip g, int size) {
 
 Grip grip_at(RectI r, PointI p, int size) {
   for (Grip g : kGrips)  // corners first
-    if (inside(grip_rect(r, g, size), p)) return g;
+    if (contains(grip_rect(r, g, size), p)) return g;
   return Grip::None;
 }
 
@@ -104,7 +102,7 @@ RegionSelect::Press RegionSelect::press(PointI p, int grip_size) {
       at_press_ = *rect_;
       return Press::Grip;
     }
-    if (inside(*rect_, p)) return Press::Nothing;
+    if (contains(*rect_, p)) return Press::Nothing;
   }
   active_ = true;
   grip_ = Grip::None;

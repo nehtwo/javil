@@ -4,6 +4,7 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <string_view>
 
 namespace javil {
 
@@ -33,9 +34,18 @@ const wchar_t* warning_text(uint32_t bit) {
     case MonitorLost: return L"Screen disconnected. Recording stopped.";
     case SaveDirFallback: return L"Save folder unavailable. Saved to Videos\\javil instead.";
     case AudioFailed: return L"Sound could not be recorded. Saved without it.";
+    case MediaMissing: return L"Media Feature Pack is missing. Install it from Settings > Apps > Optional features.";
+    case WriteFailed: return L"Encoder stopped. Saved what was recorded.";
+    case GpuFailed: return L"Graphics capture is not available here. Update the graphics driver.";
+    case SaveFailed: return L"Can't write to the save folder. Pick another in Settings.";
   }
   return L"";
 }
+
+constexpr uint32_t kLastWarning = SaveFailed;
+// What ended or prevented a recording; the other warnings only describe a saved clip.
+constexpr uint32_t kFailureCauses = DiskFull | WindowClosed | MonitorLost | MediaMissing | WriteFailed | GpuFailed |
+                                    SaveFailed;
 
 }  // namespace
 
@@ -76,8 +86,8 @@ std::wstring saved_body(const SavedInfo& info) {
   size_t slash = info.path.find_last_of(L"\\/");
   std::wstring name = slash == std::wstring::npos ? info.path : info.path.substr(slash + 1);
   std::wstring out = name + L" ... " + format_duration(info.duration_ms) + L" ... " + format_size(info.bytes);
-  for (uint32_t bit = 1; bit <= AudioFailed; bit <<= 1) {
-    if (!(info.warnings & bit)) continue;
+  for (uint32_t bit = 1; bit <= kLastWarning; bit <<= 1) {
+    if (!(info.warnings & bit) || bit == RecorderFailed) continue;
     out += L"\n";
     if (bit == StepDown) {
       out += L"Too big for this graphics card. Recorded at " + std::to_wstring(info.out_w) + L" × " +
@@ -86,21 +96,38 @@ std::wstring saved_body(const SavedInfo& info) {
       out += warning_text(bit);
     }
   }
-  return out;
+  return clamp_balloon_body(out);
 }
 
 std::wstring failed_title() { return L"RECORDING FAILED"; }
-std::wstring failed_body() { return L"Recorder stopped unexpectedly. Try again."; }
+
+std::wstring failed_body(uint32_t warnings) {
+  std::wstring out;
+  for (uint32_t bit = 1; bit <= kLastWarning; bit <<= 1) {
+    if (!(warnings & bit & kFailureCauses)) continue;
+    if (!out.empty()) out += L"\n";
+    out += warning_text(bit);
+  }
+  if (out.empty()) out = L"Recorder stopped unexpectedly. Try again.";
+  return clamp_balloon_body(out);
+}
+
+std::wstring clamp_balloon_body(const std::wstring& body, size_t max_chars) {
+  if (body.size() <= max_chars) return body;
+  constexpr std::wstring_view kMore = L"\n...";
+  // Whole lines while they leave room for "\n...".
+  size_t keep = 0;
+  for (size_t nl = body.find(L'\n'); nl != std::wstring::npos && nl + kMore.size() <= max_chars;
+       nl = body.find(L'\n', nl + 1))
+    keep = nl;
+  if (keep == 0) return body.substr(0, max_chars - 3) + L"...";  // the first line alone is too long
+  return body.substr(0, keep) + std::wstring(kMore);
+}
 
 SaveDirChoice choose_save_dir(const std::wstring& configured, const std::wstring& default_dir,
                               const std::function<bool(const std::wstring&)>& ensure) {
-  if (configured.empty()) {
-    ensure(default_dir);
-    return {default_dir, false};
-  }
-  if (ensure(configured)) return {configured, false};
-  ensure(default_dir);
-  return {default_dir, true};
+  if (!configured.empty() && ensure(configured)) return {configured, false, true};
+  return {default_dir, !configured.empty(), ensure(default_dir)};
 }
 
 std::wstring default_save_dir() {

@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -85,6 +86,7 @@ struct NotifySaved {
   bool operator==(const NotifySaved& o) const;
 };
 struct NotifyFailed {
+  uint32_t warnings = 0;  // the failed result's Warning bits; 0 when the recorder exited without a result
   bool operator==(const NotifyFailed&) const = default;
 };
 
@@ -94,6 +96,12 @@ using TrayAction = std::variant<SpawnRecorder, SendStop, SpawnSettings, FocusSet
 // Recorder argument for a capture action; empty for Stop.
 std::string recorder_mode(HotkeyAction a);
 SavedInfo to_saved_info(const RecordResultMsg& r);
+// A result's path the tray may act on: empty (a cancel or a failure before any file), or a .mp4 (any case) with
+// no `"` in it, since it ends up on explorer.exe's command line.
+bool result_path_ok(std::wstring_view path);
+// The one notification on the first run (no settings.ini when the tray started). `region` is the Region hotkey.
+std::wstring first_run_title();
+std::wstring first_run_body(Hotkey region);
 
 // Pure tray state machine: at most one recorder and one settings child at a time.
 class TrayController {

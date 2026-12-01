@@ -33,6 +33,10 @@ struct WindowInfo {
   std::wstring title;
 };
 
+bool contains(const RectI& r, PointI p);  // right/bottom exclusive
+RectI intersect(const RectI& a, const RectI& b);  // may be empty (w() or h() <= 0)
+RectI unite(const RectI& a, const RectI& b);      // bounding box
+
 RectI normalize(PointI a, PointI b);
 std::optional<size_t> monitor_at(PointI p, std::span<const MonitorInfo> mons);
 RectI desktop_bounds(std::span<const MonitorInfo> mons);

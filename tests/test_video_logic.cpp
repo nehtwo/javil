@@ -109,11 +109,24 @@ TEST(video_catch_up_from) {
 }
 
 TEST(video_write_failure_warning) {
-  // Any failed write or blit mid-recording is reported as DiskFull ("Disk full. Saved what fit."), the spec's
-  // row for "disk full / write error".
-  CHECK_EQ(write_failure_warning(int32_t(0x80070070)), uint32_t(DiskFull));  // ERROR_DISK_FULL
-  CHECK_EQ(write_failure_warning(int32_t(0x80004005)), uint32_t(DiskFull));  // E_FAIL
-  CHECK_EQ(write_failure_warning(int32_t(0x887A0005)), uint32_t(DiskFull));  // DXGI_ERROR_DEVICE_REMOVED
-  CHECK_EQ(write_failure_warning(0), 0u);                                    // S_OK
-  CHECK_EQ(write_failure_warning(1), 0u);                                    // S_FALSE: a skipped tick
+  // DiskFull only when the disk really is full; any other failed write or blit is WriteFailed.
+  CHECK_EQ(write_failure_warning(int32_t(0x80070070), false), uint32_t(DiskFull));  // ERROR_DISK_FULL
+  CHECK_EQ(write_failure_warning(int32_t(0x80070027), false), uint32_t(DiskFull));  // ERROR_HANDLE_DISK_FULL
+  CHECK_EQ(write_failure_warning(int32_t(0x80004005), false), uint32_t(WriteFailed));  // E_FAIL
+  CHECK_EQ(write_failure_warning(int32_t(0x887A0005), false), uint32_t(WriteFailed));  // DXGI_ERROR_DEVICE_REMOVED
+  CHECK_EQ(write_failure_warning(int32_t(0x80004005), true), uint32_t(DiskFull));  // E_FAIL with the disk low
+  CHECK_EQ(write_failure_warning(0, true), 0u);                                     // S_OK
+  CHECK_EQ(write_failure_warning(1, false), 0u);                                    // S_FALSE: a skipped tick
+}
+
+TEST(video_encoder_capability_errors) {  // these step the choice down; anything else goes to the software encoder
+  for (uint32_t hr : {0xC00D36B4u /* MF_E_INVALIDMEDIATYPE */, 0xC00D36BDu /* MF_E_INVALIDTYPE */,
+                      0xC00D5212u /* MF_E_TOPO_CODEC_NOT_FOUND */, 0x80070057u /* E_INVALIDARG */,
+                      0xC00D36B7u /* MF_E_UNSUPPORTED_REPRESENTATION */, 0xC00D3E98u /* MF_E_UNSUPPORTED_FORMAT */,
+                      0xC00D36D0u /* MF_E_UNSUPPORTED_RATE */, 0xC00D6D76u /* MF_E_UNSUPPORTED_D3D_TYPE */,
+                      0xC00D3709u /* MF_E_UNSUPPORTED_MEDIATYPE_AT_D3D_FEATURE_LEVEL */})
+    CHECK(is_encoder_capability_error(int32_t(hr)));
+  for (uint32_t hr : {0x80004005u /* E_FAIL */, 0x8007000Eu /* E_OUTOFMEMORY */, 0x80070005u /* E_ACCESSDENIED */,
+                      0x887A0005u /* DXGI_ERROR_DEVICE_REMOVED */, 0xC00D36B2u /* MF_E_INVALIDREQUEST */, 0u, 1u})
+    CHECK(!is_encoder_capability_error(int32_t(hr)));
 }

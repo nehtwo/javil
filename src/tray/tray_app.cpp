@@ -177,7 +177,7 @@ std::optional<TrayEvent> apply(Tray& t, const TrayAction& a) {
         } else if constexpr (std::is_same_v<T, NotifySaved>) {
           show_balloon(t, saved_title(), saved_body(x.info), x.info.path);
         } else if constexpr (std::is_same_v<T, NotifyFailed>) {
-          show_balloon(t, failed_title(), failed_body(), L"");
+          show_balloon(t, failed_title(), failed_body(x.warnings), L"");
         }
         return std::nullopt;
       },

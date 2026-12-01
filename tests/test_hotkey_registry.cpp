@@ -83,3 +83,8 @@ TEST(hotkey_try_replies) {
   CHECK_EQ(try_hotkey_reply(held, TryHotkeyMsg{0, 0x8000, 'X'}, free), kTryHotkeyNotAllowed);
 }
 static_assert(kTryHotkeyOk != 0 && kTryHotkeyInUse != 0 && kTryHotkeyNotAllowed != 0, "0 must never mean success");
+TEST(hotkey_held_reply) {  // WM_JAVIL_QUERY_HELD: the capture actions held, with bit 31 marking a real reply
+  CHECK_EQ(held_reply(keys(R, D, W, F, S)), LRESULT(0x8000000F));  // Stop is not a capture action
+  CHECK_EQ(held_reply(keys(R, D, {}, F, {})), LRESULT(0x8000000B));
+  CHECK_EQ(held_reply({}), LRESULT(0x80000000));  // holds nothing: still a valid reply
+}

@@ -15,6 +15,13 @@ HeldHotkeys rebind_hotkeys(const HeldHotkeys& held, const HeldHotkeys& wanted, b
   return now;
 }
 
+LRESULT held_reply(const HeldHotkeys& held) {
+  LRESULT r = kQueryHeldValid;
+  for (int i = 0; i < static_cast<int>(HotkeyAction::Stop); ++i)
+    if (!held[size_t(i)].empty()) r |= LRESULT(1) << i;
+  return r;
+}
+
 LRESULT try_hotkey_reply(const HeldHotkeys& held, const TryHotkeyMsg& m,
                          const std::function<bool(Hotkey)>& try_register) {
   constexpr uint32_t kMods = MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_WIN;

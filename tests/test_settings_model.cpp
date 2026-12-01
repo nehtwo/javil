@@ -134,3 +134,24 @@ TEST(resolution_radio_order) {
   CHECK_EQ(std::wstring(resolution_label(resolution_at(5))), std::wstring(L"480"));
   CHECK_EQ(resolution_index(ResolutionCap::P1080), 3);
 }
+
+TEST(keys_not_held_from_the_tray_reply) {
+  auto k = default_keys();
+  CHECK_EQ(keys_not_held(k, LRESULT(0x8000000F)), 0u);                     // all held
+  CHECK_EQ(keys_not_held(k, LRESULT(0x8000000B)), 1u << int(HotkeyAction::Window));  // Window taken elsewhere
+  CHECK_EQ(keys_not_held(k, LRESULT(0x0000000B)), 0u);  // no valid bit: no answer (failed send), say nothing
+  CHECK_EQ(keys_not_held(k, 0), 0u);
+  k[int(HotkeyAction::Window)] = Hotkey{};                               // unbound: nothing to hold
+  CHECK_EQ(keys_not_held(k, LRESULT(0x80000000)), 0xFu & ~(1u << int(HotkeyAction::Window)));
+}
+
+TEST(keys_in_use_message) {
+  CHECK(keys_in_use_message(0).empty());
+  CHECK(keys_in_use_message(1u << int(HotkeyAction::Window)) == L"RECORD WINDOW: IN USE BY ANOTHER APP. PICK ANOTHER.");
+  CHECK(keys_in_use_message(1u << int(HotkeyAction::Region)) == L"RECORD REGION: IN USE BY ANOTHER APP. PICK ANOTHER.");
+  // Too long with the advice: the shorter form.
+  CHECK(keys_in_use_message(1u << int(HotkeyAction::DesktopRegion)) == L"RECORD DESKTOP REGION: IN USE BY ANOTHER APP.");
+  CHECK(keys_in_use_message(1u << int(HotkeyAction::FullScreen)) == L"RECORD FULL SCREEN: IN USE BY ANOTHER APP.");
+  CHECK(keys_in_use_message(0x5) == L"2 KEYS IN USE BY ANOTHER APP. PICK OTHERS.");
+  for (uint32_t m = 1; m < 16; ++m) CHECK(keys_in_use_message(m).size() <= kKeyMessageChars);
+}

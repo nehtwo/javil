@@ -33,17 +33,39 @@ uint32_t bitrate_for(Size out, int fps) {
   return (uint32_t)std::clamp(bps, 4'000'000LL, 60'000'000LL);
 }
 
+// `src` scaled to fit inside `box` (aspect kept, never upscaled), even, at least 2x2.
+static Size fit_within(Size src, Size box) {
+  long long w = src.w, h = src.h;
+  if (w > box.w) {
+    h = h * box.w / w;
+    w = box.w;
+  }
+  if (h > box.h) {
+    w = w * box.h / std::max(h, 1LL);
+    h = box.h;
+  }
+  return {even_min2(int(w)), even_min2(int(h))};
+}
+
 std::optional<EncodeChoice> next_step_down(Size src, EncodeChoice current) {
   static const ResolutionCap caps[] = {ResolutionCap::P2160, ResolutionCap::P1440, ResolutionCap::P1080,
                                        ResolutionCap::P720, ResolutionCap::P480};
   for (ResolutionCap c : caps) {
-    if (cap_height(c) < current.out.h) return EncodeChoice{output_size(src, c), current.fps};
+    if (cap_height(c) < current.out.h)
+      return EncodeChoice{fit_within(output_size(src, c), {kMaxEncodeWidth, cap_height(c)}), current.fps};
   }
+  if (current.out.w > kMaxEncodeWidth)  // a wide strip: no height step left, so the width comes down
+    return EncodeChoice{fit_within(src, {kMaxEncodeWidth, current.out.h}), current.fps};
   static const int steps[] = {120, 60, 30, 24};
   for (int f : steps) {
     if (f < current.fps) return EncodeChoice{current.out, f};
   }
   return std::nullopt;
+}
+
+Size align16_down(Size s) {
+  auto side = [](int v) { return v >= 16 ? v & ~15 : even_min2(v); };
+  return {side(s.w), side(s.h)};
 }
 
 std::vector<int> fps_choices(int max_refresh_hz) {

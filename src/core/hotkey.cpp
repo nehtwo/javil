@@ -72,6 +72,24 @@ std::wstring hotkey_to_string(Hotkey h) {
   return s + buf;
 }
 
+std::wstring hotkey_display(Hotkey h) {
+  if (h.empty()) return L"None";
+  std::wstring s;
+  if (h.mods & MOD_CONTROL) s += L"Ctrl+";
+  if (h.mods & MOD_ALT) s += L"Alt+";
+  if (h.mods & MOD_SHIFT) s += L"Shift+";
+  if (h.mods & MOD_WIN) s += L"Win+";
+  std::wstring key = hotkey_to_string(Hotkey{0, h.vk});
+  if (key == L"PRTSC") return s + L"PrintScreen";
+  if (key == L"PGUP") return s + L"PgUp";
+  if (key == L"PGDN") return s + L"PgDn";
+  if (key.size() > 1 && !key.starts_with(L"VK_")) {  // SPACE -> Space, NUM5 -> Num5; F12 stays
+    for (size_t i = 1; i < key.size(); ++i)
+      if (key[i] >= L'A' && key[i] <= L'Z') key[i] = wchar_t(key[i] - L'A' + L'a');
+  }
+  return s + key;
+}
+
 std::optional<Hotkey> hotkey_from_string(std::wstring_view text) {
   const std::wstring s = upper(text);
   if (s == L"NONE") return Hotkey{};

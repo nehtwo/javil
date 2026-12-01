@@ -26,6 +26,10 @@ enum Warning : uint32_t {
   AudioFailed = 256,
   // Not a balloon line: the recorder failed before anything usable was saved (the tray shows RECORDING FAILED).
   RecorderFailed = 512,
+  MediaMissing = 1024,  // N editions without the Media Feature Pack: no mfplat.dll
+  WriteFailed = 2048,   // a frame or sound write failed for a reason other than a full disk
+  GpuFailed = 4096,     // no D3D11 device, or Windows.Graphics.Capture refused the target
+  SaveFailed = 8192,    // neither the save folder nor the default folder can be written
 };
 
 struct SavedInfo {
@@ -39,11 +43,16 @@ struct SavedInfo {
 std::wstring saved_title();
 std::wstring saved_body(const SavedInfo& info);
 std::wstring failed_title();
-std::wstring failed_body();
+// The cause lines for a failed result's warnings (DiskFull, WindowClosed, MonitorLost and the four start and write
+// failures); `Recorder stopped unexpectedly. Try again.` when none is set (a crash sends no result: 0).
+std::wstring failed_body(uint32_t warnings);
+// A notification body fits szInfo (255 characters): whole first lines are kept, then `...`.
+std::wstring clamp_balloon_body(const std::wstring& body, size_t max_chars = 255);
 
 struct SaveDirChoice {
   std::wstring dir;
-  bool fell_back;
+  bool fell_back;  // the configured folder failed; `dir` is the default folder
+  bool usable;     // `dir` can be written (false: SaveFailed)
 };
 SaveDirChoice choose_save_dir(const std::wstring& configured, const std::wstring& default_dir,
                               const std::function<bool(const std::wstring&)>& ensure_dir);

@@ -25,10 +25,18 @@ struct EncodeChoice {
   int fps;
 };
 
+// Widest H.264 output hardware encoders commonly take; a step-down never produces a wider one.
+inline constexpr int kMaxEncodeWidth = 4096;
+
 int cap_height(ResolutionCap cap);  // 0 for Original
 Size output_size(Size src, ResolutionCap cap);
 uint32_t bitrate_for(Size out, int fps);
+// The choice after `current` when the encoder refuses it: the next lower height cap (and never wider than
+// kMaxEncodeWidth), else the width alone brought down to kMaxEncodeWidth, else the next lower frame rate. Every step
+// is strictly smaller, so the ladder ends. nullopt at the bottom.
 std::optional<EncodeChoice> next_step_down(Size src, EncodeChoice current);
+// Both sides rounded down to a multiple of 16 (some AMD and Intel encoders need it); a side under 16 keeps its size.
+Size align16_down(Size s);
 std::vector<int> fps_choices(int max_refresh_hz);
 RectI fit_rect(Size content, Size box);
 

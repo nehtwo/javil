@@ -141,7 +141,7 @@ void VideoSession::Impl::pace() {
       swprintf_s(msg, L"javil: frame write failed at tick %lld, hr=0x%08lX\n", static_cast<long long>(tick),
                  static_cast<unsigned long>(hr));
       OutputDebugStringW(msg);
-      end(write_failure_warning(hr));
+      end(write_failure_warning(hr, disk_low()));
       write_failed = true;
       break;
     }
@@ -154,7 +154,7 @@ void VideoSession::Impl::pace() {
         wchar_t msg[96];
         swprintf_s(msg, L"javil: audio write failed, hr=0x%08lX\n", static_cast<unsigned long>(hr));
         OutputDebugStringW(msg);
-        end(write_failure_warning(hr));
+        end(write_failure_warning(hr, disk_low()));
         write_failed = true;
         break;
       }
@@ -266,7 +266,7 @@ void VideoSession::stop() {
     s.finalized = true;
     if (s.has_audio && s.choice.fps > 0) {  // the rest of the sound, padded with silence to the video's end
       const HRESULT hr = s.write_audio_until(s.video_end_tick * kMixRate / s.choice.fps);
-      if (FAILED(hr)) s.warnings |= write_failure_warning(hr);
+      if (FAILED(hr)) s.warnings |= write_failure_warning(hr, s.disk_low());
     }
     s.saved = SUCCEEDED(s.encoder.finalize());
     if (!s.saved && s.disk_low()) s.warnings |= DiskFull;

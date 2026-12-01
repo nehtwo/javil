@@ -5,9 +5,17 @@
 
 namespace javil {
 
-namespace {
-
 bool contains(const RectI& r, PointI p) { return p.x >= r.l && p.x < r.r && p.y >= r.t && p.y < r.b; }
+
+RectI intersect(const RectI& a, const RectI& b) {
+  return {std::max(a.l, b.l), std::max(a.t, b.t), std::min(a.r, b.r), std::min(a.b, b.b)};
+}
+
+RectI unite(const RectI& a, const RectI& b) {
+  return {std::min(a.l, b.l), std::min(a.t, b.t), std::max(a.r, b.r), std::max(a.b, b.b)};
+}
+
+namespace {
 
 int64_t dist2(const RectI& r, PointI p) {
   int64_t dx = p.x < r.l ? r.l - p.x : (p.x >= r.r ? p.x - (r.r - 1) : 0);

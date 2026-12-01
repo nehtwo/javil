@@ -54,3 +54,9 @@ TEST(region_start_off_monitor_uses_nearest) {
   auto r = region_for_drag({-100, 100}, {-50, 300}, CaptureMode::Region, mons);
   CHECK(r == RectI{-100, 180, -50, 300});
 }
+TEST(rect_helpers) {
+  const RectI a{0, 0, 10, 10}, b{5, -5, 20, 6};
+  CHECK(contains(a, {0, 0}) && contains(a, {9, 9}) && !contains(a, {10, 5}) && !contains(a, {5, -1}));
+  CHECK(intersect(a, b) == RectI{5, 0, 10, 6});
+  CHECK(unite(a, b) == RectI{0, -5, 20, 10});
+}

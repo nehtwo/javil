@@ -71,3 +71,12 @@ TEST(modifier_keys) {
   CHECK(!is_modifier_vk('W'));
   CHECK(!is_modifier_vk(VK_SNAPSHOT));
 }
+TEST(hotkey_display_names) {  // the mixed-case form used in notifications
+  CHECK(hotkey_display(Hotkey{MOD_ALT | MOD_SHIFT, 'R'}) == L"Alt+Shift+R");
+  CHECK(hotkey_display(Hotkey{MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_WIN, VK_F12}) == L"Ctrl+Alt+Shift+Win+F12");
+  CHECK(hotkey_display(Hotkey{0, VK_SNAPSHOT}) == L"PrintScreen");
+  CHECK(hotkey_display(Hotkey{MOD_CONTROL, VK_SPACE}) == L"Ctrl+Space");
+  CHECK(hotkey_display(Hotkey{MOD_CONTROL, VK_NEXT}) == L"Ctrl+PgDn");
+  CHECK(hotkey_display(Hotkey{MOD_CONTROL, VK_NUMPAD5}) == L"Ctrl+Num5");
+  CHECK(hotkey_display(Hotkey{}) == L"None");
+}

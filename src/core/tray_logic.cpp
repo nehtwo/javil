@@ -26,6 +26,20 @@ SavedInfo to_saved_info(const RecordResultMsg& r) {
                    r.out_w, r.out_h, r.fps};
 }
 
+bool result_path_ok(std::wstring_view path) {
+  if (path.empty()) return true;
+  if (path.find(L'"') != std::wstring_view::npos || path.size() < 5) return false;
+  return _wcsnicmp(path.data() + path.size() - 4, L".mp4", 4) == 0;
+}
+
+std::wstring first_run_title() { return L"JAVIL IS RUNNING"; }
+
+std::wstring first_run_body(Hotkey region) {
+  std::wstring s = L"It lives in the hidden icons area.";
+  if (!region.empty()) s += L" " + hotkey_display(region) + L" records a region.";
+  return s;
+}
+
 std::vector<TrayAction> TrayController::on(const TrayEvent& e) {
   if (auto* p = std::get_if<CaptureHotkey>(&e)) return capture(p->action);
   if (auto* p = std::get_if<MenuCapture>(&e)) return capture(p->action);
@@ -93,11 +107,11 @@ std::vector<TrayAction> TrayController::recorder_exited() {
   if (!recorder_running_) return {};
   std::vector<TrayAction> out{UnregisterStop{}, IconIdle{}};
   if (!have_result_) {
-    out.push_back(NotifyFailed{});  // exited without reporting: crashed or was killed
+    out.push_back(NotifyFailed{0});  // exited without reporting: crashed or was killed
   } else if (result_.ok) {
     out.push_back(NotifySaved{to_saved_info(result_)});
   } else if (result_.path[0] != L'\0' || result_.warnings != 0) {
-    out.push_back(NotifyFailed{});
+    out.push_back(NotifyFailed{result_.warnings});
   }  // ok=0, no path, no warnings: the picker was cancelled
   recorder_running_ = hello_ = stop_pending_ = recording_ = have_result_ = false;
   result_ = {};

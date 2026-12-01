@@ -122,8 +122,8 @@ Settings load_settings(const std::wstring& p) {
     if (!v) continue;
     if (v->empty()) {
       s.hotkeys[i] = Hotkey{};  // explicitly unbound
-    } else if (auto h = hotkey_from_string(*v)) {
-      s.hotkeys[i] = *h;  // includes NONE
+    } else if (auto h = hotkey_from_string(*v); h && (h->empty() || hotkey_is_allowed(*h))) {
+      s.hotkeys[i] = *h;  // includes NONE; a combination Settings would refuse keeps the default
     }
   }
 

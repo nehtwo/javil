@@ -103,3 +103,28 @@ TEST(tray_saved_info_from_result) {
   TrayController c; c.on(CaptureHotkey{HotkeyAction::Region}); c.on(RecorderResult{r});
   CHECK(has(c.on(RecorderExited{}), NotifySaved{s}));
 }
+TEST(tray_failed_notice_carries_the_warnings) {  // the balloon names the cause the recorder reported
+  TrayController c; c.on(CaptureHotkey{HotkeyAction::Window});
+  RecordResultMsg r{}; r.warnings = RecorderFailed | GpuFailed;
+  c.on(RecorderResult{r});
+  CHECK(has(c.on(RecorderExited{}), NotifyFailed{RecorderFailed | GpuFailed}));
+  TrayController d; d.on(CaptureHotkey{HotkeyAction::Region});
+  CHECK(has(d.on(RecorderExited{}), NotifyFailed{0}));  // exited without a result: a crash
+}
+TEST(tray_result_path_rules) {
+  CHECK(result_path_ok(L""));  // a cancel or a failure before any file
+  CHECK(result_path_ok(L"C:\\v\\javil_2026-11-30_14-03-22.mp4"));
+  CHECK(result_path_ok(L"C:\\v\\A.MP4"));
+  CHECK(!result_path_ok(L"C:\\v\\a.exe"));
+  CHECK(!result_path_ok(L"C:\\v\\a.mp4.lnk"));
+  CHECK(!result_path_ok(L"C:\\v\" /e,calc \"a.mp4"));
+  CHECK(!result_path_ok(L".mp4x"));
+}
+TEST(tray_first_run_notice) {
+  CHECK(first_run_title() == L"JAVIL IS RUNNING");
+  CHECK(first_run_body(Hotkey{MOD_ALT | MOD_SHIFT, 'R'}) ==
+        L"It lives in the hidden icons area. Alt+Shift+R records a region.");
+  CHECK(first_run_body(Hotkey{MOD_CONTROL | MOD_WIN, VK_SNAPSHOT}) ==
+        L"It lives in the hidden icons area. Ctrl+Win+PrintScreen records a region.");
+  CHECK(first_run_body(Hotkey{}) == L"It lives in the hidden icons area.");  // Region unbound
+}

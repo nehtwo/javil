@@ -22,9 +22,13 @@ int64_t tick_duration_100ns(int fps);
 // `next` while at most `max_repeats` ticks were missed (they repeat the latest frame), else `now` (no backlog).
 // max_repeats < 0: no limit.
 int64_t catch_up_from(int64_t next, int64_t now, int64_t max_repeats);
-// The Warning bit for a failed frame write (blit or WriteSample) during recording, given its HRESULT: DiskFull for
-// any failure (the spec's "disk full / write error" row), 0 for success codes (S_FALSE is a skipped tick).
-uint32_t write_failure_warning(int32_t hr);
+// The Warning bit for a failed write (frame blit, WriteSample, the last sound, or Finalize), given its HRESULT and
+// whether free space is below the disk-low limit: DiskFull for ERROR_DISK_FULL / ERROR_HANDLE_DISK_FULL or a low
+// disk, WriteFailed for any other failure, 0 for success codes (S_FALSE is a skipped tick).
+uint32_t write_failure_warning(int32_t hr, bool disk_low);
+// An encoder or sink writer refused a choice for what it is (type, size, rate, profile): worth stepping the choice
+// down. Any other failure is not about the choice.
+bool is_encoder_capability_error(int32_t hr);
 
 // One CopySubresourceRegion: `src` in the monitor frame's texture, `dst` its top-left on the canvas.
 struct CanvasCopy {

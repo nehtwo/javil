@@ -1,5 +1,8 @@
 #include "core/video_logic.h"
 
+#include <windows.h>
+#include <mferror.h>  // error codes only; nothing here links Media Foundation
+
 #include <algorithm>
 #include <cwchar>
 
@@ -24,7 +27,37 @@ int64_t catch_up_from(int64_t next, int64_t now, int64_t max_repeats) {
   return max_repeats < 0 || now - next <= max_repeats ? next : now;
 }
 
-uint32_t write_failure_warning(int32_t hr) { return hr < 0 ? uint32_t(DiskFull) : 0u; }
+uint32_t write_failure_warning(int32_t hr, bool disk_low) {
+  if (hr >= 0) return 0;
+  if (disk_low || hr == HRESULT_FROM_WIN32(ERROR_DISK_FULL) || hr == HRESULT_FROM_WIN32(ERROR_HANDLE_DISK_FULL))
+    return DiskFull;
+  return WriteFailed;
+}
+
+bool is_encoder_capability_error(int32_t hr) {
+  switch (HRESULT(hr)) {
+    case MF_E_INVALIDMEDIATYPE:
+    case MF_E_INVALIDTYPE:
+    case MF_E_TOPO_CODEC_NOT_FOUND:
+    case E_INVALIDARG:
+    case MF_E_UNSUPPORTED_REPRESENTATION:
+    case MF_E_UNSUPPORTED_SERVICE:
+    case MF_E_UNSUPPORTED_SCHEME:
+    case MF_E_UNSUPPORTED_BYTESTREAM_TYPE:
+    case MF_E_UNSUPPORTED_TIME_FORMAT:
+    case MF_E_UNSUPPORTED_RATE:
+    case MF_E_UNSUPPORTED_RATE_TRANSITION:
+    case MF_E_UNSUPPORTED_STATE_TRANSITION:
+    case MF_E_UNSUPPORTED_CAPTION:
+    case MF_E_UNSUPPORTED_MEDIATYPE_AT_D3D_FEATURE_LEVEL:
+    case MF_E_UNSUPPORTED_FORMAT:
+    case MF_E_UNSUPPORTED_CHARACTERISTICS:
+    case MF_E_UNSUPPORTED_D3D_TYPE:
+    case MF_E_UNSUPPORTED_CONTENT_PROTECTION_SYSTEM:
+      return true;
+  }
+  return false;
+}
 
 std::optional<CanvasCopy> monitor_copy(RectI monitor, RectI target, Size texture) {
   const RectI inter{std::max(monitor.l, target.l), std::max(monitor.t, target.t), std::min(monitor.r, target.r),

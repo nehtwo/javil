@@ -41,14 +41,7 @@ constexpr const wchar_t* kClasses[] = {kDimClass, kInputClass, kFrameClass, kPie
 bool g_allow_capture = false;
 
 int S(int v, float scale) { return int(std::lround(double(v) * double(scale))); }
-bool inside(const RectI& r, PointI p) { return p.x >= r.l && p.x < r.r && p.y >= r.t && p.y < r.b; }
 bool is_empty(const RectI& r) { return r.w() <= 0 || r.h() <= 0; }
-RectI intersect(const RectI& a, const RectI& b) {
-  return {std::max(a.l, b.l), std::max(a.t, b.t), std::min(a.r, b.r), std::min(a.b, b.b)};
-}
-RectI unite(const RectI& a, const RectI& b) {
-  return {std::min(a.l, b.l), std::min(a.t, b.t), std::max(a.r, b.r), std::max(a.b, b.b)};
-}
 RectI offset(const RectI& r, int dx, int dy) { return {r.l + dx, r.t + dy, r.r + dx, r.b + dy}; }
 PointI centre(const RectI& r) { return {r.l + r.w() / 2, r.t + r.h() / 2}; }
 bool is_region_mode(CaptureMode m) { return m == CaptureMode::Region || m == CaptureMode::Desktop; }
@@ -204,15 +197,15 @@ RectI bar_part_rect(Picker& pk, const ModeBarPart& part) {
 }
 
 int bar_part_at(Picker& pk, PointI p) {
-  if (!pk.bar.shown || !inside(pk.bar.rect, p)) return -1;
+  if (!pk.bar.shown || !contains(pk.bar.rect, p)) return -1;
   const PointI local{p.x - pk.bar.rect.l, p.y - pk.bar.rect.t};
   const auto parts = mode_bar_parts();
   for (size_t i = 0; i < parts.size(); ++i)
-    if (inside(bar_part_rect(pk, parts[i]), local)) return int(i);
+    if (contains(bar_part_rect(pk, parts[i]), local)) return int(i);
   return -1;
 }
 
-bool on_record(const Picker& pk, PointI p) { return pk.record.shown && inside(pk.record.rect, p); }
+bool on_record(const Picker& pk, PointI p) { return pk.record.shown && contains(pk.record.rect, p); }
 
 int grip_hit_size(const Picker& pk) {
   const auto& r = pk.sel.rect();

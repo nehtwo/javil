@@ -23,6 +23,8 @@ std::wstring_view action_label(HotkeyAction a);
 
 // Order CTRL+ALT+SHIFT+WIN+KEY; an empty hotkey is "NONE".
 std::wstring hotkey_to_string(Hotkey h);
+// The mixed-case form for notifications, e.g. "Alt+Shift+R", "Ctrl+PrintScreen"; an empty hotkey is "None".
+std::wstring hotkey_display(Hotkey h);
 // Case-insensitive; "NONE" gives an empty Hotkey; unknown text gives nullopt.
 std::optional<Hotkey> hotkey_from_string(std::wstring_view s);
 

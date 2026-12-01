@@ -28,6 +28,12 @@ struct RebindVerdict {
 RebindVerdict decide_rebind(const std::array<Hotkey, kHotkeyActionCount>& keys, HotkeyAction self, Hotkey h,
                             const std::function<std::optional<LRESULT>()>& ask_tray);
 
+// Capture actions (bit = HotkeyAction index) bound in `keys` that the tray does not hold, from its
+// WM_JAVIL_QUERY_HELD reply: another app had the key when the tray registered it. 0 without kQueryHeldValid.
+uint32_t keys_not_held(const std::array<Hotkey, kHotkeyActionCount>& keys, LRESULT reply);
+// The card-wide line for those keys (fits kKeyMessageChars); empty for 0.
+std::wstring keys_in_use_message(uint32_t not_held);
+
 // The frame-rate radios: the offered choices, plus the saved value if it isn't among them (sorted), so a 120 fps
 // setting on a 60 Hz setup still shows as selected and is never rewritten.
 std::vector<int> fps_radio_values(const std::vector<int>& choices, int saved);

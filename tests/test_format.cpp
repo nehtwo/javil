@@ -33,16 +33,63 @@ TEST(saved_body_copy) {
 TEST(titles_and_failed_copy) {
   CHECK(saved_title() == L"CLIP SAVED");
   CHECK(failed_title() == L"RECORDING FAILED");
-  CHECK(failed_body() == L"Recorder stopped unexpectedly. Try again.");
+  CHECK(failed_body(0) == L"Recorder stopped unexpectedly. Try again.");  // a crash: no result at all
+  CHECK(failed_body(RecorderFailed) == L"Recorder stopped unexpectedly. Try again.");  // no cause given
+}
+TEST(failed_body_names_the_cause) {
+  CHECK(failed_body(RecorderFailed | MediaMissing) ==
+        L"Media Feature Pack is missing. Install it from Settings > Apps > Optional features.");
+  CHECK(failed_body(RecorderFailed | GpuFailed) ==
+        L"Graphics capture is not available here. Update the graphics driver.");
+  CHECK(failed_body(RecorderFailed | SaveFailed) == L"Can't write to the save folder. Pick another in Settings.");
+  CHECK(failed_body(RecorderFailed | WindowClosed) == L"Window closed. Recording stopped.");
+  CHECK(failed_body(RecorderFailed | DiskFull | WriteFailed) ==
+        L"Disk full. Saved what fit.\nEncoder stopped. Saved what was recorded.");
+  // Lines that only describe a saved clip are left out of a failure; StepDown has no size to show.
+  CHECK(failed_body(RecorderFailed | SaveDirFallback | Hdr | MicBlocked | StepDown | AudioFailed | AppNotRunning) ==
+        L"Recorder stopped unexpectedly. Try again.");
+  CHECK(failed_body(RecorderFailed | Hdr | GpuFailed) ==
+        L"Graphics capture is not available here. Update the graphics driver.");
+}
+TEST(saved_body_write_failed_line) {
+  SavedInfo i{L"C:\\v\\a.mp4", 1000, 1024, WriteFailed | RecorderFailed, 1280, 720, 30};
+  CHECK(saved_body(i) == L"a.mp4 ... 00:01 ... 1 KB\nEncoder stopped. Saved what was recorded.");
+}
+TEST(warning_bits_are_distinct) {
+  CHECK_EQ(uint32_t(MediaMissing), 1024u);
+  CHECK_EQ(uint32_t(WriteFailed), 2048u);
+  CHECK_EQ(uint32_t(GpuFailed), 4096u);
+  CHECK_EQ(uint32_t(SaveFailed), 8192u);
+}
+TEST(balloon_body_fits_255) {
+  CHECK(clamp_balloon_body(L"short", 255) == L"short");
+  const std::wstring l1(100, L'a'), l2(100, L'b'), l3(100, L'c');
+  // Whole first lines are kept, then "...".
+  CHECK(clamp_balloon_body(l1 + L"\n" + l2 + L"\n" + l3, 255) == l1 + L"\n" + l2 + L"\n...");
+  CHECK(clamp_balloon_body(std::wstring(300, L'x'), 255) == std::wstring(252, L'x') + L"...");  // one long line
+  const std::wstring exact(255, L'y');
+  CHECK(clamp_balloon_body(exact, 255) == exact);
+  // Every warning at once still fits a balloon.
+  SavedInfo all{L"C:\\v\\javil_2026-11-30_14-03-22_12.mp4", 3723000, 5ull << 30, 0xFFFFu, 7680, 4320, 120};
+  CHECK(saved_body(all).size() <= 255);
+  CHECK(saved_body(all).substr(saved_body(all).size() - 3) == L"...");
+  CHECK(failed_body(0xFFFFu).size() <= 255);
 }
 TEST(save_dir_fallback) {
   auto ok = [](auto& d) { return d != L"E:\\gone"; };
   auto a = choose_save_dir(L"E:\\gone", L"C:\\V\\javil", ok);
-  CHECK(a.dir == L"C:\\V\\javil" && a.fell_back);
+  CHECK(a.dir == L"C:\\V\\javil" && a.fell_back && a.usable);
   auto b = choose_save_dir(L"", L"C:\\V\\javil", ok);
-  CHECK(b.dir == L"C:\\V\\javil" && !b.fell_back);
+  CHECK(b.dir == L"C:\\V\\javil" && !b.fell_back && b.usable);
   auto c = choose_save_dir(L"D:\\clips", L"C:\\V\\javil", ok);
-  CHECK(c.dir == L"D:\\clips" && !c.fell_back);
+  CHECK(c.dir == L"D:\\clips" && !c.fell_back && c.usable);
+}
+TEST(save_dir_nothing_writable) {  // the folder and the default both refuse: SaveFailed, not a fallback
+  auto none = [](auto&) { return false; };
+  auto a = choose_save_dir(L"E:\\gone", L"C:\\V\\javil", none);
+  CHECK(!a.usable);
+  auto b = choose_save_dir(L"", L"C:\\V\\javil", none);
+  CHECK(!b.usable && !b.fell_back);
 }
 TEST(ensure_dir_creates_nested) {
   std::wstring base = javil_test::tmp_path(L"fmt");

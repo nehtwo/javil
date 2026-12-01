@@ -14,6 +14,10 @@ inline constexpr wchar_t kMutexName[] = L"Local\\javil.single-instance";
 inline constexpr UINT WM_JAVIL_STOP = WM_APP + 1;           // tray -> recorder
 inline constexpr UINT WM_JAVIL_RELOAD = WM_APP + 2;         // settings -> tray
 inline constexpr UINT WM_JAVIL_OPEN_SETTINGS = WM_APP + 3;  // second instance -> tray
+// settings -> tray (SendMessageTimeout): the reply has bit i set for each capture action (HotkeyAction index 0-3)
+// whose hotkey the tray holds, and kQueryHeldValid always, so a failed send (0) never reads as "holds nothing".
+inline constexpr UINT WM_JAVIL_QUERY_HELD = WM_APP + 4;
+inline constexpr LRESULT kQueryHeldValid = LRESULT(0x80000000u);
 
 // WM_COPYDATA dwData values (child -> tray).
 inline constexpr ULONG_PTR kCopyRecorderHello = 1;     // payload: the recorder's HWND as uint64_t

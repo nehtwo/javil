@@ -22,6 +22,29 @@ RebindVerdict decide_rebind(const std::array<Hotkey, kHotkeyActionCount>& keys, 
   return {false, L"JAVIL DID NOT ANSWER. KEY NOT SAVED. TRY AGAIN."};
 }
 
+uint32_t keys_not_held(const std::array<Hotkey, kHotkeyActionCount>& keys, LRESULT reply) {
+  if (!(reply & kQueryHeldValid)) return 0;
+  uint32_t out = 0;
+  for (int i = 0; i < static_cast<int>(HotkeyAction::Stop); ++i)
+    if (!keys[size_t(i)].empty() && !(reply & (LRESULT(1) << i))) out |= 1u << i;
+  return out;
+}
+
+std::wstring keys_in_use_message(uint32_t not_held) {
+  int count = 0, first = -1;
+  for (int i = 0; i < kHotkeyActionCount; ++i)
+    if (not_held & (1u << i)) {
+      if (first < 0) first = i;
+      ++count;
+    }
+  if (count == 0) return {};
+  if (count > 1) return std::to_wstring(count) + L" KEYS IN USE BY ANOTHER APP. PICK OTHERS.";
+  std::wstring m = std::wstring(action_label(HotkeyAction(first))) + L": IN USE BY ANOTHER APP.";
+  constexpr std::wstring_view kAdvice = L" PICK ANOTHER.";
+  if (m.size() + kAdvice.size() <= kKeyMessageChars) m += kAdvice;
+  return m;
+}
+
 std::vector<int> fps_radio_values(const std::vector<int>& choices, int saved) {
   std::vector<int> v = choices;
   if (std::find(v.begin(), v.end(), saved) == v.end()) {
