@@ -181,31 +181,45 @@ HRESULT Encoder::open(const Gpu& gpu, const std::wstring& path, Size src, Encode
   stepped = false;
   audio_refused_ = false;
   bool begin_retried = false;
+  // One writer for `c`, telling an audio refusal from a video one. Leaves no file behind on failure.
+  const auto attempt = [&](EncodeChoice c, bool hardware) {
+    Refused refused = Refused::Nothing;
+    HRESULT r = try_open(path, c, hardware, audio, refused);
+    if (refused == Refused::AudioStream) {  // the audio stream, not the video: the same writer without it, no audio
+      DeleteFileW(path.c_str());
+      audio = false;
+      audio_refused_ = true;
+      r = try_open(path, c, hardware, false, refused);
+    } else if (refused == Refused::BeginWriting && audio && !begin_retried) {
+      // Audio or video? Once, the same choice without audio tells.
+      begin_retried = true;
+      DeleteFileW(path.c_str());
+      const HRESULT without = try_open(path, c, hardware, false, refused);
+      if (SUCCEEDED(without)) {
+        audio_refused_ = true;
+        r = without;
+      }
+    }
+    if (FAILED(r)) DeleteFileW(path.c_str());  // a refused writer can leave an empty file behind
+    return r;
+  };
+  // Hardware: a choice the encoder refuses for what it is (is_encoder_capability_error) is first retried at a size
+  // aligned to 16 (an AMD/Intel quirk), then stepped down. Any other failure is not about the choice: straight to the
+  // software encoder at `want`. Software has nothing after it, so it steps down on any failure.
   for (bool hardware : {true, false}) {
     if (hardware && g_force_software) continue;
     for (std::optional<EncodeChoice> c = want; c; c = next_step_down(src, *c)) {
-      Refused refused = Refused::Nothing;
-      hr = try_open(path, *c, hardware, audio, refused);
-      if (refused == Refused::AudioStream) {  // the audio stream, not the video: the same writer without it, no audio
-        DeleteFileW(path.c_str());
-        audio = false;
-        audio_refused_ = true;
-        hr = try_open(path, *c, hardware, false, refused);
-      } else if (refused == Refused::BeginWriting && audio && !begin_retried) {
-        // Audio or video? Once, the same choice without audio tells.
-        begin_retried = true;
-        DeleteFileW(path.c_str());
-        const HRESULT without = try_open(path, *c, hardware, false, refused);
-        if (SUCCEEDED(without)) {
-          audio_refused_ = true;
-          hr = without;
-        }
+      hr = attempt(*c, hardware);
+      if (hardware && FAILED(hr) && is_encoder_capability_error(hr)) {
+        const EncodeChoice aligned{align16_down(c->out), c->fps};
+        if (!(aligned.out == c->out)) hr = attempt(aligned, hardware);
       }
       if (SUCCEEDED(hr)) {
+        // An aligned size alone is not a step down: it is the requested choice, a few pixels smaller.
         stepped = !(c->out == want.out && c->fps == want.fps);
         return S_OK;
       }
-      DeleteFileW(path.c_str());  // a refused writer can leave an empty file behind
+      if (hardware && !is_encoder_capability_error(hr)) break;
     }
   }
   return hr;

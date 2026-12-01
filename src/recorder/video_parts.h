@@ -89,8 +89,11 @@ class Encoder {
  public:
   Encoder();
   ~Encoder();
-  // Opens `path` for `want`; if the encoder refuses, steps down (next_step_down from `src`), then tries the software
-  // encoder from `want` and steps down again. `stepped` is set when the result is not `want`. With `audio`, every
+  // Opens `path` for `want`. When a hardware encoder refuses a choice with a capability error
+  // (is_encoder_capability_error), the same choice is retried at align16_down of its size, then the choice steps
+  // down (next_step_down from `src`); any other hardware failure goes straight to the software encoder at `want`,
+  // which steps down on any failure. `stepped` is set when the result is a step down from `want` (an aligned `want`
+  // is not one). With `audio`, every
   // writer also gets an AAC stream (48 kHz stereo, 192 kbps, fed 16-bit PCM). If the writer refuses that stream, the
   // same choice is opened again without it and audio stays off (audio_refused()). The first time BeginWriting fails
   // with audio on, the same choice is also tried once without audio: if that works, audio was the cause

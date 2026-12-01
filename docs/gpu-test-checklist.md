@@ -37,6 +37,19 @@ and looks correct. Write down anything odd.
 4. Note whether the **CLIP SAVED** notification mentions a step down in resolution or frame rate. That is expected
    when the encoder cannot take the size. It is not a failure unless the clip is broken.
 
+## Odd sizes, wide strips, PrintScreen, a long mic run
+
+Some AMD and Intel encoders only take sizes that are multiples of 16. javil then records a few pixels smaller, without
+a step-down note. Tick each row if the clip plays and looks right, and paste the probe output.
+
+| Test | Settings | Steps | Result |
+|---|---|---|---|
+| Odd full screen | Original, 60 fps | On a 1366x768 monitor (or set one to 1366x768 in Settings > System > Display), Full screen (Alt+Shift+F), 10 s. | [ ] |
+| Odd region | Original, 60 fps | Region (Alt+Shift+R), drag about 1001x563 (the size tag shows it), 10 s. | [ ] |
+| Wide strip | Original, 60 fps | Desktop region (Alt+Shift+D), drag a strip about 5000x300. It needs monitors side by side at least 5000 px wide in total; skip it if yours are not. 10 s. The notification may say it stepped down to 4096 wide or less. | [ ] |
+| PrintScreen | any | In Settings, click the Record region box and press PrintScreen. If Windows 11 opens the Snipping Tool instead, turn off Settings > Accessibility > Keyboard > "Use the Print screen key to open screen capture", then try again. Press PrintScreen, record 5 s. | [ ] |
+| 10-minute mic run | Original, 60 fps, Microphone on | Full screen (Alt+Shift+F), talk now and then, stop after 10 minutes. Check that the sound stays in sync with the picture at the end. | [ ] |
+
 ## What to report
 
 1. GPU, driver version, monitor resolution and refresh rate.
