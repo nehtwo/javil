@@ -11,7 +11,7 @@
 
 namespace javil {
 
-inline constexpr int kSettingsW = 444, kSettingsH = 660;
+inline constexpr int kSettingsW = 444, kSettingsH = 645;
 inline constexpr int kSettingsBorder = 2, kSettingsTitleBottom = 26;  // title strip is y 2..26
 inline constexpr int kFocusMargin = 4;                               // the focus outline paints 4 px outside a rect
 inline constexpr size_t kPickerLabelChars = 38;                      // longest app picker label
@@ -30,7 +30,7 @@ struct SettingsLayout {
   RectI title, close;
   RectI mark;  // dithered block before the wordmark
   int wordmark_x = 0, wordmark_y = 0;
-  RectI tagline;
+  RectI header;  // the mark and the wordmark together
   std::array<SettingsCard, 4> cards{};
   RectI res_label, fps_label;
   std::array<RectI, kResolutionCount> res{};

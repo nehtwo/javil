@@ -45,7 +45,8 @@ TEST(settings_layout_fits_the_window) {
     CHECK(c.legend.w() >= body_text_w(c.title.size()) + 8);
   }
   for (size_t i = 1; i < l.cards.size(); ++i) CHECK(l.cards[i].legend.t >= l.cards[i - 1].frame.b);
-  CHECK(l.cards[0].legend.t > l.tagline.b);
+  CHECK(l.cards[0].legend.t > l.header.b);
+  CHECK(inside(l.mark, l.header));
   CHECK(l.saved.t >= l.cards[3].frame.b + 4);
   CHECK(inside(grow(l.saved, 12), {0, 0, kSettingsW, kSettingsH - kSettingsBorder}));
   CHECK(inside(l.key_message, inner(l.cards[2].frame)));

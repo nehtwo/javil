@@ -37,15 +37,15 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   l.title = {kSettingsBorder, kSettingsBorder, kSettingsW - kSettingsBorder, kSettingsTitleBottom};
   l.close = {l.title.r - 2 - body_text_w(5) - 8, l.title.t, l.title.r - 2, l.title.b};
 
-  // Header: a dithered block and the wordmark (5x7 font at scale 3: 21 px high), the tagline under the wordmark.
+  // Header: a dithered block and the wordmark (5 letters of the 5x7 font at scale 3: 87 x 21 px).
   const int top = kSettingsTitleBottom + kGutter;
   l.mark = {kContentL, top, kContentL + 24, top + 21};
   l.wordmark_x = l.mark.r + 8;
   l.wordmark_y = top;
-  l.tagline = {l.wordmark_x, top + 24, kContentR, top + 40};
+  l.header = {l.mark.l, top, l.wordmark_x + (5 * 6 - 1) * 3, top + 21};
 
   // RECORDING: resolution in three columns over two rows, then the frame rates.
-  int y = card(l.cards[0], L"RECORDING", l.tagline.b + 8, 3 * kRow);
+  int y = card(l.cards[0], L"RECORDING", l.header.b + 12, 3 * kRow);
   const int opts = kContentL + body_text_w(12) + 3;  // after "RESOLUTION  "
   l.res_label = at(kContentL, y, body_text_w(10));
   l.fps_label = at(kContentL, y + 2 * kRow, body_text_w(10));

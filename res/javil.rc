@@ -2,3 +2,4 @@
 1 ICON "javil.ico"
 IDR_FONT_REGULAR RCDATA "fonts/IBMPlexMono-Regular.ttf"
 IDR_FONT_BOLD RCDATA "fonts/IBMPlexMono-Bold.ttf"
+IDR_BACKDROP RCDATA "backdrop.bin"

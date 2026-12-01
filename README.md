@@ -7,7 +7,7 @@ C:\> JAVIL.EXE
 Idle cost: no CPU time, about 1.5 MB of private bytes. Recording cost: measured below. Editing: not included.
 ```
 
-javil is one portable `.exe` of about 1.1 MB. It has no installer, no runtime to install, no network access and no
+javil is one portable `.exe` of about 1.2 MB. It has no installer, no runtime to install, no network access and no
 telemetry. It draws its own interface in the QRush style: three flat colours per theme, dithering, IBM Plex Mono,
 square corners.
 
@@ -78,7 +78,8 @@ Open Settings from the tray menu (or launch `javil.exe` a second time). Changes 
 - **Audio:** Microphone, Application Sound (one app's audio, by default the recorded window's app) and All System
   Sounds. All are off by default. Everything is mixed into one AAC track.
 - **Keybinds:** click a box, press the new combination. Esc cancels, Backspace clears.
-- **Theme:** Monochrome (default), Blue Screen, Terminal, Radiation and Paper (light).
+- **Theme:** Monochrome (default), Blue Screen, Terminal, Radiation and Paper (light). The window's background
+  art, an Annunciation woodcut, is dithered in the theme's own colours, so it changes with the theme.
 - **Save to:** the folder for clips.
 - **Start with Windows:** off by default.
 - **Save chime:** a short synthesised chime when a clip is saved. Off by default. It plays after recording has
@@ -112,7 +113,7 @@ Measured on one Windows 11 desktop with an NVIDIA graphics card, a 1440p monitor
 
 | | Measured |
 |---|---|
-| Executable size | 1.14 MB (1,198,080 bytes) |
+| Executable size | 1.18 MB (1,237,504 bytes) |
 | Idle: CPU time used over 60 s | none (the total does not change) |
 | Idle: private bytes | about 1.5 MB (1.47 to 1.54 MB) |
 | Idle: threads | 1 (Windows briefly adds up to 3 or 4 after start-up) |
@@ -167,4 +168,5 @@ notification bits in `src/core/format.h`.
 javil is released under the MIT License. See `LICENSE`.
 
 javil embeds IBM Plex Mono (regular and bold) under the SIL Open Font License 1.1. See `THIRD_PARTY_NOTICES.md` and
-`res/fonts/IBMPlexMono-LICENSE.txt`.
+`res/fonts/IBMPlexMono-LICENSE.txt`. The Settings background art comes from Pixabay under the Pixabay Content
+License; see `THIRD_PARTY_NOTICES.md`.

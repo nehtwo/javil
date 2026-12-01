@@ -14,15 +14,20 @@
 #include <wincodec.h>
 #include <wrl/client.h>
 
+#include <cstdint>
 #include <map>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "core/pixelart.h"
 #include "core/resolution.h"
 #include "core/theme.h"
 
 namespace javil {
+
+// An RCDATA resource embedded in javil.exe; false when it is missing or empty.
+bool load_rcdata(int id, const void*& data, DWORD& size);
 
 struct TextStyle {
   enum Align { Left, Center, Right };
@@ -59,6 +64,9 @@ class Gfx {
   Size measure(std::wstring_view s, TextStyle st);
   void pixel_text(std::string_view s, int x, int y, int scale, Rgb c);
   void pixel_art(const char* const* rows, int n, int x, int y, int scale, const Palette& p);
+  // A cols x rows grid of dot x dot cells from (x, y): `on` where cells[i] is nonzero, else `off`. The bitmap is
+  // kept until the arguments change, so repainting the same grid is a single draw call.
+  void cell_grid(int x, int y, int dot, int cols, int rows, const std::vector<uint8_t>& cells, Rgb off, Rgb on);
   bool save_png(const std::wstring& path);  // WIC target only; call after end()
 
  private:
@@ -85,6 +93,12 @@ class Gfx {
   Microsoft::WRL::ComPtr<IDWriteRenderingParams> aliased_params_;
   std::map<unsigned long long, Microsoft::WRL::ComPtr<IDWriteTextFormat>> formats_;
   std::map<DitherKey, Microsoft::WRL::ComPtr<ID2D1BitmapBrush>> dither_brushes_;
+  struct CellGrid {
+    Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;
+    std::vector<uint8_t> cells;
+    int cols = 0, rows = 0;
+    Rgb off{}, on{};
+  } grid_;
 };
 
 }  // namespace javil

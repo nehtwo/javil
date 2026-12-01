@@ -30,6 +30,7 @@ set(JAVIL_CORE_SOURCES
   src/core/audio_mix.cpp
   src/core/chime.cpp
   src/core/session_logic.cpp
+  src/core/backdrop.cpp
 )
 
 add_library(javil_core STATIC ${JAVIL_CORE_SOURCES})
@@ -91,7 +92,7 @@ endif()
 # folder the portable exe sits in. main.cpp's SetDefaultDllDirectories covers delay-loads and LoadLibrary.
 target_link_options(javil PRIVATE /DEPENDENTLOADFLAG:0x800)
 target_include_directories(javil PRIVATE ${CMAKE_BINARY_DIR})  # lets rc.exe find javil.ico
-set_source_files_properties(res/javil.rc PROPERTIES OBJECT_DEPENDS ${JAVIL_ICO})
+set_source_files_properties(res/javil.rc PROPERTIES OBJECT_DEPENDS "${JAVIL_ICO};${CMAKE_SOURCE_DIR}/res/backdrop.bin")
 add_dependencies(javil javil_ico)
 
 set(JAVIL_TEST_SOURCES
@@ -114,6 +115,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_audio_mix.cpp
   tests/test_chime.cpp
   tests/test_session_logic.cpp
+  tests/test_backdrop.cpp
 )
 
 add_executable(javil_tests ${JAVIL_TEST_SOURCES})

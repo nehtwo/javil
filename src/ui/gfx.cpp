@@ -23,16 +23,6 @@ struct Shared {
   bool ok = false;
 };
 
-bool load_resource(int id, const void*& data, DWORD& size) {
-  HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA);
-  if (!res) return false;
-  HGLOBAL h = LoadResource(nullptr, res);
-  if (!h) return false;
-  data = LockResource(h);
-  size = SizeofResource(nullptr, res);
-  return data && size;
-}
-
 bool build_fonts(Shared& s) {
   if (FAILED(s.dwrite->CreateInMemoryFontFileLoader(&s.loader))) return false;
   if (FAILED(s.dwrite->RegisterFontFileLoader(s.loader.Get()))) return false;
@@ -41,7 +31,7 @@ bool build_fonts(Shared& s) {
   for (int id : {IDR_FONT_REGULAR, IDR_FONT_BOLD}) {
     const void* data = nullptr;
     DWORD size = 0;
-    if (!load_resource(id, data, size)) return false;
+    if (!load_rcdata(id, data, size)) return false;
     ComPtr<IDWriteFontFile> file;
     if (FAILED(s.loader->CreateInMemoryFontFileReference(s.dwrite.Get(), data, size, nullptr, &file))) return false;
     if (FAILED(builder->AddFontFile(file.Get()))) return false;
@@ -72,6 +62,16 @@ D2D1_COLOR_F color_of(Rgb c) { return D2D1::ColorF(c.r / 255.0f, c.g / 255.0f, c
 D2D1_RECT_F rect_f(RectI r) { return D2D1::RectF(float(r.l), float(r.t), float(r.r), float(r.b)); }
 
 }  // namespace
+
+bool load_rcdata(int id, const void*& data, DWORD& size) {
+  HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA);
+  if (!res) return false;
+  HGLOBAL h = LoadResource(nullptr, res);
+  if (!h) return false;
+  data = LockResource(h);
+  size = SizeofResource(nullptr, res);
+  return data && size;
+}
 
 bool Gfx::DitherKey::operator<(const DitherKey& o) const {
   auto k = [](const DitherKey& d) {
@@ -113,6 +113,7 @@ bool Gfx::create_target() {
   hwnd_rt_.Reset();
   brush_.Reset();
   dither_brushes_.clear();
+  grid_.bitmap.Reset();
   if (hwnd_) {
     // dpi 96: one DIP is one physical pixel, so every coordinate stays on whole pixels.
     D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
@@ -171,6 +172,7 @@ HRESULT Gfx::end() {
     hwnd_rt_.Reset();
     brush_.Reset();
     dither_brushes_.clear();
+    grid_.bitmap.Reset();
   }
   return hr;
 }
@@ -299,6 +301,29 @@ void Gfx::pixel_art(const char* const* rows, int n, int x, int y, int scale, con
       fill({x + col * scale, y + row * scale, x + (col + 1) * scale, y + (row + 1) * scale}, c);
     }
   }
+}
+
+void Gfx::cell_grid(int x, int y, int dot, int cols, int rows, const std::vector<uint8_t>& cells, Rgb off, Rgb on) {
+  if (!rt_ || dot < 1 || cols <= 0 || rows <= 0 || cells.size() != size_t(cols) * size_t(rows)) return;
+  CellGrid& gr = grid_;
+  if (!gr.bitmap || gr.cols != cols || gr.rows != rows || !(gr.off == off) || !(gr.on == on) || gr.cells != cells) {
+    gr.bitmap.Reset();
+    // One pixel a cell; DrawBitmap scales it up by `dot` with nearest-neighbour sampling.
+    std::vector<uint32_t> px(cells.size());
+    const uint32_t c_off = bgra(off), c_on = bgra(on);
+    for (size_t i = 0; i < cells.size(); ++i) px[i] = cells[i] ? c_on : c_off;
+    D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.0f, 96.0f);
+    if (FAILED(rt_->CreateBitmap(D2D1::SizeU(UINT(cols), UINT(rows)), px.data(), UINT(cols * 4), bp, &gr.bitmap)))
+      return;
+    gr.cells = cells;
+    gr.cols = cols;
+    gr.rows = rows;
+    gr.off = off;
+    gr.on = on;
+  }
+  const D2D1_RECT_F dst = D2D1::RectF(float(x), float(y), float(x + cols * dot), float(y + rows * dot));
+  rt_->DrawBitmap(gr.bitmap.Get(), dst, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
 }
 
 bool Gfx::save_png(const std::wstring& path) {
