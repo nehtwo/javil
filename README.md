@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/banner.png" alt="Javil, set in blackletter over a dithered Annunciation woodcut" width="420">
+</p>
+
 # javil
 
 A screen recorder that lives in the Windows tray. Press a hotkey, pick what to record, get an MP4.

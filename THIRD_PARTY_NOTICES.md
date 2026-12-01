@@ -16,7 +16,8 @@ The fonts are registered in memory for javil's own windows only. They are not in
 
 ## Annunciation artwork
 
-- **Used for:** the intro's picture and the dithered picture behind the Settings window.
+- **Used for:** the intro's picture, the dithered picture behind the Settings window, and the README banner
+  (`docs/banner.png`).
 - **File:** `res/backdrop.bin`, a 452 x 639 tone map (16 grey levels) made from the 1280 px PNG by
   `scripts/make-backdrop.ps1`. javil dithers it into the current theme's colours when it draws a window.
 - **Original:** "Annunciation with Virgin Mary and Gabriel" line art, uploaded to Pixabay by GDJ.
@@ -26,7 +27,7 @@ The fonts are registered in memory for javil's own windows only. They are not in
 
 ## Jacquard 24 (lettering only)
 
-- **Used for:** the Javil wordmark (Settings header and intro) and the intro's "Onward".
+- **Used for:** the Javil wordmark (Settings header, intro and the README banner) and the intro's "Onward".
 - **Files:** `src/core/wordmark.cpp` holds the two words as pixel grids read off the font's own 43-per-em pixel grid;
   the font file itself is not included.
 - **Author:** The Soft Type Project Authors.
