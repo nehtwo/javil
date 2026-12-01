@@ -112,7 +112,7 @@ Measured on one Windows 11 desktop with an NVIDIA graphics card, a 1440p monitor
 
 | | Measured |
 |---|---|
-| Executable size | 1.13 MB (1,181,184 bytes) |
+| Executable size | 1.14 MB (1,198,080 bytes) |
 | Idle: CPU time used over 60 s | none (the total does not change) |
 | Idle: private bytes | about 1.5 MB (1.47 to 1.54 MB) |
 | Idle: threads | 1 (Windows briefly adds up to 3 or 4 after start-up) |

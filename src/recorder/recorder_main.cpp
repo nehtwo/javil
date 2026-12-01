@@ -183,8 +183,12 @@ int record(CaptureMode initial, TrayLink& link) {
     // The result first, so the tray never waits on the chime; the tray shows the balloon when this process exits.
     link.send_result(saved_result(path, warnings, session.duration_ms(), file_size(path), session.choice()));
   };
-  EndSessionWindow end_session([] { g_stop.requested = true; },
+  EndSessionWindow end_session([&] {
+                                 g_stop.requested = true;
+                                 ending = true;  // no chime while Windows signs out or shuts down
+                               },
                                [&] {
+                                 g_stop.requested = true;  // so wait_for_stop returns once this has run
                                  ending = true;
                                  finish();
                                });
