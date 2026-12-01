@@ -243,7 +243,7 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
   s.mf.started = true;
   s.has_audio = s.audio.wait_open() == S_OK;
   bool stepped = false;
-  const EncodeChoice want{output_size(canvas, settings.resolution), settings.fps};
+  const EncodeChoice want{output_size(canvas, settings.resolution), settings.fps, settings.quality};
   if (FAILED(hr = s.encoder.open(s.gpu, out_path, canvas, want, s.has_audio, stepped))) return hr;
   if (stepped) s.warnings |= StepDown;
   if (s.encoder.audio_refused()) {  // recorded without sound

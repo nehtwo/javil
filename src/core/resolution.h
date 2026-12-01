@@ -23,6 +23,7 @@ struct RectI {
 struct EncodeChoice {
   Size out;
   int fps;
+  Quality quality = Quality::Standard;  // kept through every step-down
 };
 
 // Widest H.264 output hardware encoders commonly take; a step-down never produces a wider one.
@@ -30,7 +31,8 @@ inline constexpr int kMaxEncodeWidth = 4096;
 
 int cap_height(ResolutionCap cap);  // 0 for Original
 Size output_size(Size src, ResolutionCap cap);
-uint32_t bitrate_for(Size out, int fps);
+// Bits per pixel per frame: 0.12 Standard, 0.20 High, 0.32 Max; clamped to 4..100 Mbps.
+uint32_t bitrate_for(Size out, int fps, Quality q);
 // The choice after `current` when the encoder refuses it: the next lower height cap (and never wider than
 // kMaxEncodeWidth), else the width alone brought down to kMaxEncodeWidth, else the next lower frame rate. Every step
 // is strictly smaller, so the ladder ends. nullopt at the bottom.

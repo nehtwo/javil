@@ -28,9 +28,10 @@ Size output_size(Size src, ResolutionCap cap) {
   return {even_min2(w), even_min2(h)};
 }
 
-uint32_t bitrate_for(Size out, int fps) {
-  long long bps = (long long)out.w * out.h * fps * 12 / 100;  // 0.12 bits per pixel
-  return (uint32_t)std::clamp(bps, 4'000'000LL, 60'000'000LL);
+uint32_t bitrate_for(Size out, int fps, Quality q) {
+  const long long bpp100 = q == Quality::Max ? 32 : q == Quality::High ? 20 : 12;  // bits per pixel, times 100
+  const long long bps = (long long)out.w * out.h * fps * bpp100 / 100;
+  return (uint32_t)std::clamp(bps, 4'000'000LL, 100'000'000LL);
 }
 
 // `src` scaled to fit inside `box` (aspect kept, never upscaled), even, at least 2x2.
@@ -52,13 +53,13 @@ std::optional<EncodeChoice> next_step_down(Size src, EncodeChoice current) {
                                        ResolutionCap::P720, ResolutionCap::P480};
   for (ResolutionCap c : caps) {
     if (cap_height(c) < current.out.h)
-      return EncodeChoice{fit_within(output_size(src, c), {kMaxEncodeWidth, cap_height(c)}), current.fps};
+      return EncodeChoice{fit_within(output_size(src, c), {kMaxEncodeWidth, cap_height(c)}), current.fps, current.quality};
   }
   if (current.out.w > kMaxEncodeWidth)  // a wide strip: no height step left, so the width comes down
-    return EncodeChoice{fit_within(src, {kMaxEncodeWidth, current.out.h}), current.fps};
+    return EncodeChoice{fit_within(src, {kMaxEncodeWidth, current.out.h}), current.fps, current.quality};
   static const int steps[] = {120, 60, 30, 24};
   for (int f : steps) {
-    if (f < current.fps) return EncodeChoice{current.out, f};
+    if (f < current.fps) return EncodeChoice{current.out, f, current.quality};
   }
   return std::nullopt;
 }

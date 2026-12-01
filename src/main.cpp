@@ -136,10 +136,10 @@ std::optional<CaptureTarget> target_from_spec(CaptureMode mode, const TargetSpec
 }
 
 // Headless recording (testing and diagnostics): --record <mode> --target <spec> --seconds <n> --out <file>
-// [--fps <n>] [--res <original|2160|1440|1080|720|480>] [--software] [--mic] [--system] [--app <exe>]
-// [--app-pid <pid>]. Settings come from settings.ini; --fps and --res override them for this run only, and so do the
-// audio flags: when any of --mic, --system, --app, --app-pid is given, exactly those sources are on (--app-pid stands
-// in for the picked window's process). Prints `saved=<path> out=<W>x<H> fps=<n> warnings=<hex> audio=<0|1>` to the
+// [--fps <n>] [--res <original|2160|1440|1080|720|480>] [--quality <standard|high|max>] [--software] [--mic] [--system]
+// [--app <exe>] [--app-pid <pid>]. Settings come from settings.ini; --fps, --res and --quality override them for this
+// run only, and so do the audio flags: when any of --mic, --system, --app, --app-pid is given, exactly those sources
+// are on (--app-pid stands in for the picked window's process). Prints `saved=<path> out=<W>x<H> fps=<n> warnings=<hex> audio=<0|1>` to the
 // parent's console and exits 0 once the file is saved. A start that fails prints `failed hr=<hex> warnings=<hex>` and
 // exits 3; no Media Foundation (N editions) exits 5.
 int run_record_headless(int argc, wchar_t** argv) {
@@ -160,6 +160,11 @@ int run_record_headless(int argc, wchar_t** argv) {
     const auto cap = resolution_from_key(res);
     if (!cap) return 1;
     settings.resolution = *cap;
+  }
+  if (const wchar_t* quality = arg_value(argc, argv, L"--quality")) {
+    const auto q = quality_from_key(quality);
+    if (!q) return 1;
+    settings.quality = *q;
   }
   const wchar_t* app_arg = arg_value(argc, argv, L"--app");
   const wchar_t* app_pid_arg = arg_value(argc, argv, L"--app-pid");

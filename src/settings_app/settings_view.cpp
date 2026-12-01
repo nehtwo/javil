@@ -65,6 +65,12 @@ std::vector<Placed> content_widgets(const SettingsView& v, const ViewMetrics& m)
     r.selected = i == fps_sel;
     r.focus = r.selected && v.focus == kCtlFps;
   }
+  for (int i = 0; i < kQualityCount; ++i) {
+    Radio& r = add<Radio>(out, {kCtlQuality, i}, m.content(l.quality[size_t(i)]));
+    r.label = quality_label(Quality(i));
+    r.selected = v.s.quality == Quality(i);
+    r.focus = r.selected && v.focus == kCtlQuality;
+  }
   auto check = [&](int ctl, RectI rect, const wchar_t* label, bool on) {
     Checkbox& c = add<Checkbox>(out, {ctl, 0}, m.content(rect));
     c.label = label;
@@ -173,6 +179,7 @@ RectI focus_rect(const SettingsView& v, int ctl) {
     const int i = fps_selected(v);
     return l.fps[size_t(i < 0 ? 0 : i)];
   }
+  if (ctl == kCtlQuality) return l.quality[size_t(v.s.quality)];
   if (ctl >= kCtlKey0 && ctl < kCtlKey0 + kHotkeyActionCount) return l.key_box[size_t(ctl - kCtlKey0)];
   switch (ctl) {
     case kCtlMic: return l.mic;
@@ -211,7 +218,7 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
   const int pad = m.S(2);
   auto plate = [&](RectI r) { g.fill({r.l - pad, r.t - pad, r.r + pad, r.b + pad}, pal.base); };
   plate(m.content(l.header));
-  for (RectI r : {l.res_label, l.fps_label, l.theme_label, l.save_label, l.save_path}) plate(m.content(r));
+  for (RectI r : {l.res_label, l.fps_label, l.quality_label, l.theme_label, l.save_label, l.save_path}) plate(m.content(r));
   for (int a = 0; a < kHotkeyActionCount; ++a) {
     plate(m.content(l.key_label[size_t(a)]));
     plate(m.content(l.key_dots[size_t(a)]));
@@ -233,6 +240,7 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
   }
   g.text(L"RESOLUTION", m.content(l.res_label), pal.highlight, body);
   g.text(L"FRAME RATE", m.content(l.fps_label), pal.highlight, body);
+  g.text(L"QUALITY", m.content(l.quality_label), pal.highlight, body);
   for (int a = 0; a < kHotkeyActionCount; ++a) {
     g.text(action_label(HotkeyAction(a)), m.content(l.key_label[size_t(a)]), pal.highlight, body);
     const size_t n = action_label(HotkeyAction(a)).size();  // label, a space, then dots up to the leader column

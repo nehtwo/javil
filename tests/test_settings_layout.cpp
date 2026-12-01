@@ -62,6 +62,15 @@ TEST(settings_layout_fps_radios) {
   CHECK_EQ(l.fps[0].l, l.res[0].l);
 }
 
+TEST(settings_layout_quality_radios) {
+  const SettingsLayout l = settings_layout(kAllFps, 21);
+  CHECK_EQ(l.quality[0].l, l.res[0].l);
+  CHECK_EQ(l.quality[0].t, l.fps[0].b);  // the row under the frame rates
+  CHECK_EQ(l.quality_label.t, l.quality[0].t);
+  CHECK_EQ(l.quality[0].w(), body_text_w(8 + 4) + 8);  // "( ) STANDARD" plus the 4 px insets
+  for (size_t i = 1; i < l.quality.size(); ++i) CHECK(l.quality[i].l >= l.quality[i - 1].r + 8);
+}
+
 TEST(settings_layout_text_widths) {
   CHECK_EQ(body_text_w(10), 84);
   CHECK_EQ(body_text_w(12), 101);

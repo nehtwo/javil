@@ -95,6 +95,20 @@ void set_system_sound(Settings& s, bool on) {
   if (on) s.app_sound = false;
 }
 
+std::wstring_view quality_key(Quality q) {
+  switch (q) {
+    case Quality::High: return L"high";
+    case Quality::Max: return L"max";
+    default: return L"standard";
+  }
+}
+
+std::optional<Quality> quality_from_key(std::wstring_view key) {
+  for (Quality q : {Quality::Standard, Quality::High, Quality::Max})
+    if (key == quality_key(q)) return q;
+  return std::nullopt;
+}
+
 std::optional<ResolutionCap> resolution_from_key(std::wstring_view key) {
   for (const auto& e : kRes)
     if (key == e.key) return e.cap;
@@ -109,6 +123,9 @@ Settings load_settings(const std::wstring& p) {
   }
   if (auto v = read_raw(p, L"recording", L"fps")) {
     if (auto n = parse_int(*v); n && std::find(std::begin(kFps), std::end(kFps), *n) != std::end(kFps)) s.fps = *n;
+  }
+  if (auto v = read_raw(p, L"recording", L"quality")) {
+    if (auto q = quality_from_key(*v)) s.quality = *q;
   }
 
   s.mic = read_bool(p, L"audio", L"microphone", s.mic);
@@ -152,6 +169,7 @@ bool save_settings(const std::wstring& p, const Settings& s) {
     if (e.cap == s.resolution) res = e.key;
   w(L"recording", L"resolution", res);
   w(L"recording", L"fps", std::to_wstring(s.fps));
+  w(L"recording", L"quality", std::wstring(quality_key(s.quality)));
 
   w(L"audio", L"microphone", b(s.mic));
   w(L"audio", L"application", b(s.app_sound));

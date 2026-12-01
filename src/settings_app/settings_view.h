@@ -14,6 +14,7 @@ namespace javil {
 enum SettingsCtl : int {
   kCtlRes,
   kCtlFps,
+  kCtlQuality,
   kCtlMic,
   kCtlAppSound,
   kCtlPicker,

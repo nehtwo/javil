@@ -63,4 +63,8 @@ ResolutionCap resolution_at(int i);
 int resolution_index(ResolutionCap cap);
 std::wstring_view resolution_label(ResolutionCap cap);
 
+// Quality radios in display order: STANDARD HIGH MAX (index == int(Quality)).
+inline constexpr int kQualityCount = 3;
+std::wstring_view quality_label(Quality q);
+
 }  // namespace javil

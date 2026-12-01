@@ -10,9 +10,19 @@ TEST(output_size_rules) {
   CHECK(output_size({7680, 2160}, ResolutionCap::P480) == Size{1706, 480});
 }
 TEST(bitrate_rules) {
-  CHECK_EQ(bitrate_for({1920, 1080}, 60), 14929920u);
-  CHECK_EQ(bitrate_for({320, 240}, 24), 4000000u);
-  CHECK_EQ(bitrate_for({7680, 4320}, 120), 60000000u);
+  CHECK_EQ(bitrate_for({1920, 1080}, 60, Quality::Standard), 14929920u);  // 0.12 bits per pixel
+  CHECK_EQ(bitrate_for({1920, 1080}, 60, Quality::High), 24883200u);      // 0.20
+  CHECK_EQ(bitrate_for({1920, 1080}, 60, Quality::Max), 39813120u);       // 0.32
+  CHECK_EQ(bitrate_for({320, 240}, 24, Quality::Max), 4000000u);           // floor
+  CHECK_EQ(bitrate_for({3840, 2160}, 60, Quality::Standard), 59719680u);
+  CHECK_EQ(bitrate_for({3840, 2160}, 60, Quality::Max), 100000000u);  // ceiling
+}
+TEST(step_down_keeps_quality) {
+  const Size src{3840, 2160};
+  auto c = next_step_down(src, {src, 120, Quality::Max});
+  CHECK(c.has_value());
+  CHECK(c->quality == Quality::Max);
+  for (int i = 0; c && i < 32; ++i, c = next_step_down(src, *c)) CHECK(c->quality == Quality::Max);
 }
 TEST(step_down_ladder) {
   Size src{7680, 2160};

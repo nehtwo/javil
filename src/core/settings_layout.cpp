@@ -44,8 +44,8 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   l.wordmark_y = top;
   l.header = {l.mark.l, top, l.wordmark_x + (5 * 6 - 1) * 3, top + 21};
 
-  // RECORDING: resolution in three columns over two rows, then the frame rates.
-  int y = card(l.cards[0], L"RECORDING", l.header.b + 12, 3 * kRow);
+  // RECORDING: resolution in three columns over two rows, then the frame rates, then the quality presets.
+  int y = card(l.cards[0], L"RECORDING", l.header.b + 12, 4 * kRow);
   const int opts = kContentL + body_text_w(12) + 3;  // after "RESOLUTION  "
   l.res_label = at(kContentL, y, body_text_w(10));
   l.fps_label = at(kContentL, y + 2 * kRow, body_text_w(10));
@@ -62,6 +62,12 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
     const RectI r = at(x, y + 2 * kRow, mark_w(std::to_wstring(f).size()));
     l.fps.push_back(r);
     x = r.r + 8;
+  }
+  l.quality_label = at(kContentL, y + 3 * kRow, body_text_w(7));
+  x = opts;
+  for (int i = 0; i < kQualityCount; ++i) {
+    l.quality[size_t(i)] = at(x, y + 3 * kRow, mark_w(quality_label(Quality(i)).size()));
+    x = l.quality[size_t(i)].r + 8;
   }
 
   // AUDIO.
@@ -113,6 +119,7 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
 std::vector<RectI> settings_controls(const SettingsLayout& l) {
   std::vector<RectI> v(l.res.begin(), l.res.end());
   v.insert(v.end(), l.fps.begin(), l.fps.end());
+  v.insert(v.end(), l.quality.begin(), l.quality.end());
   for (RectI r : {l.mic, l.app_sound, l.picker, l.sys_sound}) v.push_back(r);
   v.insert(v.end(), l.key_box.begin(), l.key_box.end());
   v.insert(v.end(), l.theme.begin(), l.theme.end());

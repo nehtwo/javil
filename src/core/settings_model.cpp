@@ -121,4 +121,12 @@ int resolution_index(ResolutionCap cap) {
 
 std::wstring_view resolution_label(ResolutionCap cap) { return kRes[resolution_index(cap)].label; }
 
+std::wstring_view quality_label(Quality q) {
+  switch (q) {
+    case Quality::High: return L"HIGH";
+    case Quality::Max: return L"MAX";
+    default: return L"STANDARD";
+  }
+}
+
 }  // namespace javil

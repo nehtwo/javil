@@ -148,7 +148,7 @@ HRESULT Encoder::try_open(const std::wstring& path, EncodeChoice c, bool hardwar
   ComPtr<IMFMediaType> out, in;
   if (FAILED(hr = MFCreateMediaType(&out)) || FAILED(hr = set_video_common(out.Get(), c))) return hr;
   out->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
-  out->SetUINT32(MF_MT_AVG_BITRATE, bitrate_for(c.out, c.fps));
+  out->SetUINT32(MF_MT_AVG_BITRATE, bitrate_for(c.out, c.fps, c.quality));
   out->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High);
   DWORD stream = 0;
   if (FAILED(hr = w->AddStream(out.Get(), &stream))) return hr;
@@ -211,7 +211,7 @@ HRESULT Encoder::open(const Gpu& gpu, const std::wstring& path, Size src, Encode
     for (std::optional<EncodeChoice> c = want; c; c = next_step_down(src, *c)) {
       hr = attempt(*c, hardware);
       if (hardware && FAILED(hr) && is_encoder_capability_error(hr)) {
-        const EncodeChoice aligned{align16_down(c->out), c->fps};
+        const EncodeChoice aligned{align16_down(c->out), c->fps, c->quality};
         if (!(aligned.out == c->out)) hr = attempt(aligned, hardware);
       }
       if (SUCCEEDED(hr)) {

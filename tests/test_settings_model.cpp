@@ -129,6 +129,12 @@ TEST(exe_names_normalised) {
         std::vector<std::wstring>{L"discord.exe", L"firefox.exe", L"spotify.exe"});
 }
 
+TEST(quality_radio_order) {
+  CHECK_EQ(std::wstring(quality_label(Quality(0))), std::wstring(L"STANDARD"));
+  CHECK_EQ(std::wstring(quality_label(Quality(1))), std::wstring(L"HIGH"));
+  CHECK_EQ(std::wstring(quality_label(Quality(kQualityCount - 1))), std::wstring(L"MAX"));
+}
+
 TEST(resolution_radio_order) {
   CHECK_EQ(std::wstring(resolution_label(resolution_at(0))), std::wstring(L"ORIGINAL"));
   CHECK_EQ(std::wstring(resolution_label(resolution_at(5))), std::wstring(L"480"));

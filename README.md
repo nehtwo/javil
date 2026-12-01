@@ -75,6 +75,9 @@ Open Settings from the tray menu (or launch `javil.exe` a second time). Changes 
 - **Resolution:** Original (default), 2160p, 1440p, 1080p, 720p, 480p. This caps the output height, keeps the aspect
   ratio and never upscales.
 - **Frame rate:** 24, 30, 60 (default), 120. 120 is only offered when a monitor runs at 120 Hz or more.
+- **Quality:** Standard (default), High or Max: the H.264 video bitrate the encoder aims for. At 1080p and 60 fps
+  that is about 15, 25 and 40 Mbps; it scales with the output size and frame rate, between 4 and 100 Mbps. It is an
+  average, so still screens use less. High and Max keep fast games sharper, with bigger files.
 - **Audio:** Microphone, Application Sound (one app's audio, by default the recorded window's app) and All System
   Sounds. All are off by default. Everything is mixed into one AAC track.
 - **Keybinds:** click a box, press the new combination. Esc cancels, Backspace clears.
@@ -113,7 +116,7 @@ Measured on one Windows 11 desktop with an NVIDIA graphics card, a 1440p monitor
 
 | | Measured |
 |---|---|
-| Executable size | 1.18 MB (1,237,504 bytes) |
+| Executable size | 1.18 MB (1,241,088 bytes) |
 | Idle: CPU time used over 60 s | none (the total does not change) |
 | Idle: private bytes | about 1.5 MB (1.47 to 1.54 MB) |
 | Idle: threads | 1 (Windows briefly adds up to 3 or 4 after start-up) |
@@ -155,7 +158,7 @@ alongside `javil.exe` (see `docs/gpu-test-checklist.md`).
 |---|---|
 | `javil.exe --settings` | Opens Settings (as the tray menu does). |
 | `javil.exe --record <region\|desktop\|window\|screen>` | Runs the picker and records, as a hotkey does. |
-| `javil.exe --record <mode> --target <spec> --seconds <n> --out <file.mp4> [--fps <n>] [--res <original\|2160\|1440\|1080\|720\|480>] [--software] [--mic] [--system] [--app <exe>] [--app-pid <pid>]` | Records without the picker or any window. `<spec>` is `monitor:<i>`, `rect:<l>,<t>,<r>,<b>` or `window:<hex hwnd>`. `--software` skips hardware encoders. Prints `saved=<path> out=<W>x<H> fps=<n> warnings=<hex> audio=<0\|1>`, or `failed hr=<hex> warnings=<hex>` (exit code 3); exit code 5 means Media Foundation is missing. |
+| `javil.exe --record <mode> --target <spec> --seconds <n> --out <file.mp4> [--fps <n>] [--res <original\|2160\|1440\|1080\|720\|480>] [--quality <standard\|high\|max>] [--software] [--mic] [--system] [--app <exe>] [--app-pid <pid>]` | Records without the picker or any window. `<spec>` is `monitor:<i>`, `rect:<l>,<t>,<r>,<b>` or `window:<hex hwnd>`. `--software` skips hardware encoders. Prints `saved=<path> out=<W>x<H> fps=<n> warnings=<hex> audio=<0\|1>`, or `failed hr=<hex> warnings=<hex>` (exit code 3); exit code 5 means Media Foundation is missing. |
 | `javil.exe --pick <mode> [--out <file>] [--capturable]` | Runs the picker only and prints what was picked. `--capturable` lets screenshots show the overlay. |
 | `javil.exe --render-test <file.png> --theme <key> --scale <f>` | Draws the widget sampler into a PNG. |
 | `javil.exe --render-settings <file.png> --theme <key> --scale <f>` | Draws the Settings window into a PNG. |

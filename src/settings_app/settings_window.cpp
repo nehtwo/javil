@@ -289,6 +289,10 @@ void activate(App& a, CtlRef t, int x) {
       if (s.fps == a.v.fps_values[size_t(t.sub)]) return;
       s.fps = a.v.fps_values[size_t(t.sub)];
       break;
+    case kCtlQuality:
+      if (s.quality == Quality(t.sub)) return;
+      s.quality = Quality(t.sub);
+      break;
     case kCtlTheme:
       if (s.theme == ThemeId(t.sub)) return;
       s.theme = ThemeId(t.sub);
@@ -341,6 +345,7 @@ void arrow(App& a, int delta, bool vertical) {
       activate(a, {kCtlFps, radio_move(cur, int(a.v.fps_values.size()), delta)}, -1);
       break;
     }
+    case kCtlQuality: activate(a, {kCtlQuality, radio_move(int(s.quality), kQualityCount, delta)}, -1); break;
     case kCtlTheme: activate(a, {kCtlTheme, radio_move(int(s.theme), 5, delta)}, -1); break;
     case kCtlVolume: {
       const int value = std::clamp(s.chime_volume + 10 * delta, 0, 100);
@@ -374,7 +379,8 @@ void on_keydown(App& a, UINT vk) {
     case VK_TAB: move_focus(a, GetKeyState(VK_SHIFT) < 0); break;
     case VK_SPACE:
     case VK_RETURN:
-      if (a.v.focus != kCtlRes && a.v.focus != kCtlFps && a.v.focus != kCtlTheme && a.v.focus != kCtlVolume)
+      if (a.v.focus != kCtlRes && a.v.focus != kCtlFps && a.v.focus != kCtlQuality && a.v.focus != kCtlTheme &&
+          a.v.focus != kCtlVolume)
         activate(a, {a.v.focus, 0}, -1);
       break;
     case VK_LEFT: arrow(a, -1, false); break;
