@@ -15,6 +15,29 @@ javil is one portable `.exe` of about 1.3 MB. It has no installer, no runtime to
 telemetry. It draws its own interface in the QRush style: three flat colours per theme, dithering, IBM Plex Mono,
 square corners.
 
+## javil and Snipping Tool
+
+Windows 11's Snipping Tool also records the screen. How they differ:
+
+| | javil | Snipping Tool (Windows 11) |
+|---|---|---|
+| Frame rate | 24, 30, 60 or 120 fps, your choice | No setting |
+| Resolution | Original, or capped at 2160p down to 480p | No setting |
+| Quality / bitrate | Standard, High or Max (about 15, 25 or 40 Mbps at 1080p 60 fps) | No setting |
+| Recording areas | Region, full screen, window, or a region spanning several monitors | Region, full screen or window, one monitor at a time |
+| Window recording | Records the window itself, even if something covers it | Window mode sizes the selection to a window |
+| Audio | Microphone, all system sound, or just one app's sound | Microphone and/or all system sound |
+| Shortcut | Five hotkeys you can change | Win+Shift+R |
+| Editing | None | Trim, and export as a GIF (up to 30 s) |
+| Screenshots | No | Yes |
+| Trust and support | Unsigned (SmartScreen warns), tested only on NVIDIA graphics | Built into Windows, signed, maintained by Microsoft |
+
+Snipping Tool details as of December 2026, from
+[Microsoft Q&A](https://learn.microsoft.com/en-us/answers/questions/4017672/modify-default-recording-quality-of-snipping-tool)
+(its recording quality, resolution and frame rate are fixed) and
+[this guide](https://www.screensnap.pro/blog/snipping-tool-screen-recording-windows). They have not been measured
+side by side.
+
 ## Requirements
 
 - Windows 11. Per-app audio capture needs it. On older Windows, javil shows one message and exits.
