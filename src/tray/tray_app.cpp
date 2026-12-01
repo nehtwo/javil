@@ -52,7 +52,13 @@ struct Tray {
   HWND recorder_wnd = nullptr;  // from the recorder's Hello
   HeldHotkeys held{};  // what is registered under each action id (id = action index + 1)
   std::wstring balloon_path;  // file selected when the last balloon is clicked; empty after a failure
+  bool icon_added = false;
+  // Quit while a recorder runs: Stop was sent; the loop quits once the recorder exits or at quit_deadline.
+  bool quitting = false;
+  ULONGLONG quit_deadline = 0;
 };
+
+constexpr ULONGLONG kQuitWaitMs = 10000;
 
 Tray* g_tray = nullptr;
 
@@ -99,13 +105,16 @@ NOTIFYICONDATAW icon_data(Tray& t) {
   return nid;
 }
 
+// NIM_ADD can fail while Explorer is still starting (e.g. right after sign-in): it is tried twice here, and again on
+// every TaskbarCreated.
 void add_icon(Tray& t) {
   NOTIFYICONDATAW nid = icon_data(t);
   nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
   nid.uCallbackMessage = WM_TRAY_CALLBACK;
   nid.hIcon = t.icon;
   wcscpy_s(nid.szTip, L"javil");
-  Shell_NotifyIconW(NIM_ADD, &nid);
+  t.icon_added = Shell_NotifyIconW(NIM_ADD, &nid) || Shell_NotifyIconW(NIM_ADD, &nid);
+  if (!t.icon_added) return;
   nid.uVersion = NOTIFYICON_VERSION_4;
   Shell_NotifyIconW(NIM_SETVERSION, &nid);
 }
@@ -242,8 +251,15 @@ void show_menu(Tray& t, int x, int y) {
   } else if (cmd == kMenuSettings) {
     feed(t, MenuSettings{});
   } else if (cmd == kMenuQuit) {
-    if (t.recorder_wnd) PostMessageW(t.recorder_wnd, WM_JAVIL_STOP, 0, 0);  // let a recording save
-    PostQuitMessage(0);
+    if (!t.ctl.recorder_running()) {
+      PostQuitMessage(0);
+    } else if (!t.quitting) {
+      // Stop (through the controller, so a recorder that has not said hello yet gets it too), then wait for the
+      // recorder to finalize the clip and exit, so its notification is shown. message_loop quits after that.
+      t.quitting = true;
+      t.quit_deadline = GetTickCount64() + kQuitWaitMs;
+      feed(t, MenuStop{});
+    }
   }
 }
 
@@ -255,24 +271,39 @@ LRESULT try_hotkey(Tray& t, const TryHotkeyMsg& m) {
   });
 }
 
-LRESULT on_copydata(Tray& t, const COPYDATASTRUCT& cd) {
+// The sender's window (WM_COPYDATA's wParam) belongs to the recorder process this tray started.
+bool from_our_recorder(const Tray& t, HWND sender) {
+  if (!t.recorder || !sender) return false;
+  DWORD pid = 0;
+  GetWindowThreadProcessId(sender, &pid);
+  return pid != 0 && pid == GetProcessId(t.recorder);
+}
+
+LRESULT on_copydata(Tray& t, HWND sender, const COPYDATASTRUCT& cd) {
   switch (cd.dwData) {
     case kCopyRecorderHello: {
-      if (cd.cbData != sizeof(uint64_t) || !cd.lpData || !t.ctl.recorder_running()) return FALSE;
+      if (cd.cbData != sizeof(uint64_t) || !cd.lpData || !t.ctl.recorder_running() || !from_our_recorder(t, sender))
+        return FALSE;
       uint64_t hwnd;
       std::memcpy(&hwnd, cd.lpData, sizeof hwnd);
       t.recorder_wnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(hwnd));
+      if (!from_our_recorder(t, t.recorder_wnd)) {  // Stop goes only to a window of that process
+        t.recorder_wnd = nullptr;
+        return FALSE;
+      }
       feed(t, RecorderHello{});
       return TRUE;
     }
     case kCopyRecordingStarted:
+      if (!from_our_recorder(t, sender)) return FALSE;
       feed(t, RecordingStarted{});
       return TRUE;
     case kCopyResult: {
-      if (cd.cbData != sizeof(RecordResultMsg) || !cd.lpData) return FALSE;
+      if (cd.cbData != sizeof(RecordResultMsg) || !cd.lpData || !from_our_recorder(t, sender)) return FALSE;
       RecorderResult r{};
       std::memcpy(&r.msg, cd.lpData, sizeof r.msg);
       r.msg.path[MAX_PATH - 1] = L'\0';
+      if (!result_path_ok(r.msg.path)) return FALSE;  // the path ends up on explorer.exe's command line
       feed(t, r);
       return TRUE;
     }
@@ -286,13 +317,10 @@ LRESULT on_copydata(Tray& t, const COPYDATASTRUCT& cd) {
   return FALSE;
 }
 
-LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+// kTrayClass (message-only): hotkeys and every IPC message. Nothing else can address it by broadcast.
+LRESULT CALLBACK msg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   Tray* t = g_tray;
   if (!t) return DefWindowProcW(hwnd, msg, wp, lp);
-  if (t->taskbar_created && msg == t->taskbar_created) {  // Explorer restarted: the icon is gone
-    add_icon(*t);
-    return 0;
-  }
   switch (msg) {
     case WM_HOTKEY: {
       int id = static_cast<int>(wp);
@@ -304,13 +332,28 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     }
     case WM_COPYDATA:
-      return on_copydata(*t, *reinterpret_cast<const COPYDATASTRUCT*>(lp));
+      return on_copydata(*t, reinterpret_cast<HWND>(wp), *reinterpret_cast<const COPYDATASTRUCT*>(lp));
     case WM_JAVIL_RELOAD:
       reload(*t);
       return 0;
     case WM_JAVIL_OPEN_SETTINGS:
       feed(*t, OpenSettingsRequest{});
       return 0;
+    case WM_JAVIL_QUERY_HELD:  // Settings: which capture keys did RegisterHotKey give us
+      return held_reply(t->held);
+  }
+  return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+// kShellClass (hidden top-level): only TaskbarCreated and the notify icon's callback.
+LRESULT CALLBACK shell_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  Tray* t = g_tray;
+  if (!t) return DefWindowProcW(hwnd, msg, wp, lp);
+  if (t->taskbar_created && msg == t->taskbar_created) {  // Explorer (re)started: the icon is gone
+    add_icon(*t);
+    return 0;
+  }
+  switch (msg) {
     case WM_TRAY_CALLBACK:
       switch (LOWORD(lp)) {  // NOTIFYICON_VERSION_4: event in LOWORD(lParam), anchor point in wParam
         case NIN_SELECT:
@@ -331,10 +374,11 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 bool create_windows(Tray& t) {
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof wc;
-  wc.lpfnWndProc = wnd_proc;
+  wc.lpfnWndProc = msg_proc;
   wc.hInstance = t.inst;
   wc.lpszClassName = kTrayClass;
   if (!RegisterClassExW(&wc)) return false;
+  wc.lpfnWndProc = shell_proc;
   wc.lpszClassName = kShellClass;
   if (!RegisterClassExW(&wc)) return false;
   t.msg_wnd = CreateWindowExW(0, kTrayClass, L"javil", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, t.inst, nullptr);
@@ -344,8 +388,16 @@ bool create_windows(Tray& t) {
 }
 
 // Blocks in MsgWaitForMultipleObjectsEx on the child process handles and the message queue: no timers, no threads.
+// While quitting it also wakes at quit_deadline.
 int message_loop(Tray& t) {
   for (;;) {
+    if (t.quitting && !t.recorder) return 0;  // the recorder finalized, sent its result and exited
+    DWORD timeout = INFINITE;
+    if (t.quitting) {
+      const ULONGLONG now = GetTickCount64();
+      if (now >= t.quit_deadline) return 0;  // it did not exit in time: it still saves on its own
+      timeout = DWORD(t.quit_deadline - now);
+    }
     HANDLE handles[2];
     bool is_recorder[2];
     DWORD n = 0;
@@ -358,7 +410,8 @@ int message_loop(Tray& t) {
       is_recorder[n++] = false;
     }
 
-    DWORD r = MsgWaitForMultipleObjectsEx(n, handles, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    DWORD r = MsgWaitForMultipleObjectsEx(n, handles, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    if (r == WAIT_TIMEOUT) continue;  // only while quitting: the top of the loop gives up
     if (r < WAIT_OBJECT_0 + n) {
       DWORD i = r - WAIT_OBJECT_0;
       CloseHandle(handles[i]);  // drop it from the wait set before anything else
@@ -416,7 +469,9 @@ int run_tray() {
   ImmDisableIME(static_cast<DWORD>(-1));
   Tray t;
   t.inst = GetModuleHandleW(nullptr);
-  t.settings = load_settings(settings_path());
+  const std::wstring ini = settings_path();
+  const bool first_run = GetFileAttributesW(ini.c_str()) == INVALID_FILE_ATTRIBUTES;
+  t.settings = load_settings(ini);
   g_tray = &t;
   int code = 1;
   if (create_windows(t)) {
@@ -425,6 +480,12 @@ int run_tray() {
     add_icon(t);
     bind_hotkeys(t, false);
     refresh_autostart();
+    if (first_run && t.icon_added) {
+      // Once: the icon is easy to miss under the hidden icons arrow. Writing the defaults makes the next start a
+      // normal one.
+      show_balloon(t, first_run_title(), first_run_body(t.settings.hotkeys[size_t(HotkeyAction::Region)]), L"");
+      save_settings(ini, t.settings);
+    }
     code = message_loop(t);
 
     NOTIFYICONDATAW nid = icon_data(t);
