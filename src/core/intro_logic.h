@@ -72,6 +72,10 @@ struct ScrollCells {
   int parchment_t = 0, parchment_b = 0;  // its rows [t, b)
   std::vector<uint8_t> px;
 };
-ScrollCells scroll_cells(float progress, int full_w, int h);
+// `compact`: for small scrolls (the screenshot toolbar's buttons and menus): narrower curls, a one-cell outline,
+// a shallower edge band and gentler waves, so a little parchment is left to put things on.
+ScrollCells scroll_cells(float progress, int full_w, int h, bool compact = false);
+// The curled ends' width in cells for a scroll `h` cells tall.
+int scroll_curl_width(int h, bool compact);
 
 }  // namespace javil

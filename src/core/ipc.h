@@ -9,6 +9,7 @@ namespace javil {
 inline constexpr wchar_t kTrayClass[] = L"javil.tray";  // message-only window
 inline constexpr wchar_t kRecorderClass[] = L"javil.recorder";
 inline constexpr wchar_t kSettingsClass[] = L"javil.settings";
+inline constexpr wchar_t kShotClass[] = L"javil.shot";    // the screenshot editor (--shot)
 inline constexpr wchar_t kIntroClass[] = L"javil.intro";  // the start-up intro, before Settings opens
 inline constexpr wchar_t kMutexName[] = L"Local\\javil.single-instance";
 

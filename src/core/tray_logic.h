@@ -73,6 +73,9 @@ struct SpawnSettings {
 struct FocusSettings {
   bool operator==(const FocusSettings&) const = default;
 };
+struct SpawnShot {  // javil.exe --shot: select, capture and annotate a screenshot
+  bool operator==(const SpawnShot&) const = default;
+};
 struct RegisterStop {
   bool operator==(const RegisterStop&) const = default;
 };
@@ -94,8 +97,8 @@ struct NotifyFailed {
   bool operator==(const NotifyFailed&) const = default;
 };
 
-using TrayAction = std::variant<SpawnRecorder, SendStop, SpawnSettings, FocusSettings, RegisterStop, UnregisterStop,
-                                IconRecording, IconIdle, NotifySaved, NotifyFailed>;
+using TrayAction = std::variant<SpawnRecorder, SendStop, SpawnSettings, FocusSettings, SpawnShot, RegisterStop,
+                                UnregisterStop, IconRecording, IconIdle, NotifySaved, NotifyFailed>;
 
 // Recorder argument for a capture action; empty for Stop.
 std::string recorder_mode(HotkeyAction a);

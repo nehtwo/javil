@@ -1,3 +1,4 @@
+#include <cstring>
 #include <set>
 
 #include "check.h"
@@ -101,4 +102,14 @@ TEST(ensure_dir_creates_nested) {
 TEST(default_dir_ends_with_javil) {
   std::wstring d = default_save_dir();
   CHECK(d.size() > 6 && d.substr(d.size() - 6) == L"\\javil");
+}
+
+TEST(base64_encode_known_values) {
+  auto enc = [](const char* s) { return base64_encode(std::vector<uint8_t>(s, s + std::strlen(s))); };
+  CHECK(enc("") == "");
+  CHECK(enc("f") == "Zg==");
+  CHECK(enc("fo") == "Zm8=");
+  CHECK(enc("foo") == "Zm9v");
+  CHECK(enc("foobar") == "Zm9vYmFy");
+  CHECK(base64_encode({0x89, 'P', 'N', 'G', 0xFF}) == "iVBOR/8=");
 }

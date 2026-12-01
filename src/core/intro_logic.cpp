@@ -106,12 +106,18 @@ float blotch(int x, int y, int cell) {
 
 }  // namespace
 
-ScrollCells scroll_cells(float progress, int full_w, int h) {
+int scroll_curl_width(int h, bool compact) {
+  h = std::max(h, compact ? 8 : 12);
+  return compact ? std::clamp(h / 5, 3, 8) : std::max(5, h / 4);
+}
+
+ScrollCells scroll_cells(float progress, int full_w, int h, bool compact) {
   ScrollCells s;
   progress = std::clamp(progress, 0.0f, 1.0f);
-  h = std::max(h, 12);
-  const int cw = std::max(5, h / 4);    // a curled end's width
-  const int m = std::max(1, h / 10);    // how far the curls stand out above and below the sheet
+  h = std::max(h, compact ? 8 : 12);
+  const int cw = scroll_curl_width(h, compact);
+  const int m = compact ? 1 : std::max(1, h / 10);  // how far the curls stand out above and below the sheet
+  const int outline = compact ? 0 : 1;              // outline rows beyond the first
   full_w = std::max(full_w, 2 * cw + 1);
   const int span = full_w - 2 * cw;
   const int rx = cw + int(std::lround(progress * float(span)));  // the moving (right) curl's left column
@@ -136,29 +142,33 @@ ScrollCells scroll_cells(float progress, int full_w, int h) {
   s.parchment_l = cw;
   s.parchment_r = rx;
   static constexpr float kTone[] = {0.0f, 0.0f, 0.12f, 0.25f, 0.38f, 0.48f};  // by distance from the edge
+  static constexpr float kToneCompact[] = {0.0f, 0.45f, 0.68f};
   for (int x = cw - 2; x <= rx + 1; ++x) {
     const double fx = double(x);
     const int wave_t = int(std::lround(1.0 + 0.55 * std::sin(fx * 0.23) + 0.6 * std::sin(fx * 0.071 + 1.3)));
     const int wave_b = int(std::lround(1.0 + 0.55 * std::sin(fx * 0.19 + 2.1) + 0.6 * std::sin(fx * 0.083 + 0.4)));
-    const int top = m + std::clamp(wave_t, 0, 2) + (grain(x, 1) % 13 == 0 ? 1 : 0);
-    const int bot = h - m - 1 - std::clamp(wave_b, 0, 2) - (grain(x, 2) % 13 == 0 ? 1 : 0);
+    const int top = m + std::clamp(compact ? wave_t / 2 : wave_t, 0, 2) + (grain(x, 1) % 13 == 0 ? 1 : 0);
+    const int bot = h - m - 1 - std::clamp(compact ? wave_b / 2 : wave_b, 0, 2) - (grain(x, 2) % 13 == 0 ? 1 : 0);
     const int from_curl = std::min(x - cw, rx - 1 - x);  // 0 right beside a curl
     for (int y = top; y <= bot; ++y) {
       const int edge = std::min(y - top, bot - y);
       const uint32_t g = grain(x, y);
-      if (edge <= 1) {  // a two-cell outline
+      if (edge <= outline) {  // the outline: two cells, one when compact
         put(x, y, B);
         continue;
       }
       float cover;
-      if (edge < int(std::size(kTone))) {
+      const float* tone = compact ? kToneCompact : kTone;
+      const int bands = compact ? int(std::size(kToneCompact)) : int(std::size(kTone));
+      if (edge < bands) {
         if (g % 6 == 0) {  // grit along the edge
           put(x, y, B);
           continue;
         }
-        cover = kTone[edge];
+        cover = tone[edge];
       } else {
-        cover = 0.48f + 0.3f * blotch(x, y, std::max(4, h / 4));  // a mid-toned, blotchy parchment
+        // A mid-toned, blotchy parchment; lighter when compact, so small text and icons stay clear on it.
+        cover = compact ? 0.74f + 0.18f * blotch(x, y, 6) : 0.48f + 0.3f * blotch(x, y, std::max(4, h / 4));
         if (g % 31 == 0) {
           put(x, y, D);  // flecks
           continue;

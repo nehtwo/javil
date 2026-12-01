@@ -32,7 +32,7 @@ constexpr int kScratchHotkeyId = 0x100;
 constexpr wchar_t kShellClass[] = L"javil.tray.shell";
 
 enum MenuId : UINT {
-  kMenuCapture = 100,  // + HotkeyAction index, for the four capture actions
+  kMenuCapture = 100,  // + HotkeyAction index, for the four capture actions and the screenshot
   kMenuStop = 110,
   kMenuOpenFolder,
   kMenuSettings,
@@ -173,6 +173,8 @@ std::optional<TrayEvent> apply(Tray& t, const TrayAction& a) {
         } else if constexpr (std::is_same_v<T, SpawnSettings>) {
           t.settings_proc = start_process(own_exe_path(), x.intro ? L"--settings --intro" : L"--settings");
           if (!t.settings_proc) return SettingsExited{};
+        } else if constexpr (std::is_same_v<T, SpawnShot>) {
+          if (HANDLE h = start_process(own_exe_path(), L"--shot")) CloseHandle(h);  // it ends on its own
         } else if constexpr (std::is_same_v<T, FocusSettings>) {
           HWND w = FindWindowW(kSettingsClass, nullptr);
           if (!w) w = FindWindowW(kIntroClass, nullptr);  // Settings is still showing its intro
@@ -231,6 +233,8 @@ void show_menu(Tray& t, int x, int y) {
   AppendMenuW(m, capture_flags, kMenuCapture + static_cast<UINT>(HotkeyAction::Window), L"Record window");
   AppendMenuW(m, capture_flags, kMenuCapture + static_cast<UINT>(HotkeyAction::FullScreen), L"Record full screen");
   AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(m, MF_STRING, kMenuCapture + static_cast<UINT>(HotkeyAction::Screenshot), L"Take screenshot");
+  AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(m, MF_STRING, kMenuOpenFolder, L"Open recordings folder");
   AppendMenuW(m, MF_STRING, kMenuSettings, L"Settings");
   AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -244,7 +248,7 @@ void show_menu(Tray& t, int x, int y) {
   PostMessageW(t.shell_wnd, WM_NULL, 0, 0);
   DestroyMenu(m);
 
-  if (cmd >= kMenuCapture && cmd <= kMenuCapture + static_cast<UINT>(HotkeyAction::FullScreen)) {
+  if (cmd >= kMenuCapture && cmd <= kMenuCapture + static_cast<UINT>(HotkeyAction::Screenshot)) {
     feed(t, MenuCapture{static_cast<HotkeyAction>(cmd - kMenuCapture)});
   } else if (cmd == kMenuStop) {
     feed(t, MenuStop{});

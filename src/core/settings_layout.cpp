@@ -77,7 +77,7 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   l.sys_sound = at(kCheckL, y + 3 * kRow, mark_w(17));  // ALL SYSTEM SOUNDS
 
   // KEYBINDS: label, dotted leader, key box; then one 12 px message line across the card.
-  y = card(l.cards[2], L"KEYBINDS", l.cards[1].frame.b, 4 * kKeyPitch + kRow + 4 + 16);
+  y = card(l.cards[2], L"KEYBINDS", l.cards[1].frame.b, (kHotkeyActionCount - 1) * kKeyPitch + kRow + 4 + 16);
   const int box_l = kContentL + body_text_w(kKeyLeaderChars + 1) + 2;
   for (int a = 0; a < kHotkeyActionCount; ++a) {
     const size_t n = action_label(HotkeyAction(a)).size();
@@ -86,7 +86,8 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
     l.key_dots[size_t(a)] = {kContentL + body_text_w(n + 1), ry, box_l - 4, ry + kRow};
     l.key_box[size_t(a)] = {box_l, ry, kContentR, ry + kRow};
   }
-  l.key_message = {kContentL, y + 4 * kKeyPitch + kRow + 4, kContentR, y + 4 * kKeyPitch + kRow + 4 + 16};
+  const int msg_y = y + (kHotkeyActionCount - 1) * kKeyPitch + kRow + 4;
+  l.key_message = {kContentL, msg_y, kContentR, msg_y + 16};
 
   // GENERAL: theme radios in two columns, save folder, start with Windows, chime and volume.
   y = card(l.cards[3], L"GENERAL", l.cards[2].frame.b, 6 * kRow);

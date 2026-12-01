@@ -17,6 +17,7 @@
 #include "recorder/video_session.h"
 #include "settings_app/intro_window.h"
 #include "settings_app/settings_window.h"
+#include "shot/shot_window.h"
 #include "tray/tray_app.h"
 #include "ui/render_test.h"
 
@@ -76,6 +77,22 @@ int run_render_intro(int argc, wchar_t** argv) {
   const bool ok = render_intro_png(png, *theme, scale, std::wcstoll(ms_arg, nullptr, 10),
                                    hover ? std::wcstof(hover, nullptr) : 0.0f,
                                    zoom ? std::wcstoll(zoom, nullptr, 10) : -1, quote ? _wtoi(quote) : 0);
+  CoUninitialize();
+  return ok ? 0 : 3;
+}
+
+// --render-shot <file.png> --theme <key> --scale <f> [--tool <draw|marker|text|shape|eraser>]
+int run_render_shot(int argc, wchar_t** argv) {
+  const wchar_t* png = arg_value(argc, argv, L"--render-shot");
+  const wchar_t* theme_arg = arg_value(argc, argv, L"--theme");
+  const wchar_t* scale_arg = arg_value(argc, argv, L"--scale");
+  if (!png || !theme_arg || !scale_arg) return 2;
+  const auto theme = theme_from_key(theme_arg);
+  const float scale = std::wcstof(scale_arg, nullptr);
+  if (!theme || !(scale >= 0.5f && scale <= 4.0f)) return 2;
+  const wchar_t* tool = arg_value(argc, argv, L"--tool");
+  if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
+  const bool ok = render_shot_png(png, *theme, scale, tool ? tool : L"");
   CoUninitialize();
   return ok ? 0 : 3;
 }
@@ -289,6 +306,8 @@ int run(int argc, wchar_t** argv) {
   }
   if (std::wcscmp(argv[1], L"--render-settings") == 0) return run_render_settings(argc, argv);
   if (std::wcscmp(argv[1], L"--render-intro") == 0) return run_render_intro(argc, argv);
+  if (std::wcscmp(argv[1], L"--render-shot") == 0) return run_render_shot(argc, argv);
+  if (std::wcscmp(argv[1], L"--shot") == 0) return run_shot();
   if (std::wcscmp(argv[1], L"--settings") == 0) return run_settings(has_arg(argc, argv, L"--intro"));
   if (std::wcscmp(argv[1], L"--autostart") == 0) return run_tray(true);
   if (std::wcscmp(argv[1], L"--pick") == 0) return run_pick(argc, argv);

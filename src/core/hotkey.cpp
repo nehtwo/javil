@@ -52,6 +52,7 @@ std::wstring_view action_label(HotkeyAction a) {
     case HotkeyAction::DesktopRegion: return L"RECORD DESKTOP REGION";
     case HotkeyAction::Window: return L"RECORD WINDOW";
     case HotkeyAction::FullScreen: return L"RECORD FULL SCREEN";
+    case HotkeyAction::Screenshot: return L"TAKE SCREENSHOT";
     case HotkeyAction::Stop: return L"STOP RECORDING";
   }
   return L"";

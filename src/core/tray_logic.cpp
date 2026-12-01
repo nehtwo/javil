@@ -16,6 +16,7 @@ std::string recorder_mode(HotkeyAction a) {
     case HotkeyAction::DesktopRegion: return "desktop";
     case HotkeyAction::Window: return "window";
     case HotkeyAction::FullScreen: return "screen";
+    case HotkeyAction::Screenshot:
     case HotkeyAction::Stop: break;
   }
   return {};
@@ -81,6 +82,8 @@ std::vector<TrayAction> TrayController::on(const TrayEvent& e) {
 }
 
 std::vector<TrayAction> TrayController::capture(HotkeyAction a) {
+  // A screenshot is its own short-lived process, independent of any recording (it allows only one of itself).
+  if (a == HotkeyAction::Screenshot) return {SpawnShot{}};
   std::string mode = recorder_mode(a);
   if (recorder_running_ || mode.empty()) return {};  // while a recorder exists, other capture keys are ignored
   recorder_running_ = true;

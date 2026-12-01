@@ -143,12 +143,13 @@ TEST(resolution_radio_order) {
 
 TEST(keys_not_held_from_the_tray_reply) {
   auto k = default_keys();
-  CHECK_EQ(keys_not_held(k, LRESULT(0x8000000F)), 0u);                     // all held
-  CHECK_EQ(keys_not_held(k, LRESULT(0x8000000B)), 1u << int(HotkeyAction::Window));  // Window taken elsewhere
+  CHECK_EQ(keys_not_held(k, LRESULT(0x8000001F)), 0u);                     // all held (screenshot included)
+  CHECK_EQ(keys_not_held(k, LRESULT(0x8000001B)), 1u << int(HotkeyAction::Window));  // Window taken elsewhere
+  CHECK_EQ(keys_not_held(k, LRESULT(0x8000000F)), 1u << int(HotkeyAction::Screenshot));  // Print Screen taken
   CHECK_EQ(keys_not_held(k, LRESULT(0x0000000B)), 0u);  // no valid bit: no answer (failed send), say nothing
   CHECK_EQ(keys_not_held(k, 0), 0u);
   k[int(HotkeyAction::Window)] = Hotkey{};                               // unbound: nothing to hold
-  CHECK_EQ(keys_not_held(k, LRESULT(0x80000000)), 0xFu & ~(1u << int(HotkeyAction::Window)));
+  CHECK_EQ(keys_not_held(k, LRESULT(0x80000000)), 0x1Fu & ~(1u << int(HotkeyAction::Window)));
 }
 
 TEST(keys_in_use_message) {

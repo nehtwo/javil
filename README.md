@@ -11,13 +11,15 @@ C:\> JAVIL.EXE
 Idle cost: no CPU time, about 1.5 MB of private bytes. Recording cost: measured below. Editing: not included.
 ```
 
-javil is one portable `.exe` of about 1.3 MB. It has no installer, no runtime to install, no network access and no
+javil is one portable `.exe` of about 1.5 MB. It has no installer, no runtime to install, no network access and no
 telemetry. It draws its own interface in the QRush style: three flat colours per theme, dithering, IBM Plex Mono,
 square corners.
 
 ## javil and Snipping Tool
 
-Windows 11's Snipping Tool also records the screen. How they differ:
+Windows 11's Snipping Tool also records the screen and takes screenshots. How they differ:
+
+**Recording**
 
 | | javil | Snipping Tool (Windows 11) |
 |---|---|---|
@@ -27,12 +29,34 @@ Windows 11's Snipping Tool also records the screen. How they differ:
 | Recording areas | Region, full screen, window, or a region spanning several monitors | Region, full screen or window, one monitor at a time |
 | Window recording | Records the window itself, even if something covers it | Window mode sizes the selection to a window |
 | Audio | Microphone, all system sound, or just one app's sound | Microphone and/or all system sound |
-| Shortcut | Five hotkeys you can change | Win+Shift+R |
-| Editing | None | Trim, and export as a GIF (up to 30 s) |
-| Screenshots | No | Yes |
+| Shortcut | Five recording hotkeys you can change | Win+Shift+R |
+| Video editing | None | Trim, and export as a GIF (up to 30 s) |
+
+**Screenshots**
+
+| | javil | Snipping Tool (Windows 11) |
+|---|---|---|
+| Capture | Drag an area, click a window, one screen, or every screen; marked up in place on the frozen screen | Rectangle, freeform, window or full screen; opens in the Snipping Tool window |
+| Pens | Draw with four brushes (round, calligraphy, pencil, dither), size, opacity and smoothing | Ballpoint pen, size and colour |
+| Highlighter | Marker or see-through highlighter, size, colour, opacity | Highlighter, size and colour |
+| Text | Text boxes in any installed font, size, bold, italic, colour, opacity | None in the tool (Edit with Paint) |
+| Shapes and arrows | Line, arrow, double arrow, rectangle, rounded rectangle, ellipse, triangle, diamond, star; solid, dashed, dotted or dash-dot; three arrowheads; outline or filled | Rectangle, oval, line and arrow; emojis |
+| Eraser and undo | Eraser (parts of lines or whole items), undo and redo | Eraser, undo and redo |
+| Crop | Drag a new area before marking up; no crop afterwards | Crop after capture |
+| Text from the image (OCR) | None | Text actions: copy the text, redact emails and phone numbers |
+| Delay timer | None | 3, 5 or 10 seconds |
+| Output | Save As, copy, print, Windows share, search with Google Lens | Saved and copied automatically; print, share |
+| Shortcut | Print Screen (you can change it) | Win+Shift+S, or Print Screen |
+
+**Both**
+
+| | javil | Snipping Tool (Windows 11) |
+|---|---|---|
+| Size and install | One portable 1.5 MB `.exe` | Built into Windows (a Store app) |
 | Trust and support | Unsigned (SmartScreen warns), tested only on NVIDIA graphics | Built into Windows, signed, maintained by Microsoft |
 
-Snipping Tool details as of December 2026, from
+Snipping Tool details as of December 2026, from Microsoft's
+[Snipping Tool guide](https://support.microsoft.com/en-us/windows/apps/use-snipping-tool-to-capture-screenshots),
 [Microsoft Q&A](https://learn.microsoft.com/en-us/answers/questions/4017672/modify-default-recording-quality-of-snipping-tool)
 (its recording quality, resolution and frame rate are fixed) and
 [this guide](https://www.screensnap.pro/blog/snipping-tool-screen-recording-windows). They have not been measured
@@ -74,8 +98,8 @@ Windows, or when you open Settings from the tray.
 ## Use
 
 - **Left-click the tray icon** to open the picker in Region mode. While recording, a left-click stops.
-- **Right-click** for the menu: Record region, Record desktop region, Record window, Record full screen, Open
-  recordings folder, Settings, Quit. While recording, the top item is Stop recording.
+- **Right-click** for the menu: Record region, Record desktop region, Record window, Record full screen, Take
+  screenshot, Open recordings folder, Settings, Quit. While recording, the top item is Stop recording.
 - Or use the hotkeys below.
 
 ### The four modes
@@ -101,6 +125,7 @@ The border and the bar are never in the video.
 | Record desktop region | Alt+Shift+D |
 | Record window | Alt+Shift+W |
 | Record full screen | Alt+Shift+F |
+| Take screenshot | Print Screen |
 | Stop recording | Alt+Shift+S |
 
 The Stop hotkey is only held while a recording runs, so idle javil does not take Alt+Shift+S from other apps.
@@ -109,6 +134,73 @@ If another app already owns a combination when javil starts, that one key does n
 Settings shows it: the key box is shaded and a line such as `RECORD WINDOW: IN USE BY ANOTHER APP. PICK ANOTHER.`
 appears under the keys. Click the box and press a different combination. When you pick a new combination that
 another app owns, Settings refuses it the same way and keeps the old one.
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshot-editor.png" alt="javil's screenshot editor on a made-up desktop: a selected area marked up with four brush types, a highlighter stroke, a dashed rounded rectangle, a star, an arrow and the words Look here, with the scroll-shaped toolbar and the Draw options below it" width="800">
+</p>
+
+Press **Print Screen** (or pick **Take screenshot** in the tray menu). The screen freezes and dims, and you mark up
+the picture right there, over the frozen screen. No separate editor window, no extra app.
+
+What it can do:
+
+- **Four brushes:** round, calligraphy, pencil and dither, with size, colour, opacity and smoothing.
+- **Marker and highlighter:** a flat marker, or a see-through highlighter that lets the text show through.
+- **Text in any font:** every font on the PC, including ones you installed yourself, bold, italic, any size.
+- **Nine shapes:** line, arrow, double arrow, rectangle, rounded rectangle, ellipse, triangle, diamond and star, with
+  solid, dashed, dotted or dash-dot lines, three kinds of arrowhead, outline or filled.
+- **Eraser, undo and redo.**
+- **Six ways out:** save, copy, print, share through Windows, search with Google Lens, or close.
+- **Your theme:** the toolbar and menus are drawn in the same three colours and dithering as the rest of javil.
+
+- **Drag** an area, **click** a window, or press **Space** for the whole screen under the pointer (**Ctrl+A**: every
+  screen). Esc or a right-click cancels.
+- A toolbar shaped like a parchment scroll appears under the area, or above it, or inside its bottom-right corner when
+  the area fills the screen. Point at a button to see what it does.
+
+| Button | What it does |
+|---|---|
+| Draw | Freehand lines, smoothed as you draw. |
+| Marker | A flat marker, or a see-through highlighter. |
+| Text | Click and type; Enter starts a new line, Esc or a click elsewhere finishes. Ctrl+V pastes text. |
+| Lines, arrows, shapes | Line, arrow, double arrow, rectangle, rounded rectangle, ellipse, triangle, diamond, star. Hold Shift for 45 degree lines and squares. |
+| Eraser | Rubs out parts of lines, or whole items. |
+| Undo (Ctrl+Z) | Takes back the last change. Ctrl+Y (or Ctrl+Shift+Z) puts it back. |
+| Save (Ctrl+S) | A Save As window in your save folder, with a ready-made `javil-...png` name. |
+| Copy (Ctrl+C) | Copies the image (as a bitmap and as PNG). |
+| Print (Ctrl+P) | The print window, then the image fitted to the page. |
+| Search similar (Ctrl+G) | Opens Google Lens in your browser, already searching by the image. |
+| Share | Windows' share panel (Mail, Nearby Share, and apps such as X, WhatsApp or Instagram if installed). |
+| Close (Esc) | Closes the editor. |
+
+Choosing a tool unrolls its options under the buttons. Here are the Marker, Shapes and Text options, in the
+Monochrome, Paper and Terminal themes:
+
+<p align="center">
+  <img src="docs/screenshot-menus.png" alt="Three toolbars with their option scrolls open: Marker options in Monochrome, Shape options in Paper, Text options in Terminal" width="820">
+</p>
+
+
+- **Draw:** brush (round, calligraphy, pencil, dither), size, colour, opacity, smoothness.
+- **Marker:** marker or highlighter, size, colour, opacity.
+- **Text:** font (every font installed on the PC, including ones you added; each shown in its own typeface), size,
+  bold and italic, colour, opacity.
+- **Lines, arrows, shapes:** shape, line (solid, dashed, dotted, dash-dot), arrowhead (filled, open, thin), thickness,
+  outline or filled, colour, opacity.
+- **Eraser:** size, and parts or whole items.
+
+Colours are twelve swatches plus **+** for any colour. Each tool's options are kept for next time. Right-click puts
+the current tool down.
+
+javil itself never goes online: Share uses Windows' own panel, and for Google javil writes a small page holding
+the image to `%TEMP%\javil` and opens it in your browser, which sends the image to Google Lens. Those pages are
+deleted an hour later.
+
+**Print Screen and Windows:** Windows 11 can also use Print Screen to open its Snipping Tool. If both open, turn
+that off in Settings > Accessibility > Keyboard > **Use the Print screen key to open screen capture**. If another
+app holds Print Screen, javil's Settings says so; pick another key for TAKE SCREENSHOT there.
 
 ## Settings
 
@@ -158,7 +250,7 @@ Measured on one Windows 11 desktop with an NVIDIA graphics card, a 1440p monitor
 
 | | Measured |
 |---|---|
-| Executable size | 1.33 MB (1,394,176 bytes) |
+| Executable size | 1.52 MB (1,591,808 bytes) |
 | Idle: CPU time used over 60 s | none (the total does not change) |
 | Idle: private bytes | about 1.5 MB (1.47 to 1.54 MB) |
 | Idle: threads | 1 (Windows briefly adds up to 3 or 4 after start-up) |
@@ -199,12 +291,14 @@ alongside `javil.exe` (see `docs/gpu-test-checklist.md`).
 | Command | What it does |
 |---|---|
 | `javil.exe --settings [--intro]` | Opens Settings (as the tray menu does); with `--intro`, the intro plays first. |
+| `javil.exe --shot` | Takes a screenshot, as Print Screen does. |
 | `javil.exe --autostart` | Starts the tray without the intro, as Windows does at sign-in when Start with Windows is on. |
 | `javil.exe --record <region\|desktop\|window\|screen>` | Runs the picker and records, as a hotkey does. |
 | `javil.exe --record <mode> --target <spec> --seconds <n> --out <file.mp4> [--fps <n>] [--res <original\|2160\|1440\|1080\|720\|480>] [--quality <standard\|high\|max>] [--software] [--mic] [--system] [--app <exe>] [--app-pid <pid>]` | Records without the picker or any window. `<spec>` is `monitor:<i>`, `rect:<l>,<t>,<r>,<b>` or `window:<hex hwnd>`. `--software` skips hardware encoders. Prints `saved=<path> out=<W>x<H> fps=<n> warnings=<hex> audio=<0\|1>`, or `failed hr=<hex> warnings=<hex>` (exit code 3); exit code 5 means Media Foundation is missing. |
 | `javil.exe --pick <mode> [--out <file>] [--capturable]` | Runs the picker only and prints what was picked. `--capturable` lets screenshots show the overlay. |
 | `javil.exe --render-test <file.png> --theme <key> --scale <f>` | Draws the widget sampler into a PNG. |
 | `javil.exe --render-settings <file.png> --theme <key> --scale <f>` | Draws the Settings window into a PNG. |
+| `javil.exe --render-shot <file.png> --theme <key> --scale <f> [--tool <draw\|marker\|text\|shape\|eraser\|fonts>]` | Draws the screenshot editor over a made-up screen, with that tool's options open, into a PNG. |
 | `javil.exe --render-intro <file.png> --theme <key> --scale <f> --ms <n> [--hover <0..1>] [--zoom-ms <n>] [--quote <i>]` | Draws one frame of the intro, `--ms` after it opened (2500 and later: unrolled), into a PNG. |
 
 Theme keys: `mono`, `bluescreen`, `terminal`, `radiation`, `paper`. The `warnings` value is the sum of the

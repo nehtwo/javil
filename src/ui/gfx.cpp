@@ -401,6 +401,17 @@ void Gfx::reset_transform() {
   if (rt_) rt_->SetTransform(D2D1::Matrix3x2F::Identity());
 }
 
+ID2D1Factory* Gfx::d2d() { return shared().ok ? shared().d2d.Get() : nullptr; }
+IDWriteFactory5* Gfx::dwrite() { return shared().ok ? shared().dwrite.Get() : nullptr; }
+IWICImagingFactory* Gfx::wic() { return shared().ok ? shared().wic.Get() : nullptr; }
+
+bool Gfx::read_pixels(std::vector<uint32_t>& out) const {
+  if (!wic_bitmap_) return false;
+  WICRect r{0, 0, INT(w_), INT(h_)};
+  out.assign(size_t(w_) * size_t(h_), 0);
+  return SUCCEEDED(wic_bitmap_->CopyPixels(&r, w_ * 4, UINT(out.size() * 4), reinterpret_cast<BYTE*>(out.data())));
+}
+
 bool Gfx::save_png(const std::wstring& path) {
   Shared& s = shared();
   if (!s.ok || !wic_bitmap_) return false;

@@ -29,8 +29,8 @@ struct FakeRegistry {
 constexpr UINT AS = MOD_ALT | MOD_SHIFT;
 const Hotkey R{AS, 'R'}, D{AS, 'D'}, W{AS, 'W'}, F{AS, 'F'}, S{AS, 'S'}, X{AS, 'X'};
 
-HeldHotkeys keys(Hotkey region, Hotkey desktop, Hotkey window, Hotkey full, Hotkey stop) {
-  return {region, desktop, window, full, stop};
+HeldHotkeys keys(Hotkey region, Hotkey desktop, Hotkey window, Hotkey full, Hotkey stop, Hotkey shot = {}) {
+  return {region, desktop, window, full, shot, stop};
 }
 
 }  // namespace
@@ -87,4 +87,12 @@ TEST(hotkey_held_reply) {  // WM_JAVIL_QUERY_HELD: the capture actions held, wit
   CHECK_EQ(held_reply(keys(R, D, W, F, S)), LRESULT(0x8000000F));  // Stop is not a capture action
   CHECK_EQ(held_reply(keys(R, D, {}, F, {})), LRESULT(0x8000000B));
   CHECK_EQ(held_reply({}), LRESULT(0x80000000));  // holds nothing: still a valid reply
+}
+
+TEST(hotkey_screenshot_is_always_bound) {
+  FakeRegistry reg;
+  const Hotkey P{0, VK_SNAPSHOT};
+  HeldHotkeys held = rebind_hotkeys({}, keys(R, D, W, F, S, P), false, reg.ops());
+  CHECK(held == keys(R, D, W, F, {}, P));  // like the capture keys, unlike Stop
+  CHECK_EQ(held_reply(held), LRESULT(0x8000001F));
 }

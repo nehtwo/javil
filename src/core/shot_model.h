@@ -1,0 +1,172 @@
+#pragma once
+// The screenshot editor's document and geometry, free of any window or graphics API: annotations (strokes,
+// marker and highlighter, shapes and arrows, text), undo and redo, the eraser, input smoothing, and where the
+// toolbar goes.
+#include <cstdint>
+#include <string>
+#include <variant>
+#include <vector>
+
+#include "core/resolution.h"
+#include "core/theme.h"
+
+namespace javil {
+
+struct PointF {
+  float x = 0, y = 0;
+  bool operator==(const PointF&) const = default;
+};
+
+enum class ShotTool { None, Draw, Marker, Text, Shape, Eraser };
+enum class BrushType { Round, Calligraphy, Pencil, Dither };
+enum class MarkerType { Marker, Highlighter };
+enum class ShapeKind { Line, Arrow, DoubleArrow, Rectangle, RoundedRect, Ellipse, Triangle, Diamond, Star };
+enum class LineStyle { Solid, Dashed, Dotted, DashDot };
+enum class ArrowHead { Filled, Open, Thin };
+
+// Tool settings, as the option menus show them.
+struct DrawStyle {
+  BrushType brush = BrushType::Round;
+  float size = 4;
+  Rgb colour{0xE5, 0x39, 0x35};
+  float opacity = 1.0f;
+  float smooth = 0.5f;  // 0 raw input .. 1 heavily smoothed
+};
+struct MarkerStyle {
+  MarkerType type = MarkerType::Highlighter;
+  float size = 18;
+  Rgb colour{0xFF, 0xEB, 0x3B};
+  float opacity = 0.45f;
+};
+struct TextStyleShot {
+  std::wstring font = L"Segoe UI";
+  float size = 28;
+  Rgb colour{0xE5, 0x39, 0x35};
+  float opacity = 1.0f;
+  bool bold = true, italic = false;
+};
+struct ShapeStyle {
+  ShapeKind kind = ShapeKind::Arrow;
+  LineStyle line = LineStyle::Solid;
+  ArrowHead head = ArrowHead::Filled;
+  float thickness = 4;
+  Rgb colour{0xE5, 0x39, 0x35};
+  float opacity = 1.0f;
+  bool filled = false;
+};
+struct EraserStyle {
+  float size = 24;
+  bool whole = false;  // whole items, rather than just the parts of strokes it passes over
+};
+
+// What each tool is set to; kept between screenshots in settings.ini ([shot]).
+struct ShotSettings {
+  DrawStyle draw;
+  MarkerStyle marker;
+  TextStyleShot text;
+  ShapeStyle shape;
+  EraserStyle eraser;
+};
+// Missing or invalid values keep their defaults, one by one.
+ShotSettings load_shot_settings(const std::wstring& ini_path);
+bool save_shot_settings(const std::wstring& ini_path, const ShotSettings& s);
+
+// Annotations, in screenshot pixels.
+struct Stroke {
+  std::vector<PointF> pts;
+  BrushType brush = BrushType::Round;
+  bool marker = false, highlighter = false;  // flat-tipped marker strokes
+  float size = 4;
+  Rgb colour{};
+  float opacity = 1.0f;
+};
+struct Shape {
+  ShapeKind kind = ShapeKind::Line;
+  PointF a, b;
+  LineStyle line = LineStyle::Solid;
+  ArrowHead head = ArrowHead::Filled;
+  float thickness = 4;
+  Rgb colour{};
+  float opacity = 1.0f;
+  bool filled = false;
+};
+struct TextItem {
+  PointF pos;  // top-left
+  std::wstring text;
+  std::wstring font;
+  float size = 28;
+  Rgb colour{};
+  float opacity = 1.0f;
+  bool bold = false, italic = false;
+  float w = 0, h = 0;  // laid-out size, measured by the editor, for hit testing
+};
+using ShotItem = std::variant<Stroke, Shape, TextItem>;
+
+// The annotations with whole-document undo and redo (documents are small, so each step keeps a copy).
+class ShotDoc {
+ public:
+  const std::vector<ShotItem>& items() const { return items_; }
+  void add(ShotItem item);
+  // A change made in several moves (the eraser's drag): begin, mutate items(), end. end() makes it one undo
+  // step if anything changed, and forgets it otherwise.
+  void begin_change();
+  std::vector<ShotItem>& changing() { return items_; }
+  void end_change();
+  bool undo();
+  bool redo();
+  bool can_undo() const { return !undo_.empty(); }
+  bool can_redo() const { return !redo_.empty(); }
+
+ private:
+  std::vector<ShotItem> items_;
+  std::vector<std::vector<ShotItem>> undo_, redo_;
+  bool changing_ = false;
+  std::vector<ShotItem> before_;
+};
+
+// Pointer smoothing: the next point eased from the last kept point toward the raw pointer. smooth 0 follows the
+// pointer exactly; 1 trails it heavily.
+PointF smooth_point(PointF last, PointF raw, float smooth);
+// A point is kept only once it has moved at least `min_step` from the last one.
+bool far_enough(PointF a, PointF b, float min_step);
+
+// A smooth curve through the points: cubic Bezier segments (each start, control 1, control 2, end) from a
+// Catmull-Rom spline.
+struct Bezier {
+  PointF p0, c1, c2, p1;
+};
+std::vector<Bezier> smooth_curve(const std::vector<PointF>& pts);
+
+// A flat-nib (calligraphy) stroke as a closed outline: width varies with the stroke's direction against a 45 degree
+// nib, from 25 % of `size` (along the nib) to all of it (across it).
+std::vector<PointF> calligraphy_outline(const std::vector<PointF>& pts, float size);
+
+// Arrowhead at `tip`, pointing away from `from`: a triangle (Filled), or the two barbs and the tip (Open, Thin).
+std::vector<PointF> arrow_head(PointF from, PointF tip, float thickness, ArrowHead head);
+// Where the shaft should stop so a filled head's point is exactly at the tip.
+PointF shaft_end(PointF from, PointF tip, float thickness, ArrowHead head);
+
+// Closed outline for the polygon shapes (Triangle, Diamond, Star) in the box a..b; empty for the others.
+std::vector<PointF> shape_polygon(ShapeKind kind, PointF a, PointF b);
+// Shift held: lines snap to 45 degrees, boxes become squares.
+PointF constrain_shape(ShapeKind kind, PointF a, PointF b);
+
+// Dash pattern in multiples of the line width (empty for solid).
+std::vector<float> dash_pattern(LineStyle style);
+
+// Distance from p to the segment a..b.
+float segment_distance(PointF p, PointF a, PointF b);
+// Whether a circle of radius r at c touches the item.
+bool item_hit(const ShotItem& item, PointF c, float r);
+// The eraser at c with radius r: whole items it touches go (whole), or (not whole) strokes lose the points under it
+// and split where it cut them, while shapes and text it touches go. True if anything changed.
+bool erase_at(std::vector<ShotItem>& items, PointF c, float r, bool whole);
+
+// Where the toolbar goes for a selection: centred under it if it fits on the selection's screen, else above it,
+// else inside its bottom-right corner (a full-screen shot). `screen` is the monitor's area holding the selection.
+RectI place_toolbar(RectI selection, RectI screen, int bar_w, int bar_h, int gap);
+// Where an option menu opens for a toolbar: below it if it fits, else above it; left-aligned with the toolbar,
+// moved in to stay on the screen.
+RectI place_menu(RectI toolbar, RectI screen, int menu_w, int menu_h, int gap);
+
+}  // namespace javil

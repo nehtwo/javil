@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace javil {
 
@@ -59,5 +60,8 @@ SaveDirChoice choose_save_dir(const std::wstring& configured, const std::wstring
 
 std::wstring default_save_dir();       // FOLDERID_Videos + \javil
 bool ensure_dir(const std::wstring&);  // creates nested folders, verifies a temp file can be written
+
+// Standard base64 with padding (the screenshot editor embeds a PNG in a page for Google Lens).
+std::string base64_encode(const std::vector<uint8_t>& in);
 
 }  // namespace javil

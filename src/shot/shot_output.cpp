@@ -1,0 +1,278 @@
+#include "shot/shot_output.h"
+
+#include <commdlg.h>
+#include <objbase.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <shlwapi.h>
+#include <shobjidl.h>
+#include <shobjidl_core.h>
+#include <wincodec.h>
+#include <wrl/client.h>
+
+#include <winrt/Windows.ApplicationModel.DataTransfer.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Storage.Streams.h>
+#include <winrt/Windows.Storage.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cwchar>
+#include <string>
+
+#include "core/format.h"
+#include "ui/gfx.h"
+
+using Microsoft::WRL::ComPtr;
+namespace dt = winrt::Windows::ApplicationModel::DataTransfer;
+
+namespace javil {
+namespace {
+
+bool encode_png(const ShotImage& img, IStream* stream) {
+  IWICImagingFactory* wic = Gfx::wic();
+  if (!wic || img.w <= 0 || img.h <= 0) return false;
+  ComPtr<IWICBitmap> bmp;
+  if (FAILED(wic->CreateBitmapFromMemory(UINT(img.w), UINT(img.h), GUID_WICPixelFormat32bppBGRA, UINT(img.w * 4),
+                                          UINT(img.px.size() * 4),
+                                          reinterpret_cast<BYTE*>(const_cast<uint32_t*>(img.px.data())), &bmp)))
+    return false;
+  ComPtr<IWICBitmapEncoder> enc;
+  if (FAILED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc))) return false;
+  if (FAILED(enc->Initialize(stream, WICBitmapEncoderNoCache))) return false;
+  ComPtr<IWICBitmapFrameEncode> frame;
+  if (FAILED(enc->CreateNewFrame(&frame, nullptr)) || FAILED(frame->Initialize(nullptr))) return false;
+  if (FAILED(frame->SetSize(UINT(img.w), UINT(img.h)))) return false;
+  WICPixelFormatGUID fmt = GUID_WICPixelFormat24bppBGR;  // opaque: no alpha channel in the file
+  if (FAILED(frame->SetPixelFormat(&fmt))) return false;
+  ComPtr<IWICFormatConverter> conv;
+  if (FAILED(wic->CreateFormatConverter(&conv))) return false;
+  if (FAILED(conv->Initialize(bmp.Get(), fmt, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom)))
+    return false;
+  if (FAILED(frame->WriteSource(conv.Get(), nullptr)) || FAILED(frame->Commit())) return false;
+  return SUCCEEDED(enc->Commit());
+}
+
+std::vector<uint8_t> png_bytes(const ShotImage& img) {
+  std::vector<uint8_t> out;
+  ComPtr<IStream> stream;
+  if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream)) || !encode_png(img, stream.Get())) return out;
+  STATSTG st{};
+  stream->Stat(&st, STATFLAG_NONAME);
+  out.resize(size_t(st.cbSize.QuadPart));
+  LARGE_INTEGER zero{};
+  stream->Seek(zero, STREAM_SEEK_SET, nullptr);
+  ULONG got = 0;
+  stream->Read(out.data(), ULONG(out.size()), &got);
+  out.resize(got);
+  return out;
+}
+
+HGLOBAL global_copy(const void* data, size_t size) {
+  HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, size);
+  if (!g) return nullptr;
+  if (void* p = GlobalLock(g)) {
+    memcpy(p, data, size);
+    GlobalUnlock(g);
+    return g;
+  }
+  GlobalFree(g);
+  return nullptr;
+}
+
+// A bottom-up 32-bpp DIB: what CF_DIB and StretchDIBits take.
+std::vector<uint8_t> dib(const ShotImage& img) {
+  BITMAPINFOHEADER bh{};
+  bh.biSize = sizeof bh;
+  bh.biWidth = img.w;
+  bh.biHeight = img.h;
+  bh.biPlanes = 1;
+  bh.biBitCount = 32;
+  bh.biCompression = BI_RGB;
+  bh.biSizeImage = DWORD(img.w * img.h * 4);
+  std::vector<uint8_t> out(sizeof bh + bh.biSizeImage);
+  memcpy(out.data(), &bh, sizeof bh);
+  uint8_t* rows = out.data() + sizeof bh;
+  for (int y = 0; y < img.h; ++y)
+    memcpy(rows + size_t(img.h - 1 - y) * size_t(img.w) * 4, img.px.data() + size_t(y) * size_t(img.w),
+           size_t(img.w) * 4);
+  return out;
+}
+
+std::wstring temp_dir() {
+  wchar_t tmp[MAX_PATH]{};
+  GetTempPathW(MAX_PATH, tmp);
+  std::wstring dir = std::wstring(tmp) + L"javil";
+  CreateDirectoryW(dir.c_str(), nullptr);
+  return dir;
+}
+
+std::wstring temp_png_path() { return temp_dir() + L"\\" + shot_file_name(); }
+
+// Lens pages from earlier searches (each holds a screenshot) are deleted after an hour.
+void remove_old_lens_pages(const std::wstring& dir) {
+  WIN32_FIND_DATAW fd{};
+  HANDLE h = FindFirstFileW((dir + L"\\javil-lens-*.html").c_str(), &fd);
+  if (h == INVALID_HANDLE_VALUE) return;
+  FILETIME now_ft{};
+  GetSystemTimeAsFileTime(&now_ft);
+  const ULONGLONG now = (ULONGLONG(now_ft.dwHighDateTime) << 32) | now_ft.dwLowDateTime;
+  do {
+    const ULONGLONG t = (ULONGLONG(fd.ftLastWriteTime.dwHighDateTime) << 32) | fd.ftLastWriteTime.dwLowDateTime;
+    if (now > t && now - t > 36000000000ULL) DeleteFileW((dir + L"\\" + fd.cFileName).c_str());  // 1 hour in 100 ns
+  } while (FindNextFileW(h, &fd));
+  FindClose(h);
+}
+
+}  // namespace
+
+std::wstring shot_file_name() {
+  SYSTEMTIME t{};
+  GetLocalTime(&t);
+  wchar_t name[64];
+  swprintf_s(name, L"javil-%04u-%02u-%02u-%02u%02u%02u.png", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute,
+             t.wSecond);
+  return name;
+}
+
+bool write_png(const ShotImage& img, const std::wstring& path) {
+  ComPtr<IStream> stream;
+  if (FAILED(SHCreateStreamOnFileEx(path.c_str(), STGM_CREATE | STGM_WRITE | STGM_SHARE_DENY_WRITE,
+                                    FILE_ATTRIBUTE_NORMAL, TRUE, nullptr, &stream)))
+    return false;
+  return encode_png(img, stream.Get()) && SUCCEEDED(stream->Commit(STGC_DEFAULT));
+}
+
+std::wstring save_as(HWND owner, const ShotImage& img, const std::wstring& folder, const std::wstring& name) {
+  ComPtr<IFileSaveDialog> dlg;
+  if (FAILED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return {};
+  const COMDLG_FILTERSPEC types[] = {{L"PNG image", L"*.png"}};
+  dlg->SetFileTypes(1, types);
+  dlg->SetDefaultExtension(L"png");
+  dlg->SetFileName(name.c_str());
+  dlg->SetTitle(L"Save screenshot");
+  ComPtr<IShellItem> dir;
+  if (!folder.empty() && SUCCEEDED(SHCreateItemFromParsingName(folder.c_str(), nullptr, IID_PPV_ARGS(&dir))))
+    dlg->SetFolder(dir.Get());
+  if (FAILED(dlg->Show(owner))) return {};
+  ComPtr<IShellItem> item;
+  if (FAILED(dlg->GetResult(&item))) return {};
+  PWSTR path = nullptr;
+  if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) return {};
+  std::wstring out(path);
+  CoTaskMemFree(path);
+  return write_png(img, out) ? out : std::wstring();
+}
+
+bool copy_image(HWND owner, const ShotImage& img) {
+  const std::vector<uint8_t> d = dib(img), png = png_bytes(img);
+  if (!OpenClipboard(owner)) return false;
+  EmptyClipboard();
+  bool ok = false;
+  if (HGLOBAL g = global_copy(d.data(), d.size())) {
+    if (SetClipboardData(CF_DIB, g)) ok = true;
+    else GlobalFree(g);
+  }
+  if (!png.empty()) {
+    if (HGLOBAL g = global_copy(png.data(), png.size())) {
+      if (!SetClipboardData(RegisterClipboardFormatW(L"PNG"), g)) GlobalFree(g);
+    }
+  }
+  CloseClipboard();
+  return ok;
+}
+
+bool print_image(HWND owner, const ShotImage& img) {
+  PRINTDLGW pd{};
+  pd.lStructSize = sizeof pd;
+  pd.hwndOwner = owner;
+  pd.Flags = PD_RETURNDC | PD_NOPAGENUMS | PD_NOSELECTION | PD_USEDEVMODECOPIESANDCOLLATE;
+  if (!PrintDlgW(&pd) || !pd.hDC) return false;
+  HDC dc = pd.hDC;
+  DOCINFOW di{};
+  di.cbSize = sizeof di;
+  di.lpszDocName = L"javil screenshot";
+  bool ok = false;
+  if (StartDocW(dc, &di) > 0 && StartPage(dc) > 0) {
+    // As large as fits the printable area, centred, keeping the aspect ratio.
+    const int pw = GetDeviceCaps(dc, HORZRES), ph = GetDeviceCaps(dc, VERTRES);
+    const double k = std::min(double(pw) / img.w, double(ph) / img.h);
+    const int w = int(img.w * k), h = int(img.h * k);
+    const std::vector<uint8_t> d = dib(img);
+    SetStretchBltMode(dc, HALFTONE);
+    SetBrushOrgEx(dc, 0, 0, nullptr);
+    ok = StretchDIBits(dc, (pw - w) / 2, (ph - h) / 2, w, h, 0, 0, img.w, img.h, d.data() + sizeof(BITMAPINFOHEADER),
+                       reinterpret_cast<const BITMAPINFO*>(d.data()), DIB_RGB_COLORS, SRCCOPY) != GDI_ERROR;
+    EndPage(dc);
+    EndDoc(dc);
+  }
+  DeleteDC(dc);
+  if (pd.hDevMode) GlobalFree(pd.hDevMode);
+  if (pd.hDevNames) GlobalFree(pd.hDevNames);
+  return ok;
+}
+
+bool share_image(HWND owner, const ShotImage& img) {
+  const std::wstring path = temp_png_path();
+  if (!write_png(img, path)) return false;
+  try {
+    auto interop = winrt::get_activation_factory<dt::DataTransferManager, IDataTransferManagerInterop>();
+    dt::DataTransferManager dtm{nullptr};
+    winrt::check_hresult(interop->GetForWindow(owner, winrt::guid_of<dt::DataTransferManager>(), winrt::put_abi(dtm)));
+    // The handler stays registered for the editor's life: one share at a time, always the latest file.
+    static winrt::event_token token{};
+    static dt::DataTransferManager registered{nullptr};
+    if (registered) registered.DataRequested(token);
+    registered = dtm;
+    token = dtm.DataRequested(
+        [path](dt::DataTransferManager const&, dt::DataRequestedEventArgs args) -> winrt::fire_and_forget {
+          auto request = args.Request();
+          auto deferral = request.GetDeferral();
+          try {
+            auto file = co_await winrt::Windows::Storage::StorageFile::GetFileFromPathAsync(path);
+            request.Data().Properties().Title(L"javil screenshot");
+            request.Data().SetStorageItems(
+                winrt::single_threaded_vector<winrt::Windows::Storage::IStorageItem>({file}));
+            request.Data().SetBitmap(winrt::Windows::Storage::Streams::RandomAccessStreamReference::CreateFromFile(file));
+          } catch (...) {
+            request.FailWithDisplayText(L"javil couldn't prepare the screenshot.");
+          }
+          deferral.Complete();
+        });
+    winrt::check_hresult(interop->ShowShareUIForWindow(owner));
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+
+bool search_google(HWND owner, const ShotImage& img) {
+  copy_image(owner, img);  // handy to have, but Lens gets the image from the page below
+  const std::vector<uint8_t> png = png_bytes(img);
+  if (png.empty()) return false;
+  // Google's search box does not take a pasted image, so the browser posts it to Lens: a local page holding the
+  // image as base64 fills a file field and submits it. javil itself sends nothing; the browser does.
+  std::string html =
+      "<!doctype html><meta charset=\"utf-8\"><title>javil: searching with Google Lens</title>"
+      "<body style=\"background:#000;color:#fff;font:14px monospace;padding:24px\">Opening Google Lens...</body>"
+      "<form id=\"f\" method=\"post\" enctype=\"multipart/form-data\" action=\"https://lens.google.com/v3/upload\">"
+      "<input type=\"file\" name=\"encoded_image\" id=\"i\"></form><script>var b=\"";
+  html += base64_encode(png);
+  html +=
+      "\";var d=atob(b),u=new Uint8Array(d.length);for(var k=0;k<d.length;k++)u[k]=d.charCodeAt(k);"
+      "var t=new DataTransfer();t.items.add(new File([u],\"javil.png\",{type:\"image/png\"}));"
+      "document.getElementById(\"i\").files=t.files;document.getElementById(\"f\").submit();</script>";
+  const std::wstring dir = temp_dir();
+  remove_old_lens_pages(dir);
+  const std::wstring path = dir + L"\\javil-lens-" + shot_file_name().substr(6, 17) + L".html";  // date-time
+  HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (f == INVALID_HANDLE_VALUE) return false;
+  DWORD written = 0;
+  const bool ok = WriteFile(f, html.data(), DWORD(html.size()), &written, nullptr) && written == html.size();
+  CloseHandle(f);
+  if (!ok) return false;
+  return reinterpret_cast<INT_PTR>(ShellExecuteW(owner, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
+}
+
+}  // namespace javil

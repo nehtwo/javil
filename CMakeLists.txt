@@ -34,6 +34,7 @@ set(JAVIL_CORE_SOURCES
   src/core/wordmark.cpp
   src/core/gabriel.cpp
   src/core/intro_logic.cpp
+  src/core/shot_model.cpp
 )
 
 add_library(javil_core STATIC ${JAVIL_CORE_SOURCES})
@@ -55,7 +56,7 @@ add_custom_target(javil_ico DEPENDS ${JAVIL_ICO})
 # Heavy DLLs the tray process must never load (d3d11.dll, mfplat.dll, ...). Later tasks append the DLLs they import.
 # /DELAYLOAD of a DLL that is not imported gives LNK4199, so list only what `dumpbin /imports` shows.
 set(JAVIL_DELAYLOAD_DLLS d2d1.dll dwrite.dll dxgi.dll dwmapi.dll d3d11.dll mfplat.dll mfreadwrite.dll oleaut32.dll
-  mmdevapi.dll winmm.dll
+  mmdevapi.dll winmm.dll shcore.dll comdlg32.dll shlwapi.dll
   api-ms-win-core-winrt-l1-1-0.dll api-ms-win-core-winrt-error-l1-1-1.dll)
 # windowscodecs.dll is reached only through CoCreateInstance (no import to delay-load); only Gfx creates the WIC factory.
 
@@ -72,6 +73,11 @@ add_executable(javil WIN32
   src/settings_app/audio_apps.cpp
   src/settings_app/intro_view.cpp
   src/settings_app/intro_window.cpp
+  src/shot/shot_capture.cpp
+  src/shot/shot_render.cpp
+  src/shot/shot_ui.cpp
+  src/shot/shot_output.cpp
+  src/shot/shot_window.cpp
   src/recorder/recorder_main.cpp
   src/recorder/session_ui.cpp
   src/recorder/monitors.cpp
@@ -86,7 +92,7 @@ add_executable(javil WIN32
 # runtimeobject, not windowsapp: windowsapp.lib would also re-route kernel32/user32 imports through api-set DLLs.
 # C++/WinRT needs RoGetActivationFactory and RoOriginateLanguageException from it, and oleaut32 for error info.
 target_link_libraries(javil PRIVATE javil_core imm32 d2d1 dwrite dxgi dwmapi ole32 uuid
-  d3d11 mfplat mfreadwrite mfuuid runtimeobject mmdevapi winmm)
+  d3d11 mfplat mfreadwrite mfuuid runtimeobject mmdevapi winmm shcore comdlg32 shlwapi)
 if(JAVIL_DELAYLOAD_DLLS)
   foreach(dll IN LISTS JAVIL_DELAYLOAD_DLLS)
     target_link_options(javil PRIVATE /DELAYLOAD:${dll})
@@ -124,6 +130,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_wordmark.cpp
   tests/test_gabriel.cpp
   tests/test_intro_logic.cpp
+  tests/test_shot_model.cpp
 )
 
 add_executable(javil_tests ${JAVIL_TEST_SOURCES})

@@ -80,6 +80,14 @@ class Gfx {
   void set_transform(float s, float fx, float fy, float tx, float ty);
   void reset_transform();
   bool save_png(const std::wstring& path);  // WIC target only; call after end()
+  // WIC target only, after end(): the image as top-down premultiplied BGRA rows.
+  bool read_pixels(std::vector<uint32_t>& out) const;
+
+  // For drawing Gfx has no call for (the screenshot editor's annotations). Valid between init and the next resize.
+  ID2D1RenderTarget* target() const { return rt_.Get(); }
+  static ID2D1Factory* d2d();
+  static IDWriteFactory5* dwrite();
+  static IWICImagingFactory* wic();
 
  private:
   struct DitherKey {
