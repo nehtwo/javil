@@ -5,7 +5,7 @@
 // COM contract: Gfx never initialises COM. The process entry point owns it and must have initialised COM on the
 // calling thread before the first Gfx use, and every Gfx call must come from the thread that created the target.
 //  - settings process: STA (CoInitializeEx apartment-threaded; it needs IFileOpenDialog).
-//  - recorder process: winrt::init_apartment(winrt::apartment_type::single_threaded) on its UI thread before any Gfx.
+//  - recorder process: STA (CoInitializeEx apartment-threaded, in run_recorder) on its UI thread before any Gfx.
 //  - --render-test: STA, initialised in main.cpp.
 #include <windows.h>
 

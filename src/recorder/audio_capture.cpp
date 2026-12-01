@@ -342,7 +342,6 @@ void AudioCapture::stop() {
   }
 }
 
-bool AudioCapture::running() const { return impl_->running; }
 uint32_t AudioCapture::warnings() const { return impl_->warnings; }
 AudioMixer& AudioCapture::mixer() { return impl_->mixer; }
 

@@ -27,16 +27,11 @@ class SessionUi {
   // The control bar exists (created and excluded from capture). Without it the recording can only be stopped from
   // the tray.
   bool has_bar() const;
-  bool has_border() const;
   // Shows the windows; the bar's clock counts from `qpc_start`. The bar redraws every 500 ms while its dot blinks
   // (1 Hz), every second when animations are off: its only timer.
   void show(int64_t qpc_start);
   // Destroys every window. Safe to call twice.
   void destroy();
-
-  // Debug and verification: the windows' handles (nullptr when absent).
-  HWND bar_window() const;
-  HWND border_window() const;
 
   struct Impl;
 

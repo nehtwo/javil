@@ -289,7 +289,6 @@ void VideoSession::stop() {
 
 uint32_t VideoSession::warnings() const { return impl_->warnings | impl_->audio.warnings(); }
 EncodeChoice VideoSession::choice() const { return impl_->choice; }
-IMFSinkWriter* VideoSession::writer() { return impl_->encoder.writer(); }
 DWORD VideoSession::audio_stream_index() const { return impl_->encoder.audio_stream(); }
 bool VideoSession::saved() const { return impl_->saved; }
 int64_t VideoSession::duration_ms() const { return clip_duration_ms(impl_->video_end_tick, impl_->choice.fps); }

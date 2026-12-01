@@ -334,9 +334,6 @@ void SessionUi::create(const CaptureTarget& target, ThemeId theme, std::function
 }
 
 bool SessionUi::has_bar() const { return impl_->bar != nullptr; }
-bool SessionUi::has_border() const { return impl_->border != nullptr; }
-HWND SessionUi::bar_window() const { return impl_->bar; }
-HWND SessionUi::border_window() const { return impl_->border; }
 
 void SessionUi::show(int64_t qpc_start) {
   Impl& s = *impl_;

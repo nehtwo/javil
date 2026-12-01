@@ -14,8 +14,6 @@
 #include "core/resolution.h"    // EncodeChoice
 #include "core/settings.h"
 
-struct IMFSinkWriter;
-
 namespace javil {
 
 class VideoSession {
@@ -46,7 +44,6 @@ class VideoSession {
   // AudioFailed; after a failed start(), GpuFailed or WindowClosed when that was the cause.
   uint32_t warnings() const;
   EncodeChoice choice() const;
-  IMFSinkWriter* writer();
   DWORD audio_stream_index() const;  // (DWORD)-1 when the file has no audio stream
   // The recording ended on its own: the window closed, a monitor went away, the disk is full or a write failed.
   bool ended_by_source() const;
