@@ -84,6 +84,16 @@ TrayLink connect_tray() {
   return link;
 }
 
+// Keeps the PC awake and the display on while recording; release() (or the destructor) hands that back.
+struct KeepAwake {
+  bool held = SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED) != 0;
+  void release() {
+    if (held) SetThreadExecutionState(ES_CONTINUOUS);
+    held = false;
+  }
+  ~KeepAwake() { release(); }
+};
+
 bool file_exists(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
 uint64_t file_size(const std::wstring& path) {
@@ -153,6 +163,32 @@ int record(CaptureMode initial, TrayLink& link) {
   }
 
   VideoSession session;
+  KeepAwake awake;  // no sleep and no display time-out while recording
+  int rc = 0;
+  bool finished = false, ending = false;
+  // Sound, then video, then the MP4 is finalized, and the result goes to the tray. Runs once: on the normal path, or
+  // inside WM_ENDSESSION when Windows signs out or shuts down mid-recording.
+  const auto finish = [&] {
+    if (finished) return;
+    finished = true;
+    ui.destroy();
+    session.stop();
+    awake.release();
+    warnings |= session.warnings();
+    if (!session.saved()) {
+      link.send_result(failed_result(warnings, path));
+      rc = 5;
+      return;
+    }
+    // The result first, so the tray never waits on the chime; the tray shows the balloon when this process exits.
+    link.send_result(saved_result(path, warnings, session.duration_ms(), file_size(path), session.choice()));
+  };
+  EndSessionWindow end_session([] { g_stop.requested = true; },
+                               [&] {
+                                 ending = true;
+                                 finish();
+                               });
+
   LARGE_INTEGER qpc_start{};
   QueryPerformanceCounter(&qpc_start);
   const HRESULT hr = session.start(*target, settings, path, qpc_start.QuadPart);
@@ -160,6 +196,7 @@ int record(CaptureMode initial, TrayLink& link) {
     wchar_t msg[96];
     swprintf_s(msg, L"javil: recording failed to start, hr=0x%08lX\n", static_cast<unsigned long>(hr));
     OutputDebugStringW(msg);
+    finished = true;
     ui.destroy();
     link.send_result(failed_result(warnings | session.warnings(), L""));
     return 4;
@@ -168,20 +205,72 @@ int record(CaptureMode initial, TrayLink& link) {
   ui.show(qpc_start.QuadPart);
 
   wait_for_stop(session);
-  ui.destroy();
-  session.stop();  // sound, then video, then the MP4 is finalized
-  warnings |= session.warnings();
-  if (!session.saved()) {
-    link.send_result(failed_result(warnings, path));
-    return 5;
-  }
-  // The result first, so the tray never waits on the chime; the tray shows the balloon when this process exits.
-  link.send_result(saved_result(path, warnings, session.duration_ms(), file_size(path), session.choice()));
-  if (settings.chime) play_chime(settings.chime_volume);
-  return 0;
+  finish();
+  end_session.done();
+  if (rc == 0 && settings.chime && !ending) play_chime(settings.chime_volume);
+  return rc;
 }
 
 }  // namespace
+
+constexpr wchar_t kEndSessionClass[] = L"javil.recorder.endsession";
+
+EndSessionWindow::EndSessionWindow(std::function<void()> on_query, std::function<void()> on_end)
+    : on_query_(std::move(on_query)), on_end_(std::move(on_end)) {
+  WNDCLASSEXW wc{};
+  wc.cbSize = sizeof wc;
+  wc.lpfnWndProc = proc;
+  wc.hInstance = GetModuleHandleW(nullptr);
+  wc.lpszClassName = kEndSessionClass;
+  if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return;
+  // Top-level and never shown: WM_QUERYENDSESSION and WM_ENDSESSION go to every top-level window.
+  hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW, kEndSessionClass, L"javil", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr,
+                          wc.hInstance, this);
+}
+
+EndSessionWindow::~EndSessionWindow() {
+  release_block();
+  if (hwnd_) DestroyWindow(hwnd_);
+}
+
+void EndSessionWindow::done() {
+  done_ = true;
+  release_block();
+}
+
+void EndSessionWindow::release_block() {
+  if (blocked_ && hwnd_) ShutdownBlockReasonDestroy(hwnd_);
+  blocked_ = false;
+}
+
+LRESULT CALLBACK EndSessionWindow::proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+  if (msg == WM_NCCREATE)
+    SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
+  auto* self = reinterpret_cast<EndSessionWindow*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+  if (!self) return DefWindowProcW(h, msg, wp, lp);
+  switch (msg) {
+    case WM_QUERYENDSESSION:
+      if (!self->done_) {
+        // Shown on the "these apps are preventing shutdown" screen while the file is finalized.
+        if (!self->blocked_) self->blocked_ = ShutdownBlockReasonCreate(h, L"Saving recording") != FALSE;
+        if (self->on_query_) self->on_query_();
+      }
+      return TRUE;
+    case WM_ENDSESSION:
+      if (wp && !self->done_ && !self->in_end_) {
+        self->in_end_ = true;  // the stop below can pump messages; never re-enter it
+        if (self->on_end_) self->on_end_();
+        self->in_end_ = false;
+        self->done_ = true;
+      }
+      if (self->done_ || !wp) self->release_block();  // a cancelled shutdown: the recording still stops and saves
+      return 0;
+    case WM_NCDESTROY:
+      self->hwnd_ = nullptr;
+      break;
+  }
+  return DefWindowProcW(h, msg, wp, lp);
+}
 
 bool media_foundation_present() {
   for (const wchar_t* dll : {L"mfplat.dll", L"mfreadwrite.dll"}) {

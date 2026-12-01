@@ -3,6 +3,7 @@
 // uses dxgi, all delay-loaded and never touched by the tray.
 #include <windows.h>
 
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -31,6 +32,29 @@ void cancel_picker();
 // javil.exe --record <mode>: the picker, then the recording with its border and control bar, then the result to the
 // tray (when there is one). Initialises COM (STA) itself; returns the process exit code (0: saved or cancelled).
 int run_recorder(CaptureMode initial);
+
+// A hidden top-level window (class javil.recorder.endsession; message-only windows never get these messages) that
+// turns a sign-out, shutdown or restart during a recording into a stop and a finalized file:
+//  - WM_QUERYENDSESSION: ShutdownBlockReasonCreate("Saving recording"), then `on_query` (request the stop); TRUE.
+//  - WM_ENDSESSION (TRUE): `on_end`, which stops and finalizes synchronously, then ShutdownBlockReasonDestroy.
+// done(): the file is finalized on the normal path; releases a block and makes WM_ENDSESSION a no-op. Without a window
+// (creation failed) it does nothing. On the calling thread, which must pump messages.
+class EndSessionWindow {
+ public:
+  EndSessionWindow(std::function<void()> on_query, std::function<void()> on_end);
+  ~EndSessionWindow();
+  EndSessionWindow(const EndSessionWindow&) = delete;
+  EndSessionWindow& operator=(const EndSessionWindow&) = delete;
+  void done();
+  HWND hwnd() const { return hwnd_; }
+
+ private:
+  static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp);
+  void release_block();
+  std::function<void()> on_query_, on_end_;
+  HWND hwnd_ = nullptr;
+  bool blocked_ = false, done_ = false, in_end_ = false;
+};
 
 // mfplat.dll and mfreadwrite.dll are in System32. Windows N editions without the Media Feature Pack lack them, and
 // the first delay-loaded Media Foundation call would crash the recorder: check before recording.

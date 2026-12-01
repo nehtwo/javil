@@ -199,10 +199,16 @@ int run_record_headless(int argc, wchar_t** argv) {
       write_line(nullptr, line);
     }
     if (SUCCEEDED(started)) {
+      // A sign-out or shutdown stops and finalizes the file, as in the recorder.
+      bool stop_requested = false;
+      EndSessionWindow end_session([&] { stop_requested = true; }, [&] {
+        stop_requested = true;
+        session.stop();
+      });
       const int64_t end = start.QuadPart + int64_t(seconds * double(freq.QuadPart));
       for (;;) {
         QueryPerformanceCounter(&now);
-        if (now.QuadPart >= end) break;
+        if (now.QuadPart >= end || stop_requested) break;
         const DWORD ms = DWORD((end - now.QuadPart) * 1000 / freq.QuadPart) + 1;
         const HANDLE ended = session.ended_event();
         // Pump: the capture items' Closed events are delivered to this (STA) thread.
@@ -212,6 +218,7 @@ int run_record_headless(int argc, wchar_t** argv) {
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
       }
       session.stop();
+      end_session.done();
       if (session.saved()) {
         const EncodeChoice c = session.choice();
         write_line(nullptr, format_record_result(path, c.out, c.fps, session.warnings(),
