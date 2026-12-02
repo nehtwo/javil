@@ -42,7 +42,7 @@ Windows 11's Snipping Tool also records the screen and takes screenshots. How th
 | Highlighter | Marker or see-through highlighter, size, colour, opacity | Highlighter, size and colour |
 | Text | Text boxes in any installed font, size, bold, italic, colour, opacity | None in the tool (Edit with Paint) |
 | Shapes and arrows | Line, arrow, double arrow, rectangle, rounded rectangle, ellipse, triangle, diamond, star; solid, dashed, dotted or dash-dot; three arrowheads; outline or filled | Rectangle, oval, line and arrow; emojis |
-| Eraser and undo | Eraser (parts of lines or whole items), undo and redo | Eraser, undo and redo |
+| Eraser and undo | Eraser (exactly what it passes over, or whole items), undo and redo | Eraser, undo and redo |
 | Crop | Drag a new area before marking up; no crop afterwards | Crop after capture |
 | Text from the image (OCR) | None | Text actions: copy the text, redact emails and phone numbers |
 | Delay timer | None | 3, 5 or 10 seconds |
@@ -179,7 +179,7 @@ What it can do:
 | Marker | A flat marker, or a see-through highlighter. |
 | Text | Click and type; Enter starts a new line, Esc or a click elsewhere finishes. Ctrl+V pastes text. |
 | Lines, arrows, shapes | Line, arrow, double arrow, rectangle, rounded rectangle, ellipse, triangle, diamond, star. Hold Shift for 45 degree lines and squares. |
-| Eraser | Rubs out parts of lines, or whole items. |
+| Eraser | Rubs out exactly what it passes over, like a paint program: any drawing, shape or text, showing the picture underneath. Or whole items. |
 | Undo (Ctrl+Z) | Takes back the last change. Ctrl+Y (or Ctrl+Shift+Z) puts it back. |
 | Save (Ctrl+S) | A Save As window in your save folder, with a ready-made `javil-...png` name. |
 | Copy (Ctrl+C) | Copies the image (as a bitmap and as PNG). |
@@ -362,7 +362,7 @@ alongside `javil.exe` (see `docs/gpu-test-checklist.md`).
 | `javil.exe --pick <mode> [--out <file>] [--capturable]` | Runs the picker only and prints what was picked. `--capturable` lets screenshots show the overlay. |
 | `javil.exe --render-test <file.png> --theme <key> --scale <f>` | Draws the widget sampler into a PNG. |
 | `javil.exe --render-settings <file.png> --theme <key> --scale <f>` | Draws the Settings window into a PNG. |
-| `javil.exe --render-shot <file.png> --theme <key> --scale <f> [--tool <draw\|marker\|text\|shape\|eraser\|fonts>]` | Draws the screenshot editor over a made-up screen, with that tool's options open, into a PNG. |
+| `javil.exe --render-shot <file.png> --theme <key> --scale <f> [--tool <draw\|marker\|text\|shape\|eraser\|fonts>]` | Draws the screenshot editor over a made-up screen, with that tool's options open, into a PNG. With `eraser`, parts of the sample drawings are erased. |
 | `javil.exe --render-gif <file.png> --theme <key> --scale <f> [--tool <draw\|marker\|text\|shape\|eraser>]` | The same for the GIF editor, over a made-up recording. |
 | `javil.exe --render-intro <file.png> --theme <key> --scale <f> --ms <n> [--hover <0..1>] [--zoom-ms <n>] [--quote <i>]` | Draws one frame of the intro, `--ms` after it opened (2500 and later: unrolled), into a PNG. |
 

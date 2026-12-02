@@ -229,7 +229,99 @@ void draw_text(ID2D1RenderTarget* rt, const TextItem& t, float dx, float dy) {
 void draw_item(ID2D1RenderTarget* rt, const ShotItem& item, float dx, float dy) {
   if (const auto* st = std::get_if<Stroke>(&item)) draw_stroke(rt, *st, dx, dy);
   else if (const auto* sh = std::get_if<Shape>(&item)) draw_shape(rt, *sh, dx, dy);
-  else draw_text(rt, std::get<TextItem>(item), dx, dy);
+  else if (const auto* tx = std::get_if<TextItem>(&item)) draw_text(rt, *tx, dx, dy);
+  // An EraseMark draws nothing: it masks the items before it (draw_items).
+}
+
+// The area an erase mark clears: its path widened to its size with round ends, or one circle for a click.
+ComPtr<ID2D1Geometry> mark_area(const EraseMark& m, float dx, float dy) {
+  ID2D1Factory* f = Gfx::d2d();
+  if (m.pts.empty() || m.size <= 0) return nullptr;
+  const float r = m.size / 2;
+  if (m.pts.size() == 1) {
+    ComPtr<ID2D1EllipseGeometry> e;
+    if (FAILED(f->CreateEllipseGeometry(D2D1::Ellipse(pt(m.pts[0], dx, dy), r, r), &e))) return nullptr;
+    return e;
+  }
+  auto line = polygon_path(m.pts, dx, dy, false);
+  auto style = stroke_style(D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND, LineStyle::Solid);
+  ComPtr<ID2D1PathGeometry> wide;
+  if (!line || FAILED(f->CreatePathGeometry(&wide))) return nullptr;
+  ComPtr<ID2D1GeometrySink> sink;
+  if (FAILED(wide->Open(&sink))) return nullptr;
+  sink->SetFillMode(D2D1_FILL_MODE_WINDING);  // the widened outline overlaps itself where the path turns back
+  if (FAILED(line->Widen(m.size, style.Get(), nullptr, sink.Get())) || FAILED(sink->Close())) return nullptr;
+  return wide;
+}
+
+ComPtr<ID2D1Geometry> combine(ID2D1Geometry* a, ID2D1Geometry* b, D2D1_COMBINE_MODE mode) {
+  ComPtr<ID2D1PathGeometry> out;
+  if (FAILED(Gfx::d2d()->CreatePathGeometry(&out))) return nullptr;
+  ComPtr<ID2D1GeometrySink> sink;
+  if (FAILED(out->Open(&sink))) return nullptr;
+  if (FAILED(a->CombineWithGeometry(b, mode, nullptr, sink.Get())) || FAILED(sink->Close())) return nullptr;
+  return out;
+}
+
+ComPtr<ID2D1Geometry> everything_but(ID2D1Geometry* cleared) {
+  ComPtr<ID2D1RectangleGeometry> all;
+  constexpr float kFar = 1 << 20;  // past any screenshot or GIF, in any of the draw paths' coordinates
+  if (!cleared || FAILED(Gfx::d2d()->CreateRectangleGeometry(D2D1::RectF(-kFar, -kFar, kFar, kFar), &all)))
+    return nullptr;
+  return combine(all.Get(), cleared, D2D1_COMBINE_MODE_EXCLUDE);
+}
+
+// Where ink may still show, per erase mark. The last mark (the one an eraser drag is extending) gets an area of its
+// own; every other mark gets "everything minus it and the later marks before the last", kept between paints since
+// only the last mark changes while the eraser moves. One per thread: GIF export draws on a worker.
+struct MaskCache {
+  std::vector<EraseMark> chain;  // the marks but the last, in order
+  float dx = 0, dy = 0;
+  std::vector<ComPtr<ID2D1Geometry>> visible;  // per chain mark
+  EraseMark last;
+  bool has_last = false;
+  ComPtr<ID2D1Geometry> last_visible;
+};
+
+const MaskCache& masks_for(const std::vector<ShotItem>& items, float dx, float dy) {
+  thread_local MaskCache cache;
+  std::vector<EraseMark> chain;
+  for (const ShotItem& item : items)
+    if (const auto* m = std::get_if<EraseMark>(&item)) chain.push_back(*m);
+  const bool has_last = !chain.empty();
+  EraseMark last;
+  if (has_last) {
+    last = std::move(chain.back());
+    chain.pop_back();
+  }
+  const bool same_place = cache.dx == dx && cache.dy == dy;
+  if (!same_place || chain != cache.chain) {
+    cache.chain = std::move(chain);
+    cache.visible.assign(cache.chain.size(), nullptr);
+    ComPtr<ID2D1Geometry> cleared;  // the union of the chain marks from here to its end
+    for (size_t i = cache.chain.size(); i-- > 0;) {
+      ComPtr<ID2D1Geometry> area = mark_area(cache.chain[i], dx, dy);
+      if (!area) continue;
+      cleared = cleared ? combine(cleared.Get(), area.Get(), D2D1_COMBINE_MODE_UNION) : area;
+      cache.visible[i] = everything_but(cleared.Get());
+    }
+  }
+  if (!same_place || has_last != cache.has_last || !(last == cache.last)) {
+    cache.has_last = has_last;
+    cache.last = std::move(last);
+    cache.last_visible = has_last ? everything_but(mark_area(cache.last, dx, dy).Get()) : nullptr;
+  }
+  cache.dx = dx;
+  cache.dy = dy;
+  return cache;
+}
+
+// False (and nothing pushed) if the layer could not be made.
+bool push_mask(ID2D1RenderTarget* rt, ID2D1Geometry* visible) {
+  ComPtr<ID2D1Layer> layer;
+  if (FAILED(rt->CreateLayer(&layer))) return false;
+  rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), visible, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE), layer.Get());
+  return true;
 }
 
 }  // namespace
@@ -244,7 +336,39 @@ void draw_items(ID2D1RenderTarget* rt, const std::vector<ShotItem>& items, const
   rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
   rt->SetTextRenderingParams(nullptr);
   rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-  for (const ShotItem& item : items) draw_item(rt, item, dx, dy);
+  // Every item before the last erase mark is drawn inside one layer masked to where that mark leaves ink showing;
+  // inside it, items run in groups that share the same earlier marks after them, each group in a layer masked to
+  // where those marks leave ink showing.
+  const std::vector<int> next_mark = first_mark_after(items);
+  int last_mark = -1;
+  for (size_t i = 0; i < items.size(); ++i)
+    if (std::holds_alternative<EraseMark>(items[i])) last_mark = int(i);
+  const MaskCache* masks = last_mark >= 0 ? &masks_for(items, dx, dy) : nullptr;
+  // The chain index of each mark (its place among the marks), for masks->visible.
+  std::vector<int> chain_index(items.size(), -1);
+  for (size_t i = 0, k = 0; i < items.size(); ++i)
+    if (std::holds_alternative<EraseMark>(items[i])) chain_index[i] = int(k++);
+  bool outer = masks && masks->last_visible && push_mask(rt, masks->last_visible.Get());
+  int inner = -1;  // the mark whose area the open inner layer shows, -1 for none
+  for (size_t i = 0; i < items.size(); ++i) {
+    if (int(i) == last_mark) {  // past the last mark: nothing after this is erased
+      if (inner >= 0) rt->PopLayer();
+      inner = -1;
+      if (outer) rt->PopLayer();
+      outer = false;
+    }
+    if (std::holds_alternative<EraseMark>(items[i])) continue;
+    int want = next_mark[i] >= 0 && next_mark[i] != last_mark ? next_mark[i] : -1;
+    if (want >= 0 && !masks->visible[size_t(chain_index[size_t(want)])]) want = -1;
+    if (want != inner) {
+      if (inner >= 0) rt->PopLayer();
+      inner = -1;
+      if (want >= 0 && push_mask(rt, masks->visible[size_t(chain_index[size_t(want)])].Get())) inner = want;
+    }
+    draw_item(rt, items[i], dx, dy);
+  }
+  if (inner >= 0) rt->PopLayer();
+  if (outer) rt->PopLayer();
   if (live) draw_item(rt, *live, dx, dy);
   rt->SetAntialiasMode(was);
   rt->SetTextAntialiasMode(text_was);

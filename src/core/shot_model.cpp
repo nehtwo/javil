@@ -225,38 +225,65 @@ bool item_hit(const ShotItem& item, PointF c, float r) {
     if (s->filled && is_closed(s->kind) && pts.size() >= 3 && polygon_contains(pts, c)) return true;
     return polyline_distance(pts, c, is_closed(s->kind)) <= r + s->thickness / 2;
   }
-  const auto& t = std::get<TextItem>(item);
+  const auto* tp = std::get_if<TextItem>(&item);
+  if (!tp) return false;  // an EraseMark
+  const auto& t = *tp;
   return c.x + r >= t.pos.x && c.x - r <= t.pos.x + t.w && c.y + r >= t.pos.y && c.y - r <= t.pos.y + t.h;
 }
 
-bool erase_at(std::vector<ShotItem>& items, PointF c, float r, bool whole) {
-  bool changed = false;
-  std::vector<ShotItem> out;
-  out.reserve(items.size());
-  for (ShotItem& item : items) {
-    if (!item_hit(item, c, r)) {
-      out.push_back(std::move(item));
-      continue;
-    }
-    changed = true;
-    auto* s = std::get_if<Stroke>(&item);
-    if (whole || !s) continue;  // the whole item goes
-    // Cut the stroke where the eraser covers it; keep the pieces either side.
-    const float reach = r + s->size / 2;
-    Stroke piece = *s;
-    piece.pts.clear();
-    for (const PointF& p : s->pts) {
-      if (length(p - c) <= reach) {
-        if (!piece.pts.empty()) out.push_back(piece);
-        piece.pts.clear();
-      } else {
-        piece.pts.push_back(p);
-      }
-    }
-    if (!piece.pts.empty()) out.push_back(piece);
+bool erase_items_at(std::vector<ShotItem>& items, PointF c, float r) {
+  const size_t before = items.size();
+  std::erase_if(items, [&](const ShotItem& item) { return item_hit(item, c, r); });
+  return items.size() != before;
+}
+
+void begin_erase_mark(std::vector<ShotItem>& items, PointF c, float size) { items.push_back(EraseMark{{c}, size}); }
+
+void extend_erase_mark(std::vector<ShotItem>& items, PointF c) {
+  if (items.empty()) return;
+  auto* m = std::get_if<EraseMark>(&items.back());
+  if (m && !m->pts.empty() && far_enough(m->pts.back(), c, 1.0f)) m->pts.push_back(c);
+}
+
+bool erase_mark_touches(const std::vector<ShotItem>& items, size_t mark) {
+  if (mark >= items.size()) return false;
+  const auto* m = std::get_if<EraseMark>(&items[mark]);
+  if (!m || m->pts.empty()) return false;
+  const float r = m->size / 2;
+  // Sample the path at most a quarter of the radius apart, so a fast drag between two far points that crosses thin
+  // ink counts the way it is drawn.
+  const float step = std::max(0.5f, r / 4);
+  auto touches_at = [&](PointF p) {
+    for (size_t i = 0; i < mark; ++i)
+      if (item_hit(items[i], p, r)) return true;
+    return false;
+  };
+  if (touches_at(m->pts[0])) return true;
+  for (size_t k = 1; k < m->pts.size(); ++k) {
+    const PointF a = m->pts[k - 1], d = m->pts[k] - a;
+    const int n = std::max(1, int(std::ceil(length(d) / step)));
+    for (int j = 1; j <= n; ++j)
+      if (touches_at(a + d * (float(j) / float(n)))) return true;
   }
-  items = std::move(out);
-  return changed;
+  return false;
+}
+
+void drop_idle_erase_mark(std::vector<ShotItem>& items) {
+  if (!items.empty() && std::holds_alternative<EraseMark>(items.back()) && !erase_mark_touches(items, items.size() - 1))
+    items.pop_back();
+}
+
+std::vector<int> first_mark_after(const std::vector<ShotItem>& items) {
+  std::vector<int> out(items.size(), -1);
+  int next = -1;
+  for (size_t i = items.size(); i-- > 0;) {
+    if (std::holds_alternative<EraseMark>(items[i])) {
+      next = int(i);
+    } else {
+      out[i] = next;
+    }
+  }
+  return out;
 }
 
 RectI place_toolbar(RectI sel, RectI screen, int bar_w, int bar_h, int gap) {

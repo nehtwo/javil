@@ -778,7 +778,8 @@ void start_tool(Shot& s, int x, int y) {
     }
     case ShotTool::Eraser:
       s.doc.begin_change();
-      erase_at(s.doc.changing(), p, s.set.eraser.size / 2, s.set.eraser.whole);
+      if (s.set.eraser.whole) erase_items_at(s.doc.changing(), p, s.set.eraser.size / 2);
+      else begin_erase_mark(s.doc.changing(), p, s.set.eraser.size);
       s.erasing = true;
       break;
     case ShotTool::Text:
@@ -808,7 +809,8 @@ void move_tool(Shot& s, int x, int y, bool shift) {
     s.live_shape.b = shift ? constrain_shape(s.live_shape.kind, s.live_shape.a, p) : p;
     redraw(s);
   } else if (s.erasing) {
-    erase_at(s.doc.changing(), p, s.set.eraser.size / 2, s.set.eraser.whole);
+    if (s.set.eraser.whole) erase_items_at(s.doc.changing(), p, s.set.eraser.size / 2);
+    else extend_erase_mark(s.doc.changing(), p);
     redraw(s);
   }
 }
@@ -825,6 +827,7 @@ void end_tool(Shot& s, int x, int y) {
     if (std::abs(d.x) + std::abs(d.y) > 3) s.doc.add(s.live_shape);
   } else if (s.erasing) {
     s.erasing = false;
+    if (!s.set.eraser.whole) drop_idle_erase_mark(s.doc.changing());
     s.doc.end_change();
   }
   if (GetCapture() == s.hwnd) ReleaseCapture();
@@ -1341,6 +1344,21 @@ bool render_shot_png(const std::wstring& path, ThemeId theme, float scale, const
   t.colour = swatch(3);
   measure_text(t);
   s.doc.add(t);
+  if (tool == L"eraser") {  // erased: a drag down through the brushes, one across the star, a click on the text,
+    // then a stroke drawn afterwards across the first, which shows in full
+    auto mark = [&](std::vector<PointF> pts) {
+      for (PointF& p : pts) p = {p.x * scale, p.y * scale};
+      s.doc.add(EraseMark{std::move(pts), s.set.eraser.size * scale});
+    };
+    mark({{420, 230}, {420, 545}});
+    mark({{1010, 270}, {1130, 380}});
+    mark({{1030, 580}});
+    Stroke after;
+    after.size = 5 * scale;
+    after.colour = swatch(4);
+    after.pts = {{380 * scale, 480 * scale}, {460 * scale, 480 * scale}};
+    s.doc.add(after);
+  }
 
   const std::pair<const wchar_t*, ShotTool> tools[] = {{L"draw", ShotTool::Draw},   {L"marker", ShotTool::Marker},
                                                        {L"text", ShotTool::Text},   {L"shape", ShotTool::Shape},

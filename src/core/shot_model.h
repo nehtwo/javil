@@ -102,7 +102,15 @@ struct TextItem {
   bool bold = false, italic = false;
   float w = 0, h = 0;  // laid-out size, measured by the editor, for hit testing
 };
-using ShotItem = std::variant<Stroke, Shape, TextItem>;
+// One eraser drag: a circle `size` across swept along `pts` (one point: a single circle). It hides the ink of every
+// item before it under that path, so the image underneath shows through; items after it are drawn as usual. The
+// image itself is never changed.
+struct EraseMark {
+  std::vector<PointF> pts;
+  float size = 24;
+  bool operator==(const EraseMark&) const = default;
+};
+using ShotItem = std::variant<Stroke, Shape, TextItem, EraseMark>;
 
 // The annotations with whole-document undo and redo (documents are small, so each step keeps a copy).
 class ShotDoc {
@@ -158,11 +166,21 @@ std::vector<float> dash_pattern(LineStyle style);
 
 // Distance from p to the segment a..b.
 float segment_distance(PointF p, PointF a, PointF b);
-// Whether a circle of radius r at c touches the item.
+// Whether a circle of radius r at c touches the item. Never for an EraseMark: it has no ink of its own.
 bool item_hit(const ShotItem& item, PointF c, float r);
-// The eraser at c with radius r: whole items it touches go (whole), or (not whole) strokes lose the points under it
-// and split where it cut them, while shapes and text it touches go. True if anything changed.
-bool erase_at(std::vector<ShotItem>& items, PointF c, float r, bool whole);
+// The eraser's "whole items" mode at c with radius r: every item it touches goes. True if anything changed.
+bool erase_items_at(std::vector<ShotItem>& items, PointF c, float r);
+// The eraser's usual mode, one drag: begin_erase_mark adds a mark at c (`size` across) at the end of the items,
+// extend_erase_mark carries the last mark on to c, and drop_idle_erase_mark removes the last mark again if it touches
+// no ink, so a drag over nothing changes nothing.
+void begin_erase_mark(std::vector<ShotItem>& items, PointF c, float size);
+void extend_erase_mark(std::vector<ShotItem>& items, PointF c);
+void drop_idle_erase_mark(std::vector<ShotItem>& items);
+// Whether the mark at items[mark] passes over any item before it, anywhere along its path.
+bool erase_mark_touches(const std::vector<ShotItem>& items, size_t mark);
+// For each item, the index of the first EraseMark after it, or -1 if none (and for the marks themselves). Every mark
+// from that one on hides part of the item.
+std::vector<int> first_mark_after(const std::vector<ShotItem>& items);
 
 // Where the toolbar goes for a selection: centred under it if it fits on the selection's screen, else above it,
 // else inside its bottom-right corner (a full-screen shot). `screen` is the monitor's area holding the selection.

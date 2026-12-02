@@ -37,27 +37,83 @@ TEST(shot_doc_eraser_drag_is_one_step) {
   ShotDoc d;
   d.add(line_stroke(0, 11));  // x 0..100
   d.begin_change();
-  CHECK(erase_at(d.changing(), {50, 0}, 6, false));
-  CHECK(erase_at(d.changing(), {80, 0}, 6, false));
+  begin_erase_mark(d.changing(), {50, 0}, 12);
+  extend_erase_mark(d.changing(), {80, 0});
+  drop_idle_erase_mark(d.changing());
   d.end_change();
-  CHECK_EQ(d.items().size(), size_t(3));  // cut twice: three pieces
+  CHECK_EQ(d.items().size(), size_t(2));  // the stroke stays whole; the mark hides its ink under the path
+  const auto& m = std::get<EraseMark>(d.items()[1]);
+  CHECK(m.size == 12.0f);
+  CHECK(m.pts == (std::vector<PointF>{{50, 0}, {80, 0}}));
+  CHECK_EQ(std::get<Stroke>(d.items()[0]).pts.size(), size_t(11));
   CHECK(d.undo());
   CHECK_EQ(d.items().size(), size_t(1));
-  CHECK_EQ(std::get<Stroke>(d.items()[0]).pts.size(), size_t(11));
   d.begin_change();  // a drag over nothing adds no step
-  CHECK(!erase_at(d.changing(), {500, 500}, 6, false));
+  begin_erase_mark(d.changing(), {500, 500}, 12);
+  extend_erase_mark(d.changing(), {520, 500});
+  drop_idle_erase_mark(d.changing());
   d.end_change();
+  CHECK_EQ(d.items().size(), size_t(1));
   CHECK(d.undo());  // only the stroke's add is left to undo
   CHECK(!d.can_undo());
 }
 
-TEST(shot_eraser_whole_and_shapes) {
+TEST(shot_erase_mark_touches_along_its_path) {
+  Stroke thin;  // a thin vertical line at x 100
+  thin.pts = {{100, 0}, {100, 200}};
+  thin.size = 2;
+  // A fast drag: two samples far either side of the line still crosses it.
+  std::vector<ShotItem> items{thin};
+  begin_erase_mark(items, {0, 100}, 8);
+  extend_erase_mark(items, {200, 100});
+  CHECK(erase_mark_touches(items, 1));
+  drop_idle_erase_mark(items);
+  CHECK_EQ(items.size(), size_t(2));
+  // Only items before the mark count: a mark over a later stroke touches nothing.
+  std::vector<ShotItem> later;
+  begin_erase_mark(later, {0, 100}, 8);
+  later.push_back(thin);
+  CHECK(!erase_mark_touches(later, 0));
+  // A single click erases a full circle: it touches ink within its radius.
+  std::vector<ShotItem> click{thin};
+  begin_erase_mark(click, {105, 50}, 12);
+  CHECK(erase_mark_touches(click, 1));
+  std::vector<ShotItem> miss{thin};
+  begin_erase_mark(miss, {120, 50}, 12);
+  drop_idle_erase_mark(miss);
+  CHECK_EQ(miss.size(), size_t(1));
+}
+
+TEST(shot_erase_marks_keep_shapes_and_text) {
+  TextItem t;
+  t.pos = {400, 400};
+  t.w = 100;
+  t.h = 30;
+  std::vector<ShotItem> items{Shape{ShapeKind::Rectangle, {200, 200}, {300, 300}}, t};
+  begin_erase_mark(items, {200, 250}, 10);  // over the rectangle's edge
+  extend_erase_mark(items, {450, 415});     // and on through the text
+  drop_idle_erase_mark(items);
+  CHECK_EQ(items.size(), size_t(3));  // nothing removed: the mark hides only what is under it
+  CHECK(std::holds_alternative<Shape>(items[0]) && std::holds_alternative<TextItem>(items[1]));
+  CHECK(!item_hit(items[2], {200, 250}, 10));  // a mark has no ink of its own
+}
+
+TEST(shot_eraser_whole_items) {
   std::vector<ShotItem> items{line_stroke(0, 11), Shape{ShapeKind::Rectangle, {200, 200}, {300, 300}}};
-  CHECK(erase_at(items, {50, 2}, 4, true));
-  CHECK_EQ(items.size(), size_t(1));          // the stroke went whole
-  CHECK(!erase_at(items, {250, 250}, 4, false));  // inside an unfilled rectangle: nothing to erase
-  CHECK(erase_at(items, {200, 250}, 4, false));   // on its edge
-  CHECK(items.empty());
+  begin_erase_mark(items, {50, 0}, 8);
+  CHECK(erase_items_at(items, {50, 2}, 4));
+  CHECK_EQ(items.size(), size_t(2));             // the stroke went whole; the mark stays (it has no ink)
+  CHECK(!erase_items_at(items, {250, 250}, 4));  // inside an unfilled rectangle: nothing to erase
+  CHECK(erase_items_at(items, {200, 250}, 4));   // on its edge
+  CHECK_EQ(items.size(), size_t(1));
+  CHECK(std::holds_alternative<EraseMark>(items[0]));
+}
+
+TEST(shot_first_mark_after) {
+  const Stroke a = line_stroke(0, 2), b = line_stroke(10, 2), c = line_stroke(20, 2);
+  const std::vector<ShotItem> items{a, EraseMark{{{0, 0}}, 8}, b, EraseMark{{{0, 10}}, 8}, c};
+  CHECK(first_mark_after(items) == (std::vector<int>{1, -1, 3, -1, -1}));
+  CHECK(first_mark_after({}).empty());
 }
 
 TEST(shot_text_hit_uses_its_measured_box) {
