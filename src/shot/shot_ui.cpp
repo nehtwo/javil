@@ -177,7 +177,17 @@ ShotTool tool_of(Btn b) {
   }
 }
 
-std::wstring button_tip(Btn b) {
+std::wstring button_tip(Btn b, bool gif) {
+  if (gif) {
+    switch (b) {
+      case Btn::Save: return L"SAVE GIF  CTRL+S";
+      case Btn::Copy: return L"COPY GIF  CTRL+C";
+      case Btn::Print: return L"PRINT THIS FRAME  CTRL+P";
+      case Btn::Google: return L"SEARCH THIS FRAME ON GOOGLE  CTRL+G";
+      case Btn::Share: return L"SHARE GIF";
+      default: break;
+    }
+  }
   switch (b) {
     case Btn::Draw: return L"DRAW";
     case Btn::Marker: return L"MARKER / HIGHLIGHTER";
@@ -351,7 +361,144 @@ void layout_toolbar(ShotUi& ui, RectI selection, RectI screen, float scale) {
     const int x = ui.bar.l + slot_left(i) * ui.cell;
     ui.buttons[size_t(i)] = {x, ui.bar.t + kSlotTop * ui.cell, x + kBtnW * ui.cell, ui.bar.t + kSlotBottom * ui.cell};
   }
+  if (ui.gif) {
+    // Cells from the timeline's left edge: the play slot, the strip (whatever is left), the time and two chips.
+    const int c = ui.cell, w = bar_cells_w();
+    constexpr int kTimeW = 52, kLowW = 20, kHighW = 22, kChipGap = 2;
+    ui.gif_bar = place_timeline(selection, screen, ui.bar, sz.w, sz.h, S(scale, 10));
+    const int l = ui.gif_bar.l, t = ui.gif_bar.t + kSlotTop * c, b = ui.gif_bar.t + kSlotBottom * c;
+    int x = bar_curl() + 2;
+    ui.gif_play = {l + x * c, t, l + (x + kBtnW) * c, b};
+    x += kBtnW + kSep;
+    const int right = w - bar_curl() - 2;
+    const int high_l = right - kHighW, low_l = high_l - kChipGap - kLowW, time_l = low_l - kSep - kTimeW;
+    ui.gif_strip = {l + x * c, t, l + (time_l - kSep) * c, b};
+    ui.gif_time = {l + time_l * c, t, l + (time_l + kTimeW) * c, b};
+    ui.gif_low = {l + low_l * c, t, l + (low_l + kLowW) * c, b};
+    ui.gif_high = {l + high_l * c, t, l + right * c, b};
+  }
   if (ui.menu_tool != ShotTool::None) layout_menu(ui, ui.menu_tool);
+}
+
+namespace {
+
+// The strip's frame positions: inset so the trim handles at either end stay on it.
+void strip_span(const ShotUi& ui, int& x0, int& x1) {
+  x0 = ui.gif_strip.l + 3 * ui.cell;
+  x1 = ui.gif_strip.r - 3 * ui.cell;
+}
+
+int strip_x(const ShotUi& ui, int count, int i) {
+  int x0, x1;
+  strip_span(ui, x0, x1);
+  if (count <= 1) return x0;
+  return x0 + int(std::lround(double(x1 - x0) * double(i) / double(count - 1)));
+}
+
+// 16 x 14 play and pause icons.
+constexpr const char* kPlayIcon[14] = {"....#...........", "....##..........", "....###.........", "....####........",
+                                       "....#####.......", "....######......", "....#######.....", "....#######.....",
+                                       "....######......", "....#####.......", "....####........", "....###.........",
+                                       "....##..........", "....#..........."};
+constexpr const char* kPauseIcon[14] = {"...####..####...", "...####..####...", "...####..####...", "...####..####...",
+                                        "...####..####...", "...####..####...", "...####..####...", "...####..####...",
+                                        "...####..####...", "...####..####...", "...####..####...", "...####..####...",
+                                        "...####..####...", "...####..####..."};
+
+}  // namespace
+
+int gif_strip_frame(const ShotUi& ui, int count, int x) {
+  if (count <= 1) return 0;
+  int x0, x1;
+  strip_span(ui, x0, x1);
+  const double t = double(x - x0) / double(std::max(1, x1 - x0));
+  return std::clamp(int(std::lround(t * double(count - 1))), 0, count - 1);
+}
+
+GifHit hit_gif_bar(const ShotUi& ui, const GifBarState& st, int x, int y) {
+  if (!ui.gif) return GifHit::None;
+  auto in = [&](RectI r) { return x >= r.l && x < r.r && y >= r.t && y < r.b; };
+  if (in(ui.gif_play)) return GifHit::Play;
+  if (in(ui.gif_low)) return GifHit::Low;
+  if (in(ui.gif_high)) return GifHit::High;
+  if (in(ui.gif_strip)) {
+    // The nearer trim handle when the pointer is within a few cells of one (the end one when they meet and the
+    // pointer is past them, so they can always be pulled apart).
+    const int reach = 3 * ui.cell;
+    const int fx = strip_x(ui, st.count, st.first), lx = strip_x(ui, st.count, st.last);
+    const int df = std::abs(x - fx), dl = std::abs(x - lx);
+    if (std::min(df, dl) <= reach) return df < dl || (df == dl && x < fx) ? GifHit::First : GifHit::Last;
+    return GifHit::Strip;
+  }
+  if (in(ui.gif_bar)) return GifHit::Body;
+  return GifHit::None;
+}
+
+void paint_gif_bar(Gfx& g, const ShotUi& ui, const Palette& pal, const GifBarState& st, GifHit hover) {
+  if (!ui.gif || ui.gif_bar.w() <= 0) return;
+  const ScrollCells sc = scroll_cells(1.0f, bar_cells_w(), kBarH, true);
+  g.pixels(291, sc.w, sc.h, scroll_pixels(sc, pal, false), float(ui.gif_bar.l), float(ui.gif_bar.t), float(ui.cell));
+  const Rgb dark = darkest(pal), light = lightest(pal);
+  const int c = ui.cell;
+  // Play / pause: a plate like the toolbar's buttons.
+  {
+    const RectI p = ui.gif_play;
+    if (hover == GifHit::Play) g.fill(p, pal.dither);
+    else g.fill({p.l + c, p.t + c, p.r - c, p.b - c}, light);
+    const char* const* icon = st.playing ? kPauseIcon : kPlayIcon;
+    const int ix = p.l + (p.w() - kIconW * c) / 2, iy = p.t + (p.h() - kIconH * c) / 2;
+    for (int y = 0; y < kIconH; ++y)
+      for (int x = 0; x < kIconW; ++x)
+        if (icon[y][x] == '#') g.fill({ix + x * c, iy + y * c, ix + (x + 1) * c, iy + (y + 1) * c}, dark);
+  }
+  // The strip: the trimmed-away ends in the dither colour, the kept part plain, the playhead and two handles dark.
+  {
+    const RectI s = ui.gif_strip;
+    g.fill({s.l + c, s.t + c, s.r - c, s.b - c}, pal.dither);
+    const int a = strip_x(ui, st.count, st.first), b = strip_x(ui, st.count, st.last);
+    g.fill({a, s.t + c, std::max(a + c, b), s.b - c}, light);
+    g.frame(s, dark, std::max(1, c / 2));
+    const int px = strip_x(ui, st.count, st.cur);
+    g.fill({px - c / 2, s.t + 2 * c, px - c / 2 + c, s.b - 2 * c}, dark);
+    auto handle = [&](int x, bool left, bool hot) {
+      const int hw = hot ? 3 * c : 2 * c;
+      g.fill({x - hw / 2, s.t, x - hw / 2 + hw, s.b}, dark);
+      // A small foot top and bottom, pointing into the kept part.
+      const int fx = left ? x : x - 4 * c;
+      g.fill({fx, s.t, fx + 4 * c, s.t + c}, dark);
+      g.fill({fx, s.b - c, fx + 4 * c, s.b}, dark);
+    };
+    handle(a, true, hover == GifHit::First);
+    handle(b, false, hover == GifHit::Last);
+  }
+  // The time: where the playhead is in the kept part, and the kept part's length.
+  {
+    const RectI t = ui.gif_time;
+    g.fill({t.l + c, t.t + c, t.r - c, t.b - c}, light);
+    const int at = std::clamp(st.cur, st.first, st.last) - st.first;
+    const std::wstring text = gif_time(frame_time_ms(at)) + L" / " + gif_time(frame_time_ms(st.last - st.first + 1));
+    g.text(text, t, dark, chip_style(ui.scale));
+  }
+  // LOW / HIGH.
+  auto chip = [&](RectI r, const wchar_t* label, bool sel, bool hov) {
+    g.fill(r, sel ? dark : hov ? pal.dither : light);
+    g.frame(r, dark, std::max(1, c / 2));
+    g.text(label, r, sel ? light : dark, chip_style(ui.scale));
+  };
+  chip(ui.gif_low, L"LOW", st.quality == GifQuality::Low, hover == GifHit::Low);
+  chip(ui.gif_high, L"HIGH", st.quality == GifQuality::High, hover == GifHit::High);
+}
+
+std::wstring gif_tip(GifHit h) {
+  switch (h) {
+    case GifHit::Play: return L"PLAY / PAUSE  SPACE";
+    case GifHit::Strip: return L"PICK A FRAME  LEFT / RIGHT";
+    case GifHit::First: return L"TRIM THE START";
+    case GifHit::Last: return L"TRIM THE END";
+    case GifHit::Low: return L"LOW: 10 FPS, UP TO 640 PX";
+    case GifHit::High: return L"HIGH: 15 FPS, UP TO 1280 PX";
+    default: return L"";
+  }
 }
 
 void layout_menu(ShotUi& ui, ShotTool tool) {
@@ -477,11 +624,13 @@ void paint_toolbar(Gfx& g, const ShotUi& ui, const Palette& pal, ShotTool active
     const int x0 = slot_left(i);
     const bool on = tool_of(b) != ShotTool::None && tool_of(b) == active;
     const bool hov = ui.hover_button == i && !on;
-    // The chosen tool's slot is dark with a light icon; a pointed-at slot is shaded with a dither.
+    // Each button sits on a plain plate, so its icon reads clearly on the parchment: dark with a light icon for
+    // the chosen tool, the dither colour where the pointer is.
     for (int y = kSlotTop; y < kSlotBottom; ++y)
       for (int x = x0; x < x0 + kBtnW; ++x) {
         if (on) put(x, y, dark);
-        else if (hov && dither_is_light(x, y, 0.45f)) put(x, y, pal.dither);
+        else if (hov) put(x, y, pal.dither);
+        else if (y > kSlotTop && y < kSlotBottom - 1 && x > x0 && x < x0 + kBtnW - 1) put(x, y, light);
       }
     const bool disabled = b == Btn::Undo && !can_undo;
     const Rgb ink = on ? light : disabled ? pal.dither : dark;
@@ -513,6 +662,8 @@ void paint_menu(Gfx& g, const ShotUi& ui, const Palette& pal, const ShotSettings
   const int cw = scroll_curl_width(rows_c - 1, true);
   for (size_t r = 0; r < rows.size() && r < ui.row_rects.size(); ++r) {
     const RectI area = ui.row_rects[r];
+    // A plain plate behind each row keeps its label and controls clear of the parchment's grain.
+    g.fill({ui.menu.l + (cw + 2) * ui.cell, area.t + 1, ui.menu.r - (cw + 2) * ui.cell, area.b - 1}, light);
     g.text(rows[r].label, {ui.menu.l + (cw + 3) * ui.cell, area.t, area.l, area.b}, dark, lab);
     switch (rows[r].kind) {
       case RowKind::Chips: {
@@ -524,8 +675,7 @@ void paint_menu(Gfx& g, const ShotUi& ui, const Palette& pal, const ShotSettings
           const bool sel = toggles ? (value & (1 << i)) != 0 : value == int(i);
           const bool hov = ui.hover.kind == UiHit::Chip && ui.hover.row == int(r) && ui.hover.index == int(i);
           const RectI c = rects[i];
-          if (sel) g.fill(c, dark);
-          else g.dither_cover(c, pal.dither, hov ? 0.5f : 0.0f, std::max(1, ui.cell / 2));
+          g.fill(c, sel ? dark : hov ? pal.dither : light);
           g.frame(c, dark, std::max(1, ui.cell / 2));
           const Rgb ink = sel ? light : dark;
           if (!labels.empty()) {
@@ -546,7 +696,7 @@ void paint_menu(Gfx& g, const ShotUi& ui, const Palette& pal, const ShotSettings
         const float v = slider_value(s, ui.menu_tool, int(r));
         const float t = std::clamp((v - rows[r].lo) / (rows[r].hi - rows[r].lo), 0.0f, 1.0f);
         const int cy = (area.t + area.b) / 2, th = std::max(2, ui.cell);
-        g.dither_cover({x0, cy - th / 2, x1, cy - th / 2 + th}, dark, 0.6f, 1);
+        g.fill({x0, cy - th / 4, x1, cy - th / 4 + std::max(1, th / 2)}, pal.dither);
         g.fill({x0, cy - th / 2, x0 + int(t * float(x1 - x0)), cy - th / 2 + th}, dark);
         const int kx = x0 + int(t * float(x1 - x0)), kw = S(ui.scale, 8), kh = S(ui.scale, 14);
         g.fill({kx - kw / 2, cy - kh / 2, kx + kw / 2, cy + kh / 2}, dark);

@@ -29,8 +29,9 @@ struct FakeRegistry {
 constexpr UINT AS = MOD_ALT | MOD_SHIFT;
 const Hotkey R{AS, 'R'}, D{AS, 'D'}, W{AS, 'W'}, F{AS, 'F'}, S{AS, 'S'}, X{AS, 'X'};
 
-HeldHotkeys keys(Hotkey region, Hotkey desktop, Hotkey window, Hotkey full, Hotkey stop, Hotkey shot = {}) {
-  return {region, desktop, window, full, shot, stop};
+HeldHotkeys keys(Hotkey region, Hotkey desktop, Hotkey window, Hotkey full, Hotkey stop, Hotkey shot = {},
+                 Hotkey gif = {}) {
+  return {region, desktop, window, full, shot, gif, stop};
 }
 
 }  // namespace
@@ -95,4 +96,12 @@ TEST(hotkey_screenshot_is_always_bound) {
   HeldHotkeys held = rebind_hotkeys({}, keys(R, D, W, F, S, P), false, reg.ops());
   CHECK(held == keys(R, D, W, F, {}, P));  // like the capture keys, unlike Stop
   CHECK_EQ(held_reply(held), LRESULT(0x8000001F));
+}
+
+TEST(hotkey_gif_is_always_bound) {
+  FakeRegistry reg;
+  const Hotkey P{0, VK_SNAPSHOT}, G{MOD_ALT | MOD_SHIFT, 'G'};
+  HeldHotkeys held = rebind_hotkeys({}, keys(R, D, W, F, S, P, G), false, reg.ops());
+  CHECK(held == keys(R, D, W, F, {}, P, G));
+  CHECK_EQ(held_reply(held), LRESULT(0x8000003F));
 }

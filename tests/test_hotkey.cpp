@@ -51,9 +51,12 @@ TEST(hotkey_conflict) {
                                             {MOD_ALT | MOD_SHIFT, 'W'},
                                             {MOD_ALT | MOD_SHIFT, 'F'},
                                             {0, VK_SNAPSHOT},
+                                            {MOD_ALT | MOD_SHIFT, 'G'},
                                             {MOD_ALT | MOD_SHIFT, 'S'}}};
   CHECK(find_conflict(k, HotkeyAction::Region, {MOD_ALT | MOD_SHIFT, 'W'}) == HotkeyAction::Window);
   CHECK(find_conflict(k, HotkeyAction::Region, {0, VK_SNAPSHOT}) == HotkeyAction::Screenshot);
+  CHECK(find_conflict(k, HotkeyAction::Region, {MOD_ALT | MOD_SHIFT, 'G'}) == HotkeyAction::Gif);
+  CHECK(action_label(HotkeyAction::Gif) == L"RECORD GIF");
   CHECK(!find_conflict(k, HotkeyAction::Region, {MOD_ALT | MOD_SHIFT, 'R'}));
   CHECK(!find_conflict(k, HotkeyAction::Region, Hotkey{}));
 }

@@ -4,14 +4,25 @@
 // share, close.
 #include <string>
 
+#include "core/gif_logic.h"
+#include "core/resolution.h"
 #include "core/theme.h"
 
 namespace javil {
 
 int run_shot();
+// javil.exe --gif: the same, but the area is recorded first (STOP, the hotkey again or 30 s ends it), then edited as it
+// plays: the same tools, a timeline with trim handles, LOW / HIGH, and save / copy / share as a GIF.
+int run_gif();
 
 // --render-shot: the editor over a made-up screen (1600 x 1000 at `scale`) with sample annotations, the toolbar
 // and `tool`'s menu open (draw, marker, text, shape, eraser or none). Caller owns COM (STA).
-bool render_shot_png(const std::wstring& path, ThemeId theme, float scale, const std::wstring& tool);
+// --record-gif (testing): records `rect` (virtual-desktop px) as a GIF for `seconds` (or until it stops by itself) and
+// writes it at quality q, without the editor. Returns `saved=<path> frames=<n> ...` or `failed...`. COM (STA) is the
+// caller's.
+std::wstring record_gif_file(const std::wstring& path, RectI rect, double seconds, GifQuality q);
+
+// With `gif`, the GIF editor over a made-up recording.
+bool render_shot_png(const std::wstring& path, ThemeId theme, float scale, const std::wstring& tool, bool gif = false);
 
 }  // namespace javil

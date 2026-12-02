@@ -7,6 +7,7 @@
 #include <variant>
 #include <vector>
 
+#include "core/gif_logic.h"
 #include "core/resolution.h"
 #include "core/theme.h"
 
@@ -66,6 +67,7 @@ struct ShotSettings {
   TextStyleShot text;
   ShapeStyle shape;
   EraserStyle eraser;
+  GifQuality gif_quality = GifQuality::High;  // the GIF editor's LOW / HIGH
 };
 // Missing or invalid values keep their defaults, one by one.
 ShotSettings load_shot_settings(const std::wstring& ini_path);
@@ -168,5 +170,9 @@ RectI place_toolbar(RectI selection, RectI screen, int bar_w, int bar_h, int gap
 // Where an option menu opens for a toolbar: below it if it fits, else above it; left-aligned with the toolbar,
 // moved in to stay on the screen.
 RectI place_menu(RectI toolbar, RectI screen, int menu_w, int menu_h, int gap);
+// Where the GIF editor's timeline goes for a toolbar placed by place_toolbar: on the other side of the selection
+// (above it when the toolbar is below, and the other way round) if it fits, else inside the selection's top edge
+// (bottom edge when the toolbar is above). Left-aligned with the toolbar.
+RectI place_timeline(RectI selection, RectI screen, RectI toolbar, int w, int h, int gap);
 
 }  // namespace javil

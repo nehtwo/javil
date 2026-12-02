@@ -4,7 +4,8 @@
 
 # javil
 
-A screen recorder that lives in the Windows tray. Press a hotkey, pick what to record, get an MP4.
+A screen recorder that lives in the Windows tray. Press a hotkey, pick what to record, get an MP4. It also takes
+screenshots and makes GIFs, and you can draw on both before you save them.
 
 ```
 C:\> JAVIL.EXE
@@ -30,7 +31,7 @@ Windows 11's Snipping Tool also records the screen and takes screenshots. How th
 | Window recording | Records the window itself, even if something covers it | Window mode sizes the selection to a window |
 | Audio | Microphone, all system sound, or just one app's sound | Microphone and/or all system sound |
 | Shortcut | Five recording hotkeys you can change | Win+Shift+R |
-| Video editing | None | Trim, and export as a GIF (up to 30 s) |
+| Video editing | None (GIFs have their own editor, below) | Trim, and export as a GIF (up to 30 s) |
 
 **Screenshots**
 
@@ -48,6 +49,15 @@ Windows 11's Snipping Tool also records the screen and takes screenshots. How th
 | Output | Save As, copy, print, Windows share, search with Google Lens | Saved and copied automatically; print, share |
 | Shortcut | Print Screen (you can change it) | Win+Shift+S, or Print Screen |
 
+**GIFs**
+
+| | javil | Snipping Tool (Windows 11) |
+|---|---|---|
+| Making one | Its own hotkey (Alt+Shift+G): pick an area, record up to 30 s, and it opens ready to edit | Record a video, then export it as a GIF (up to 30 s) |
+| Editing | Trim; draw, highlight, text, shapes, arrows and eraser, shown on every frame | Trim |
+| Size and smoothness | LOW (10 fps, up to 640 px) or HIGH (15 fps, up to 1280 px) | Low or high quality |
+| Output | Save As, copy (as a file, so chat apps get the animation), share; print or Google Lens for the frame on show | Save as a file, or copy |
+
 **Both**
 
 | | javil | Snipping Tool (Windows 11) |
@@ -58,7 +68,9 @@ Windows 11's Snipping Tool also records the screen and takes screenshots. How th
 Snipping Tool details as of December 2026, from Microsoft's
 [Snipping Tool guide](https://support.microsoft.com/en-us/windows/apps/use-snipping-tool-to-capture-screenshots),
 [Microsoft Q&A](https://learn.microsoft.com/en-us/answers/questions/4017672/modify-default-recording-quality-of-snipping-tool)
-(its recording quality, resolution and frame rate are fixed) and
+(its recording quality, resolution and frame rate are fixed),
+[the GIF export announcement](https://blogs.windows.com/windows-insider/2025/06/19/gif-export-in-snipping-tool-begins-rolling-out-to-windows-insiders/),
+[this GIF guide](https://maketecheasier.com/record-screen-as-gif-snipping-tool/) and
 [this guide](https://www.screensnap.pro/blog/snipping-tool-screen-recording-windows). They have not been measured
 side by side.
 
@@ -99,7 +111,7 @@ Windows, or when you open Settings from the tray.
 
 - **Left-click the tray icon** to open the picker in Region mode. While recording, a left-click stops.
 - **Right-click** for the menu: Record region, Record desktop region, Record window, Record full screen, Take
-  screenshot, Open recordings folder, Settings, Quit. While recording, the top item is Stop recording.
+  screenshot, Record GIF, Open recordings folder, Settings, Quit. While recording, the top item is Stop recording.
 - Or use the hotkeys below.
 
 ### The four modes
@@ -126,6 +138,7 @@ The border and the bar are never in the video.
 | Record window | Alt+Shift+W |
 | Record full screen | Alt+Shift+F |
 | Take screenshot | Print Screen |
+| Record GIF | Alt+Shift+G |
 | Stop recording | Alt+Shift+S |
 
 The Stop hotkey is only held while a recording runs, so idle javil does not take Alt+Shift+S from other apps.
@@ -201,6 +214,50 @@ deleted an hour later.
 **Print Screen and Windows:** Windows 11 can also use Print Screen to open its Snipping Tool. If both open, turn
 that off in Settings > Accessibility > Keyboard > **Use the Print screen key to open screen capture**. If another
 app holds Print Screen, javil's Settings says so; pick another key for TAKE SCREENSHOT there.
+
+## GIFs
+
+<p align="center">
+  <img src="docs/gif-editor.png" alt="javil's GIF editor on a made-up desktop: the recorded area playing with the same drawings as the screenshot example, the timeline scroll above it with pause, the frame strip, trim handles, the time and LOW and HIGH, and the toolbar with the Draw options below it" width="800">
+</p>
+
+Press **Alt+Shift+G** (or pick **Record GIF** in the tray menu) and pick the area the same way as for a screenshot:
+drag an area, click a window (its area is recorded), or press **Space** for the whole screen. A border and a small `REC` bar show what is
+being recorded; neither is in the GIF. Click **[ STOP ]** or press Alt+Shift+G again. It stops by itself at 30
+seconds.
+
+The GIF then plays in place, in the same editor as screenshots: the same toolbar, the same tools and the same
+options. What you draw shows on every frame of the GIF.
+
+A second scroll, the timeline, sits on the other side of the area:
+
+<p align="center">
+  <img src="docs/gif-timeline.png" alt="The GIF timeline: a pause button, the frame strip with the trimmed ends greyed and a dark handle at each end, 0:00.9 / 0:02.4, and LOW and HIGH with HIGH chosen" width="760">
+</p>
+
+| Part | What it does |
+|---|---|
+| Play / pause | Plays and pauses. **Space** does the same; **Left** and **Right** step one frame. |
+| Frame strip | Click or drag to see a frame. Drag the dark handles at either end to trim the start and the end. |
+| Time | Where you are in the kept part, and how long the GIF will be. |
+| LOW / HIGH | LOW: 10 frames a second, at most 640 px wide or tall. HIGH (default): 15 frames a second, at most 1280 px. The choice is kept for next time. |
+
+The buttons do the same as for a screenshot, with the GIF:
+
+| Button | What it does |
+|---|---|
+| Save (Ctrl+S) | A Save As window in your save folder, with a ready-made `javil-...gif` name. |
+| Copy (Ctrl+C) | Copies the GIF as a file (chat apps, mail and Explorer paste it animated), and the frame on show as a picture for apps that only take pictures. |
+| Share | Windows' share panel, with the GIF. |
+| Print (Ctrl+P), Search (Ctrl+G) | Print the frame on show, or search Google Lens with it. |
+
+Making the GIF takes a few seconds, and the toolbar says how far along it is. Each frame gets its own 256 colours,
+blended with error diffusion so gradients stay smooth. A frame identical to the one before it is merged into it, so a
+pause where nothing on screen changes costs almost nothing; every other frame is stored whole, so a large, busy area
+makes a big file (about 12 MB for 2.5 s of a busy 2560 x 1440 screen at HIGH). LOW or a smaller area makes it much
+smaller. While you edit, the frames are kept in memory, compressed; nothing is
+written to disk until you save, copy or share. Copy and share write the GIF to `%TEMP%\javil`, and javil deletes
+GIFs there an hour later.
 
 ## Settings
 
@@ -292,13 +349,16 @@ alongside `javil.exe` (see `docs/gpu-test-checklist.md`).
 |---|---|
 | `javil.exe --settings [--intro]` | Opens Settings (as the tray menu does); with `--intro`, the intro plays first. |
 | `javil.exe --shot` | Takes a screenshot, as Print Screen does. |
+| `javil.exe --gif` | Records a GIF, as Alt+Shift+G does. Run again while recording, it stops the recording. |
 | `javil.exe --autostart` | Starts the tray without the intro, as Windows does at sign-in when Start with Windows is on. |
 | `javil.exe --record <region\|desktop\|window\|screen>` | Runs the picker and records, as a hotkey does. |
 | `javil.exe --record <mode> --target <spec> --seconds <n> --out <file.mp4> [--fps <n>] [--res <original\|2160\|1440\|1080\|720\|480>] [--quality <standard\|high\|max>] [--software] [--mic] [--system] [--app <exe>] [--app-pid <pid>]` | Records without the picker or any window. `<spec>` is `monitor:<i>`, `rect:<l>,<t>,<r>,<b>` or `window:<hex hwnd>`. `--software` skips hardware encoders. Prints `saved=<path> out=<W>x<H> fps=<n> warnings=<hex> audio=<0\|1>`, or `failed hr=<hex> warnings=<hex>` (exit code 3); exit code 5 means Media Foundation is missing. |
+| `javil.exe --record-gif <file.gif> --target rect:<l>,<t>,<r>,<b> --seconds <n> [--low]` | Records a GIF of that area without the editor and writes it at HIGH (or LOW). Prints `saved=<path> frames=<n> written=<n> out=<W>x<H> fps=<n> ...`, or `failed...` (exit code 3). |
 | `javil.exe --pick <mode> [--out <file>] [--capturable]` | Runs the picker only and prints what was picked. `--capturable` lets screenshots show the overlay. |
 | `javil.exe --render-test <file.png> --theme <key> --scale <f>` | Draws the widget sampler into a PNG. |
 | `javil.exe --render-settings <file.png> --theme <key> --scale <f>` | Draws the Settings window into a PNG. |
 | `javil.exe --render-shot <file.png> --theme <key> --scale <f> [--tool <draw\|marker\|text\|shape\|eraser\|fonts>]` | Draws the screenshot editor over a made-up screen, with that tool's options open, into a PNG. |
+| `javil.exe --render-gif <file.png> --theme <key> --scale <f> [--tool <draw\|marker\|text\|shape\|eraser>]` | The same for the GIF editor, over a made-up recording. |
 | `javil.exe --render-intro <file.png> --theme <key> --scale <f> --ms <n> [--hover <0..1>] [--zoom-ms <n>] [--quote <i>]` | Draws one frame of the intro, `--ms` after it opened (2500 and later: unrolled), into a PNG. |
 
 Theme keys: `mono`, `bluescreen`, `terminal`, `radiation`, `paper`. The `warnings` value is the sum of the

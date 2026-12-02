@@ -6,6 +6,7 @@
 #include <windows.graphics.directx.direct3d11.interop.h>
 
 #include <algorithm>
+#include <cstring>
 
 #include "core/video_logic.h"
 #include "recorder/video_parts.h"
@@ -166,6 +167,31 @@ HRESULT Compositor::blit(ID3D11VideoProcessorOutputView* out) {
   stream.Enable = TRUE;
   stream.pInputSurface = input_.Get();
   return vctx_->VideoProcessorBlt(vp_.Get(), out, 0, 1, &stream);
+}
+
+HRESULT Compositor::read_back(ComPtr<ID3D11Texture2D>& staging, std::vector<uint32_t>& out, Size& content) {
+  std::lock_guard lock(mu_);
+  if (!staging) {
+    D3D11_TEXTURE2D_DESC td{};
+    canvas_->GetDesc(&td);
+    td.Usage = D3D11_USAGE_STAGING;
+    td.BindFlags = 0;
+    td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Device> dev;
+    ctx_->GetDevice(&dev);
+    if (HRESULT hr = dev->CreateTexture2D(&td, nullptr, &staging); FAILED(hr)) return hr;
+  }
+  content = content_;
+  const D3D11_BOX box{0, 0, 0, UINT(content_.w), UINT(content_.h), 1};
+  ctx_->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, canvas_.Get(), 0, &box);
+  D3D11_MAPPED_SUBRESOURCE m{};
+  if (HRESULT hr = ctx_->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m); FAILED(hr)) return hr;
+  out.resize(size_t(content_.w) * size_t(content_.h));
+  for (int y = 0; y < content_.h; ++y)
+    std::memcpy(out.data() + size_t(y) * size_t(content_.w), static_cast<const uint8_t*>(m.pData) + size_t(y) * m.RowPitch,
+                size_t(content_.w) * 4);
+  ctx_->Unmap(staging.Get(), 0);
+  return S_OK;
 }
 
 }  // namespace javil::video

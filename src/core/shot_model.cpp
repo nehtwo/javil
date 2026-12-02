@@ -278,6 +278,17 @@ RectI place_menu(RectI bar, RectI screen, int menu_w, int menu_h, int gap) {
   return {left, top, left + menu_w, top + menu_h};
 }
 
+RectI place_timeline(RectI sel, RectI screen, RectI bar, int w, int h, int gap) {
+  const int left = std::clamp(bar.l, screen.l + gap, std::max(screen.l + gap, screen.r - gap - w));
+  auto at = [&](int top) { return RectI{left, top, left + w, top + h}; };
+  if (bar.b <= sel.t) {  // toolbar above: below the selection, else inside its bottom edge
+    if (sel.b + gap + h <= screen.b - gap) return at(sel.b + gap);
+    return at(std::max(screen.t + gap, std::min(sel.b, screen.b) - gap - h));
+  }
+  if (bar.t >= sel.b && sel.t - gap - h >= screen.t + gap) return at(sel.t - gap - h);
+  return at(std::max(sel.t, screen.t) + gap);
+}
+
 namespace {
 
 std::wstring ini_read(const std::wstring& path, const wchar_t* key) {
@@ -343,6 +354,8 @@ ShotSettings load_shot_settings(const std::wstring& p) {
   s.shape.filled = ini_int(p, L"shape_filled", s.shape.filled ? 1 : 0, 0, 1) == 1;
   s.eraser.size = ini_float(p, L"eraser_size", s.eraser.size, 4, 80);
   s.eraser.whole = ini_int(p, L"eraser_whole", s.eraser.whole ? 1 : 0, 0, 1) == 1;
+  s.gif_quality = ini_int(p, L"gif_quality", s.gif_quality == GifQuality::Low ? 0 : 1, 0, 1) == 0 ? GifQuality::Low
+                                                                                                  : GifQuality::High;
   return s;
 }
 
@@ -375,6 +388,7 @@ bool save_shot_settings(const std::wstring& p, const ShotSettings& s) {
   w(L"shape_filled", s.shape.filled ? L"1" : L"0");
   w(L"eraser_size", num(s.eraser.size));
   w(L"eraser_whole", s.eraser.whole ? L"1" : L"0");
+  w(L"gif_quality", s.gif_quality == GifQuality::Low ? L"0" : L"1");
   return ok;
 }
 

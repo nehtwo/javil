@@ -46,6 +46,9 @@ class Compositor {
   // The window's content (top-left `content` px of the frame).
   void copy_from_window(ID3D11Texture2D* frame, Size content);
   HRESULT blit(ID3D11VideoProcessorOutputView* out);
+  // GIF recording: copies what the canvas shows (its top-left content px) into `staging`, a CPU-readable texture
+  // made on first use, and reads it into `out` as top-down BGRA. `content` gets its size.
+  HRESULT read_back(ComPtr<ID3D11Texture2D>& staging, std::vector<uint32_t>& out, Size& content);
 
  private:
   std::mutex mu_;

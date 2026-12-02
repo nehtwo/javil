@@ -82,8 +82,10 @@ int run_render_intro(int argc, wchar_t** argv) {
 }
 
 // --render-shot <file.png> --theme <key> --scale <f> [--tool <draw|marker|text|shape|eraser>]
+// --render-gif <file.png> ... the same, for the GIF editor.
 int run_render_shot(int argc, wchar_t** argv) {
-  const wchar_t* png = arg_value(argc, argv, L"--render-shot");
+  const bool gif = arg_value(argc, argv, L"--render-gif") != nullptr;
+  const wchar_t* png = arg_value(argc, argv, gif ? L"--render-gif" : L"--render-shot");
   const wchar_t* theme_arg = arg_value(argc, argv, L"--theme");
   const wchar_t* scale_arg = arg_value(argc, argv, L"--scale");
   if (!png || !theme_arg || !scale_arg) return 2;
@@ -92,9 +94,30 @@ int run_render_shot(int argc, wchar_t** argv) {
   if (!theme || !(scale >= 0.5f && scale <= 4.0f)) return 2;
   const wchar_t* tool = arg_value(argc, argv, L"--tool");
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
-  const bool ok = render_shot_png(png, *theme, scale, tool ? tool : L"");
+  const bool ok = render_shot_png(png, *theme, scale, tool ? tool : L"", gif);
   CoUninitialize();
   return ok ? 0 : 3;
+}
+
+bool write_line(const wchar_t* path, const std::wstring& line);
+
+// Headless GIF recording (testing and diagnostics): --record-gif <out.gif> --target rect:<l>,<t>,<r>,<b>
+// --seconds <n> [--low]. Prints `saved=<path> frames=<n> written=<n> out=<W>x<H> fps=<n> ...` and exits 0, or
+// `failed...` and exits 3.
+int run_record_gif(int argc, wchar_t** argv) {
+  const wchar_t* out = arg_value(argc, argv, L"--record-gif");
+  const wchar_t* spec_arg = arg_value(argc, argv, L"--target");
+  const wchar_t* seconds_arg = arg_value(argc, argv, L"--seconds");
+  if (!out || !spec_arg || !seconds_arg) return 1;
+  const auto spec = parse_target_spec(spec_arg);
+  const double seconds = std::wcstod(seconds_arg, nullptr);
+  if (!spec || spec->kind != TargetSpec::Kind::Rect || !(seconds > 0 && seconds <= 60)) return 1;
+  if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
+  const std::wstring line = record_gif_file(out, spec->rect, seconds,
+                                            has_arg(argc, argv, L"--low") ? GifQuality::Low : GifQuality::High);
+  CoUninitialize();
+  write_line(nullptr, line + L"\n");
+  return line.rfind(L"saved=", 0) == 0 ? 0 : 3;
 }
 
 bool write_line(const wchar_t* path, const std::wstring& line) {
@@ -306,8 +329,11 @@ int run(int argc, wchar_t** argv) {
   }
   if (std::wcscmp(argv[1], L"--render-settings") == 0) return run_render_settings(argc, argv);
   if (std::wcscmp(argv[1], L"--render-intro") == 0) return run_render_intro(argc, argv);
-  if (std::wcscmp(argv[1], L"--render-shot") == 0) return run_render_shot(argc, argv);
+  if (std::wcscmp(argv[1], L"--render-shot") == 0 || std::wcscmp(argv[1], L"--render-gif") == 0)
+    return run_render_shot(argc, argv);
   if (std::wcscmp(argv[1], L"--shot") == 0) return run_shot();
+  if (std::wcscmp(argv[1], L"--gif") == 0) return run_gif();
+  if (std::wcscmp(argv[1], L"--record-gif") == 0) return run_record_gif(argc, argv);
   if (std::wcscmp(argv[1], L"--settings") == 0) return run_settings(has_arg(argc, argv, L"--intro"));
   if (std::wcscmp(argv[1], L"--autostart") == 0) return run_tray(true);
   if (std::wcscmp(argv[1], L"--pick") == 0) return run_pick(argc, argv);

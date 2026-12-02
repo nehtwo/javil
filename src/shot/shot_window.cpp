@@ -2,18 +2,28 @@
 
 #include <windows.h>
 #include <commdlg.h>
+#include <dwmapi.h>
 #include <windowsx.h>
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <memory>
 #include <optional>
+#include <thread>
 
 #include "core/format.h"
+#include "core/gif_logic.h"
 #include "core/intro_logic.h"
 #include "core/ipc.h"
+#include "core/selection.h"
+#include "recorder/recorder_main.h"
 #include "core/settings.h"
 #include "core/shot_model.h"
+#include "shot/gif_capture.h"
+#include "shot/gif_clip.h"
+#include "shot/gif_encode.h"
 #include "shot/shot_capture.h"
 #include "shot/shot_output.h"
 #include "shot/shot_render.h"
@@ -29,7 +39,12 @@ namespace {
 constexpr UINT_PTR kAnimTimer = 1;   // ~60 fps while a menu unrolls
 constexpr UINT_PTR kCaretTimer = 2;  // 500 ms caret blink while typing
 constexpr UINT_PTR kToastTimer = 3;  // hides a "SAVED" style note
+constexpr UINT_PTR kPlayTimer = 4;   // the GIF editor's playback, kGifCaptureFps
 constexpr int kMenuUnrollMs = 220;
+
+constexpr UINT kMsgGifDone = WM_APP + 20;      // the recording ended: wParam is a GifRecorder::End
+constexpr UINT kMsgGifProgress = WM_APP + 21;  // export worker: wParam frames written, lParam of how many
+constexpr UINT kMsgGifExported = WM_APP + 22;  // export worker finished: wParam 1 if the file was written
 
 struct Shot {
   HWND hwnd = nullptr;
@@ -45,7 +60,7 @@ struct Shot {
   ShotUi ui;
   ShotDoc doc;
 
-  enum class Phase { Selecting, Editing } phase = Phase::Selecting;
+  enum class Phase { Selecting, Recording, Editing } phase = Phase::Selecting;
   RectI sel{};
   bool pressed = false, dragging = false;
   POINT down{}, cursor{};
@@ -63,6 +78,30 @@ struct Shot {
 
   std::wstring toast;
   ULONGLONG menu_start = 0;
+
+  // GIF mode (--gif): the selection is recorded, then edited here as it plays.
+  bool gif = false;
+  ThemeId theme = ThemeId{};
+  GifClip clip;
+  std::unique_ptr<GifRecorder> recorder;
+  GifBarState gb;
+  GifHit gif_hover = GifHit::None, gif_drag = GifHit::None;
+  ComPtr<ID2D1Bitmap> frame_bmp;  // the frame on show
+  ID2D1RenderTarget* frame_owner = nullptr;
+  int frame_shown = -1;
+  std::vector<uint32_t> frame_px;
+  // An export (save, copy, share) runs on its own thread; the window hears back by message.
+  std::thread job;
+  std::atomic<bool> job_cancel{false};
+  Btn job_btn = Btn::Count;
+  std::wstring job_path;
+  ShotImage job_still;
+
+  ~Shot() {
+    job_cancel = true;
+    if (job.joinable()) job.join();
+    recorder.reset();
+  }
 };
 
 Shot* g_shot = nullptr;
@@ -90,6 +129,27 @@ ID2D1Bitmap* screen_bitmap(Shot& s, Gfx& g) {
   g.target()->CreateBitmap(D2D1::SizeU(UINT(s.grab.virt.w()), UINT(s.grab.virt.h())), s.grab.px.data(),
                            UINT(s.grab.virt.w() * 4), bp, &s.screen);
   return s.screen.Get();
+}
+
+// The GIF frame on show as a bitmap on the current target, decoded when the playhead moves.
+ID2D1Bitmap* frame_bitmap(Shot& s, Gfx& g) {
+  const Size fs = s.clip.size();
+  if (s.clip.count() == 0 || fs.w <= 0 || fs.h <= 0 || !g.target()) return nullptr;
+  if (s.frame_owner != g.target()) {
+    s.frame_bmp.Reset();
+    s.frame_owner = g.target();
+    s.frame_shown = -1;
+  }
+  if (!s.frame_bmp) {
+    const D2D1_BITMAP_PROPERTIES bp =
+        D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    if (FAILED(g.target()->CreateBitmap(D2D1::SizeU(UINT(fs.w), UINT(fs.h)), bp, &s.frame_bmp))) return nullptr;
+  }
+  if (s.frame_shown != s.gb.cur && s.clip.frame(s.gb.cur, s.frame_px)) {
+    s.frame_bmp->CopyFromMemory(nullptr, s.frame_px.data(), UINT(fs.w * 4));
+    s.frame_shown = s.gb.cur;
+  }
+  return s.frame_bmp.Get();
 }
 
 // Everything but `lit` is dimmed with a dither of the base colour (the whole screen when lit is empty).
@@ -140,16 +200,25 @@ void paint_shot(Gfx& g, Shot& s) {
       plate(g, s.pal, std::to_wstring(s.sel.w()) + L" × " + std::to_wstring(s.sel.h()), s.sel.l + int(50 * scale),
             std::max(0, s.sel.t - int(28 * scale)), scale);
     const RectI mon = s.grab.monitors[size_t(monitor_at(s.grab, s.cursor.x, s.cursor.y))];
-    plate(g, s.pal, L"DRAG AN AREA   ·   CLICK A WINDOW   ·   SPACE: WHOLE SCREEN   ·   ESC: CANCEL",
+    plate(g, s.pal,
+          s.gif ? L"DRAG AN AREA TO RECORD A GIF   ·   CLICK A WINDOW   ·   SPACE: WHOLE SCREEN   ·   ESC: CANCEL"
+                : L"DRAG AN AREA   ·   CLICK A WINDOW   ·   SPACE: WHOLE SCREEN   ·   ESC: CANCEL",
           (mon.l + mon.r) / 2, mon.t + int(24 * scale), scale);
+    if (!s.toast.empty()) plate(g, s.pal, s.toast, (mon.l + mon.r) / 2, mon.t + int(54 * scale), scale);
     return;
   }
+  if (s.phase == Shot::Phase::Recording) return;  // the window is hidden
 
   const float scale = s.ui.scale;
   const int dot = std::max(1, int(std::lround(2.0f * scale)));
   dim_outside(g, s, s.sel, dot);
   rt->PushAxisAlignedClip(D2D1::RectF(float(s.sel.l), float(s.sel.t), float(s.sel.r), float(s.sel.b)),
                           D2D1_ANTIALIAS_MODE_ALIASED);
+  if (s.gif) {
+    if (ID2D1Bitmap* f = frame_bitmap(s, g))
+      rt->DrawBitmap(f, D2D1::RectF(float(s.sel.l), float(s.sel.t), float(s.sel.r), float(s.sel.b)), 1.0f,
+                     D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+  }
   const std::optional<ShotItem> live = live_item(s);
   draw_items(rt, s.doc.items(), live ? &*live : nullptr, 0, 0);
   if (s.typing && s.caret_on) {
@@ -166,7 +235,8 @@ void paint_shot(Gfx& g, Shot& s) {
     g.fill({int(x) + 1, int(y + line_h * 0.12f), int(x) + 1 + std::max(2, int(scale * 2)), int(y + line_h * 0.92f)},
            s.live_text.colour);
   }
-  if (s.tool == ShotTool::Eraser && inside(s.sel, s.cursor.x, s.cursor.y) && !inside(s.ui.bar, s.cursor.x, s.cursor.y)) {
+  if (s.tool == ShotTool::Eraser && inside(s.sel, s.cursor.x, s.cursor.y) && !inside(s.ui.bar, s.cursor.x, s.cursor.y) &&
+      !inside(s.ui.gif_bar, s.cursor.x, s.cursor.y)) {
     // The eraser's reach, as a ring.
     ComPtr<ID2D1SolidColorBrush> a, b;
     rt->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0.8f), &a);
@@ -180,11 +250,19 @@ void paint_shot(Gfx& g, Shot& s) {
   g.frame(s.sel, s.pal.highlight, std::max(2, int(2 * scale)));
 
   paint_toolbar(g, s.ui, s.pal, s.tool, s.doc.can_undo());
+  if (s.gif) paint_gif_bar(g, s.ui, s.pal, s.gb, s.gif_drag != GifHit::None ? s.gif_drag : s.gif_hover);
   paint_menu(g, s.ui, s.pal, s.set);
+  const bool busy = s.drawing || s.shaping || s.erasing || s.gif_drag != GifHit::None;
   if (!s.toast.empty()) {
     paint_tip(g, s.ui, s.pal, s.toast, s.ui.bar);
-  } else if (s.ui.hover_button >= 0 && !s.drawing && !s.shaping && !s.erasing) {
-    paint_tip(g, s.ui, s.pal, button_tip(Btn(s.ui.hover_button)), s.ui.buttons[size_t(s.ui.hover_button)]);
+  } else if (s.ui.hover_button >= 0 && !busy) {
+    paint_tip(g, s.ui, s.pal, button_tip(Btn(s.ui.hover_button), s.gif), s.ui.buttons[size_t(s.ui.hover_button)]);
+  } else if (s.gif && !busy && s.gif_hover != GifHit::None && s.gif_hover != GifHit::Body) {
+    const RectI anchor = s.gif_hover == GifHit::Play  ? s.ui.gif_play
+                         : s.gif_hover == GifHit::Low  ? s.ui.gif_low
+                         : s.gif_hover == GifHit::High ? s.ui.gif_high
+                                                       : s.ui.gif_strip;
+    paint_tip(g, s.ui, s.pal, gif_tip(s.gif_hover), anchor);
   }
 }
 
@@ -213,6 +291,10 @@ ShotImage export_image(const Shot& s) {
   return img;
 }
 
+void close_shot(Shot& s);
+void gif_action(Shot& s, Btn b);
+void begin_editing(Shot& s, RectI sel);
+
 void set_toast(Shot& s, const std::wstring& text) {
   s.toast = text;
   if (s.hwnd) SetTimer(s.hwnd, kToastTimer, 2200, nullptr);
@@ -227,6 +309,243 @@ void commit_text(Shot& s) {
     measure_text(s.live_text);
     s.doc.add(s.live_text);
   }
+  redraw(s);
+}
+
+// ---- GIF editing -------------------------------------------------------------------------------------------------
+
+// The annotations at `out` (the GIF's size; the selection scaled to it), premultiplied BGRA over transparency, or
+// over `frame` (opaque, out-sized) when given. Empty when there is nothing to draw.
+std::vector<uint32_t> gif_layer(const Shot& s, Size out, const std::vector<uint32_t>* frame) {
+  std::vector<uint32_t> px;
+  if ((!frame && s.doc.items().empty()) || out.w <= 0 || out.h <= 0 || s.sel.w() <= 0 || s.sel.h() <= 0) return px;
+  Gfx g;
+  if (!g.init_wic(UINT(out.w), UINT(out.h))) return px;
+  g.begin();
+  if (frame) {
+    ComPtr<ID2D1Bitmap> b;
+    const D2D1_BITMAP_PROPERTIES bp =
+        D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    if (SUCCEEDED(g.target()->CreateBitmap(D2D1::SizeU(UINT(out.w), UINT(out.h)), frame->data(), UINT(out.w * 4), bp,
+                                           &b)))
+      g.target()->DrawBitmap(b.Get(), D2D1::RectF(0, 0, float(out.w), float(out.h)));
+  }
+  g.target()->SetTransform(D2D1::Matrix3x2F::Scale(float(out.w) / float(s.sel.w()), float(out.h) / float(s.sel.h())));
+  draw_items(g.target(), s.doc.items(), nullptr, float(-s.sel.l), float(-s.sel.t));
+  g.target()->SetTransform(D2D1::Matrix3x2F::Identity());
+  if (FAILED(g.end()) || !g.read_pixels(px)) px.clear();
+  return px;
+}
+
+// The frame on show with the annotations, at the GIF's HIGH size (print, Google, the still a copy carries).
+ShotImage gif_still(const Shot& s) {
+  ShotImage img;
+  std::vector<uint32_t> frame;
+  const Size fs = s.clip.size();
+  if (!s.clip.frame(s.gb.cur, frame)) return img;
+  img.px = gif_layer(s, fs, &frame);
+  if (img.px.empty()) return img;
+  img.w = fs.w;
+  img.h = fs.h;
+  for (uint32_t& p : img.px) p |= 0xFF000000u;
+  return img;
+}
+
+// `layer` (premultiplied) over `px` (opaque), in place.
+void composite(std::vector<uint32_t>& px, const std::vector<uint32_t>& layer) {
+  if (layer.size() != px.size()) return;
+  for (size_t i = 0; i < px.size(); ++i) {
+    const uint32_t o = layer[i], a = o >> 24;
+    if (a == 0) continue;
+    if (a == 255) {
+      px[i] = o;
+      continue;
+    }
+    const uint32_t p = px[i], k = 255 - a;
+    uint32_t out = 0xFF000000u;
+    for (int sh = 0; sh < 24; sh += 8) {
+      const uint32_t c = ((o >> sh) & 0xFF) + (((p >> sh) & 0xFF) * k + 127) / 255;
+      out |= std::min(c, 255u) << sh;
+    }
+    px[i] = out;
+  }
+}
+
+// Writes the trimmed GIF at the chosen quality to `path` on a worker thread; kMsgGifExported says how it went.
+void start_export(Shot& s, Btn b, const std::wstring& path) {
+  const GifQuality q = s.gb.quality;
+  const Size full = s.clip.size(), out = gif_size(full, q);
+  std::vector<uint32_t> layer = gif_layer(s, out, nullptr);  // drawn once, laid on every frame
+  const std::vector<int> frames = export_frames(s.gb.first, s.gb.last, kGifCaptureFps, gif_fps(q));
+  const std::vector<int> delays = frame_delays_cs(int(frames.size()), gif_fps(q));
+  GifClip* clip = &s.clip;
+  std::vector<GifRun> runs = merge_runs(frames, delays, [clip](int a, int c) { return clip->same(a, c); });
+  s.job_btn = b;
+  s.job_path = path;
+  s.job_cancel = false;
+  s.job_still = b == Btn::Copy ? gif_still(s) : ShotImage{};
+  set_toast(s, L"MAKING THE GIF");
+  const HWND hwnd = s.hwnd;
+  std::atomic<bool>* cancel = &s.job_cancel;
+  s.job = std::thread([hwnd, cancel, clip, path, full, out, layer = std::move(layer), runs = std::move(runs)] {
+    const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+    std::vector<uint32_t> tmp;
+    const bool ok = write_gif(
+        path, out, runs,
+        [&](int i, std::vector<uint32_t>& px) {
+          if (out == full) {
+            if (!clip->frame(runs[size_t(i)].frame, px)) return false;
+          } else {
+            if (!clip->frame(runs[size_t(i)].frame, tmp)) return false;
+            px.resize(size_t(out.w) * size_t(out.h));
+            scale_bgra(tmp.data(), full, full.w, px.data(), out);
+          }
+          composite(px, layer);
+          return true;
+        },
+        [&](int done, int total) {
+          if (*cancel) return false;
+          PostMessageW(hwnd, kMsgGifProgress, WPARAM(done), LPARAM(total));
+          return true;
+        });
+    if (com) CoUninitialize();
+    PostMessageW(hwnd, kMsgGifExported, ok ? 1 : 0, 0);
+  });
+}
+
+void export_done(Shot& s, bool ok) {
+  if (s.job.joinable()) s.job.join();
+  if (!ok) {
+    set_toast(s, L"COULDN'T MAKE THE GIF");
+    return;
+  }
+  switch (s.job_btn) {
+    case Btn::Save: set_toast(s, L"SAVED"); break;
+    case Btn::Copy: set_toast(s, copy_gif(s.hwnd, s.job_path, s.job_still) ? L"COPIED" : L"COULDN'T COPY"); break;
+    case Btn::Share:
+      s.toast.clear();
+      SetWindowPos(s.hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+      if (!share_file(s.hwnd, s.job_path, true)) set_toast(s, L"COULDN'T OPEN SHARING");
+      redraw(s);
+      break;
+    default: break;
+  }
+  s.job_still = {};
+}
+
+void gif_action(Shot& s, Btn b) {
+  if (s.job.joinable()) {
+    set_toast(s, L"STILL MAKING THE GIF");
+    return;
+  }
+  if (b == Btn::Print || b == Btn::Google) {  // these take a picture: the frame on show
+    const ShotImage img = gif_still(s);
+    if (img.px.empty()) {
+      set_toast(s, L"COULDN'T MAKE THE IMAGE");
+    } else if (b == Btn::Print) {
+      if (print_image(s.hwnd, img)) set_toast(s, L"SENT TO THE PRINTER");
+    } else {
+      set_toast(s, search_google(s.hwnd, img) ? L"OPENING GOOGLE LENS IN YOUR BROWSER" : L"COULDN'T OPEN GOOGLE");
+    }
+    return;
+  }
+  if (b != Btn::Save && b != Btn::Copy && b != Btn::Share) return;
+  std::wstring path;
+  if (b == Btn::Save) {
+    path = save_dialog(s.hwnd, s.save_dir, gif_file_name(), true);
+    if (path.empty()) return;
+  } else {
+    path = gif_temp_path();
+  }
+  start_export(s, b, path);
+}
+
+void set_playing(Shot& s, bool on) {
+  s.gb.playing = on;
+  if (on) {
+    if (s.gb.cur < s.gb.first || s.gb.cur >= s.gb.last) s.gb.cur = s.gb.first;
+    SetTimer(s.hwnd, kPlayTimer, 1000 / kGifCaptureFps, nullptr);
+  } else {
+    KillTimer(s.hwnd, kPlayTimer);
+  }
+  redraw(s);
+}
+
+// The recording ended (STOP, the time limit, memory, the screen went away): the editor opens over the desktop as it
+// is now, playing the GIF in the selection.
+void finish_recording(Shot& s, GifRecorder::End why) {
+  if (s.phase != Shot::Phase::Recording) return;
+  if (s.recorder) {
+    s.recorder->stop();
+    s.recorder.reset();
+  }
+  if (s.clip.count() == 0) {
+    close_shot(s);
+    return;
+  }
+  DwmFlush();
+  ScreenGrab fresh;
+  if (grab_screen(fresh) && fresh.virt.w() == s.grab.virt.w() && fresh.virt.h() == s.grab.virt.h()) {
+    s.grab = std::move(fresh);
+    s.screen.Reset();
+  }
+  const int n = s.clip.count();
+  s.gb = GifBarState{n, 0, 0, n - 1, false, s.set.gif_quality};
+  begin_editing(s, s.sel);
+  ShowWindow(s.hwnd, SW_SHOW);
+  SetForegroundWindow(s.hwnd);
+  set_playing(s, true);
+  switch (why) {
+    case GifRecorder::TimeUp: set_toast(s, L"STOPPED AT " + std::to_wstring(kGifMaxSeconds) + L" SECONDS"); break;
+    case GifRecorder::Full: set_toast(s, L"STOPPED: OUT OF ROOM FOR MORE FRAMES"); break;
+    case GifRecorder::SourceGone: set_toast(s, L"STOPPED: THE SCREEN CHANGED"); break;
+    case GifRecorder::Failed: set_toast(s, L"STOPPED: RECORDING FAILED"); break;
+    default: break;
+  }
+}
+
+// A press on the timeline. True if it was one.
+bool click_gif_bar(Shot& s, int x, int y) {
+  const GifHit h = hit_gif_bar(s.ui, s.gb, x, y);
+  switch (h) {
+    case GifHit::None: return false;
+    case GifHit::Play: set_playing(s, !s.gb.playing); return true;
+    case GifHit::Low:
+    case GifHit::High:
+      s.gb.quality = s.set.gif_quality = h == GifHit::Low ? GifQuality::Low : GifQuality::High;
+      redraw(s);
+      return true;
+    case GifHit::Strip:
+    case GifHit::First:
+    case GifHit::Last:
+      set_playing(s, false);
+      s.gif_drag = h;
+      if (h == GifHit::Strip) s.gb.cur = std::clamp(gif_strip_frame(s.ui, s.gb.count, x), s.gb.first, s.gb.last);
+      SetCapture(s.hwnd);
+      redraw(s);
+      return true;
+    default: return true;  // the scroll itself
+  }
+}
+
+void drag_gif_bar(Shot& s, int x) {
+  const int f = gif_strip_frame(s.ui, s.gb.count, x);
+  if (s.gif_drag == GifHit::Strip) {
+    s.gb.cur = std::clamp(f, s.gb.first, s.gb.last);
+  } else if (s.gif_drag == GifHit::First) {
+    s.gb.first = std::min(f, s.gb.last);
+    s.gb.cur = s.gb.first;
+  } else if (s.gif_drag == GifHit::Last) {
+    s.gb.last = std::max(f, s.gb.first);
+    s.gb.cur = s.gb.last;
+  }
+  clamp_trim(s.gb.count, s.gb.first, s.gb.last);
+  redraw(s);
+}
+
+void step_frame(Shot& s, int d) {
+  set_playing(s, false);
+  s.gb.cur = std::clamp(s.gb.cur + d, s.gb.first, s.gb.last);
   redraw(s);
 }
 
@@ -261,15 +580,44 @@ void pick_tool(Shot& s, ShotTool t) {
   redraw(s);
 }
 
-void enter_editing(Shot& s, RectI sel) {
-  sel = {std::max(sel.l, 0), std::max(sel.t, 0), std::min(sel.r, s.grab.virt.w()), std::min(sel.b, s.grab.virt.h())};
-  if (sel.w() < 2 || sel.h() < 2) return;
+// The toolbar (and the GIF timeline) for the selection, on the monitor under its centre.
+void begin_editing(Shot& s, RectI sel) {
   s.sel = sel;
   s.phase = Shot::Phase::Editing;
+  s.ui.gif = s.gif;
   const int cx = (sel.l + sel.r) / 2, cy = (sel.t + sel.b) / 2;
   const RectI screen = s.grab.monitors[size_t(monitor_at(s.grab, cx, cy))];
   layout_toolbar(s.ui, sel, screen, dpi_scale(s, cx, cy));
   redraw(s);
+}
+
+// GIF mode: hides the window and records the selection (the recorder's border and bar show what is recorded).
+void start_recording(Shot& s, RectI sel) {
+  const RectI r = even_rect({sel.l + s.grab.virt.l, sel.t + s.grab.virt.t, sel.r + s.grab.virt.l, sel.b + s.grab.virt.t});
+  if (r.w() < 2 || r.h() < 2) return;
+  s.sel = {r.l - s.grab.virt.l, r.t - s.grab.virt.t, r.r - s.grab.virt.l, r.b - s.grab.virt.t};
+  s.phase = Shot::Phase::Recording;
+  s.pressed = s.dragging = false;
+  if (GetCapture() == s.hwnd) ReleaseCapture();
+  ShowWindow(s.hwnd, SW_HIDE);
+  DwmFlush();  // the frozen screen is off the desktop before the first frame
+  const std::vector<MonitorInfo> mons = enumerate_monitors(false);
+  const CaptureTarget target{CaptureMode::Region, r, 0, 0, monitors_touching(r, mons)};
+  s.recorder = std::make_unique<GifRecorder>();
+  if (FAILED(s.recorder->start(target, s.theme, s.clip, s.hwnd, kMsgGifDone))) {
+    s.recorder.reset();
+    s.phase = Shot::Phase::Selecting;
+    ShowWindow(s.hwnd, SW_SHOW);
+    SetForegroundWindow(s.hwnd);
+    set_toast(s, L"COULDN'T START RECORDING");
+  }
+}
+
+void enter_editing(Shot& s, RectI sel) {
+  sel = {std::max(sel.l, 0), std::max(sel.t, 0), std::min(sel.r, s.grab.virt.w()), std::min(sel.b, s.grab.virt.h())};
+  if (sel.w() < 2 || sel.h() < 2) return;
+  if (s.gif) start_recording(s, sel);
+  else begin_editing(s, sel);
 }
 
 void close_shot(Shot& s) {
@@ -286,6 +634,10 @@ void do_action(Shot& s, Btn b) {
       return;
     case Btn::Close: close_shot(s); return;
     default: break;
+  }
+  if (s.gif) {
+    gif_action(s, b);
+    return;
   }
   const ShotImage img = export_image(s);
   if (img.px.empty()) {
@@ -508,6 +860,16 @@ void on_key(Shot& s, UINT vk) {
     else if (ctrl && vk == 'A') enter_editing(s, {0, 0, s.grab.virt.w(), s.grab.virt.h()});
     return;
   }
+  if (s.gif && !s.typing && !ctrl) {
+    if (vk == VK_SPACE) {
+      set_playing(s, !s.gb.playing);
+      return;
+    }
+    if (vk == VK_LEFT || vk == VK_RIGHT) {
+      step_frame(s, vk == VK_LEFT ? -1 : 1);
+      return;
+    }
+  }
   if (vk == VK_ESCAPE) {
     if (s.typing) commit_text(s);
     else if (s.ui.fonts_open) {
@@ -575,7 +937,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       LPCWSTR c = IDC_ARROW;
       if (s.phase == Shot::Phase::Selecting) {
         c = IDC_CROSS;
-      } else if (hit_ui(s.ui, s.set, s.cursor.x, s.cursor.y).kind != UiHit::None) {
+      } else if (hit_ui(s.ui, s.set, s.cursor.x, s.cursor.y).kind != UiHit::None ||
+                 hit_gif_bar(s.ui, s.gb, s.cursor.x, s.cursor.y) != GifHit::None) {
         c = IDC_HAND;
       } else if (inside(s.sel, s.cursor.x, s.cursor.y)) {
         if (s.tool == ShotTool::Text) c = IDC_IBEAM;
@@ -597,6 +960,10 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         redraw(s);
         return 0;
       }
+      if (s.gif_drag != GifHit::None) {
+        drag_gif_bar(s, x);
+        return 0;
+      }
       if (s.slider_drag) {
         set_slider(s.set, s.ui.menu_tool, s.slider_row, slider_value_at(s.ui, s.slider_row, x));
         sync_live_text(s);
@@ -611,9 +978,12 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       const int hb = h.kind == UiHit::Button ? h.index : -1;
       const bool changed = hb != s.ui.hover_button || h.kind != s.ui.hover.kind || h.index != s.ui.hover.index ||
                            h.row != s.ui.hover.row;
+      const GifHit gh = h.kind == UiHit::None ? hit_gif_bar(s.ui, s.gb, x, y) : GifHit::None;
+      const bool gif_changed = gh != s.gif_hover;
       s.ui.hover = h;
       s.ui.hover_button = hb;
-      if (changed || s.tool == ShotTool::Eraser) redraw(s);
+      s.gif_hover = gh;
+      if (changed || gif_changed || s.tool == ShotTool::Eraser) redraw(s);
       return 0;
     }
     case WM_LBUTTONDOWN: {
@@ -623,10 +993,13 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         select_down(s, x, y);
         return 0;
       }
+      if (s.phase != Shot::Phase::Editing) return 0;
       if (click_ui(s, x, y)) return 0;
+      if (s.gif && click_gif_bar(s, x, y)) return 0;
       if (inside(s.sel, x, y) && s.tool != ShotTool::None) {
         start_tool(s, x, y);
-      } else if (s.tool == ShotTool::None && !s.doc.can_undo() && s.doc.items().empty() && !inside(s.sel, x, y)) {
+      } else if (!s.gif && s.tool == ShotTool::None && !s.doc.can_undo() && s.doc.items().empty() &&
+                 !inside(s.sel, x, y)) {
         // Nothing drawn yet: a drag outside starts a new selection.
         s.phase = Shot::Phase::Selecting;
         layout_menu(s.ui, ShotTool::None);
@@ -640,6 +1013,10 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       const int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
       if (s.phase == Shot::Phase::Selecting) {
         select_up(s, x, y);
+      } else if (s.gif_drag != GifHit::None) {
+        s.gif_drag = GifHit::None;
+        if (GetCapture() == hwnd) ReleaseCapture();
+        redraw(s);
       } else if (s.slider_drag) {
         s.slider_drag = false;
         if (GetCapture() == hwnd) ReleaseCapture();
@@ -691,7 +1068,26 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         KillTimer(hwnd, kToastTimer);
         s.toast.clear();
         redraw(s);
+      } else if (wp == kPlayTimer) {
+        if (s.gb.playing) {
+          s.gb.cur = s.gb.cur >= s.gb.last || s.gb.cur < s.gb.first ? s.gb.first : s.gb.cur + 1;
+          redraw(s);
+        }
       }
+      return 0;
+    case kMsgGifDone:
+      finish_recording(s, GifRecorder::End(wp));
+      return 0;
+    case WM_JAVIL_STOP:  // the GIF hotkey again: stop recording, or come to the front
+      if (s.phase == Shot::Phase::Recording) finish_recording(s, GifRecorder::Stopped);
+      else SetForegroundWindow(hwnd);
+      return 0;
+    case kMsgGifProgress:
+      if (s.job.joinable() && lp > 0)
+        set_toast(s, L"MAKING THE GIF  " + std::to_wstring(int(wp * 100 / WPARAM(lp))) + L"%");
+      return 0;
+    case kMsgGifExported:
+      export_done(s, wp != 0);
       return 0;
     case WM_ERASEBKGND:
       return 1;
@@ -709,6 +1105,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       close_shot(s);
       return 0;
     case WM_DESTROY:
+      KillTimer(hwnd, kPlayTimer);
       KillTimer(hwnd, kAnimTimer);
       KillTimer(hwnd, kCaretTimer);
       KillTimer(hwnd, kToastTimer);
@@ -721,6 +1118,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 void load_state(Shot& s) {
   const Settings settings = load_settings(settings_path());
   s.pal = palette_for(settings.theme);
+  s.theme = settings.theme;
   s.ini = settings_path();
   s.set = load_shot_settings(s.ini);
   s.save_dir = choose_save_dir(settings.save_dir, default_save_dir(), ensure_dir).dir;
@@ -728,15 +1126,20 @@ void load_state(Shot& s) {
 
 }  // namespace
 
-int run_shot() {
-  if (HWND existing = FindWindowW(kShotClass, nullptr)) {  // one screenshot at a time
-    SetForegroundWindow(existing);
+namespace {
+
+int run_editor(bool gif) {
+  const wchar_t* cls = gif ? kGifClass : kShotClass;
+  if (HWND existing = FindWindowW(cls, nullptr)) {  // one at a time; the GIF hotkey again stops a recording
+    if (gif) PostMessageW(existing, WM_JAVIL_STOP, 0, 0);
+    else SetForegroundWindow(existing);
     return 0;
   }
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
   int rc = 1;
   {
     Shot s;
+    s.gif = gif;
     g_shot = &s;
     // The screen is frozen first, before any window of ours exists.
     if (grab_screen(s.grab)) {
@@ -751,9 +1154,9 @@ int run_shot() {
       wc.cbSize = sizeof wc;
       wc.lpfnWndProc = wnd_proc;
       wc.hInstance = inst;
-      wc.lpszClassName = kShotClass;
+      wc.lpszClassName = cls;
       if (RegisterClassExW(&wc)) {
-        HWND hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, kShotClass, L"javil screenshot", WS_POPUP,
+        HWND hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, cls, gif ? L"javil GIF" : L"javil screenshot", WS_POPUP,
                                     s.grab.virt.l, s.grab.virt.t, s.grab.virt.w(), s.grab.virt.h(), nullptr, nullptr,
                                     inst, nullptr);
         if (hwnd) {
@@ -779,8 +1182,66 @@ int run_shot() {
   return rc;
 }
 
-bool render_shot_png(const std::wstring& path, ThemeId theme, float scale, const std::wstring& tool) {
+}  // namespace
+
+int run_shot() { return run_editor(false); }
+int run_gif() { return run_editor(true); }
+
+std::wstring record_gif_file(const std::wstring& path, RectI rect, double seconds, GifQuality q) {
+  const RectI r = even_rect(rect);
+  const std::vector<MonitorInfo> mons = enumerate_monitors(false);
+  const CaptureTarget target{CaptureMode::Region, r, 0, 0, monitors_touching(r, mons)};
+  if (target.monitors.empty()) return L"failed: the rect is on no monitor";
+  HWND sink = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr),
+                              nullptr);
+  GifClip clip;
+  GifRecorder rec;
+  const HRESULT hr = rec.start(target, load_settings(settings_path()).theme, clip, sink, kMsgGifDone);
+  if (FAILED(hr)) {
+    if (sink) DestroyWindow(sink);
+    wchar_t buf[64];
+    swprintf_s(buf, L"failed hr=%08X", unsigned(hr));
+    return buf;
+  }
+  const ULONGLONG end = GetTickCount64() + ULONGLONG(seconds * 1000);
+  WPARAM why = GifRecorder::Stopped;
+  for (bool done = false; !done && GetTickCount64() < end;) {
+    MsgWaitForMultipleObjects(0, nullptr, FALSE, 20, QS_ALLINPUT);
+    MSG msg;
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+      if (msg.hwnd == sink && msg.message == kMsgGifDone) {
+        why = msg.wParam;
+        done = true;
+      }
+      TranslateMessage(&msg);
+      DispatchMessageW(&msg);
+    }
+  }
+  rec.stop();
+  if (sink) DestroyWindow(sink);
+  const int n = clip.count();
+  if (n == 0) return L"failed: no frames";
+  const Size full = clip.size(), out = gif_size(full, q);
+  const std::vector<int> frames = export_frames(0, n - 1, kGifCaptureFps, gif_fps(q));
+  const std::vector<GifRun> runs = merge_runs(frames, frame_delays_cs(int(frames.size()), gif_fps(q)),
+                                              [&](int a, int b) { return clip.same(a, b); });
+  std::vector<uint32_t> tmp;
+  const bool ok = write_gif(path, out, runs, [&](int i, std::vector<uint32_t>& px) {
+    if (out == full) return clip.frame(runs[size_t(i)].frame, px);
+    if (!clip.frame(runs[size_t(i)].frame, tmp)) return false;
+    px.resize(size_t(out.w) * size_t(out.h));
+    scale_bgra(tmp.data(), full, full.w, px.data(), out);
+    return true;
+  });
+  if (!ok) return L"failed: couldn't write the GIF";
+  return L"saved=" + path + L" frames=" + std::to_wstring(n) + L" written=" + std::to_wstring(runs.size()) +
+         L" out=" + std::to_wstring(out.w) + L"x" + std::to_wstring(out.h) + L" fps=" + std::to_wstring(gif_fps(q)) +
+         L" stored=" + std::to_wstring(clip.bytes() >> 10) + L"KB end=" + std::to_wstring(why);
+}
+
+bool render_shot_png(const std::wstring& path, ThemeId theme, float scale, const std::wstring& tool, bool gif) {
   Shot s;
+  s.gif = gif;
   const int w = int(1600 * scale), h = int(1000 * scale);
   s.grab.virt = {0, 0, w, h};
   s.grab.monitors = {{0, 0, w, h}};
@@ -802,7 +1263,30 @@ bool render_shot_png(const std::wstring& path, ThemeId theme, float scale, const
   s.pal = palette_for(theme);
   s.cursor = {int(600 * scale), int(400 * scale)};
   s.set = ShotSettings{};
-  enter_editing(s, {int(260 * scale), int(200 * scale), int(1240 * scale), int(700 * scale)});
+  const RectI sel{int(260 * scale), int(200 * scale), int(1240 * scale), int(700 * scale)};
+  if (gif) {
+    // A made-up recording: the selected part of the desktop with a ball rolling across it.
+    const Size fs = gif_size({sel.w(), sel.h()}, GifQuality::High);
+    s.clip.reset(fs);
+    std::vector<uint32_t> crop(size_t(sel.w()) * size_t(sel.h())), frame(size_t(fs.w) * size_t(fs.h));
+    for (int y = 0; y < sel.h(); ++y)
+      std::copy_n(s.grab.px.begin() + ptrdiff_t(size_t(sel.t + y) * size_t(w) + size_t(sel.l)), sel.w(),
+                  crop.begin() + ptrdiff_t(size_t(y) * size_t(sel.w())));
+    scale_bgra(crop.data(), {sel.w(), sel.h()}, sel.w(), frame.data(), fs);
+    for (int i = 0; i < 45; ++i) {
+      std::vector<uint32_t> f = frame;
+      const int cx = fs.w / 8 + i * (fs.w * 3 / 4) / 44, cy = fs.h * 3 / 4, r = fs.h / 14;
+      for (int y = cy - r; y <= cy + r; ++y)
+        for (int x = cx - r; x <= cx + r; ++x)
+          if (x >= 0 && y >= 0 && x < fs.w && y < fs.h && (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r)
+            f[size_t(y) * size_t(fs.w) + size_t(x)] = 0xFFE53935u;
+      s.clip.add(f);
+    }
+    s.gb = GifBarState{45, 18, 4, 40, true, GifQuality::High};
+    begin_editing(s, sel);
+  } else {
+    enter_editing(s, sel);
+  }
 
   // Sample annotations: each brush, a highlighter, an arrow, shapes and text.
   auto stroke = [&](BrushType b, float y0, Rgb c, float size) {

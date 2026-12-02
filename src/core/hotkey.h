@@ -17,8 +17,8 @@ struct Hotkey {
 };
 
 // Every action before Stop is bound all the time; Stop only while a recorder runs.
-enum class HotkeyAction { Region, DesktopRegion, Window, FullScreen, Screenshot, Stop };
-constexpr int kHotkeyActionCount = 6;
+enum class HotkeyAction { Region, DesktopRegion, Window, FullScreen, Screenshot, Gif, Stop };
+constexpr int kHotkeyActionCount = 7;
 
 std::wstring_view action_label(HotkeyAction a);
 

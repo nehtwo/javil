@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <cwchar>
 #include <string>
 
@@ -110,10 +111,10 @@ std::wstring temp_dir() {
 
 std::wstring temp_png_path() { return temp_dir() + L"\\" + shot_file_name(); }
 
-// Lens pages from earlier searches (each holds a screenshot) are deleted after an hour.
-void remove_old_lens_pages(const std::wstring& dir) {
+// Files from earlier searches and shares (each holds a screenshot or a GIF) are deleted after an hour.
+void remove_old_files(const std::wstring& dir, const wchar_t* pattern) {
   WIN32_FIND_DATAW fd{};
-  HANDLE h = FindFirstFileW((dir + L"\\javil-lens-*.html").c_str(), &fd);
+  HANDLE h = FindFirstFileW((dir + L"\\" + pattern).c_str(), &fd);
   if (h == INVALID_HANDLE_VALUE) return;
   FILETIME now_ft{};
   GetSystemTimeAsFileTime(&now_ft);
@@ -126,6 +127,11 @@ void remove_old_lens_pages(const std::wstring& dir) {
 }
 
 }  // namespace
+
+std::wstring gif_file_name() {
+  std::wstring n = shot_file_name();
+  return n.substr(0, n.size() - 3) + L"gif";
+}
 
 std::wstring shot_file_name() {
   SYSTEMTIME t{};
@@ -145,13 +151,19 @@ bool write_png(const ShotImage& img, const std::wstring& path) {
 }
 
 std::wstring save_as(HWND owner, const ShotImage& img, const std::wstring& folder, const std::wstring& name) {
+  const std::wstring out = save_dialog(owner, folder, name, false);
+  return !out.empty() && write_png(img, out) ? out : std::wstring();
+}
+
+std::wstring save_dialog(HWND owner, const std::wstring& folder, const std::wstring& name, bool gif) {
   ComPtr<IFileSaveDialog> dlg;
   if (FAILED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return {};
-  const COMDLG_FILTERSPEC types[] = {{L"PNG image", L"*.png"}};
+  const COMDLG_FILTERSPEC types[] = {gif ? COMDLG_FILTERSPEC{L"GIF animation", L"*.gif"}
+                                        : COMDLG_FILTERSPEC{L"PNG image", L"*.png"}};
   dlg->SetFileTypes(1, types);
-  dlg->SetDefaultExtension(L"png");
+  dlg->SetDefaultExtension(gif ? L"gif" : L"png");
   dlg->SetFileName(name.c_str());
-  dlg->SetTitle(L"Save screenshot");
+  dlg->SetTitle(gif ? L"Save GIF" : L"Save screenshot");
   ComPtr<IShellItem> dir;
   if (!folder.empty() && SUCCEEDED(SHCreateItemFromParsingName(folder.c_str(), nullptr, IID_PPV_ARGS(&dir))))
     dlg->SetFolder(dir.Get());
@@ -162,7 +174,7 @@ std::wstring save_as(HWND owner, const ShotImage& img, const std::wstring& folde
   if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) return {};
   std::wstring out(path);
   CoTaskMemFree(path);
-  return write_png(img, out) ? out : std::wstring();
+  return out;
 }
 
 bool copy_image(HWND owner, const ShotImage& img) {
@@ -215,7 +227,54 @@ bool print_image(HWND owner, const ShotImage& img) {
 
 bool share_image(HWND owner, const ShotImage& img) {
   const std::wstring path = temp_png_path();
-  if (!write_png(img, path)) return false;
+  return write_png(img, path) && share_file(owner, path, false);
+}
+
+std::wstring gif_temp_path() {
+  const std::wstring dir = temp_dir();
+  remove_old_files(dir, L"javil-*.gif");
+  return dir + L"\\" + gif_file_name();
+}
+
+bool copy_gif(HWND owner, const std::wstring& path, const ShotImage& still) {
+  HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+  if (f == INVALID_HANDLE_VALUE) return false;
+  LARGE_INTEGER size{};
+  std::vector<uint8_t> bytes;
+  if (GetFileSizeEx(f, &size) && size.QuadPart > 0 && size.QuadPart < (int64_t(1) << 31)) {
+    bytes.resize(size_t(size.QuadPart));
+    DWORD got = 0;
+    if (!ReadFile(f, bytes.data(), DWORD(bytes.size()), &got, nullptr) || got != bytes.size()) bytes.clear();
+  }
+  CloseHandle(f);
+  if (bytes.empty() || !OpenClipboard(owner)) return false;
+  EmptyClipboard();
+  bool ok = false;
+  // The file itself (chat apps, mail and Explorer take it as an animated GIF)...
+  std::vector<uint8_t> drop(sizeof(DROPFILES) + (path.size() + 2) * sizeof(wchar_t), 0);
+  auto* df = reinterpret_cast<DROPFILES*>(drop.data());
+  df->pFiles = sizeof(DROPFILES);
+  df->fWide = TRUE;
+  std::memcpy(drop.data() + sizeof(DROPFILES), path.c_str(), path.size() * sizeof(wchar_t));
+  if (HGLOBAL g = global_copy(drop.data(), drop.size())) {
+    if (SetClipboardData(CF_HDROP, g)) ok = true;
+    else GlobalFree(g);
+  }
+  // ...its bytes for apps that read GIF data, and the current frame for apps that only take a picture.
+  if (HGLOBAL g = global_copy(bytes.data(), bytes.size())) {
+    if (!SetClipboardData(RegisterClipboardFormatW(L"GIF"), g)) GlobalFree(g);
+  }
+  const std::vector<uint8_t> d = dib(still);
+  if (!d.empty()) {
+    if (HGLOBAL g = global_copy(d.data(), d.size())) {
+      if (!SetClipboardData(CF_DIB, g)) GlobalFree(g);
+    }
+  }
+  CloseClipboard();
+  return ok;
+}
+
+bool share_file(HWND owner, const std::wstring& path, bool gif) {
   try {
     auto interop = winrt::get_activation_factory<dt::DataTransferManager, IDataTransferManagerInterop>();
     dt::DataTransferManager dtm{nullptr};
@@ -226,17 +285,20 @@ bool share_image(HWND owner, const ShotImage& img) {
     if (registered) registered.DataRequested(token);
     registered = dtm;
     token = dtm.DataRequested(
-        [path](dt::DataTransferManager const&, dt::DataRequestedEventArgs args) -> winrt::fire_and_forget {
+        [path, gif](dt::DataTransferManager const&, dt::DataRequestedEventArgs args) -> winrt::fire_and_forget {
           auto request = args.Request();
           auto deferral = request.GetDeferral();
           try {
             auto file = co_await winrt::Windows::Storage::StorageFile::GetFileFromPathAsync(path);
-            request.Data().Properties().Title(L"javil screenshot");
+            request.Data().Properties().Title(gif ? L"javil GIF" : L"javil screenshot");
             request.Data().SetStorageItems(
                 winrt::single_threaded_vector<winrt::Windows::Storage::IStorageItem>({file}));
-            request.Data().SetBitmap(winrt::Windows::Storage::Streams::RandomAccessStreamReference::CreateFromFile(file));
+            if (!gif)
+              request.Data().SetBitmap(
+                  winrt::Windows::Storage::Streams::RandomAccessStreamReference::CreateFromFile(file));
           } catch (...) {
-            request.FailWithDisplayText(L"javil couldn't prepare the screenshot.");
+            request.FailWithDisplayText(gif ? L"javil couldn't prepare the GIF."
+                                            : L"javil couldn't prepare the screenshot.");
           }
           deferral.Complete();
         });
@@ -264,7 +326,7 @@ bool search_google(HWND owner, const ShotImage& img) {
       "var t=new DataTransfer();t.items.add(new File([u],\"javil.png\",{type:\"image/png\"}));"
       "document.getElementById(\"i\").files=t.files;document.getElementById(\"f\").submit();</script>";
   const std::wstring dir = temp_dir();
-  remove_old_lens_pages(dir);
+  remove_old_files(dir, L"javil-lens-*.html");
   const std::wstring path = dir + L"\\javil-lens-" + shot_file_name().substr(6, 17) + L".html";  // date-time
   HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (f == INVALID_HANDLE_VALUE) return false;

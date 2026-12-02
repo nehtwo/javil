@@ -27,7 +27,17 @@ bool share_image(HWND owner, const ShotImage& img);
 // (in %TEMP%\javil) that posts it to Lens when the browser opens it. The image is also copied.
 bool search_google(HWND owner, const ShotImage& img);
 
-// javil-YYYY-MM-DD-HHMMSS.png for the local time now.
+// The Save As window for a PNG, or a GIF; the chosen path, empty when cancelled.
+std::wstring save_dialog(HWND owner, const std::wstring& folder, const std::wstring& name, bool gif);
+// Windows' share panel with a file (a PNG also goes as a picture). False if it could not open.
+bool share_file(HWND owner, const std::wstring& path, bool gif);
+// A path for a GIF in %TEMP%\javil (javil GIFs there over an hour old are deleted first).
+std::wstring gif_temp_path();
+// The GIF at `path` on the clipboard: as the file, as GIF data, and `still` (the current frame) as a bitmap.
+bool copy_gif(HWND owner, const std::wstring& path, const ShotImage& still);
+
+// javil-YYYY-MM-DD-HHMMSS.png (and .gif) for the local time now.
 std::wstring shot_file_name();
+std::wstring gif_file_name();
 
 }  // namespace javil

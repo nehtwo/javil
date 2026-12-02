@@ -24,6 +24,14 @@ int count_of(const std::vector<TrayAction>& actions) {
 
 }  // namespace
 
+TEST(tray_gif_spawns_its_own_process) {
+  TrayController c;
+  CHECK(c.on(CaptureHotkey{HotkeyAction::Gif}) == std::vector<TrayAction>{SpawnGif{}});
+  // A GIF is independent of a video recording, and pressing the key again goes to the GIF process (it stops).
+  c.on(CaptureHotkey{HotkeyAction::Region});
+  CHECK(c.on(MenuCapture{HotkeyAction::Gif}) == std::vector<TrayAction>{SpawnGif{}});
+}
+
 TEST(tray_double_hotkey_spawns_once) {
   TrayController c;
   auto a = c.on(CaptureHotkey{HotkeyAction::Region});

@@ -15,8 +15,9 @@ namespace javil {
 enum class Btn { Draw, Marker, Text, Shape, Eraser, Undo, Save, Copy, Print, Google, Share, Close, Count };
 constexpr int kBtnCount = int(Btn::Count);
 
-ShotTool tool_of(Btn b);        // ShotTool::None for the action buttons
-std::wstring button_tip(Btn b);  // "DRAW", "SAVE  CTRL+S", ...
+ShotTool tool_of(Btn b);  // ShotTool::None for the action buttons
+// "DRAW", "SAVE  CTRL+S", ...; in the GIF editor the actions say what they do with the GIF ("SAVE GIF  CTRL+S").
+std::wstring button_tip(Btn b, bool gif = false);
 
 // The swatches every colour row offers (a custom colour is a 13th choice).
 constexpr int kSwatchCount = 12;
@@ -67,7 +68,24 @@ struct ShotUi {
   // Hover and press feedback.
   int hover_button = -1;
   UiHit hover;
+  // The GIF editor's timeline, a second scroll as wide as the toolbar (laid out by layout_toolbar when gif is set):
+  // play/pause, the frame strip with its trim handles, the time, and the LOW / HIGH chips.
+  bool gif = false;
+  RectI gif_bar{}, gif_play{}, gif_strip{}, gif_time{}, gif_low{}, gif_high{};
 };
+
+// What the GIF timeline shows.
+struct GifBarState {
+  int count = 0, cur = 0, first = 0, last = 0;  // frames; the trim keeps first..last
+  bool playing = false;
+  GifQuality quality = GifQuality::High;
+};
+enum class GifHit { None, Play, Strip, First, Last, Low, High, Body };
+GifHit hit_gif_bar(const ShotUi& ui, const GifBarState& st, int x, int y);
+// The frame under x on the strip (clamped to 0..count-1).
+int gif_strip_frame(const ShotUi& ui, int count, int x);
+void paint_gif_bar(Gfx& g, const ShotUi& ui, const Palette& pal, const GifBarState& st, GifHit hover);
+std::wstring gif_tip(GifHit h);
 
 // Toolbar size for a scale, and laying it out for a selection.
 Size toolbar_size(float scale);

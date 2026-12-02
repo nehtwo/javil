@@ -10,10 +10,11 @@ inline constexpr wchar_t kTrayClass[] = L"javil.tray";  // message-only window
 inline constexpr wchar_t kRecorderClass[] = L"javil.recorder";
 inline constexpr wchar_t kSettingsClass[] = L"javil.settings";
 inline constexpr wchar_t kShotClass[] = L"javil.shot";    // the screenshot editor (--shot)
+inline constexpr wchar_t kGifClass[] = L"javil.gif";      // the GIF recorder and editor (--gif)
 inline constexpr wchar_t kIntroClass[] = L"javil.intro";  // the start-up intro, before Settings opens
 inline constexpr wchar_t kMutexName[] = L"Local\\javil.single-instance";
 
-inline constexpr UINT WM_JAVIL_STOP = WM_APP + 1;           // tray -> recorder
+inline constexpr UINT WM_JAVIL_STOP = WM_APP + 1;           // tray -> recorder; a second --gif -> the GIF window
 inline constexpr UINT WM_JAVIL_RELOAD = WM_APP + 2;         // settings -> tray
 inline constexpr UINT WM_JAVIL_OPEN_SETTINGS = WM_APP + 3;  // second instance -> tray
 // settings -> tray (SendMessageTimeout): the reply has bit i set for each capture action (HotkeyAction index 0-3)

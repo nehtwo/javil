@@ -20,7 +20,8 @@ constexpr ResEntry kRes[] = {{ResolutionCap::Original, L"original"}, {Resolution
                              {ResolutionCap::P720, L"720"},          {ResolutionCap::P480, L"480"}};
 constexpr int kFps[] = {24, 30, 60, 120};
 constexpr const wchar_t* kKeyNames[kHotkeyActionCount] = {L"region",     L"desktop_region", L"window",
-                                                          L"full_screen", L"screenshot",     L"stop"};
+                                                          L"full_screen", L"screenshot",     L"gif",
+                                                          L"stop"};
 // Distinguishes "key absent" from "key present but empty".
 constexpr const wchar_t* kMissing = L"\x01<missing>\x01";
 
@@ -82,6 +83,7 @@ Settings default_settings() {
   s.hotkeys[(int)HotkeyAction::Window] = Hotkey{MOD_ALT | MOD_SHIFT, 'W'};
   s.hotkeys[(int)HotkeyAction::FullScreen] = Hotkey{MOD_ALT | MOD_SHIFT, 'F'};
   s.hotkeys[(int)HotkeyAction::Screenshot] = Hotkey{0, VK_SNAPSHOT};  // Print Screen
+  s.hotkeys[(int)HotkeyAction::Gif] = Hotkey{MOD_ALT | MOD_SHIFT, 'G'};
   s.hotkeys[(int)HotkeyAction::Stop] = Hotkey{MOD_ALT | MOD_SHIFT, 'S'};
   return s;
 }

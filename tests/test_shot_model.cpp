@@ -121,6 +121,29 @@ TEST(shot_shapes_and_constraints) {
   CHECK_EQ(dash_pattern(LineStyle::DashDot).size(), size_t(4));
 }
 
+TEST(shot_gif_timeline_opposite_the_toolbar) {
+  const RectI screen{0, 0, 1920, 1080};
+  // Toolbar under the selection: the timeline goes above it.
+  RectI sel{400, 300, 1400, 800};
+  RectI bar = place_toolbar(sel, screen, 540, 48, 10);
+  CHECK(bar.t >= sel.b);
+  RectI tl = place_timeline(sel, screen, bar, 540, 48, 10);
+  CHECK(tl.b <= sel.t);
+  CHECK_EQ(tl.l, bar.l);
+  // Selection touching the top: no room above, so inside the selection's top edge.
+  sel = {400, 0, 1400, 800};
+  bar = place_toolbar(sel, screen, 540, 48, 10);
+  tl = place_timeline(sel, screen, bar, 540, 48, 10);
+  CHECK(tl.t >= sel.t && tl.b <= sel.b);
+  // Toolbar above (no room under): the timeline goes under, or inside the bottom edge.
+  sel = {400, 300, 1400, 1080};
+  bar = place_toolbar(sel, screen, 540, 48, 10);
+  CHECK(bar.b <= sel.t);
+  tl = place_timeline(sel, screen, bar, 540, 48, 10);
+  CHECK(tl.b <= screen.b && tl.t >= sel.t);
+  CHECK(tl.t >= bar.b);
+}
+
 TEST(shot_toolbar_under_above_or_inside) {
   const RectI screen{0, 0, 1920, 1080};
   RectI t = place_toolbar({100, 100, 500, 400}, screen, 300, 40, 8);
