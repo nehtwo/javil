@@ -21,7 +21,8 @@ TEST(hotkey_key_names) {
   CHECK(hotkey_from_string(L"ALT+PGUP") == (Hotkey{MOD_ALT, VK_PRIOR}));
   CHECK(hotkey_from_string(L"ALT+PGDN") == (Hotkey{MOD_ALT, VK_NEXT}));
   CHECK(hotkey_from_string(L"ALT+F24") == (Hotkey{MOD_ALT, VK_F24}));
-  CHECK(hotkey_to_string(Hotkey{MOD_ALT, 0xBA}) == L"ALT+VK_BA");
+  CHECK(hotkey_to_string(Hotkey{MOD_ALT, 0xBA}) == L"ALT+;");
+  CHECK(hotkey_to_string(Hotkey{MOD_ALT, 0xE2}) == L"ALT+VK_E2");
   CHECK(!hotkey_from_string(L""));
   CHECK(!hotkey_from_string(L"ALT+"));
   CHECK(!hotkey_from_string(L"ALT+SHIFT"));
@@ -31,6 +32,32 @@ TEST(hotkey_key_names) {
     Hotkey h{MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_WIN, vk};
     CHECK(hotkey_from_string(hotkey_to_string(h)) == h);
   }
+}
+
+TEST(hotkey_punctuation_keys) {  // Ctrl+/ and the other non-letter keys survive the settings file
+  CHECK(hotkey_to_string(Hotkey{MOD_CONTROL, VK_OEM_2}) == L"CTRL+/");
+  CHECK(hotkey_from_string(L"ctrl+/") == (Hotkey{MOD_CONTROL, VK_OEM_2}));
+  CHECK(hotkey_from_string(L"CTRL+=") == (Hotkey{MOD_CONTROL, VK_OEM_PLUS}));
+  CHECK(hotkey_from_string(L"ALT+NUMPLUS") == (Hotkey{MOD_ALT, VK_ADD}));
+  CHECK(hotkey_display(Hotkey{MOD_CONTROL, VK_OEM_2}) == L"Ctrl+/");
+  CHECK(hotkey_display(Hotkey{MOD_CONTROL, VK_RETURN}) == L"Ctrl+Enter");
+  for (UINT vk : {VK_OEM_1, VK_OEM_2, VK_OEM_3, VK_OEM_4, VK_OEM_5, VK_OEM_6, VK_OEM_7, VK_OEM_PLUS, VK_OEM_MINUS,
+                  VK_OEM_COMMA, VK_OEM_PERIOD, VK_MULTIPLY, VK_ADD, VK_SUBTRACT, VK_DECIMAL, VK_DIVIDE, VK_TAB,
+                  VK_RETURN, VK_CAPITAL, VK_SCROLL, VK_NUMLOCK, VK_APPS}) {
+    const Hotkey h{MOD_CONTROL | MOD_SHIFT, vk};
+    CHECK(hotkey_to_string(h).find(L"VK_") == std::wstring::npos);
+    CHECK(hotkey_from_string(hotkey_to_string(h)) == h);
+  }
+  // Keys with no name (another layout's extra key, media keys) still round trip as VK_ hex.
+  for (UINT vk : {0xE2u, (UINT)VK_VOLUME_UP, 0xBAu}) {
+    const Hotkey h{MOD_ALT, vk};
+    CHECK(hotkey_from_string(hotkey_to_string(h)) == h);
+  }
+  CHECK(hotkey_from_string(L"ALT+VK_E2") == (Hotkey{MOD_ALT, 0xE2}));
+  CHECK(!hotkey_from_string(L"ALT+VK_"));
+  CHECK(!hotkey_from_string(L"ALT+VK_0"));
+  CHECK(!hotkey_from_string(L"ALT+VK_100"));
+  CHECK(!hotkey_from_string(L"ALT+VK_ZZ"));
 }
 
 TEST(hotkey_allowed) {

@@ -31,9 +31,47 @@ const std::vector<KeyName>& key_names() {
     t.push_back({VK_LEFT, L"LEFT"});
     t.push_back({VK_RIGHT, L"RIGHT"});
     t.push_back({VK_PAUSE, L"PAUSE"});
+    t.push_back({VK_TAB, L"TAB"});
+    t.push_back({VK_RETURN, L"ENTER"});
+    t.push_back({VK_CAPITAL, L"CAPSLOCK"});
+    t.push_back({VK_SCROLL, L"SCROLLLOCK"});
+    t.push_back({VK_NUMLOCK, L"NUMLOCK"});
+    t.push_back({VK_APPS, L"MENU"});
+    // Numpad operators. '+' separates modifiers, so the add key is spelled out.
+    t.push_back({VK_MULTIPLY, L"NUM*"});
+    t.push_back({VK_ADD, L"NUMPLUS"});
+    t.push_back({VK_SUBTRACT, L"NUM-"});
+    t.push_back({VK_DECIMAL, L"NUM."});
+    t.push_back({VK_DIVIDE, L"NUM/"});
+    // Punctuation, named by the US layout's unshifted character (other layouts print another one on the key).
+    t.push_back({VK_OEM_1, L";"});
+    t.push_back({VK_OEM_PLUS, L"="});
+    t.push_back({VK_OEM_COMMA, L","});
+    t.push_back({VK_OEM_MINUS, L"-"});
+    t.push_back({VK_OEM_PERIOD, L"."});
+    t.push_back({VK_OEM_2, L"/"});
+    t.push_back({VK_OEM_3, L"`"});
+    t.push_back({VK_OEM_4, L"["});
+    t.push_back({VK_OEM_5, L"\\"});
+    t.push_back({VK_OEM_6, L"]"});
+    t.push_back({VK_OEM_7, L"'"});
     return t;
   }();
   return table;
+}
+
+// "VK_" and 1 or 2 hex digits naming a key 1..FE: what hotkey_to_string writes for a key with no name.
+std::optional<UINT> vk_from_hex(const std::wstring& tok) {
+  if (!tok.starts_with(L"VK_") || tok.size() < 4 || tok.size() > 5) return std::nullopt;
+  UINT vk = 0;
+  for (size_t i = 3; i < tok.size(); ++i) {
+    const wchar_t c = tok[i];
+    const int d = c >= L'0' && c <= L'9' ? c - L'0' : c >= L'A' && c <= L'F' ? c - L'A' + 10 : -1;
+    if (d < 0) return std::nullopt;
+    vk = vk * 16 + UINT(d);
+  }
+  if (vk == 0 || vk > 0xFE) return std::nullopt;
+  return vk;
 }
 
 std::wstring upper(std::wstring_view s) {
@@ -85,6 +123,10 @@ std::wstring hotkey_display(Hotkey h) {
   if (key == L"PRTSC") return s + L"PrintScreen";
   if (key == L"PGUP") return s + L"PgUp";
   if (key == L"PGDN") return s + L"PgDn";
+  if (key == L"CAPSLOCK") return s + L"CapsLock";
+  if (key == L"SCROLLLOCK") return s + L"ScrollLock";
+  if (key == L"NUMLOCK") return s + L"NumLock";
+  if (key == L"NUMPLUS") return s + L"Num+";
   if (key.size() > 1 && !key.starts_with(L"VK_")) {  // SPACE -> Space, NUM5 -> Num5; F12 stays
     for (size_t i = 1; i < key.size(); ++i)
       if (key[i] >= L'A' && key[i] <= L'Z') key[i] = wchar_t(key[i] - L'A' + L'a');
@@ -109,7 +151,10 @@ std::optional<Hotkey> hotkey_from_string(std::wstring_view text) {
           return h;
         }
       }
-      return std::nullopt;
+      const auto vk = vk_from_hex(tok);
+      if (!vk) return std::nullopt;
+      h.vk = *vk;
+      return h;
     }
     if (tok == L"CTRL") h.mods |= MOD_CONTROL;
     else if (tok == L"ALT") h.mods |= MOD_ALT;
