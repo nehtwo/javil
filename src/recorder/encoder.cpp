@@ -14,12 +14,6 @@
 
 namespace javil {
 
-namespace {
-std::atomic<bool> g_force_software{false};
-}
-
-void video_debug_force_software(bool on) { g_force_software = on; }
-
 namespace video {
 
 namespace {
@@ -174,7 +168,7 @@ HRESULT Encoder::try_open(const std::wstring& path, EncodeChoice c, bool hardwar
 }
 
 HRESULT Encoder::open(const Gpu& gpu, const std::wstring& path, Size src, EncodeChoice want, bool audio,
-                      bool& stepped) {
+                      bool allow_hardware, bool& stepped) {
   device_ = gpu.device;
   HRESULT hr = MFCreateDXGIDeviceManager(&reset_token_, &manager_);
   if (FAILED(hr) || FAILED(hr = manager_->ResetDevice(gpu.device.Get(), reset_token_))) return hr;
@@ -207,7 +201,7 @@ HRESULT Encoder::open(const Gpu& gpu, const std::wstring& path, Size src, Encode
   // aligned to 16 (an AMD/Intel quirk), then stepped down. Any other failure is not about the choice: straight to the
   // software encoder at `want`. Software has nothing after it, so it steps down on any failure.
   for (bool hardware : {true, false}) {
-    if (hardware && g_force_software) continue;
+    if (hardware && !allow_hardware) continue;
     for (std::optional<EncodeChoice> c = want; c; c = next_step_down(src, *c)) {
       hr = attempt(*c, hardware);
       if (hardware && FAILED(hr) && is_encoder_capability_error(hr)) {
@@ -217,6 +211,7 @@ HRESULT Encoder::open(const Gpu& gpu, const std::wstring& path, Size src, Encode
       if (SUCCEEDED(hr)) {
         // An aligned size alone is not a step down: it is the requested choice, a few pixels smaller.
         stepped = !(c->out == want.out && c->fps == want.fps);
+        hardware_ = hardware;
         return S_OK;
       }
       if (hardware && !is_encoder_capability_error(hr)) break;

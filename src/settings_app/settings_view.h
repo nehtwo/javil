@@ -25,7 +25,9 @@ enum SettingsCtl : int {
   kCtlChange,
   kCtlAutostart,
   kCtlChime,
-  kCtlVolume,  // shown only while the chime is on
+  kCtlVolume,    // shown only while the chime is on
+  kCtlAdvanced,  // until pressed; then kCtlEncoder takes its place
+  kCtlEncoder,
   kCtlClose,
 };
 
@@ -48,7 +50,11 @@ struct SettingsView {
   std::wstring key_message;  // the last rebind's outcome; cleared when focus moves
   uint32_t keys_in_use = 0;  // capture keys (bit = HotkeyAction) another app held when the tray registered them
   bool saved_visible = false;
+  // The encoder row is shown instead of [ ADVANCED ]: once that is pressed, and from the start when the encoder
+  // isn't the default, so a changed setting is never hidden.
+  bool advanced = false;
   bool popup_open = false;
+  bool encoder_popup = false;            // the open popup is the encoder list, not the app picker
   std::vector<std::wstring> popup_apps;  // apps playing sound when the picker opened
   int popup_hover = -1;
   int scroll = 0;  // design px the content is scrolled up; the title strip and border stay put
@@ -74,14 +80,16 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m);
 // The control under a client point (physical px), ignoring the popup. ctl -1: none.
 CtlRef hit_settings(const SettingsView& v, const ViewMetrics& m, int x, int y);
 
-// Picker popup geometry and its row under a point: -1 for none, -2 when the point is outside the popup.
+// The open popup's geometry (app picker or encoder list) and its row under a point: -1 for none, -2 when the point
+// is outside the popup.
 PopupPlacement settings_popup(const SettingsView& v);
 int hit_popup(const SettingsView& v, const ViewMetrics& m, int x, int y);
 
 // Design rect that keyboard focus highlights for a stop (the selected radio for a group).
 RectI focus_rect(const SettingsView& v, int ctl);
 
-// Focus stops in Tab order for the current settings (the volume slider only while the chime is on).
-std::vector<int> focus_stops(const Settings& s);
+// Focus stops in Tab order for the current settings (the volume slider only while the chime is on), ending with
+// [ ADVANCED ], or the encoder drop-down once `advanced`.
+std::vector<int> focus_stops(const Settings& s, bool advanced);
 
 }  // namespace javil

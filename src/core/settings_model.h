@@ -67,4 +67,9 @@ std::wstring_view resolution_label(ResolutionCap cap);
 inline constexpr int kQualityCount = 3;
 std::wstring_view quality_label(Quality q);
 
+// The encoder drop-down's rows, in VideoEncoder order: GPU (HARDWARE), CPU (SOFTWARE).
+inline constexpr int kEncoderCount = 2;
+inline constexpr size_t kEncoderLabelChars = 14;  // the longest row
+std::wstring_view encoder_label(VideoEncoder e);
+
 }  // namespace javil

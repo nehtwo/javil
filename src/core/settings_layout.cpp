@@ -111,6 +111,11 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   // [ SAVED ] at the bottom right, 12 px bold.
   const int sw = small_text_w(9) + 8;
   l.saved = {kCardR - sw, l.cards[3].frame.b + 8, kCardR, l.cards[3].frame.b + 8 + kRow};
+
+  // The advanced row on the same line, from the cards' left edge; ENCODER's "E" sits under the button's "[".
+  l.advanced = at(kCardL, l.saved.t, mark_w(8));  // "[ ADVANCED ]"
+  l.encoder_label = at(kCardL + 4, l.saved.t, body_text_w(7));
+  l.encoder = at(l.encoder_label.r + 8, l.saved.t, mark_w(kEncoderLabelChars));
   return l;
 }
 
@@ -132,6 +137,15 @@ PopupPlacement picker_popup(const SettingsLayout& l, int rows, size_t widest_cha
   const int fit = (kSettingsH - kSettingsBorder - t - 4) / kPopupRow;
   const int n = std::clamp(rows, 0, std::max(fit, 0));
   return {{left, t, left + w, t + n * kPopupRow + 4}, n};
+}
+
+PopupPlacement encoder_popup(const SettingsLayout& l, int rows, size_t widest_chars) {
+  const int w = std::min(std::max(l.encoder.w(), body_text_w(widest_chars) + 16 + 4), kCardR - kCardL);
+  const int left = std::max(kCardL, std::min(l.encoder.l, kCardR - w));
+  const int b = l.encoder.t - 4;
+  const int fit = (b - kSettingsTitleBottom - 4) / kPopupRow;
+  const int n = std::clamp(rows, 0, std::max(fit, 0));
+  return {{left, b - n * kPopupRow - 4, left + w, b}, n};
 }
 
 }  // namespace javil

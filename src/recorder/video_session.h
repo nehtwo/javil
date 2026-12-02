@@ -44,6 +44,8 @@ class VideoSession {
   // AudioFailed; after a failed start(), GpuFailed or WindowClosed when that was the cause.
   uint32_t warnings() const;
   EncodeChoice choice() const;
+  // The video goes through a hardware encoder (false: the software one, by setting or as the fallback).
+  bool hardware_encoder() const;
   DWORD audio_stream_index() const;  // (DWORD)-1 when the file has no audio stream
   // The recording ended on its own: the window closed, a monitor went away, the disk is full or a write failed.
   bool ended_by_source() const;
@@ -54,8 +56,5 @@ class VideoSession {
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };
-
-// Debug only (javil.exe --record ... --software): skip hardware encoders, to exercise the software fallback.
-void video_debug_force_software(bool on);
 
 }  // namespace javil

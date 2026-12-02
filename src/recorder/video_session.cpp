@@ -59,6 +59,7 @@ struct VideoSession::Impl {
   int64_t qpc_start = 0;
   int64_t qpc_freq = 1;
   EncodeChoice choice{{0, 0}, 0};
+  bool hardware = false;
   std::atomic<uint32_t> warnings{0};
   std::atomic<bool> ended{false};
   HANDLE ended_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -244,7 +245,8 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
   s.has_audio = s.audio.wait_open() == S_OK;
   bool stepped = false;
   const EncodeChoice want{output_size(canvas, settings.resolution), settings.fps, settings.quality};
-  if (FAILED(hr = s.encoder.open(s.gpu, out_path, canvas, want, s.has_audio, stepped))) return hr;
+  const bool allow_hardware = settings.encoder == VideoEncoder::Gpu;
+  if (FAILED(hr = s.encoder.open(s.gpu, out_path, canvas, want, s.has_audio, allow_hardware, stepped))) return hr;
   if (stepped) s.warnings |= StepDown;
   if (s.encoder.audio_refused()) {  // recorded without sound
     s.warnings |= AudioFailed;
@@ -252,6 +254,7 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
   }
   s.has_audio = s.encoder.audio_stream() != DWORD(-1);
   s.choice = s.encoder.choice();
+  s.hardware = s.encoder.hardware();
 
   // A window may grow while recording: room for the whole desktop, so its content is scaled rather than cropped.
   const RectI desk = desktop_bounds(monitors);
@@ -289,6 +292,7 @@ void VideoSession::stop() {
 
 uint32_t VideoSession::warnings() const { return impl_->warnings | impl_->audio.warnings(); }
 EncodeChoice VideoSession::choice() const { return impl_->choice; }
+bool VideoSession::hardware_encoder() const { return impl_->hardware; }
 DWORD VideoSession::audio_stream_index() const { return impl_->encoder.audio_stream(); }
 bool VideoSession::saved() const { return impl_->saved; }
 int64_t VideoSession::duration_ms() const { return clip_duration_ms(impl_->video_end_tick, impl_->choice.fps); }

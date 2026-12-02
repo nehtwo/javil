@@ -279,6 +279,11 @@ Open Settings from the tray menu (or launch `javil.exe` a second time). Changes 
 - **Save chime:** a short synthesised chime when a clip is saved. Off by default. It plays after recording has
   stopped, so it is never in the video. While it is on, a volume slider sets its loudness (default 60 of 100); the
   new volume is saved when you let go of the slider.
+- **Encoder:** hidden until you click **[ ADVANCED ]** under the cards, so it isn't changed by accident. Its
+  drop-down has GPU (HARDWARE), the default, and CPU (SOFTWARE). GPU uses the graphics card's H.264 encoder (NVENC on
+  NVIDIA, AMF on AMD, Quick Sync on Intel) and switches to the software encoder by itself if the card refuses. CPU
+  always uses the Windows software encoder, which loads the processor more and may not keep up at high resolutions and
+  frame rates. While CPU is chosen, Settings opens with the drop-down already showing.
 
 Settings are stored in `%APPDATA%\javil\settings.ini`.
 
@@ -352,7 +357,7 @@ alongside `javil.exe` (see `docs/gpu-test-checklist.md`).
 | `javil.exe --gif` | Records a GIF, as Alt+Shift+G does. Run again while recording, it stops the recording. |
 | `javil.exe --autostart` | Starts the tray without the intro, as Windows does at sign-in when Start with Windows is on. |
 | `javil.exe --record <region\|desktop\|window\|screen>` | Runs the picker and records, as a hotkey does. |
-| `javil.exe --record <mode> --target <spec> --seconds <n> --out <file.mp4> [--fps <n>] [--res <original\|2160\|1440\|1080\|720\|480>] [--quality <standard\|high\|max>] [--software] [--mic] [--system] [--app <exe>] [--app-pid <pid>]` | Records without the picker or any window. `<spec>` is `monitor:<i>`, `rect:<l>,<t>,<r>,<b>` or `window:<hex hwnd>`. `--software` skips hardware encoders. Prints `saved=<path> out=<W>x<H> fps=<n> warnings=<hex> audio=<0\|1>`, or `failed hr=<hex> warnings=<hex>` (exit code 3); exit code 5 means Media Foundation is missing. |
+| `javil.exe --record <mode> --target <spec> --seconds <n> --out <file.mp4> [--fps <n>] [--res <original\|2160\|1440\|1080\|720\|480>] [--quality <standard\|high\|max>] [--software] [--mic] [--system] [--app <exe>] [--app-pid <pid>]` | Records without the picker or any window. `<spec>` is `monitor:<i>`, `rect:<l>,<t>,<r>,<b>` or `window:<hex hwnd>`. `--software` uses the CPU encoder for this run, as the CPU (SOFTWARE) setting does. Prints `saved=<path> out=<W>x<H> fps=<n> warnings=<hex> audio=<0\|1> encoder=<gpu\|cpu>` (the encoder that ran), or `failed hr=<hex> warnings=<hex>` (exit code 3); exit code 5 means Media Foundation is missing. |
 | `javil.exe --record-gif <file.gif> --target rect:<l>,<t>,<r>,<b> --seconds <n> [--low]` | Records a GIF of that area without the editor and writes it at HIGH (or LOW). Prints `saved=<path> frames=<n> written=<n> out=<W>x<H> fps=<n> ...`, or `failed...` (exit code 3). |
 | `javil.exe --pick <mode> [--out <file>] [--capturable]` | Runs the picker only and prints what was picked. `--capturable` lets screenshots show the overlay. |
 | `javil.exe --render-test <file.png> --theme <key> --scale <f>` | Draws the widget sampler into a PNG. |

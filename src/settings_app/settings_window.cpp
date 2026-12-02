@@ -213,12 +213,14 @@ void feed_key(App& a, UINT vk, UINT mods) {
 void close_popup(App& a) {
   if (!a.v.popup_open) return;
   a.v.popup_open = false;
+  a.v.encoder_popup = false;
   a.v.popup_hover = -1;
   redraw(a);
 }
 
 void open_popup(App& a) {
   a.v.popup_apps = apps_playing_sound();
+  a.v.encoder_popup = false;
   a.v.popup_open = true;
   a.v.popup_hover = std::max(0, app_picker_selected(a.v.popup_apps, a.v.s.app_exe));
   redraw(a);
@@ -231,6 +233,27 @@ void pick_app(App& a, int row) {
   a.v.s.app_exe = exe;
   relayout(a.v);
   commit(a);
+}
+
+void open_encoder_popup(App& a) {
+  a.v.encoder_popup = true;
+  a.v.popup_open = true;
+  a.v.popup_hover = int(a.v.s.encoder);
+  redraw(a);
+}
+
+void pick_encoder(App& a, int row) {
+  close_popup(a);
+  const VideoEncoder e = VideoEncoder(std::clamp(row, 0, kEncoderCount - 1));
+  if (e == a.v.s.encoder) return;
+  a.v.s.encoder = e;
+  commit(a);
+}
+
+// A row picked in whichever popup is open.
+void pick_row(App& a, int row) {
+  if (a.v.encoder_popup) pick_encoder(a, row);
+  else pick_app(a, row);
 }
 
 void pick_folder(App& a) {
@@ -304,6 +327,13 @@ void activate(App& a, CtlRef t, int x) {
     case kCtlAutostart: s.start_with_windows = !s.start_with_windows; break;
     case kCtlChime: s.chime = !s.chime; break;
     case kCtlPicker: open_popup(a); return;
+    case kCtlAdvanced:  // the encoder row takes its place, focused
+      a.v.advanced = true;
+      a.v.focus = kCtlEncoder;
+      a.v.hover = {};
+      redraw(a);
+      return;
+    case kCtlEncoder: open_encoder_popup(a); return;
     case kCtlChange: pick_folder(a); return;
     case kCtlVolume:
       if (x >= 0) {
@@ -327,7 +357,7 @@ void set_focus(App& a, int ctl) {
 }
 
 void move_focus(App& a, bool back) {
-  const std::vector<int> stops = focus_stops(a.v.s);
+  const std::vector<int> stops = focus_stops(a.v.s, a.v.advanced);
   auto it = std::find(stops.begin(), stops.end(), a.v.focus);
   const int cur = it == stops.end() ? 0 : int(it - stops.begin());
   set_focus(a, stops[size_t(focus_next(cur, int(stops.size()), back))]);
@@ -364,12 +394,12 @@ void arrow(App& a, int delta, bool vertical) {
 
 void on_keydown(App& a, UINT vk) {
   if (a.v.popup_open) {
-    const int rows = int(app_picker_rows(a.v.popup_apps).size());
+    const int rows = a.v.encoder_popup ? kEncoderCount : int(app_picker_rows(a.v.popup_apps).size());
     if (vk == VK_UP || vk == VK_DOWN) {
       a.v.popup_hover = radio_move(std::max(a.v.popup_hover, 0), rows, vk == VK_UP ? -1 : 1);
       redraw(a);
     } else if (vk == VK_RETURN || vk == VK_SPACE) {
-      pick_app(a, std::max(a.v.popup_hover, 0));
+      pick_row(a, std::max(a.v.popup_hover, 0));
     } else if (vk == VK_ESCAPE || vk == VK_TAB) {
       close_popup(a);
     }
@@ -395,7 +425,7 @@ void on_lbuttondown(App& a, int x, int y) {
   const ViewMetrics m = metrics(a);
   if (a.v.popup_open) {
     const int row = hit_popup(a.v, m, x, y);
-    if (row >= 0) pick_app(a, row);
+    if (row >= 0) pick_row(a, row);
     else if (row == -2) close_popup(a);  // a click outside closes it and does nothing else
     return;
   }
@@ -595,6 +625,7 @@ int run_window(App& a) {
   a.v.s = load_settings(a.ini);
   a.v.fps_values = fps_radio_values(fps_choices(max_refresh_hz()), a.v.s.fps);
   a.v.save_dir_shown = a.v.s.save_dir.empty() ? default_save_dir() : a.v.s.save_dir;
+  a.v.advanced = a.v.s.encoder != VideoEncoder::Gpu;
   // Asked once, at open: later rebinds tell their own outcome, and a reload posted after a commit would race it.
   a.v.keys_in_use = query_keys_not_held(a.v.s);
   relayout(a.v);

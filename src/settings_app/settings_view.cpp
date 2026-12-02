@@ -75,7 +75,7 @@ std::vector<Placed> content_widgets(const SettingsView& v, const ViewMetrics& m)
   Button& picker = add<Button>(out, {kCtlPicker, 0}, m.content(l.picker));
   picker.label = app_choice_label(v.s.app_exe, kPickerLabelChars);
   picker.focus = v.focus == kCtlPicker;
-  picker.pressed = v.popup_open;
+  picker.pressed = v.popup_open && !v.encoder_popup;
   check(kCtlSysSound, l.sys_sound, L"ALL SYSTEM SOUNDS", v.s.system_sound);
   for (int a = 0; a < kHotkeyActionCount; ++a) {
     KeyBox& k = add<KeyBox>(out, {kCtlKey0 + a, 0}, m.content(l.key_box[size_t(a)]));
@@ -101,16 +101,31 @@ std::vector<Placed> content_widgets(const SettingsView& v, const ViewMetrics& m)
     sl.value = v.s.chime_volume;
     sl.focus = v.focus == kCtlVolume;
   }
+  if (!v.advanced) {
+    Button& adv = add<Button>(out, {kCtlAdvanced, 0}, m.content(l.advanced));
+    adv.label = L"ADVANCED";
+    adv.focus = v.focus == kCtlAdvanced;
+  } else {
+    Button& enc = add<Button>(out, {kCtlEncoder, 0}, m.content(l.encoder));
+    enc.label = std::wstring(encoder_label(v.s.encoder));
+    enc.focus = v.focus == kCtlEncoder;
+    enc.pressed = v.popup_open && v.encoder_popup;
+  }
   for (Placed& p : out) p.w->hover = !v.popup_open && p.ref == v.hover;
   return out;
 }
 
 ListPopup make_popup(const SettingsView& v, const ViewMetrics& m) {
   ListPopup lp;
-  lp.rows = app_picker_rows(v.popup_apps);
-  if (v.popup_apps.empty()) lp.note = kNoAppsNote;
+  if (v.encoder_popup) {
+    for (int i = 0; i < kEncoderCount; ++i) lp.rows.emplace_back(encoder_label(VideoEncoder(i)));
+    lp.selected = int(v.s.encoder);
+  } else {
+    lp.rows = app_picker_rows(v.popup_apps);
+    if (v.popup_apps.empty()) lp.note = kNoAppsNote;
+    lp.selected = app_picker_selected(v.popup_apps, v.s.app_exe);
+  }
   lp.rect = m.content(settings_popup(v).rect);
-  lp.selected = app_picker_selected(v.popup_apps, v.s.app_exe);
   lp.hover_row = v.popup_hover;
   return lp;
 }
@@ -139,14 +154,16 @@ int ViewMetrics::S(int v) const { return int(std::lround(double(v) * double(scal
 RectI ViewMetrics::fixed(RectI r) const { return {S(r.l), S(r.t), S(r.r), S(r.b)}; }
 RectI ViewMetrics::content(RectI r) const { return {S(r.l), S(r.t - scroll), S(r.r), S(r.b - scroll)}; }
 
-std::vector<int> focus_stops(const Settings& s) {
+std::vector<int> focus_stops(const Settings& s, bool advanced) {
   std::vector<int> v;
   for (int c = kCtlRes; c <= kCtlVolume; ++c)
     if (c != kCtlVolume || s.chime) v.push_back(c);
+  v.push_back(advanced ? kCtlEncoder : kCtlAdvanced);
   return v;
 }
 
 PopupPlacement settings_popup(const SettingsView& v) {
+  if (v.encoder_popup) return encoder_popup(v.layout, kEncoderCount, kEncoderLabelChars);
   const std::vector<std::wstring> rows = app_picker_rows(v.popup_apps);
   size_t widest = 0;
   for (const auto& r : rows) widest = std::max(widest, r.size());
@@ -193,6 +210,8 @@ RectI focus_rect(const SettingsView& v, int ctl) {
     case kCtlAutostart: return l.autostart;
     case kCtlChime: return l.chime;
     case kCtlVolume: return l.volume;
+    case kCtlAdvanced: return l.advanced;
+    case kCtlEncoder: return l.encoder;
   }
   return l.title;
 }
@@ -225,6 +244,7 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
     plate(m.content(l.key_dots[size_t(a)]));
   }
   if (v.s.chime) plate(m.content(l.volume_label));
+  if (v.advanced) plate(m.content(l.encoder_label));
   for (const Placed& p : ws) plate(p.w->rect);
 
   // Header: the Javil wordmark in the highlight colour, fading lower down as in the intro.
@@ -265,6 +285,7 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
   g.text(L"SAVE TO", m.content(l.save_label), pal.highlight, body);
   g.text(elide_left(v.save_dir_shown, l.save_path_chars), inset(m.content(l.save_path)), pal.highlight, body);
   if (v.s.chime) g.text(L"VOLUME", m.content(l.volume_label), pal.highlight, body);
+  if (v.advanced) g.text(L"ENCODER", m.content(l.encoder_label), pal.highlight, body);
   if (v.saved_visible) {
     const RectI t = m.content(l.saved);
     g.fill(t, pal.highlight);

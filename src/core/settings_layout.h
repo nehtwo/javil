@@ -44,12 +44,15 @@ struct SettingsLayout {
   size_t save_path_chars = 0;  // characters that fit in save_path after its 4 px inset
   RectI autostart, chime, volume_label, volume;
   RectI saved;
+  // Under the cards, left of [ SAVED ]: [ ADVANCED ], which once pressed gives way to ENCODER and its drop-down.
+  RectI advanced, encoder_label, encoder;
 };
 
 // fps_values: the frame-rate radios in order. picker_label_chars: the app picker label's length, without brackets.
 SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker_label_chars);
 
-// Every control that takes clicks or focus (the slider included), for tests.
+// Every control in the cards that takes clicks or focus (the slider included), for tests. The advanced row under
+// the cards is not among them.
 std::vector<RectI> settings_controls(const SettingsLayout& l);
 
 struct PopupPlacement {
@@ -59,5 +62,7 @@ struct PopupPlacement {
 // The app picker's list under its button: 24 px rows inside a 2 px border, wide enough for the widest row, moved
 // left to stay inside the cards and cut to the rows that fit above the window's bottom edge.
 PopupPlacement picker_popup(const SettingsLayout& l, int rows, size_t widest_chars);
+// The encoder list over its button: the button is the last row, so the list opens upward, 4 px above it.
+PopupPlacement encoder_popup(const SettingsLayout& l, int rows, size_t widest_chars);
 
 }  // namespace javil

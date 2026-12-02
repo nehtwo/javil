@@ -112,6 +112,14 @@ std::optional<Quality> quality_from_key(std::wstring_view key) {
   return std::nullopt;
 }
 
+std::wstring_view encoder_key(VideoEncoder e) { return e == VideoEncoder::Cpu ? L"cpu" : L"gpu"; }
+
+std::optional<VideoEncoder> encoder_from_key(std::wstring_view key) {
+  for (VideoEncoder e : {VideoEncoder::Gpu, VideoEncoder::Cpu})
+    if (key == encoder_key(e)) return e;
+  return std::nullopt;
+}
+
 std::optional<ResolutionCap> resolution_from_key(std::wstring_view key) {
   for (const auto& e : kRes)
     if (key == e.key) return e.cap;
@@ -129,6 +137,9 @@ Settings load_settings(const std::wstring& p) {
   }
   if (auto v = read_raw(p, L"recording", L"quality")) {
     if (auto q = quality_from_key(*v)) s.quality = *q;
+  }
+  if (auto v = read_raw(p, L"recording", L"encoder")) {
+    if (auto e = encoder_from_key(*v)) s.encoder = *e;
   }
 
   s.mic = read_bool(p, L"audio", L"microphone", s.mic);
@@ -173,6 +184,7 @@ bool save_settings(const std::wstring& p, const Settings& s) {
   w(L"recording", L"resolution", res);
   w(L"recording", L"fps", std::to_wstring(s.fps));
   w(L"recording", L"quality", std::wstring(quality_key(s.quality)));
+  w(L"recording", L"encoder", std::wstring(encoder_key(s.encoder)));
 
   w(L"audio", L"microphone", b(s.mic));
   w(L"audio", L"application", b(s.app_sound));

@@ -92,7 +92,8 @@ class Encoder {
  public:
   Encoder();
   ~Encoder();
-  // Opens `path` for `want`. When a hardware encoder refuses a choice with a capability error
+  // Opens `path` for `want`. Without `allow_hardware` (Settings' CPU encoder) only the software encoder is tried.
+  // When a hardware encoder refuses a choice with a capability error
   // (is_encoder_capability_error), the same choice is retried at align16_down of its size, then the choice steps
   // down (next_step_down from `src`); any other hardware failure goes straight to the software encoder at `want`,
   // which steps down on any failure. `stepped` is set when the result is a step down from `want` (an aligned `want`
@@ -101,8 +102,10 @@ class Encoder {
   // same choice is opened again without it and audio stays off (audio_refused()). The first time BeginWriting fails
   // with audio on, the same choice is also tried once without audio: if that works, audio was the cause
   // (audio_refused()); if not, stepping down goes on with audio.
-  HRESULT open(const Gpu& gpu, const std::wstring& path, Size src, EncodeChoice want, bool audio, bool& stepped);
+  HRESULT open(const Gpu& gpu, const std::wstring& path, Size src, EncodeChoice want, bool audio,
+               bool allow_hardware, bool& stepped);
   EncodeChoice choice() const { return choice_; }
+  bool hardware() const { return hardware_; }  // the open writer uses a hardware encoder
   IMFSinkWriter* writer() const { return writer_.Get(); }
   DWORD audio_stream() const { return audio_stream_; }  // (DWORD)-1 without audio
   bool audio_refused() const { return audio_refused_; }
@@ -134,6 +137,7 @@ class Encoder {
   DWORD stream_ = 0;
   DWORD audio_stream_ = DWORD(-1);
   bool audio_refused_ = false;
+  bool hardware_ = false;
   std::vector<int16_t> pcm_;  // write_audio's scratch
   EncodeChoice choice_{{0, 0}, 0};
   std::mutex mu_;

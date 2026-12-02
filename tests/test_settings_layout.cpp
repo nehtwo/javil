@@ -83,6 +83,36 @@ TEST(settings_layout_text_widths) {
   for (size_t a = 0; a < kHotkeyActionCount; ++a) CHECK(l.key_dots[a].r <= l.key_box[a].l - 4);
 }
 
+TEST(settings_layout_advanced_row) {
+  const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
+  const RectI body{kSettingsBorder, kSettingsTitleBottom, kSettingsW - kSettingsBorder, kSettingsH - kSettingsBorder};
+  for (RectI r : {l.advanced, l.encoder_label, l.encoder}) {
+    CHECK_EQ(r.t, l.saved.t);  // the [ SAVED ] line
+    CHECK_EQ(r.b, l.saved.b);
+    CHECK(inside(grow(r, kFocusMargin), body));
+    CHECK(r.t - kFocusMargin >= l.cards[3].frame.b);
+  }
+  CHECK(l.advanced.r + kFocusMargin < l.saved.l);
+  CHECK(l.encoder.r + kFocusMargin < l.saved.l);
+  CHECK(l.encoder_label.r <= l.encoder.l - 4);
+  CHECK_EQ(l.advanced.w(), body_text_w(8 + 4) + 8);                   // "[ ADVANCED ]"
+  CHECK_EQ(l.encoder.w(), body_text_w(kEncoderLabelChars + 4) + 8);  // "[ GPU (HARDWARE) ]"
+  CHECK_EQ(l.encoder_label.l, l.advanced.l + 4);
+}
+
+TEST(settings_encoder_popup_opens_upward) {
+  const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
+  const PopupPlacement p = encoder_popup(l, kEncoderCount, kEncoderLabelChars);
+  CHECK_EQ(p.rows, kEncoderCount);
+  CHECK_EQ(p.rect.b, l.encoder.t - 4);
+  CHECK_EQ(p.rect.h(), kEncoderCount * 24 + 4);
+  CHECK(p.rect.w() >= l.encoder.w());
+  CHECK(p.rect.l >= l.cards[3].frame.l && p.rect.r <= l.cards[3].frame.r);
+  const PopupPlacement many = encoder_popup(l, 100, kEncoderLabelChars);  // cut to what fits under the title
+  CHECK(many.rows < 100);
+  CHECK(many.rect.t >= kSettingsTitleBottom);
+}
+
 TEST(settings_popup_placement) {
   const SettingsLayout l = settings_layout(kAllFps, 21);
   PopupPlacement p = picker_popup(l, 3, 21);

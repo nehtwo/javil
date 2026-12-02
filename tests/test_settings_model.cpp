@@ -104,6 +104,12 @@ TEST(elide_left_keeps_the_tail) {
   CHECK(elide_left(L"C:\\Users\\someone\\a-very-long-folder-name\\clips", 26).size() <= 26);
 }
 
+TEST(encoder_labels) {
+  CHECK(encoder_label(VideoEncoder::Gpu) == L"GPU (HARDWARE)");
+  CHECK(encoder_label(VideoEncoder::Cpu) == L"CPU (SOFTWARE)");
+  for (VideoEncoder e : {VideoEncoder::Gpu, VideoEncoder::Cpu}) CHECK(encoder_label(e).size() <= kEncoderLabelChars);
+}
+
 TEST(app_choice_labels) {
   CHECK_EQ(app_choice_label(L"", 38), std::wstring(L"RECORDED WINDOW'S APP"));
   CHECK_EQ(app_choice_label(L"spotify.exe", 38), std::wstring(L"spotify.exe"));

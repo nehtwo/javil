@@ -8,6 +8,7 @@ TEST(settings_defaults) {
   CHECK(s.resolution == ResolutionCap::Original);
   CHECK_EQ(s.fps, 60);
   CHECK(s.quality == Quality::Standard);
+  CHECK(s.encoder == VideoEncoder::Gpu);
   CHECK(!s.mic && !s.app_sound && !s.system_sound);
   CHECK(s.theme == ThemeId::Monochrome);
   CHECK(!s.start_with_windows && !s.chime);
@@ -21,6 +22,7 @@ TEST(settings_roundtrip) {
   s.resolution = ResolutionCap::P720;
   s.fps = 120;
   s.quality = Quality::Max;
+  s.encoder = VideoEncoder::Cpu;
   s.mic = true;
   set_app_sound(s, true);
   s.app_exe = L"spotify.exe";
@@ -34,6 +36,7 @@ TEST(settings_roundtrip) {
   CHECK(r.resolution == ResolutionCap::P720);
   CHECK_EQ(r.fps, 120);
   CHECK(r.quality == Quality::Max);
+  CHECK(r.encoder == VideoEncoder::Cpu);
   CHECK(r.mic && r.app_sound && !r.system_sound);
   CHECK(r.app_exe == L"spotify.exe");
   CHECK(r.theme == ThemeId::Paper);
@@ -77,12 +80,13 @@ TEST(settings_creates_parent_folder) {
 TEST(settings_garbage_falls_back_per_key) {
   auto tmp = javil_test::tmp_path(L"garbage.ini");
   javil_test::write_file(tmp,
-                         L"[recording]\nfps=77\nresolution=8k\nquality=ultra\n[general]\ntheme=pink\nchime_volume=900\nchime=yes\n"
+                         L"[recording]\nfps=77\nresolution=8k\nquality=ultra\nencoder=fpga\n[general]\ntheme=pink\nchime_volume=900\nchime=yes\n"
                          L"[keys]\nregion=ALT+BANANA\n");
   auto r = load_settings(tmp);
   CHECK_EQ(r.fps, 60);
   CHECK(r.resolution == ResolutionCap::Original);
   CHECK(r.quality == Quality::Standard);
+  CHECK(r.encoder == VideoEncoder::Gpu);
   CHECK(r.theme == ThemeId::Monochrome);
   CHECK_EQ(r.chime_volume, 100);
   CHECK(!r.chime);
@@ -130,6 +134,13 @@ TEST(settings_disallowed_keys_fall_back_to_defaults) {  // a hand-edited ini can
   CHECK(hotkey_to_string(r.hotkeys[(int)HotkeyAction::FullScreen]) == L"PRTSC");     // PrintScreen alone is allowed
   CHECK(r.hotkeys[(int)HotkeyAction::Stop].empty());                                  // unbound stays unbound
   DeleteFileW(tmp.c_str());
+}
+
+TEST(settings_encoder_keys) {
+  CHECK(encoder_key(VideoEncoder::Gpu) == L"gpu");
+  CHECK(encoder_key(VideoEncoder::Cpu) == L"cpu");
+  for (VideoEncoder e : {VideoEncoder::Gpu, VideoEncoder::Cpu}) CHECK(encoder_from_key(encoder_key(e)) == e);
+  CHECK(!encoder_from_key(L"GPU").has_value());
 }
 
 TEST(settings_quality_keys) {
