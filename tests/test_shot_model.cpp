@@ -84,6 +84,34 @@ TEST(shot_erase_mark_touches_along_its_path) {
   CHECK_EQ(miss.size(), size_t(1));
 }
 
+TEST(shot_erase_mark_kept_over_ink_the_outline_misses) {
+  // Ink drawn beyond an item's hit outline still keeps the mark that erased it, so it can't reappear on release.
+  auto kept = [](ShotItem item, PointF c, float size) {
+    std::vector<ShotItem> items{std::move(item)};
+    begin_erase_mark(items, c, size);
+    drop_idle_erase_mark(items);
+    return items.size() == 2;
+  };
+  Shape arrow{ShapeKind::Arrow, {0, 0}, {100, 0}};
+  arrow.thickness = 4;
+  CHECK(kept(arrow, {86, 9}, 4));  // inside the filled head, 9 px off the shaft
+  Shape open = arrow;
+  open.head = ArrowHead::Open;
+  CHECK(kept(open, {85, 9.5f}, 4));  // on a barb
+  Shape dbl = arrow;
+  dbl.kind = ShapeKind::DoubleArrow;
+  CHECK(kept(dbl, {14, -9}, 4));  // the head at the start
+  Shape rounded{ShapeKind::RoundedRect, {0, 0}, {200, 100}};
+  rounded.thickness = 4;
+  CHECK(kept(rounded, {7, 7}, 4));  // the middle of a corner arc
+  Stroke marker;
+  marker.marker = true;
+  marker.size = 20;
+  marker.pts = {{0, 0}, {100, 0}};
+  CHECK(kept(marker, {109, 9}, 2));  // the corner of a square end
+  CHECK(!kept(arrow, {50, 40}, 4));  // far from everything: still dropped
+}
+
 TEST(shot_erase_marks_keep_shapes_and_text) {
   TextItem t;
   t.pos = {400, 400};
@@ -114,6 +142,9 @@ TEST(shot_first_mark_after) {
   const std::vector<ShotItem> items{a, EraseMark{{{0, 0}}, 8}, b, EraseMark{{{0, 10}}, 8}, c};
   CHECK(first_mark_after(items) == (std::vector<int>{1, -1, 3, -1, -1}));
   CHECK(first_mark_after({}).empty());
+  CHECK(has_ink(items));
+  CHECK(!has_ink({EraseMark{{{0, 0}}, 8}}));
+  CHECK(!has_ink({}));
 }
 
 TEST(shot_text_hit_uses_its_measured_box) {

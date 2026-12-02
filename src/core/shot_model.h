@@ -181,6 +181,8 @@ bool erase_mark_touches(const std::vector<ShotItem>& items, size_t mark);
 // For each item, the index of the first EraseMark after it, or -1 if none (and for the marks themselves). Every mark
 // from that one on hides part of the item.
 std::vector<int> first_mark_after(const std::vector<ShotItem>& items);
+// Whether anything but erase marks is there to draw.
+bool has_ink(const std::vector<ShotItem>& items);
 
 // Where the toolbar goes for a selection: centred under it if it fits on the selection's screen, else above it,
 // else inside its bottom-right corner (a full-screen shot). `screen` is the monitor's area holding the selection.

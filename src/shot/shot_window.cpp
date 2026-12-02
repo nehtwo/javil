@@ -318,7 +318,7 @@ void commit_text(Shot& s) {
 // over `frame` (opaque, out-sized) when given. Empty when there is nothing to draw.
 std::vector<uint32_t> gif_layer(const Shot& s, Size out, const std::vector<uint32_t>* frame) {
   std::vector<uint32_t> px;
-  if ((!frame && s.doc.items().empty()) || out.w <= 0 || out.h <= 0 || s.sel.w() <= 0 || s.sel.h() <= 0) return px;
+  if ((!frame && !has_ink(s.doc.items())) || out.w <= 0 || out.h <= 0 || s.sel.w() <= 0 || s.sel.h() <= 0) return px;
   Gfx g;
   if (!g.init_wic(UINT(out.w), UINT(out.h))) return px;
   g.begin();

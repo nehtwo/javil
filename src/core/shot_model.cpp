@@ -245,6 +245,39 @@ void extend_erase_mark(std::vector<ShotItem>& items, PointF c) {
   if (m && !m->pts.empty() && far_enough(m->pts.back(), c, 1.0f)) m->pts.push_back(c);
 }
 
+namespace {
+
+// Whether an item may have drawn ink within r of c: wider than item_hit, so it also covers arrowheads, rounded corners
+// (inside the sharp outline), square marker ends and text overhangs. It decides whether an eraser drag touched
+// anything; keeping a mark that touched nothing costs an empty undo step, while dropping one that did would bring
+// back ink the user just saw erased.
+bool ink_near(const ShotItem& item, PointF c, float r) {
+  if (item_hit(item, c, r)) return true;
+  if (const auto* s = std::get_if<Stroke>(&item)) return polyline_distance(s->pts, c, false) <= r + s->size * 0.75f + 1;
+  if (const auto* s = std::get_if<Shape>(&item)) {
+    const float reach = r + s->thickness / 2 + 1;
+    auto near_head = [&](PointF from, PointF tip) {
+      const auto h = arrow_head(from, tip, s->thickness, s->head);
+      return polygon_contains(h, c) || polyline_distance(h, c, true) <= reach;
+    };
+    if (s->kind == ShapeKind::Arrow) return near_head(s->a, s->b);
+    if (s->kind == ShapeKind::DoubleArrow) return near_head(s->a, s->b) || near_head(s->b, s->a);
+    if (s->kind == ShapeKind::RoundedRect) {  // a corner arc lies up to 0.3 of its radius inside the sharp corner
+      const Box b = box_of(s->a, s->b);
+      const float rad = std::min({(b.r - b.l) / 4, (b.b - b.t) / 4, 24.0f});
+      return polyline_distance(outline_of(*s), c, true) <= reach + rad * 0.3f;
+    }
+    return false;
+  }
+  if (const auto* t = std::get_if<TextItem>(&item)) {
+    const float m = r + t->size * 0.25f;
+    return c.x + m >= t->pos.x && c.x - m <= t->pos.x + t->w && c.y + m >= t->pos.y && c.y - m <= t->pos.y + t->h;
+  }
+  return false;
+}
+
+}  // namespace
+
 bool erase_mark_touches(const std::vector<ShotItem>& items, size_t mark) {
   if (mark >= items.size()) return false;
   const auto* m = std::get_if<EraseMark>(&items[mark]);
@@ -255,7 +288,7 @@ bool erase_mark_touches(const std::vector<ShotItem>& items, size_t mark) {
   const float step = std::max(0.5f, r / 4);
   auto touches_at = [&](PointF p) {
     for (size_t i = 0; i < mark; ++i)
-      if (item_hit(items[i], p, r)) return true;
+      if (ink_near(items[i], p, r)) return true;
     return false;
   };
   if (touches_at(m->pts[0])) return true;
@@ -271,6 +304,10 @@ bool erase_mark_touches(const std::vector<ShotItem>& items, size_t mark) {
 void drop_idle_erase_mark(std::vector<ShotItem>& items) {
   if (!items.empty() && std::holds_alternative<EraseMark>(items.back()) && !erase_mark_touches(items, items.size() - 1))
     items.pop_back();
+}
+
+bool has_ink(const std::vector<ShotItem>& items) {
+  return std::any_of(items.begin(), items.end(), [](const ShotItem& i) { return !std::holds_alternative<EraseMark>(i); });
 }
 
 std::vector<int> first_mark_after(const std::vector<ShotItem>& items) {
