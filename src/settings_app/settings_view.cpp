@@ -228,9 +228,10 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
   g.fill({0, 0, W, m.client_h}, pal.base);
 
   // Backdrop: the art dithered in base and dither (never highlight) under the title strip, fixed while the content
-  // scrolls. Every label and control then gets a base plate, so text never sits on the art.
+  // scrolls, in one-design-px cells (about the tone map's own resolution across the window). Every label and control
+  // then gets a base plate, so text never sits on the art.
   if (const ToneMap* art = backdrop_art()) {
-    const int top = m.title_bottom(), art_dot = std::max(1, m.S(2));
+    const int top = m.title_bottom(), art_dot = std::max(1, m.S(1));
     const int cols = (W + art_dot - 1) / art_dot, rows = (m.client_h - top + art_dot - 1) / art_dot;
     g.cell_grid(0, top, art_dot, cols, rows, backdrop_cells(*art, cols, rows, kBackdropStrength), pal.base, pal.dither);
   }
