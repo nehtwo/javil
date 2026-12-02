@@ -98,10 +98,10 @@ TEST(fps_radios_keep_saved_value) {
 
 TEST(elide_left_keeps_the_tail) {
   CHECK_EQ(elide_left(L"C:\\Videos\\javil", 26), std::wstring(L"C:\\Videos\\javil"));
-  CHECK_EQ(elide_left(L"C:\\Users\\alex\\Videos\\javil", 20), std::wstring(L"...\\Videos\\javil"));
+  CHECK_EQ(elide_left(L"C:\\Users\\user\\Videos\\javil", 20), std::wstring(L"...\\Videos\\javil"));
   // No separator in the kept tail: cut mid-name.
   CHECK_EQ(elide_left(L"C:\\abcdefghijklmnopqrstuvwxyz", 10), std::wstring(L"...tuvwxyz"));
-  CHECK(elide_left(L"C:\\Users\\someone\\a-very-long-folder-name\\clips", 26).size() <= 26);
+  CHECK(elide_left(L"C:\\Users\\user\\a-very-long-folder-name\\clips", 26).size() <= 26);
 }
 
 TEST(encoder_labels) {
