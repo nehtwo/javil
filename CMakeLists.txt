@@ -94,12 +94,14 @@ add_executable(javil WIN32
   src/recorder/encoder.cpp
   src/recorder/video_session.cpp
   src/recorder/audio_capture.cpp
+  src/media/audio_devices.cpp
+  src/media/camera.cpp
   res/javil.manifest
   res/javil.rc)
 # runtimeobject, not windowsapp: windowsapp.lib would also re-route kernel32/user32 imports through api-set DLLs.
 # C++/WinRT needs RoGetActivationFactory and RoOriginateLanguageException from it, and oleaut32 for error info.
 target_link_libraries(javil PRIVATE javil_core imm32 d2d1 dwrite dxgi dwmapi ole32 uuid
-  d3d11 mfplat mfreadwrite mfuuid runtimeobject mmdevapi winmm shcore comdlg32 shlwapi cabinet)
+  d3d11 mf mfplat mfreadwrite mfuuid runtimeobject mmdevapi winmm shcore comdlg32 shlwapi cabinet)
 if(JAVIL_DELAYLOAD_DLLS)
   foreach(dll IN LISTS JAVIL_DELAYLOAD_DLLS)
     target_link_options(javil PRIVATE /DELAYLOAD:${dll})

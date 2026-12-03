@@ -321,7 +321,7 @@ void toggle_mic_test(App& a) {
   a.v.mic_test = MicTestState::Opening;
   a.v.mic_level = 0;
   a.mic_start = a.mic_tick = GetTickCount64();
-  a.mic.start(a.hwnd, kMsgMicTest, ++a.mic_tag);
+  a.mic.start(a.hwnd, kMsgMicTest, ++a.mic_tag, a.v.s.mic_device);
   SetTimer(a.hwnd, kMeterTimer, 33, nullptr);
   redraw(a);
 }

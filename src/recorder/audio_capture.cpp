@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "core/format.h"
+#include "media/audio_devices.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -148,6 +149,7 @@ struct AudioCapture::Impl {
     AudioSource kind;
     int slot;
     uint32_t pid = 0;  // App only
+    bool fell_back = false;  // Mic only: the chosen microphone was not found, the default was opened
     HANDLE settled = CreateEventW(nullptr, TRUE, FALSE, nullptr);  // wakes wait_open() when opening finishes
     std::atomic<HRESULT> hr{E_PENDING};
     std::atomic<State> state{State::Opening};
@@ -166,6 +168,7 @@ struct AudioCapture::Impl {
   int64_t qpc_start = 0;
   int64_t qpc_freq = 1;
   int64_t start_100ns = 0;
+  std::wstring mic_device;  // Settings::mic_device
   std::vector<std::shared_ptr<Source>> sources;
   ULONGLONG open_deadline = 0;  // GetTickCount64
   bool running = false;
@@ -185,13 +188,17 @@ HRESULT AudioCapture::Impl::open(Source& src, HANDLE packet, ComPtr<IAudioClient
     if (FAILED(hr = activate_process_loopback(src.pid, client))) return hr;
     flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;  // our fixed format, no conversion flags
   } else {
-    ComPtr<IMMDeviceEnumerator> devices;
     ComPtr<IMMDevice> device;
-    if (FAILED(hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER,
-                                     IID_PPV_ARGS(&devices))))
-      return hr;
     const bool mic = src.kind == AudioSource::Mic;
-    if (FAILED(hr = devices->GetDefaultAudioEndpoint(mic ? eCapture : eRender, eConsole, &device))) return hr;
+    if (mic) {
+      if (FAILED(hr = open_capture_device(mic_device, &device, &src.fell_back))) return hr;
+    } else {
+      ComPtr<IMMDeviceEnumerator> devices;
+      if (FAILED(hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER,
+                                       IID_PPV_ARGS(&devices))))
+        return hr;
+      if (FAILED(hr = devices->GetDefaultAudioEndpoint(eRender, eConsole, &device))) return hr;
+    }
     if (FAILED(hr = device->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER, nullptr,
                                      reinterpret_cast<void**>(client.GetAddressOf()))))
       return hr;
@@ -253,6 +260,7 @@ void AudioCapture::Impl::run(Source& src) {
     const bool kept = src.leave_opening(Impl::Source::State::Ready);  // false: given up on, so never pump
     SetEvent(src.settled);
     if (SUCCEEDED(hr) && kept) {
+      if (src.fell_back) warnings |= MicFallback;  // only once the default actually runs
       SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
       if (FAILED(pump(src, packet, capture.Get()))) warnings |= AudioFailed;  // e.g. the device was unplugged
     }
@@ -273,6 +281,7 @@ void AudioCapture::open(const Settings& settings, const CaptureTarget& target, i
   s.qpc_freq = f.QuadPart;
   s.qpc_start = qpc_start;
   s.start_100ns = qpc_to_100ns(qpc_start, s.qpc_freq);
+  s.mic_device = settings.mic_device;
 
   auto add = [&s](AudioSource kind, int slot, uint32_t pid) {
     auto src = std::make_shared<Impl::Source>();

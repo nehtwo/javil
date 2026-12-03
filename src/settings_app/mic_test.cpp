@@ -8,6 +8,7 @@
 #include <atomic>
 
 #include "core/mic_meter.h"
+#include "media/audio_devices.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -20,6 +21,7 @@ struct MicTest::Impl {
   HWND hwnd = nullptr;
   UINT msg = 0;
   LPARAM tag = 0;
+  std::wstring device_id;
 
   ~Impl() {
     if (stop_event) CloseHandle(stop_event);
@@ -38,11 +40,9 @@ struct MicTest::Impl {
 
 HRESULT MicTest::Impl::open(HANDLE packet, ComPtr<IAudioClient>& client, ComPtr<IAudioCaptureClient>& capture) {
   HRESULT hr;
-  ComPtr<IMMDeviceEnumerator> devices;
   ComPtr<IMMDevice> device;
-  if (FAILED(hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&devices))))
-    return hr;
-  if (FAILED(hr = devices->GetDefaultAudioEndpoint(eCapture, eConsole, &device))) return hr;
+  // A chosen mic that is gone falls back to the default, as a recording would.
+  if (FAILED(hr = open_capture_device(device_id, &device, nullptr))) return hr;
   if (FAILED(hr = device->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER, nullptr,
                                    reinterpret_cast<void**>(client.GetAddressOf()))))
     return hr;
@@ -98,12 +98,13 @@ MicTest::MicTest() = default;
 
 MicTest::~MicTest() { stop(); }
 
-void MicTest::start(HWND hwnd, UINT msg, LPARAM tag) {
+void MicTest::start(HWND hwnd, UINT msg, LPARAM tag, const std::wstring& device_id) {
   stop();
   impl_ = std::make_shared<Impl>();
   impl_->hwnd = hwnd;
   impl_->msg = msg;
   impl_->tag = tag;
+  impl_->device_id = device_id;
   auto* keep = new std::shared_ptr<Impl>(impl_);  // the thread's own reference, released when it ends
   thread_ = CreateThread(
       nullptr, 0,

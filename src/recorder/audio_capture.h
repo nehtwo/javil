@@ -33,7 +33,7 @@ class AudioCapture {
   // detached (it shares ownership of its state) so a hung audio stack never blocks. Nothing pushes into mixer()
   // afterwards. Safe to call twice, and before wait_open().
   void stop();
-  uint32_t warnings() const;  // Warning bits: MicBlocked, AppNotRunning, AudioFailed
+  uint32_t warnings() const;  // Warning bits: MicBlocked, MicFallback, AppNotRunning, AudioFailed
   AudioMixer& mixer();
 
  private:
