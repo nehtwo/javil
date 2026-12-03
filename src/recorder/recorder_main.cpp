@@ -1,4 +1,4 @@
-// The recorder process (javil.exe --record <mode>): picker -> VideoSession (video and sound) -> border and
+// The recorder process (javil.exe --record <mode>): picker -> VideoSession (video, sound, webcam) -> border and
 // control bar -> stop -> optional save chime -> result to the tray, which shows the balloon once this process exits.
 //
 // One STA UI thread owns every window and pumps messages for the whole session: the picker's, the session UI's, the
@@ -18,6 +18,7 @@
 #include "core/ipc.h"
 #include "core/session_logic.h"
 #include "core/settings.h"
+#include "media/camera.h"
 #include "recorder/recorder_main.h"
 #include "recorder/session_ui.h"
 #include "recorder/video_session.h"
@@ -135,12 +136,18 @@ int record(CaptureMode initial, TrayLink& link) {
     return 6;
   }
 
+  // The webcam opens while the user picks, so it is usually streaming by the time the recording starts. Declared
+  // before the session, which reads it until it stops.
+  Camera camera;
+  if (settings.camera) camera.start(settings.camera_device, settings.camera_w, settings.camera_h);
+
   g_stop.picking = true;
   bool pick_failed = false;
   const std::optional<CaptureTarget> target = run_picker(initial, settings, pick_failed);
   g_stop.picking = false;
   if (!target || g_stop.requested) {  // Esc, the tray's Stop, or a picker that could not show
     link.send_result(pick_failed ? failed_result(0, L"") : cancelled_result());
+    camera.stop();  // after the result: closing the device can take a moment
     return pick_failed ? 2 : 0;
   }
 
@@ -195,7 +202,7 @@ int record(CaptureMode initial, TrayLink& link) {
 
   LARGE_INTEGER qpc_start{};
   QueryPerformanceCounter(&qpc_start);
-  const HRESULT hr = session.start(*target, settings, path, qpc_start.QuadPart);
+  const HRESULT hr = session.start(*target, settings, path, qpc_start.QuadPart, settings.camera ? &camera : nullptr);
   if (FAILED(hr)) {  // no file exists (start deletes a partial one); session.warnings() names the cause it knows
     wchar_t msg[96];
     swprintf_s(msg, L"javil: recording failed to start, hr=0x%08lX\n", static_cast<unsigned long>(hr));
@@ -210,6 +217,7 @@ int record(CaptureMode initial, TrayLink& link) {
 
   wait_for_stop(session);
   finish();
+  camera.stop();  // light off before the chime
   end_session.done();
   if (rc == 0 && settings.chime && !ending) play_chime(settings.chime_volume);
   return rc;

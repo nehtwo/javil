@@ -16,6 +16,8 @@
 
 namespace javil {
 
+class Camera;
+
 class VideoSession {
  public:
   VideoSession();
@@ -30,8 +32,11 @@ class VideoSession {
   // app_sound switch on are captured on the same timeline (timeline 0 = qpc_start) and written 200 ms behind real time;
   // the audio track ends where the video ends. At least one frame is written before a stop or a source ending is
   // honoured, so the file always finalizes. On failure nothing keeps running and the partial file is deleted.
+  // With `camera` (started by the caller, which stops it only after stop()), its newest frame is drawn into every
+  // video frame at settings.camera_aspect / camera_size / camera_corner; a camera that fails, now or later, is
+  // dropped and the recording goes on without it (CameraBlocked or CameraFailed). One still opening is not a warning.
   HRESULT start(const CaptureTarget& target, const Settings& settings, const std::wstring& out_path,
-                int64_t qpc_start);
+                int64_t qpc_start, Camera* camera = nullptr);
   // Stops the sound capture, the pacing thread and the video capture, writes the rest of the sound (silence up to the
   // video's end), then finalizes the MP4. Safe to call twice.
   void stop();
@@ -41,7 +46,8 @@ class VideoSession {
   int64_t duration_ms() const;
 
   // Warning bits: StepDown, Hdr, DiskFull, WriteFailed, WindowClosed, MonitorLost, MicBlocked, MicFallback,
-  // AppNotRunning, AudioFailed; after a failed start(), GpuFailed or WindowClosed when that was the cause.
+  // AppNotRunning, AudioFailed, CameraBlocked, CameraFailed; after a failed start(), GpuFailed or WindowClosed when
+  // that was the cause.
   uint32_t warnings() const;
   EncodeChoice choice() const;
   // The video goes through a hardware encoder (false: the software one, by setting or as the fallback).

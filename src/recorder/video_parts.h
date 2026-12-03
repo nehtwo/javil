@@ -2,6 +2,7 @@
 // Internal pieces of VideoSession. Recorder process only.
 #include <windows.h>
 
+#include <d2d1_1.h>
 #include <d3d11_4.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
@@ -18,6 +19,11 @@
 
 #include "core/picker_logic.h"
 #include "core/resolution.h"
+#include "core/settings.h"
+
+namespace javil {
+struct CameraFrame;
+}
 
 namespace javil::video {
 
@@ -33,7 +39,7 @@ struct Gpu {
 HRESULT create_gpu(HMONITOR monitor, Gpu& gpu);
 
 // The canvas the capture writes into, and the video processor that turns it into an NV12 frame of the output size.
-// Capture threads call copy_*; the pacing thread calls blit. A mutex orders them.
+// Capture threads call copy_*; the pacing thread calls blit and the camera calls. A mutex orders them.
 class Compositor {
  public:
   // `canvas` is the target size. Window mode allocates `window_alloc` (at least `canvas`) so a window that grows still
@@ -45,9 +51,17 @@ class Compositor {
   void copy_from_monitor(ID3D11Texture2D* frame, RectI monitor, RectI target);
   // The window's content (top-left `content` px of the frame).
   void copy_from_window(ID3D11Texture2D* frame, Size content);
+  // The webcam overlay: a frame texture of the canvas's size and a Direct2D context on the same device. Until it
+  // succeeds (and after drop_camera) blit reads the canvas alone.
+  HRESULT enable_camera(const Gpu& gpu, CameraAspect a, CameraSize s, CameraCorner c);
+  // Uploads `f` into the camera texture (made again when the frame size changes); blit draws it from then on.
+  void update_camera(const CameraFrame& f);
+  void drop_camera();  // no camera from now on; releases what enable_camera made
+  // With a camera frame and room for it: copies the content to the frame texture, draws the camera's crop
+  // (camera_crop) into camera_rect(content) with linear filtering, and scales that. Otherwise the canvas, as is.
   HRESULT blit(ID3D11VideoProcessorOutputView* out);
   // GIF recording: copies what the canvas shows (its top-left content px) into `staging`, a CPU-readable texture
-  // made on first use, and reads it into `out` as top-down BGRA. `content` gets its size.
+  // made on first use, and reads it into `out` as top-down BGRA. `content` gets its size. Never the camera.
   HRESULT read_back(ComPtr<ID3D11Texture2D>& staging, std::vector<uint32_t>& out, Size& content);
 
  private:
@@ -63,6 +77,20 @@ class Compositor {
   Size content_{0, 0};
   Size out_{0, 0};
   bool window_mode_ = false;
+  // The camera (pacing thread only, under mu_): the frame blit scales when the camera is drawn, and its target bitmap.
+  bool camera_ = false;
+  CameraAspect cam_aspect_ = CameraAspect::Wide;
+  CameraSize cam_size_ = CameraSize::Medium;
+  CameraCorner cam_corner_ = CameraCorner::BottomRight;
+  ComPtr<ID3D11Device> device_;
+  ComPtr<ID3D11Multithread> mt_;
+  ComPtr<ID3D11Texture2D> frame_;
+  ComPtr<ID3D11VideoProcessorInputView> frame_input_;
+  ComPtr<ID2D1DeviceContext> dc_;
+  ComPtr<ID2D1Bitmap1> frame_bmp_;
+  ComPtr<ID3D11Texture2D> cam_tex_;  // the newest camera frame
+  ComPtr<ID2D1Bitmap1> cam_bmp_;
+  Size cam_px_{0, 0};
 };
 
 // Windows.Graphics.Capture sessions: one per monitor the target touches, or one for the window.

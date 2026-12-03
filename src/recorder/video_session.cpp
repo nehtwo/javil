@@ -11,9 +11,11 @@
 #include <thread>
 
 #include "core/audio_mix.h"
+#include "core/camera_logic.h"
 #include "core/format.h"
 #include "core/session_logic.h"
 #include "core/video_logic.h"
+#include "media/camera.h"
 #include "recorder/audio_capture.h"
 #include "recorder/recorder_main.h"
 #include "recorder/video_parts.h"
@@ -52,6 +54,8 @@ struct VideoSession::Impl {
   AudioCapture audio;
   bool has_audio = false;  // the file has an audio stream
   std::vector<float> mix;  // the pacing thread's scratch
+  Camera* camera = nullptr;  // drawn into the video while set; the pacing thread's once started
+  CameraFrame camera_frame;  // the pacing thread's scratch
   int64_t video_end_tick = 0;  // the tick after the last one written; the pacing thread's, read after the join
   bool finalized = false;
   bool saved = false;
@@ -88,6 +92,19 @@ struct VideoSession::Impl {
     const int64_t first = m.position();
     if (m.pull(up_to, mix) == 0) return S_OK;
     return encoder.write_audio(first, mix);
+  }
+
+  // Before each frame: the camera's newest frame into the compositor, or, once it has failed, no camera.
+  void poll_camera() {
+    if (!camera) return;
+    const HRESULT hr = camera->status();
+    if (FAILED(hr)) {
+      compositor.drop_camera();
+      warnings |= camera_state(hr) == CameraState::Blocked ? CameraBlocked : CameraFailed;
+      camera = nullptr;
+      return;
+    }
+    if (camera->latest(camera_frame)) compositor.update_camera(camera_frame);
   }
 
   void pace();
@@ -131,6 +148,7 @@ void VideoSession::Impl::pace() {
     const ULONGLONG ms_now = GetTickCount64();
     if (catching_up && ms_now >= startup_deadline) catching_up = false;
     const int64_t from = catch_up_from(next, tick, catching_up ? -1 : int64_t(video::Encoder::kMaxFrames));
+    poll_camera();
     HRESULT hr = S_OK;
     for (int64_t t = from; t <= tick && SUCCEEDED(hr); ++t) {
       const ULONGLONG left = catching_up ? startup_deadline - std::min(GetTickCount64(), startup_deadline) : 0;
@@ -185,7 +203,7 @@ VideoSession::~VideoSession() {
 }
 
 HRESULT VideoSession::start(const CaptureTarget& target, const Settings& settings, const std::wstring& out_path,
-                            int64_t qpc_start) {
+                            int64_t qpc_start, Camera* camera) {
   Impl& s = *impl_;
   s.folder = folder_of(out_path);
   s.qpc_start = qpc_start;
@@ -259,6 +277,15 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
   // A window may grow while recording: room for the whole desktop, so its content is scaled rather than cropped.
   const RectI desk = desktop_bounds(monitors);
   hr = s.compositor.init(s.gpu, canvas, s.choice.out, window, {desk.w(), desk.h()});
+  if (SUCCEEDED(hr) && camera) {
+    if (SUCCEEDED(s.compositor.enable_camera(s.gpu, settings.camera_aspect, settings.camera_size,
+                                             settings.camera_corner))) {
+      s.camera = camera;
+    } else {  // e.g. no Direct2D on this device: the recording goes on without the camera
+      s.compositor.drop_camera();
+      s.warnings |= CameraFailed;
+    }
+  }
   if (SUCCEEDED(hr)) hr = s.capture.start(s.gpu, s.compositor, [&s](uint32_t w) { s.end(w); }, s.choice.fps);
   if (FAILED(hr)) {
     s.warnings |= capture_failed();
