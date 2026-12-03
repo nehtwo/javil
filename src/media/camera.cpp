@@ -159,10 +159,18 @@ NativeModes native_modes(IMFSourceReader* reader) {
   return n;
 }
 
-// A thread-pool work item: drops a reader reference that may be its last, off the reader's own callback thread.
-DWORD WINAPI release_reader(void* p) {
-  static_cast<IMFSourceReader*>(p)->Release();
+// A thread-pool work item: drops a reference that may be the last one, off the thread that let go of it.
+DWORD WINAPI release_on_pool(void* p) {
+  static_cast<IUnknown*>(p)->Release();
   return 0;
+}
+
+// Hands `obj`'s reference to the thread pool (released here only if the pool refuses it). A source reader's final
+// release takes tens of milliseconds, and must never run inside its own callback.
+template <class T>
+void release_later(ComPtr<T>& obj) {
+  if (obj && QueueUserWorkItem(release_on_pool, static_cast<IUnknown*>(obj.Get()), WT_EXECUTEDEFAULT)) obj.Detach();
+  obj.Reset();
 }
 
 }  // namespace
@@ -414,11 +422,11 @@ void Camera::Shared::on_sample(HRESULT hr, DWORD flags, IMFSample* sample) {
     r = reader;
   }
   if (FAILED(hr = r->ReadSample(kVideo, 0, nullptr, nullptr, nullptr, nullptr))) fail(hr);
-  // Not stopped: `reader` still holds it, so this is not the last reference. Stopped meanwhile: it may be, and the
-  // reader is never released inside its own callback.
+  // Not stopped: `reader` still holds it, so this is not the last reference (dropped under mu, so stop() cannot
+  // drop `reader` in between). Stopped meanwhile: it may be the last.
   std::lock_guard lock(mu);
-  if (stopped && QueueUserWorkItem(release_reader, r.Get(), WT_EXECUTEDEFAULT)) r.Detach();
-  r.Reset();  // under mu: stop() cannot drop `reader` in between
+  if (stopped) release_later(r);
+  r.Reset();
 }
 
 void Camera::Shared::on_event(IMFMediaEvent* e) {
@@ -483,8 +491,12 @@ void Camera::stop() {
     s.mode = {};
   }
   if (source) source->Shutdown();  // closes the device now: light off. A pending read then fails into a stopped state.
-  std::lock_guard lock(s.frame_mu);
-  s.frame = {};
+  {
+    std::lock_guard lock(s.frame_mu);
+    s.frame = {};
+  }
+  release_later(reader);  // the final releases, off the caller's thread
+  release_later(source);
 }  // nothing waited for: an open thread or a late callback finishes on its own and finds the state stopped
 
 HRESULT Camera::status() const {
