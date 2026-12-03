@@ -4,6 +4,10 @@
 #include <cmath>
 #include <cstdlib>
 
+#include <windows.h>
+#include <mferror.h>
+#include <winerror.h>
+
 namespace javil {
 namespace {
 
@@ -90,6 +94,29 @@ RectI camera_rect(Size content, CameraAspect a, CameraSize s, CameraCorner c) {
   int l = left ? inset : content.w - inset - w;
   int t = top ? inset : content.h - inset - h;
   return RectI{l, t, l + w, t + h};
+}
+
+CameraState camera_state(int32_t hr) {
+  if (hr == S_OK) return CameraState::Running;
+  if (hr == S_FALSE) return CameraState::Opening;
+  if (hr == E_ACCESSDENIED) return CameraState::Blocked;
+  if (hr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND) || hr == HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED) ||
+      hr == MF_E_NO_CAPTURE_DEVICES_AVAILABLE)
+    return CameraState::NoDevice;
+  if (hr == MF_E_VIDEO_RECORDING_DEVICE_PREEMPTED || hr == MF_E_HW_MFT_FAILED_START_STREAMING ||
+      hr == HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION))
+    return CameraState::InUse;
+  return CameraState::Failed;
+}
+
+std::wstring_view camera_message(CameraState s) {
+  switch (s) {
+    case CameraState::NoDevice: return L"NO CAMERA FOUND";
+    case CameraState::Blocked: return L"BLOCKED: WINDOWS PRIVACY";
+    case CameraState::InUse: return L"CAMERA IN USE BY ANOTHER APP";
+    case CameraState::Failed: return L"CAMERA FAILED";
+    default: return L"";
+  }
 }
 
 std::wstring_view camera_aspect_label(CameraAspect a) { return camera_aspect_key(a); }

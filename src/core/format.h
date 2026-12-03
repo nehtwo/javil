@@ -31,6 +31,9 @@ enum Warning : uint32_t {
   WriteFailed = 2048,   // a frame or sound write failed for a reason other than a full disk
   GpuFailed = 4096,     // no D3D11 device, or Windows.Graphics.Capture refused the target
   SaveFailed = 8192,    // neither the save folder nor the default folder can be written
+  CameraBlocked = 16384,  // Windows privacy blocks the camera: recorded without the overlay
+  CameraFailed = 32768,   // no camera, or it could not start: recorded without the overlay
+  MicFallback = 65536,    // the chosen microphone was not found: the default one was used
 };
 
 struct SavedInfo {

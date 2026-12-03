@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -25,6 +26,11 @@ std::vector<Size> camera_resolutions(const std::vector<CameraMode>& modes);
 RectI camera_crop(Size cam, CameraAspect a);
 // Where the overlay sits on content of this size; empty when it would be under kCameraMinPx.
 RectI camera_rect(Size content, CameraAspect a, CameraSize s, CameraCorner c);
+
+enum class CameraState { Off, Opening, Running, NoDevice, Blocked, InUse, Failed };
+// The state a camera start reports: S_OK running, S_FALSE still opening, else the failure class.
+CameraState camera_state(int32_t hr);
+std::wstring_view camera_message(CameraState s);  // the settings preview line; empty when there is nothing to say
 
 std::wstring_view camera_aspect_label(CameraAspect a);  // "16:9" "4:3" "1:1"
 std::wstring_view camera_size_label(CameraSize s);      // "SMALL" "MEDIUM" "LARGE"

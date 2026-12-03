@@ -1,3 +1,7 @@
+#include <windows.h>
+#include <mferror.h>
+#include <winerror.h>
+
 #include "check.h"
 #include "core/camera_logic.h"
 
@@ -46,4 +50,27 @@ TEST(camera_labels) {
   CHECK(camera_corner_label(CameraCorner::BottomRight) == L"BOTTOM RIGHT");
   CHECK(camera_aspect_label(CameraAspect::Standard) == L"4:3");
   CHECK(camera_size_label(CameraSize::Small) == L"SMALL");
+}
+
+TEST(camera_state_from_errors) {
+  CHECK(camera_state(S_OK) == CameraState::Running);
+  CHECK(camera_state(S_FALSE) == CameraState::Opening);
+  CHECK(camera_state(E_ACCESSDENIED) == CameraState::Blocked);
+  CHECK(camera_state(HRESULT_FROM_WIN32(ERROR_NOT_FOUND)) == CameraState::NoDevice);
+  CHECK(camera_state(HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED)) == CameraState::NoDevice);
+  CHECK(camera_state(MF_E_NO_CAPTURE_DEVICES_AVAILABLE) == CameraState::NoDevice);
+  CHECK(camera_state(MF_E_VIDEO_RECORDING_DEVICE_PREEMPTED) == CameraState::InUse);
+  CHECK(camera_state(MF_E_HW_MFT_FAILED_START_STREAMING) == CameraState::InUse);
+  CHECK(camera_state(HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION)) == CameraState::InUse);
+  CHECK(camera_state(E_FAIL) == CameraState::Failed);
+}
+
+TEST(camera_messages) {
+  CHECK(camera_message(CameraState::NoDevice) == L"NO CAMERA FOUND");
+  CHECK(camera_message(CameraState::Blocked) == L"BLOCKED: WINDOWS PRIVACY");
+  CHECK(camera_message(CameraState::InUse) == L"CAMERA IN USE BY ANOTHER APP");
+  CHECK(camera_message(CameraState::Failed) == L"CAMERA FAILED");
+  CHECK(camera_message(CameraState::Off).empty());
+  CHECK(camera_message(CameraState::Opening).empty());
+  CHECK(camera_message(CameraState::Running).empty());
 }

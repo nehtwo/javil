@@ -38,11 +38,14 @@ const wchar_t* warning_text(uint32_t bit) {
     case WriteFailed: return L"Encoder stopped. Saved what was recorded.";
     case GpuFailed: return L"Graphics capture is not available here. Update the graphics driver.";
     case SaveFailed: return L"Can't write to the save folder. Pick another in Settings.";
+    case CameraBlocked: return L"Camera blocked by Windows privacy settings. Recorded without it.";
+    case CameraFailed: return L"Camera not available. Recorded without it.";
+    case MicFallback: return L"Chosen microphone not found. Recorded with the default.";
   }
   return L"";
 }
 
-constexpr uint32_t kLastWarning = SaveFailed;
+constexpr uint32_t kLastWarning = MicFallback;
 // What ended or prevented a recording; the other warnings only describe a saved clip.
 constexpr uint32_t kFailureCauses = DiskFull | WindowClosed | MonitorLost | MediaMissing | WriteFailed | GpuFailed |
                                     SaveFailed;

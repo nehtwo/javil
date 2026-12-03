@@ -113,3 +113,14 @@ TEST(base64_encode_known_values) {
   CHECK(enc("foobar") == "Zm9vYmFy");
   CHECK(base64_encode({0x89, 'P', 'N', 'G', 0xFF}) == "iVBOR/8=");
 }
+
+TEST(saved_body_camera_warnings) {
+  SavedInfo i{L"a.mp4", 1000, 2048, CameraBlocked, 1920, 1080, 30};
+  CHECK(saved_body(i) == L"a.mp4 ... 00:01 ... 2 KB\nCamera blocked by Windows privacy settings. Recorded without it.");
+  i.warnings = CameraFailed;
+  CHECK(saved_body(i) == L"a.mp4 ... 00:01 ... 2 KB\nCamera not available. Recorded without it.");
+  i.warnings = MicFallback;
+  CHECK(saved_body(i) == L"a.mp4 ... 00:01 ... 2 KB\nChosen microphone not found. Recorded with the default.");
+  CHECK(failed_body(RecorderFailed | CameraBlocked | CameraFailed | MicFallback) ==
+        L"Recorder stopped unexpectedly. Try again.");
+}
