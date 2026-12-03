@@ -19,6 +19,7 @@
 #include "core/session_logic.h"
 #include "core/settings.h"
 #include "media/camera.h"
+#include "recorder/camera_window.h"
 #include "recorder/recorder_main.h"
 #include "recorder/session_ui.h"
 #include "recorder/video_session.h"
@@ -168,6 +169,9 @@ int record(CaptureMode initial, TrayLink& link) {
     OutputDebugStringW(L"javil: no control bar and no tray, not recording\n");
     return 3;
   }
+  // The webcam on screen, over the rectangle it is drawn into in the video.
+  CameraWindow cam_window;
+  if (settings.camera && settings.camera_on_screen) cam_window.create(*target, settings, camera);
 
   VideoSession session;
   KeepAwake awake;  // no sleep and no display time-out while recording
@@ -178,6 +182,7 @@ int record(CaptureMode initial, TrayLink& link) {
   const auto finish = [&] {
     if (finished) return;
     finished = true;
+    cam_window.destroy();
     ui.destroy();
     session.stop();
     awake.release();
@@ -208,11 +213,15 @@ int record(CaptureMode initial, TrayLink& link) {
     swprintf_s(msg, L"javil: recording failed to start, hr=0x%08lX\n", static_cast<unsigned long>(hr));
     OutputDebugStringW(msg);
     finished = true;
+    cam_window.destroy();
     ui.destroy();
     link.send_result(failed_result(warnings | session.warnings(), L""));
     return 4;
   }
   link.send(kCopyRecordingStarted, nullptr, 0);
+  // Not when the video went without the camera (it could not be drawn there), or the window would show what the clip
+  // lacks; a camera failing later hides it.
+  if (!(session.warnings() & (CameraFailed | CameraBlocked))) cam_window.show();
   ui.show(qpc_start.QuadPart);
 
   wait_for_stop(session);

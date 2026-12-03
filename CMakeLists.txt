@@ -87,6 +87,7 @@ add_executable(javil WIN32
   src/shot/gif_encode.cpp
   src/recorder/recorder_main.cpp
   src/recorder/session_ui.cpp
+  src/recorder/camera_window.cpp
   src/recorder/monitors.cpp
   src/recorder/overlay.cpp
   src/recorder/capture.cpp
