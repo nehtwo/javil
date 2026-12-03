@@ -133,8 +133,8 @@ With **WEBCAM** on in Settings, the camera is drawn into the video, in the corne
 window recording, in the corner of the window). GIFs and screenshots never include it. While recording, the same
 picture also sits on screen exactly where it is in the video, so you can see yourself; that copy is not recorded
 (so the video never shows you twice), and clicks go straight through it. Turn off **SHOW ME ON SCREEN WHILE
-RECORDING** to record the camera without it. If the camera is missing, in use, blocked by Windows privacy settings or
-stops working, the clip is recorded without it, and the notification says so.
+RECORDING** to keep the camera in the video without showing it on screen. If the camera is missing, in use, blocked
+by Windows privacy settings or stops working, the clip is recorded without it, and the notification says so.
 
 ### Default hotkeys
 
@@ -283,13 +283,13 @@ Open Settings from the tray menu (or launch `javil.exe` a second time). Changes 
   **TEST** listens to the chosen microphone for 15 seconds (or until STOP) and shows its level on a bar that goes
   from green through yellow to red as it gets louder. If Windows has no microphone or its privacy settings block
   microphone access, the bar says so.
-- **Camera:** **WEBCAM** (off by default) draws your webcam into recordings. The drop-down next to it picks **FIRST
-  CAMERA** or one camera by name. **RESOLUTION** lists the sizes that camera offers (1280 x 720 by default).
-  **TEST** shows the camera for 15 seconds, cropped as it will be recorded, with its size and frame rate, or says
-  why it can't (no camera, in use by another app, blocked by Windows privacy settings). **ASPECT** is 16:9
-  (default), 4:3 or 1:1, **SIZE** is SMALL, MEDIUM (default) or LARGE, and **POSITION** picks a corner (bottom right
-  by default) from a list that previews the camera, live, where it would sit. **SHOW ME ON SCREEN WHILE RECORDING**
-  (on by default) also shows the camera on screen while you record.
+- **Camera:** **WEBCAM** (off by default) draws your webcam into recordings. The drop-down next to it picks a camera by
+  name; until you pick one, javil uses the first camera it finds. **RESOLUTION** lists the sizes that camera offers
+  (1280 x 720 by default). **TEST** shows the camera for 15 seconds, cropped as it will be recorded, with its size and
+  frame rate, or says why it can't (no camera, in use by another app, blocked by Windows privacy settings). **ASPECT**
+  is 16:9 (default), 4:3 or 1:1, **SIZE** is SMALL, MEDIUM (default) or LARGE, and **POSITION** picks a corner (bottom
+  right by default) from a list that previews the camera, live, where it would sit. **SHOW ME ON SCREEN WHILE
+  RECORDING** (on by default) also shows the camera on screen while you record.
 - **Keybinds:** click a box, press the new combination. Esc cancels, Backspace clears.
 - **Theme:** Monochrome (default), Blue Screen, Terminal, Radiation and Paper (light). The window's background
   art, an Annunciation woodcut, is dithered in the theme's own colours, so it changes with the theme.
