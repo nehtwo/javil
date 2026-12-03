@@ -18,11 +18,17 @@ enum class Quality { Standard, High, Max };
 // Windows software encoder when it refuses. Cpu: the software encoder only, on the processor.
 enum class VideoEncoder { Gpu, Cpu };
 
+// Webcam overlay shape (width:height), size (share of the content height) and which corner it sits in.
+enum class CameraAspect { Wide, Standard, Square };  // 16:9, 4:3, 1:1
+enum class CameraSize { Small, Medium, Large };
+enum class CameraCorner { TopLeft, TopRight, BottomLeft, BottomRight };
+
 struct Settings {
   ResolutionCap resolution = ResolutionCap::Original;
   int fps = 60;
   Quality quality = Quality::Standard;
   VideoEncoder encoder = VideoEncoder::Gpu;
+  std::wstring mic_device;  // empty: the Windows default microphone
   bool mic = false, app_sound = false, system_sound = false;
   std::wstring app_exe;  // empty: the recorded window's app
   std::array<Hotkey, kHotkeyActionCount> hotkeys{};
@@ -30,6 +36,13 @@ struct Settings {
   std::wstring save_dir;  // empty: the default folder
   bool start_with_windows = false, chime = false;
   int chime_volume = 60;  // 0-100
+  bool camera = false;
+  std::wstring camera_device, camera_name;  // empty device: the first camera found
+  int camera_w = 1280, camera_h = 720;      // wanted capture size, each 16..8192
+  CameraAspect camera_aspect = CameraAspect::Wide;
+  CameraSize camera_size = CameraSize::Medium;
+  CameraCorner camera_corner = CameraCorner::BottomRight;
+  bool camera_on_screen = true;  // shown over the recorded screen (off: only in the video)
 };
 
 Settings default_settings();
@@ -41,6 +54,14 @@ std::optional<Quality> quality_from_key(std::wstring_view key);
 // "gpu", "cpu" (the ini's encoder values).
 std::wstring_view encoder_key(VideoEncoder e);
 std::optional<VideoEncoder> encoder_from_key(std::wstring_view key);
+// "16:9", "4:3", "1:1"; "small", "medium", "large"; "top-left", "top-right", "bottom-left", "bottom-right"
+// (the ini's [camera] aspect, size and position values).
+std::wstring_view camera_aspect_key(CameraAspect a);
+std::optional<CameraAspect> camera_aspect_from_key(std::wstring_view key);
+std::wstring_view camera_size_key(CameraSize s);
+std::optional<CameraSize> camera_size_from_key(std::wstring_view key);
+std::wstring_view camera_corner_key(CameraCorner c);
+std::optional<CameraCorner> camera_corner_from_key(std::wstring_view key);
 // Missing file or invalid keys fall back to defaults, key by key.
 Settings load_settings(const std::wstring& ini_path);
 // Creates the parent folder; the file is UTF-16LE.

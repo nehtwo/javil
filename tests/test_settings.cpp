@@ -149,3 +149,51 @@ TEST(settings_quality_keys) {
   CHECK(!quality_from_key(L"HIGH").has_value());
   CHECK(!quality_from_key(L"").has_value());
 }
+
+TEST(settings_camera_round_trip) {
+  auto tmp = javil_test::tmp_path(L"cam.ini");
+  Settings s = default_settings();
+  CHECK(!s.camera && s.camera_w == 1280 && s.camera_h == 720 && s.camera_on_screen);
+  CHECK(s.camera_aspect == CameraAspect::Wide && s.camera_size == CameraSize::Medium &&
+        s.camera_corner == CameraCorner::BottomRight && s.mic_device.empty());
+  s.camera = true;
+  s.camera_device = L"\\\\?\\usb#cam";
+  s.camera_name = L"Cam";
+  s.camera_w = 640;
+  s.camera_h = 480;
+  s.camera_aspect = CameraAspect::Square;
+  s.camera_size = CameraSize::Large;
+  s.camera_corner = CameraCorner::TopLeft;
+  s.camera_on_screen = false;
+  s.mic_device = L"{0.0.1.00000000}.{x}";
+  CHECK(save_settings(tmp, s));
+  Settings r = load_settings(tmp);
+  CHECK(r.camera && r.camera_device == s.camera_device && r.camera_name == s.camera_name);
+  CHECK(r.camera_w == 640 && r.camera_h == 480 && r.camera_aspect == CameraAspect::Square);
+  CHECK(r.camera_size == CameraSize::Large && r.camera_corner == CameraCorner::TopLeft);
+  CHECK(!r.camera_on_screen && r.mic_device == s.mic_device);
+  DeleteFileW(tmp.c_str());
+}
+
+TEST(settings_camera_bad_values_fall_back) {
+  auto tmp = javil_test::tmp_path(L"cambad.ini");
+  auto put = [&](const wchar_t* key, const wchar_t* v) { WritePrivateProfileStringW(L"camera", key, v, tmp.c_str()); };
+  put(L"resolution", L"12x720");
+  put(L"aspect", L"21:9");
+  put(L"size", L"huge");
+  put(L"position", L"middle");
+  Settings r = load_settings(tmp);
+  CHECK(r.camera_w == 1280 && r.camera_h == 720);
+  CHECK(r.camera_aspect == CameraAspect::Wide && r.camera_size == CameraSize::Medium);
+  CHECK(r.camera_corner == CameraCorner::BottomRight);
+  put(L"resolution", L"640x480");
+  r = load_settings(tmp);
+  CHECK(r.camera_w == 640 && r.camera_h == 480);
+  put(L"resolution", L"640");
+  r = load_settings(tmp);
+  CHECK(r.camera_w == 1280 && r.camera_h == 720);
+  put(L"resolution", L"9000x480");
+  r = load_settings(tmp);
+  CHECK(r.camera_w == 1280 && r.camera_h == 720);
+  DeleteFileW(tmp.c_str());
+}

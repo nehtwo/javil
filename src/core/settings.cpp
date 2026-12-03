@@ -120,6 +120,50 @@ std::optional<VideoEncoder> encoder_from_key(std::wstring_view key) {
   return std::nullopt;
 }
 
+std::wstring_view camera_aspect_key(CameraAspect a) {
+  switch (a) {
+    case CameraAspect::Standard: return L"4:3";
+    case CameraAspect::Square: return L"1:1";
+    default: return L"16:9";
+  }
+}
+
+std::optional<CameraAspect> camera_aspect_from_key(std::wstring_view key) {
+  for (CameraAspect a : {CameraAspect::Wide, CameraAspect::Standard, CameraAspect::Square})
+    if (key == camera_aspect_key(a)) return a;
+  return std::nullopt;
+}
+
+std::wstring_view camera_size_key(CameraSize s) {
+  switch (s) {
+    case CameraSize::Small: return L"small";
+    case CameraSize::Large: return L"large";
+    default: return L"medium";
+  }
+}
+
+std::optional<CameraSize> camera_size_from_key(std::wstring_view key) {
+  for (CameraSize s : {CameraSize::Small, CameraSize::Medium, CameraSize::Large})
+    if (key == camera_size_key(s)) return s;
+  return std::nullopt;
+}
+
+std::wstring_view camera_corner_key(CameraCorner c) {
+  switch (c) {
+    case CameraCorner::TopLeft: return L"top-left";
+    case CameraCorner::TopRight: return L"top-right";
+    case CameraCorner::BottomLeft: return L"bottom-left";
+    default: return L"bottom-right";
+  }
+}
+
+std::optional<CameraCorner> camera_corner_from_key(std::wstring_view key) {
+  for (CameraCorner c : {CameraCorner::TopLeft, CameraCorner::TopRight, CameraCorner::BottomLeft,
+                         CameraCorner::BottomRight})
+    if (key == camera_corner_key(c)) return c;
+  return std::nullopt;
+}
+
 std::optional<ResolutionCap> resolution_from_key(std::wstring_view key) {
   for (const auto& e : kRes)
     if (key == e.key) return e.cap;
@@ -147,6 +191,7 @@ Settings load_settings(const std::wstring& p) {
   s.system_sound = read_bool(p, L"audio", L"system", s.system_sound);
   if (s.app_sound && s.system_sound) s.app_sound = false;  // mutually exclusive: keep system
   if (auto v = read_raw(p, L"audio", L"app_exe")) s.app_exe = *v;
+  if (auto v = read_raw(p, L"audio", L"mic_device")) s.mic_device = *v;
 
   for (size_t i = 0; i < (size_t)kHotkeyActionCount; ++i) {
     auto v = read_raw(p, L"keys", kKeyNames[i]);
@@ -167,6 +212,31 @@ Settings load_settings(const std::wstring& p) {
   if (auto v = read_raw(p, L"general", L"chime_volume")) {
     if (auto n = parse_int(*v)) s.chime_volume = std::clamp(*n, 0, 100);
   }
+
+  s.camera = read_bool(p, L"camera", L"enabled", s.camera);
+  if (auto v = read_raw(p, L"camera", L"device")) s.camera_device = *v;
+  if (auto v = read_raw(p, L"camera", L"name")) s.camera_name = *v;
+  if (auto v = read_raw(p, L"camera", L"resolution")) {  // "WxH", each side 16..8192
+    size_t x = v->find(L'x');
+    if (x != std::wstring::npos) {
+      auto cw = parse_int(v->substr(0, x));
+      auto ch = parse_int(v->substr(x + 1));
+      if (cw && ch && *cw >= 16 && *cw <= 8192 && *ch >= 16 && *ch <= 8192) {
+        s.camera_w = *cw;
+        s.camera_h = *ch;
+      }
+    }
+  }
+  if (auto v = read_raw(p, L"camera", L"aspect")) {
+    if (auto a = camera_aspect_from_key(*v)) s.camera_aspect = *a;
+  }
+  if (auto v = read_raw(p, L"camera", L"size")) {
+    if (auto z = camera_size_from_key(*v)) s.camera_size = *z;
+  }
+  if (auto v = read_raw(p, L"camera", L"position")) {
+    if (auto c = camera_corner_from_key(*v)) s.camera_corner = *c;
+  }
+  s.camera_on_screen = read_bool(p, L"camera", L"on_screen", s.camera_on_screen);
   return s;
 }
 
@@ -190,6 +260,7 @@ bool save_settings(const std::wstring& p, const Settings& s) {
   w(L"audio", L"application", b(s.app_sound));
   w(L"audio", L"system", b(s.system_sound));
   w(L"audio", L"app_exe", s.app_exe);
+  w(L"audio", L"mic_device", s.mic_device);
 
   for (size_t i = 0; i < (size_t)kHotkeyActionCount; ++i) w(L"keys", kKeyNames[i], hotkey_to_string(s.hotkeys[i]));
 
@@ -198,6 +269,15 @@ bool save_settings(const std::wstring& p, const Settings& s) {
   w(L"general", L"start_with_windows", b(s.start_with_windows));
   w(L"general", L"chime", b(s.chime));
   w(L"general", L"chime_volume", std::to_wstring(std::clamp(s.chime_volume, 0, 100)));
+
+  w(L"camera", L"enabled", b(s.camera));
+  w(L"camera", L"device", s.camera_device);
+  w(L"camera", L"name", s.camera_name);
+  w(L"camera", L"resolution", std::to_wstring(s.camera_w) + L"x" + std::to_wstring(s.camera_h));
+  w(L"camera", L"aspect", std::wstring(camera_aspect_key(s.camera_aspect)));
+  w(L"camera", L"size", std::wstring(camera_size_key(s.camera_size)));
+  w(L"camera", L"position", std::wstring(camera_corner_key(s.camera_corner)));
+  w(L"camera", L"on_screen", b(s.camera_on_screen));
   return ok;
 }
 
