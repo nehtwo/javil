@@ -113,13 +113,21 @@ void play_chime(int volume) {
 }
 
 // Pumps messages until Stop ([ STOP ], WM_JAVIL_STOP) or the source ends (window closed, monitor lost, disk full,
-// write failure). Never waits on the tray alone: the bar is always there when the tray is not.
-void wait_for_stop(const VideoSession& session) {
+// write failure). Never waits on the tray alone: the bar is always there when the tray is not. While `camera` runs it
+// is polled, and stopped once it has failed (the video has dropped it), so its light goes off mid-recording too.
+void wait_for_stop(const VideoSession& session, Camera* camera) {
+  constexpr DWORD kCameraPollMs = 250;
   const HANDLE ended = session.ended_event();
   for (;;) {
     if (g_stop.requested || session.ended_by_source()) return;
-    const DWORD r = MsgWaitForMultipleObjectsEx(1, &ended, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    if (camera && FAILED(camera->status())) {
+      camera->stop();
+      camera = nullptr;
+    }
+    const DWORD r =
+        MsgWaitForMultipleObjectsEx(1, &ended, camera ? kCameraPollMs : INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     if (r == WAIT_OBJECT_0) return;
+    if (r == WAIT_TIMEOUT) continue;
     if (r != WAIT_OBJECT_0 + 1) return;  // WAIT_FAILED: stop and save rather than spin
     MSG msg;
     while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -148,7 +156,7 @@ int record(CaptureMode initial, TrayLink& link) {
   g_stop.picking = false;
   if (!target || g_stop.requested) {  // Esc, the tray's Stop, or a picker that could not show
     link.send_result(pick_failed ? failed_result(0, L"") : cancelled_result());
-    camera.stop();  // after the result: closing the device can take a moment
+    camera.stop();
     return pick_failed ? 2 : 0;
   }
 
@@ -224,7 +232,7 @@ int record(CaptureMode initial, TrayLink& link) {
   if (!(session.warnings() & (CameraFailed | CameraBlocked))) cam_window.show();
   ui.show(qpc_start.QuadPart);
 
-  wait_for_stop(session);
+  wait_for_stop(session, settings.camera ? &camera : nullptr);
   finish();
   camera.stop();  // light off before the chime
   end_session.done();
