@@ -5,6 +5,7 @@
 #include <memory>
 
 #include "core/backdrop.h"
+#include "core/camera_logic.h"
 #include "core/dither.h"
 #include "core/settings_model.h"
 #include "core/wordmark.h"
@@ -31,6 +32,38 @@ T& add(std::vector<Placed>& out, CtlRef ref, RectI rect) {
   r.rect = rect;
   out.push_back({ref, std::move(w)});
   return r;
+}
+
+// A device drop-down's text, padded so its brackets span the button like a field.
+std::wstring field_label(std::wstring s, size_t chars) {
+  if (s.size() < chars) s.resize(chars, L' ');
+  return s;
+}
+
+std::wstring mic_choice_label(const SettingsView& v) {
+  if (v.s.mic_device.empty() || v.mic_name.empty()) return kDefaultMicrophone;
+  return device_label(v.mic_name, kMicDeviceChars);
+}
+
+std::wstring camera_choice_label(const Settings& s) {
+  if (s.camera_device.empty() || s.camera_name.empty()) return L"FIRST CAMERA";
+  return device_label(s.camera_name, kCameraDeviceChars);
+}
+
+// The drop-down button a list popup opens under.
+RectI popup_button(const SettingsView& v) {
+  const SettingsLayout& l = v.layout;
+  switch (v.popup) {
+    case PopupKind::App: return l.picker;
+    case PopupKind::Encoder: return l.encoder;
+    case PopupKind::MicDevice: return l.mic_device;
+    case PopupKind::Camera: return l.camera_device;
+    case PopupKind::CameraRes: return l.camera_res;
+    case PopupKind::Position: return l.camera_pos;
+    case PopupKind::CameraTest: return l.camera_test;
+    case PopupKind::None: break;
+  }
+  return {};
 }
 
 int resolution_selected(const Settings& s) { return resolution_index(s.resolution); }
@@ -74,12 +107,37 @@ std::vector<Placed> content_widgets(const SettingsView& v, const ViewMetrics& m)
   Button& test = add<Button>(out, {kCtlMicTest, 0}, m.content(l.mic_test));
   test.label = v.mic_test == MicTestState::Opening || v.mic_test == MicTestState::Running ? L"STOP" : L"TEST";
   test.focus = v.focus == kCtlMicTest;
+  auto drop = [&](int ctl, RectI rect, std::wstring label, PopupKind kind) {
+    Button& b = add<Button>(out, {ctl, 0}, m.content(rect));
+    b.label = std::move(label);
+    b.focus = v.focus == ctl;
+    b.pressed = v.popup == kind;
+  };
+  drop(kCtlMicDevice, l.mic_device, field_label(mic_choice_label(v), kMicDeviceChars), PopupKind::MicDevice);
   check(kCtlAppSound, l.app_sound, L"APPLICATION SOUND", v.s.app_sound);
   Button& picker = add<Button>(out, {kCtlPicker, 0}, m.content(l.picker));
   picker.label = app_choice_label(v.s.app_exe, kPickerLabelChars);
   picker.focus = v.focus == kCtlPicker;
-  picker.pressed = v.popup_open && !v.encoder_popup;
+  picker.pressed = v.popup == PopupKind::App;
   check(kCtlSysSound, l.sys_sound, L"ALL SYSTEM SOUNDS", v.s.system_sound);
+  check(kCtlCamera, l.camera, L"WEBCAM", v.s.camera);
+  drop(kCtlCameraDevice, l.camera_device, field_label(camera_choice_label(v.s), kCameraDeviceChars), PopupKind::Camera);
+  drop(kCtlCameraRes, l.camera_res, camera_res_label(v.s.camera_w, v.s.camera_h), PopupKind::CameraRes);
+  drop(kCtlCameraTest, l.camera_test, L"TEST", PopupKind::CameraTest);
+  for (int i = 0; i < 3; ++i) {
+    Radio& r = add<Radio>(out, {kCtlCameraAspect, i}, m.content(l.camera_aspect[size_t(i)]));
+    r.label = camera_aspect_label(CameraAspect(i));
+    r.selected = v.s.camera_aspect == CameraAspect(i);
+    r.focus = r.selected && v.focus == kCtlCameraAspect;
+  }
+  for (int i = 0; i < 3; ++i) {
+    Radio& r = add<Radio>(out, {kCtlCameraSize, i}, m.content(l.camera_size[size_t(i)]));
+    r.label = camera_size_label(CameraSize(i));
+    r.selected = v.s.camera_size == CameraSize(i);
+    r.focus = r.selected && v.focus == kCtlCameraSize;
+  }
+  drop(kCtlCameraPos, l.camera_pos, std::wstring(camera_corner_label(v.s.camera_corner)), PopupKind::Position);
+  check(kCtlCameraOnScreen, l.camera_on_screen, L"SHOW ME ON SCREEN WHILE RECORDING", v.s.camera_on_screen);
   for (int a = 0; a < kHotkeyActionCount; ++a) {
     KeyBox& k = add<KeyBox>(out, {kCtlKey0 + a, 0}, m.content(l.key_box[size_t(a)]));
     k.hotkey = v.s.hotkeys[size_t(a)];
@@ -112,22 +170,17 @@ std::vector<Placed> content_widgets(const SettingsView& v, const ViewMetrics& m)
     Button& enc = add<Button>(out, {kCtlEncoder, 0}, m.content(l.encoder));
     enc.label = std::wstring(encoder_label(v.s.encoder));
     enc.focus = v.focus == kCtlEncoder;
-    enc.pressed = v.popup_open && v.encoder_popup;
+    enc.pressed = v.popup == PopupKind::Encoder;
   }
-  for (Placed& p : out) p.w->hover = !v.popup_open && p.ref == v.hover;
+  for (Placed& p : out) p.w->hover = v.popup == PopupKind::None && p.ref == v.hover;
   return out;
 }
 
 ListPopup make_popup(const SettingsView& v, const ViewMetrics& m) {
   ListPopup lp;
-  if (v.encoder_popup) {
-    for (int i = 0; i < kEncoderCount; ++i) lp.rows.emplace_back(encoder_label(VideoEncoder(i)));
-    lp.selected = int(v.s.encoder);
-  } else {
-    lp.rows = app_picker_rows(v.popup_apps);
-    if (v.popup_apps.empty()) lp.note = kNoAppsNote;
-    lp.selected = app_picker_selected(v.popup_apps, v.s.app_exe);
-  }
+  lp.rows = v.popup_rows;
+  lp.note = v.popup_note;
+  lp.selected = v.popup_selected;
   lp.rect = m.content(settings_popup(v).rect);
   lp.hover_row = v.popup_hover;
   return lp;
@@ -138,7 +191,7 @@ Button close_button(const SettingsView& v, const ViewMetrics& m) {
   b.rect = m.fixed(v.layout.close);
   b.label = L"X";
   b.primary = true;  // dither fill and bold base text, like the strip; inverts on hover
-  b.hover = !v.popup_open && v.hover == CtlRef{kCtlClose, 0};
+  b.hover = v.popup == PopupKind::None && v.hover == CtlRef{kCtlClose, 0};
   return b;
 }
 
@@ -190,16 +243,12 @@ std::vector<int> focus_stops(const Settings& s, bool advanced) {
 }
 
 PopupPlacement settings_popup(const SettingsView& v) {
-  if (v.encoder_popup) return encoder_popup(v.layout, kEncoderCount, kEncoderLabelChars);
-  const std::vector<std::wstring> rows = app_picker_rows(v.popup_apps);
-  size_t widest = 0;
-  for (const auto& r : rows) widest = std::max(widest, r.size());
-  int n = int(rows.size());
-  if (v.popup_apps.empty()) {
-    widest = std::max(widest, std::wstring_view(kNoAppsNote).size());
-    ++n;
-  }
-  return list_popup_under(v.layout, v.layout.picker, n, widest);
+  if (v.popup == PopupKind::None || v.popup == PopupKind::CameraTest) return {};
+  if (v.popup == PopupKind::Encoder) return encoder_popup(v.layout, kEncoderCount, kEncoderLabelChars);
+  size_t widest = v.popup_note.size();
+  for (const auto& r : v.popup_rows) widest = std::max(widest, r.size());
+  const int n = int(v.popup_rows.size()) + (v.popup_note.empty() ? 0 : 1);
+  return list_popup_under(v.layout, popup_button(v), n, widest);
 }
 
 int hit_popup(const SettingsView& v, const ViewMetrics& m, int x, int y) {
@@ -230,9 +279,18 @@ RectI focus_rect(const SettingsView& v, int ctl) {
   switch (ctl) {
     case kCtlMic: return l.mic;
     case kCtlMicTest: return l.mic_test;
+    case kCtlMicDevice: return l.mic_device;
     case kCtlAppSound: return l.app_sound;
     case kCtlPicker: return l.picker;
     case kCtlSysSound: return l.sys_sound;
+    case kCtlCamera: return l.camera;
+    case kCtlCameraDevice: return l.camera_device;
+    case kCtlCameraRes: return l.camera_res;
+    case kCtlCameraTest: return l.camera_test;
+    case kCtlCameraAspect: return l.camera_aspect[size_t(v.s.camera_aspect)];
+    case kCtlCameraSize: return l.camera_size[size_t(v.s.camera_size)];
+    case kCtlCameraPos: return l.camera_pos;
+    case kCtlCameraOnScreen: return l.camera_on_screen;
     case kCtlTheme: return l.theme[size_t(v.s.theme)];
     case kCtlChange: return l.change;
     case kCtlAutostart: return l.autostart;
@@ -267,7 +325,9 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
   const int pad = m.S(2);
   auto plate = [&](RectI r) { g.fill({r.l - pad, r.t - pad, r.r + pad, r.b + pad}, pal.base); };
   plate(m.content(l.header));
-  for (RectI r : {l.res_label, l.fps_label, l.quality_label, l.theme_label, l.save_label, l.save_path}) plate(m.content(r));
+  for (RectI r : {l.res_label, l.fps_label, l.quality_label, l.camera_res_label, l.camera_aspect_label,
+                  l.camera_size_label, l.camera_pos_label, l.theme_label, l.save_label, l.save_path})
+    plate(m.content(r));
   for (int a = 0; a < kHotkeyActionCount; ++a) {
     plate(m.content(l.key_label[size_t(a)]));
     plate(m.content(l.key_dots[size_t(a)]));
@@ -298,6 +358,10 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
   g.text(L"RESOLUTION", m.content(l.res_label), pal.highlight, body);
   g.text(L"FRAME RATE", m.content(l.fps_label), pal.highlight, body);
   g.text(L"QUALITY", m.content(l.quality_label), pal.highlight, body);
+  g.text(L"RESOLUTION", m.content(l.camera_res_label), pal.highlight, body);
+  g.text(L"ASPECT", m.content(l.camera_aspect_label), pal.highlight, body);
+  g.text(L"SIZE", m.content(l.camera_size_label), pal.highlight, body);
+  g.text(L"POSITION", m.content(l.camera_pos_label), pal.highlight, body);
   for (int a = 0; a < kHotkeyActionCount; ++a) {
     g.text(action_label(HotkeyAction(a)), m.content(l.key_label[size_t(a)]), pal.highlight, body);
     const size_t n = action_label(HotkeyAction(a)).size();  // label, a space, then dots up to the leader column
@@ -329,7 +393,7 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
     if (!p.w->focus) p.w->paint(g, pal, sc);
   for (Placed& p : ws)
     if (p.w->focus) p.w->paint(g, pal, sc);
-  if (v.popup_open) make_popup(v, m).paint(g, pal, sc);
+  if (v.popup != PopupKind::None && v.popup != PopupKind::CameraTest) make_popup(v, m).paint(g, pal, sc);
 
   // Fixed chrome over the scrolled content: the title strip and the window border.
   const RectI title = m.fixed(l.title);

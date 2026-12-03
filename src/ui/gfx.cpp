@@ -115,6 +115,7 @@ bool Gfx::create_target() {
   dither_brushes_.clear();
   cover_brushes_.clear();
   slots_.clear();
+  video_slots_.clear();
   grid_.bitmap.Reset();
   if (hwnd_) {
     // dpi 96: one DIP is one physical pixel, so every coordinate stays on whole pixels.
@@ -176,6 +177,7 @@ HRESULT Gfx::end() {
     dither_brushes_.clear();
     cover_brushes_.clear();
     slots_.clear();
+    video_slots_.clear();
     grid_.bitmap.Reset();
   }
   return hr;
@@ -357,6 +359,27 @@ void Gfx::pixels(int slot, int w, int h, const std::vector<uint32_t>& px, float 
   }
   rt_->DrawBitmap(ps.bitmap.Get(), D2D1::RectF(x, y, x + float(w) * scale, y + float(h) * scale), 1.0f,
                   D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+}
+
+void Gfx::video_frame(int slot, int w, int h, const std::vector<uint32_t>& px, RectI src, RectI dst) {
+  if (!rt_ || w <= 0 || h <= 0 || px.size() != size_t(w) * size_t(h) || dst.w() <= 0 || dst.h() <= 0) return;
+  src = {std::max(src.l, 0), std::max(src.t, 0), std::min(src.r, w), std::min(src.b, h)};
+  if (src.w() <= 0 || src.h() <= 0) return;
+  VideoSlot& vs = video_slots_[slot];
+  if (!vs.bitmap || vs.w != w || vs.h != h) {
+    vs.bitmap.Reset();
+    vs.w = vs.h = 0;
+    D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), 96.0f, 96.0f);
+    if (FAILED(rt_->CreateBitmap(D2D1::SizeU(UINT(w), UINT(h)), px.data(), UINT(w * 4), bp, &vs.bitmap))) return;
+    vs.w = w;
+    vs.h = h;
+  } else if (FAILED(vs.bitmap->CopyFromMemory(nullptr, px.data(), UINT(w * 4)))) {
+    return;
+  }
+  rt_->DrawBitmap(vs.bitmap.Get(), D2D1::RectF(float(dst.l), float(dst.t), float(dst.r), float(dst.b)), 1.0f,
+                  D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                  D2D1::RectF(float(src.l), float(src.t), float(src.r), float(src.b)));
 }
 
 void Gfx::dither_cover(RectI r, Rgb c, float coverage, int dot) {

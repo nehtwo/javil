@@ -5,9 +5,11 @@
 #include <vector>
 
 #include "core/backdrop.h"
+#include "core/camera_logic.h"
 #include "core/mic_meter.h"
 #include "core/settings.h"
 #include "core/settings_layout.h"
+#include "media/camera.h"
 #include "ui/gfx.h"
 
 namespace javil {
@@ -19,9 +21,18 @@ enum SettingsCtl : int {
   kCtlQuality,
   kCtlMic,
   kCtlMicTest,
+  kCtlMicDevice,
   kCtlAppSound,
   kCtlPicker,
   kCtlSysSound,
+  kCtlCamera,
+  kCtlCameraDevice,
+  kCtlCameraRes,
+  kCtlCameraTest,
+  kCtlCameraAspect,
+  kCtlCameraSize,
+  kCtlCameraPos,
+  kCtlCameraOnScreen,
   kCtlKey0,  // + HotkeyAction index
   kCtlTheme = kCtlKey0 + kHotkeyActionCount,
   kCtlChange,
@@ -32,6 +43,12 @@ enum SettingsCtl : int {
   kCtlEncoder,
   kCtlClose,
 };
+
+// The microphone drop-down's first row and its label while mic_device is empty (or no longer present).
+inline constexpr wchar_t kDefaultMicrophone[] = L"DEFAULT MICROPHONE";
+
+// The open popup: a list under its drop-down (the encoder's opens upward), or the camera TEST preview.
+enum class PopupKind { None, App, Encoder, MicDevice, Camera, CameraRes, Position, CameraTest };
 
 // A control, and the radio within its group.
 struct CtlRef {
@@ -55,10 +72,18 @@ struct SettingsView {
   // The encoder row is shown instead of [ ADVANCED ]: once that is pressed, and from the start when the encoder
   // isn't the default, so a changed setting is never hidden.
   bool advanced = false;
-  bool popup_open = false;
-  bool encoder_popup = false;            // the open popup is the encoder list, not the app picker
+  PopupKind popup = PopupKind::None;
   std::vector<std::wstring> popup_apps;  // apps playing sound when the picker opened
+  // The open list, taken when it opened (painting never asks the devices): its rows, the current choice's row (-1:
+  // none) and a last, unselectable note line (NO CAMERA FOUND).
+  std::vector<std::wstring> popup_rows;
+  int popup_selected = -1;
+  std::wstring popup_note;
   int popup_hover = -1;
+  std::wstring mic_name;  // friendly name of s.mic_device, looked up when Settings opens and on a pick; empty: default
+  CameraState camera_state = CameraState::Off;  // TEST / position preview
+  CameraFrame camera_frame;                     // newest frame shown
+  CameraMode camera_mode;                       // for the TEST line
   int scroll = 0;  // design px the content is scrolled up; the title strip and border stay put
   MicTestState mic_test = MicTestState::Off;
   float mic_level = 0;  // the level bar, 0..1
@@ -84,7 +109,7 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m);
 // The control under a client point (physical px), ignoring the popup. ctl -1: none.
 CtlRef hit_settings(const SettingsView& v, const ViewMetrics& m, int x, int y);
 
-// The open popup's geometry (app picker or encoder list) and its row under a point: -1 for none, -2 when the point
+// The open list popup's geometry and its row under a point: -1 for none, -2 when the point
 // is outside the popup.
 PopupPlacement settings_popup(const SettingsView& v);
 int hit_popup(const SettingsView& v, const ViewMetrics& m, int x, int y);

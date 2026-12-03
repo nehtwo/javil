@@ -10,6 +10,7 @@
 #include <cmath>
 #include <optional>
 
+#include "core/camera_logic.h"
 #include "core/format.h"
 #include "core/ipc.h"
 #include "core/resolution.h"
@@ -17,6 +18,8 @@
 #include "core/settings_layout.h"
 #include "core/settings_model.h"
 #include "core/widgets_logic.h"
+#include "media/audio_devices.h"
+#include "media/camera.h"
 #include "settings_app/intro_window.h"
 #include "settings_app/mic_test.h"
 #include "settings_app/settings_view.h"
@@ -53,6 +56,11 @@ struct App {
   MicTest mic;
   LPARAM mic_tag = 0;      // the running test's number; messages from an earlier one are ignored
   ULONGLONG mic_start = 0, mic_tick = 0;  // GetTickCount64 when it started, and at the last bar update
+  // What the open device list's rows stand for, taken when it opened: microphones (after DEFAULT MICROPHONE),
+  // cameras, or capture sizes.
+  std::vector<AudioDevice> list_mics;
+  std::vector<CameraInfo> list_cams;
+  std::vector<Size> list_sizes;
 };
 
 App* g_app = nullptr;
@@ -217,19 +225,96 @@ void feed_key(App& a, UINT vk, UINT mods) {
   redraw(a);
 }
 
+// Rows of a device list: as wide as a list under a button can show (the card's inner width less the row insets).
+constexpr size_t kListRowChars = 47;
+
+bool same_link(const std::wstring& x, const std::wstring& y) {
+  return CompareStringOrdinal(x.c_str(), int(x.size()), y.c_str(), int(y.size()), TRUE) == CSTR_EQUAL;
+}
+
+// The friendly name of microphone `id`; empty for the default or one no longer present.
+std::wstring mic_name_of(const std::wstring& id) {
+  if (id.empty()) return {};
+  for (const AudioDevice& d : capture_devices())
+    if (d.id == id) return d.name;
+  return {};
+}
+
 void close_popup(App& a) {
-  if (!a.v.popup_open) return;
-  a.v.popup_open = false;
-  a.v.encoder_popup = false;
+  if (a.v.popup == PopupKind::None) return;
+  a.v.popup = PopupKind::None;
+  a.v.popup_rows.clear();
+  a.v.popup_note.clear();
+  a.v.popup_selected = -1;
   a.v.popup_hover = -1;
+  a.list_mics.clear();
+  a.list_cams.clear();
+  a.list_sizes.clear();
   redraw(a);
 }
 
-void open_popup(App& a) {
-  a.v.popup_apps = apps_playing_sound();
-  a.v.encoder_popup = false;
-  a.v.popup_open = true;
-  a.v.popup_hover = std::max(0, app_picker_selected(a.v.popup_apps, a.v.s.app_exe));
+// Opens a list popup with its rows taken now: the device lists are asked here, never while painting.
+void open_list(App& a, PopupKind kind) {
+  SettingsView& v = a.v;
+  const Settings& s = v.s;
+  std::vector<std::wstring> rows;
+  std::wstring note;
+  int sel = -1;
+  a.list_mics.clear();
+  a.list_cams.clear();
+  a.list_sizes.clear();
+  switch (kind) {
+    case PopupKind::App:
+      v.popup_apps = apps_playing_sound();
+      rows = app_picker_rows(v.popup_apps);
+      if (v.popup_apps.empty()) note = kNoAppsNote;
+      sel = app_picker_selected(v.popup_apps, s.app_exe);
+      break;
+    case PopupKind::Encoder:
+      for (int i = 0; i < kEncoderCount; ++i) rows.emplace_back(encoder_label(VideoEncoder(i)));
+      sel = int(s.encoder);
+      break;
+    case PopupKind::MicDevice:
+      a.list_mics = capture_devices();
+      rows.emplace_back(kDefaultMicrophone);
+      sel = s.mic_device.empty() ? 0 : -1;
+      for (size_t i = 0; i < a.list_mics.size(); ++i) {
+        rows.push_back(device_label(a.list_mics[i].name, kListRowChars));
+        if (!s.mic_device.empty() && a.list_mics[i].id == s.mic_device) sel = int(i) + 1;
+      }
+      break;
+    case PopupKind::Camera:
+      a.list_cams = list_cameras();
+      if (a.list_cams.empty()) note = camera_message(CameraState::NoDevice);
+      for (size_t i = 0; i < a.list_cams.size(); ++i) {
+        rows.push_back(device_label(a.list_cams[i].name, kListRowChars));
+        if (s.camera_device.empty() ? i == 0 : same_link(a.list_cams[i].link, s.camera_device)) sel = int(i);
+      }
+      break;
+    case PopupKind::CameraRes:
+      // The chosen camera's sizes (camera_modes falls back to the first camera as recording does); without a camera
+      // or its modes, just the saved size.
+      if (!list_cameras().empty()) a.list_sizes = camera_resolutions(camera_modes(s.camera_device));
+      else note = camera_message(CameraState::NoDevice);
+      if (a.list_sizes.empty()) a.list_sizes.push_back({s.camera_w, s.camera_h});
+      for (size_t i = 0; i < a.list_sizes.size(); ++i) {
+        rows.push_back(camera_res_label(a.list_sizes[i].w, a.list_sizes[i].h));
+        if (a.list_sizes[i].w == s.camera_w && a.list_sizes[i].h == s.camera_h) sel = int(i);
+      }
+      break;
+    case PopupKind::Position:
+      for (int i = 0; i < 4; ++i) rows.emplace_back(camera_corner_label(CameraCorner(i)));
+      sel = int(s.camera_corner);
+      break;
+    case PopupKind::None:
+    case PopupKind::CameraTest:
+      return;
+  }
+  v.popup = kind;
+  v.popup_rows = std::move(rows);
+  v.popup_note = std::move(note);
+  v.popup_selected = sel;
+  v.popup_hover = v.popup_rows.empty() ? -1 : std::max(0, sel);
   redraw(a);
 }
 
@@ -242,13 +327,6 @@ void pick_app(App& a, int row) {
   commit(a);
 }
 
-void open_encoder_popup(App& a) {
-  a.v.encoder_popup = true;
-  a.v.popup_open = true;
-  a.v.popup_hover = int(a.v.s.encoder);
-  redraw(a);
-}
-
 void pick_encoder(App& a, int row) {
   close_popup(a);
   const VideoEncoder e = VideoEncoder(std::clamp(row, 0, kEncoderCount - 1));
@@ -257,10 +335,69 @@ void pick_encoder(App& a, int row) {
   commit(a);
 }
 
-// A row picked in whichever popup is open.
+void stop_mic_test(App& a, MicTestState shown);
+void toggle_mic_test(App& a);
+
+// DEFAULT MICROPHONE stores an empty id. A test running restarts on the new microphone.
+void pick_mic(App& a, int row) {
+  std::wstring id, name;
+  if (row > 0 && size_t(row) <= a.list_mics.size()) {
+    id = a.list_mics[size_t(row - 1)].id;
+    name = a.list_mics[size_t(row - 1)].name;
+  }
+  close_popup(a);
+  a.v.mic_name = name;
+  if (id == a.v.s.mic_device) return;
+  a.v.s.mic_device = id;
+  commit(a);
+  if (a.v.mic_test == MicTestState::Opening || a.v.mic_test == MicTestState::Running) {
+    stop_mic_test(a, MicTestState::Off);
+    toggle_mic_test(a);
+  }
+}
+
+// The camera's link and name; the saved resolution is kept (recording picks the closest mode the camera has).
+void pick_camera(App& a, int row) {
+  if (row < 0 || size_t(row) >= a.list_cams.size()) return close_popup(a);
+  const CameraInfo c = a.list_cams[size_t(row)];
+  close_popup(a);
+  if (c.link == a.v.s.camera_device && c.name == a.v.s.camera_name) return;
+  a.v.s.camera_device = c.link;
+  a.v.s.camera_name = c.name;
+  commit(a);
+}
+
+void pick_camera_res(App& a, int row) {
+  if (row < 0 || size_t(row) >= a.list_sizes.size()) return close_popup(a);
+  const Size z = a.list_sizes[size_t(row)];
+  close_popup(a);
+  if (z.w == a.v.s.camera_w && z.h == a.v.s.camera_h) return;
+  a.v.s.camera_w = z.w;
+  a.v.s.camera_h = z.h;
+  commit(a);
+}
+
+void pick_position(App& a, int row) {
+  close_popup(a);
+  const CameraCorner c = CameraCorner(std::clamp(row, 0, 3));
+  if (c == a.v.s.camera_corner) return;
+  a.v.s.camera_corner = c;
+  commit(a);
+}
+
+// A row picked in whichever list is open; with no rows (only a note), nothing is picked.
 void pick_row(App& a, int row) {
-  if (a.v.encoder_popup) pick_encoder(a, row);
-  else pick_app(a, row);
+  if (a.v.popup_rows.empty()) return close_popup(a);
+  switch (a.v.popup) {
+    case PopupKind::App: pick_app(a, row); break;
+    case PopupKind::Encoder: pick_encoder(a, row); break;
+    case PopupKind::MicDevice: pick_mic(a, row); break;
+    case PopupKind::Camera: pick_camera(a, row); break;
+    case PopupKind::CameraRes: pick_camera_res(a, row); break;
+    case PopupKind::Position: pick_position(a, row); break;
+    case PopupKind::None:
+    case PopupKind::CameraTest: close_popup(a); break;
+  }
 }
 
 void pick_folder(App& a) {
@@ -376,20 +513,35 @@ void activate(App& a, CtlRef t, int x) {
       if (s.theme == ThemeId(t.sub)) return;
       s.theme = ThemeId(t.sub);
       break;
+    case kCtlCameraAspect:
+      if (s.camera_aspect == CameraAspect(t.sub)) return;
+      s.camera_aspect = CameraAspect(t.sub);
+      break;
+    case kCtlCameraSize:
+      if (s.camera_size == CameraSize(t.sub)) return;
+      s.camera_size = CameraSize(t.sub);
+      break;
     case kCtlMic: s.mic = !s.mic; break;
     case kCtlMicTest: toggle_mic_test(a); return;
+    case kCtlMicDevice: open_list(a, PopupKind::MicDevice); return;
+    case kCtlCamera: s.camera = !s.camera; break;
+    case kCtlCameraDevice: open_list(a, PopupKind::Camera); return;
+    case kCtlCameraRes: open_list(a, PopupKind::CameraRes); return;
+    case kCtlCameraTest: return;  // the live preview comes with the camera test
+    case kCtlCameraPos: open_list(a, PopupKind::Position); return;
+    case kCtlCameraOnScreen: s.camera_on_screen = !s.camera_on_screen; break;
     case kCtlAppSound: set_app_sound(s, !s.app_sound); break;
     case kCtlSysSound: set_system_sound(s, !s.system_sound); break;
     case kCtlAutostart: s.start_with_windows = !s.start_with_windows; break;
     case kCtlChime: s.chime = !s.chime; break;
-    case kCtlPicker: open_popup(a); return;
+    case kCtlPicker: open_list(a, PopupKind::App); return;
     case kCtlAdvanced:  // the encoder row takes its place, focused
       a.v.advanced = true;
       a.v.focus = kCtlEncoder;
       a.v.hover = {};
       redraw(a);
       return;
-    case kCtlEncoder: open_encoder_popup(a); return;
+    case kCtlEncoder: open_list(a, PopupKind::Encoder); return;
     case kCtlChange: pick_folder(a); return;
     case kCtlVolume:
       if (x >= 0) {
@@ -434,6 +586,10 @@ void arrow(App& a, int delta, bool vertical) {
     }
     case kCtlQuality: activate(a, {kCtlQuality, radio_move(int(s.quality), kQualityCount, delta)}, -1); break;
     case kCtlTheme: activate(a, {kCtlTheme, radio_move(int(s.theme), 5, delta)}, -1); break;
+    case kCtlCameraAspect:
+      activate(a, {kCtlCameraAspect, radio_move(int(s.camera_aspect), 3, delta)}, -1);
+      break;
+    case kCtlCameraSize: activate(a, {kCtlCameraSize, radio_move(int(s.camera_size), 3, delta)}, -1); break;
     case kCtlVolume: {
       const int value = std::clamp(s.chime_volume + 10 * delta, 0, 100);
       if (value != s.chime_volume) {
@@ -449,13 +605,17 @@ void arrow(App& a, int delta, bool vertical) {
 }
 
 void on_keydown(App& a, UINT vk) {
-  if (a.v.popup_open) {
-    const int rows = a.v.encoder_popup ? kEncoderCount : int(app_picker_rows(a.v.popup_apps).size());
+  if (a.v.popup != PopupKind::None) {
+    // Only the rows that fit are reachable; a list of just a note has none.
+    const int rows = std::min(int(a.v.popup_rows.size()), settings_popup(a.v).rows);
     if (vk == VK_UP || vk == VK_DOWN) {
-      a.v.popup_hover = radio_move(std::max(a.v.popup_hover, 0), rows, vk == VK_UP ? -1 : 1);
-      redraw(a);
+      if (rows > 0) {
+        a.v.popup_hover = radio_move(std::max(a.v.popup_hover, 0), rows, vk == VK_UP ? -1 : 1);
+        redraw(a);
+      }
     } else if (vk == VK_RETURN || vk == VK_SPACE) {
-      pick_row(a, std::max(a.v.popup_hover, 0));
+      if (rows > 0) pick_row(a, std::clamp(a.v.popup_hover, 0, rows - 1));
+      else close_popup(a);
     } else if (vk == VK_ESCAPE || vk == VK_TAB) {
       close_popup(a);
     }
@@ -467,7 +627,7 @@ void on_keydown(App& a, UINT vk) {
     case VK_SPACE:
     case VK_RETURN:
       if (a.v.focus != kCtlRes && a.v.focus != kCtlFps && a.v.focus != kCtlQuality && a.v.focus != kCtlTheme &&
-          a.v.focus != kCtlVolume)
+          a.v.focus != kCtlCameraAspect && a.v.focus != kCtlCameraSize && a.v.focus != kCtlVolume)
         activate(a, {a.v.focus, 0}, -1);
       break;
     case VK_LEFT: arrow(a, -1, false); break;
@@ -479,7 +639,7 @@ void on_keydown(App& a, UINT vk) {
 
 void on_lbuttondown(App& a, int x, int y) {
   const ViewMetrics m = metrics(a);
-  if (a.v.popup_open) {
+  if (a.v.popup != PopupKind::None) {
     const int row = hit_popup(a.v, m, x, y);
     if (row >= 0) pick_row(a, row);
     else if (row == -2) close_popup(a);  // a click outside closes it and does nothing else
@@ -505,7 +665,7 @@ void on_mousemove(App& a, int x, int y) {
     return;
   }
   const ViewMetrics m = metrics(a);
-  if (a.v.popup_open) {
+  if (a.v.popup != PopupKind::None) {
     const int row = hit_popup(a.v, m, x, y);
     if (row >= 0 && row != a.v.popup_hover) {
       a.v.popup_hover = row;
@@ -691,6 +851,7 @@ int run_window(App& a) {
   a.v.advanced = a.v.s.encoder != VideoEncoder::Gpu;
   // Asked once, at open: later rebinds tell their own outcome, and a reload posted after a commit would race it.
   a.v.keys_in_use = query_keys_not_held(a.v.s);
+  a.v.mic_name = mic_name_of(a.v.s.mic_device);  // once: painting never asks the devices
   relayout(a.v);
 
   // Created hidden on the cursor's monitor so GetDpiForWindow gives that monitor's scale, then sized and centred.

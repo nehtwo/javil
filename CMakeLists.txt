@@ -58,8 +58,8 @@ add_custom_target(javil_ico DEPENDS ${JAVIL_ICO})
 
 # Heavy DLLs the tray process must never load (d3d11.dll, mfplat.dll, ...). Later tasks append the DLLs they import.
 # /DELAYLOAD of a DLL that is not imported gives LNK4199, so list only what `dumpbin /imports` shows.
-set(JAVIL_DELAYLOAD_DLLS d2d1.dll dwrite.dll dxgi.dll dwmapi.dll d3d11.dll mfplat.dll mfreadwrite.dll oleaut32.dll
-  mmdevapi.dll winmm.dll shcore.dll comdlg32.dll shlwapi.dll cabinet.dll
+set(JAVIL_DELAYLOAD_DLLS d2d1.dll dwrite.dll dxgi.dll dwmapi.dll d3d11.dll mf.dll mfplat.dll mfreadwrite.dll
+  oleaut32.dll mmdevapi.dll winmm.dll shcore.dll comdlg32.dll shlwapi.dll cabinet.dll
   api-ms-win-core-winrt-l1-1-0.dll api-ms-win-core-winrt-error-l1-1-1.dll)
 # windowscodecs.dll is reached only through CoCreateInstance (no import to delay-load); only Gfx creates the WIC factory.
 
