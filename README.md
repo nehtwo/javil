@@ -271,6 +271,9 @@ Open Settings from the tray menu (or launch `javil.exe` a second time). Changes 
   average, so still screens use less. High and Max keep fast games sharper, with bigger files.
 - **Audio:** Microphone, Application Sound (one app's audio, by default the recorded window's app) and All System
   Sounds. All are off by default. Everything is mixed into one AAC track.
+  **TEST** next to Microphone listens to the Windows default microphone for 15 seconds (or until STOP) and shows
+  its level on a bar that goes from green through yellow to red as it gets louder. If Windows has no microphone or
+  its privacy settings block microphone access, the bar says so.
 - **Keybinds:** click a box, press the new combination. Esc cancels, Backspace clears.
 - **Theme:** Monochrome (default), Blue Screen, Terminal, Radiation and Paper (light). The window's background
   art, an Annunciation woodcut, is dithered in the theme's own colours, so it changes with the theme.

@@ -36,6 +36,7 @@ struct SettingsLayout {
   RectI quality_label;
   std::array<RectI, kQualityCount> quality{};
   RectI mic, app_sound, picker, sys_sound;
+  RectI mic_test, mic_meter;  // "[ TEST ]" / "[ STOP ]" after MICROPHONE, then its level bar (or what went wrong)
   std::array<RectI, kHotkeyActionCount> key_label{}, key_dots{}, key_box{};
   RectI key_message;
   RectI theme_label;

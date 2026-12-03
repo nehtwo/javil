@@ -15,6 +15,7 @@ set(JAVIL_CORE_SOURCES
   src/core/theme.cpp
   src/core/dither.cpp
   src/core/hotkey.cpp
+  src/core/mic_meter.cpp
   src/core/settings.cpp
   src/core/resolution.cpp
   src/core/format.cpp
@@ -72,6 +73,7 @@ add_executable(javil WIN32
   src/settings_app/settings_window.cpp
   src/settings_app/settings_view.cpp
   src/settings_app/audio_apps.cpp
+  src/settings_app/mic_test.cpp
   src/settings_app/intro_view.cpp
   src/settings_app/intro_window.cpp
   src/shot/shot_capture.cpp
@@ -136,6 +138,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_intro_logic.cpp
   tests/test_shot_model.cpp
   tests/test_gif_logic.cpp
+  tests/test_mic_meter.cpp
 )
 
 add_executable(javil_tests ${JAVIL_TEST_SOURCES})

@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "core/backdrop.h"
+#include "core/mic_meter.h"
 #include "core/settings.h"
 #include "core/settings_layout.h"
 #include "ui/gfx.h"
@@ -17,6 +18,7 @@ enum SettingsCtl : int {
   kCtlFps,
   kCtlQuality,
   kCtlMic,
+  kCtlMicTest,
   kCtlAppSound,
   kCtlPicker,
   kCtlSysSound,
@@ -58,6 +60,8 @@ struct SettingsView {
   std::vector<std::wstring> popup_apps;  // apps playing sound when the picker opened
   int popup_hover = -1;
   int scroll = 0;  // design px the content is scrolled up; the title strip and border stay put
+  MicTestState mic_test = MicTestState::Off;
+  float mic_level = 0;  // the level bar, 0..1
 };
 
 // Design px to physical px for one paint.

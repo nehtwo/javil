@@ -72,6 +72,8 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   // Checkboxes start 4 px left of the content edge so their text (after the widget's 4 px inset) lines up with the
   // row labels; the picker's "[" lines up with the checkbox label text.
   l.mic = at(kCheckL, y, mark_w(10));                // MICROPHONE
+  l.mic_test = at(l.mic.r + 12, y, mark_w(4));        // "[ TEST ]"
+  l.mic_meter = {l.mic_test.r + 12, y + 4, kContentR, y + kRow - 4};
   l.app_sound = at(kCheckL, y + kRow, mark_w(17));   // APPLICATION SOUND
   l.picker = at(kCheckL + 34, y + 2 * kRow, body_text_w(picker_label_chars + 4) + 8);
   l.sys_sound = at(kCheckL, y + 3 * kRow, mark_w(17));  // ALL SYSTEM SOUNDS
@@ -123,7 +125,7 @@ std::vector<RectI> settings_controls(const SettingsLayout& l) {
   std::vector<RectI> v(l.res.begin(), l.res.end());
   v.insert(v.end(), l.fps.begin(), l.fps.end());
   v.insert(v.end(), l.quality.begin(), l.quality.end());
-  for (RectI r : {l.mic, l.app_sound, l.picker, l.sys_sound}) v.push_back(r);
+  for (RectI r : {l.mic, l.mic_test, l.app_sound, l.picker, l.sys_sound}) v.push_back(r);
   v.insert(v.end(), l.key_box.begin(), l.key_box.end());
   v.insert(v.end(), l.theme.begin(), l.theme.end());
   for (RectI r : {l.change, l.autostart, l.chime, l.volume}) v.push_back(r);

@@ -71,6 +71,9 @@ std::vector<Placed> content_widgets(const SettingsView& v, const ViewMetrics& m)
     c.focus = v.focus == ctl;
   };
   check(kCtlMic, l.mic, L"MICROPHONE", v.s.mic);
+  Button& test = add<Button>(out, {kCtlMicTest, 0}, m.content(l.mic_test));
+  test.label = v.mic_test == MicTestState::Opening || v.mic_test == MicTestState::Running ? L"STOP" : L"TEST";
+  test.focus = v.focus == kCtlMicTest;
   check(kCtlAppSound, l.app_sound, L"APPLICATION SOUND", v.s.app_sound);
   Button& picker = add<Button>(out, {kCtlPicker, 0}, m.content(l.picker));
   picker.label = app_choice_label(v.s.app_exe, kPickerLabelChars);
@@ -139,6 +142,30 @@ Button close_button(const SettingsView& v, const ViewMetrics& m) {
   return b;
 }
 
+// The microphone test's level bar: segments lit from the left up to the level, each coloured by where it sits (green,
+// yellow, red); unlit ones in the dither colour. When the mic can't be used, what went wrong instead.
+void paint_mic_meter(Gfx& g, const SettingsView& v, const ViewMetrics& m, const Palette& pal) {
+  const RectI r = m.content(v.layout.mic_meter);
+  const int pad = m.S(2);
+  const std::wstring_view msg = mic_test_message(v.mic_test);
+  if (!msg.empty()) {
+    const TextStyle st{12.0f * m.scale, true, TextStyle::Left};
+    const RectI row = m.content({v.layout.mic_meter.l, v.layout.mic.t, v.layout.mic_meter.r, v.layout.mic.b});
+    const std::wstring text(msg);
+    g.fill({row.l - pad, row.t - pad, std::min(row.r, row.l + g.measure(text, st).w) + pad, row.b + pad}, pal.base);
+    g.text(text, row, pal.highlight, st);
+    return;
+  }
+  g.fill({r.l - pad, r.t - pad, r.r + pad, r.b + pad}, pal.base);
+  const int seg = std::max(1, m.S(4)), gap = std::max(1, m.S(2));
+  const int n = std::max(1, (r.w() + gap) / (seg + gap));
+  const int lit = int(std::lround(double(std::clamp(v.mic_level, 0.0f, 1.0f)) * n));
+  for (int i = 0; i < n; ++i) {
+    const int x = r.l + i * (seg + gap);
+    g.fill({x, r.t, x + seg, r.b}, i < lit ? meter_colour((float(i) + 0.5f) / float(n)) : pal.dither);
+  }
+}
+
 }  // namespace
 
 const ToneMap* backdrop_art() {
@@ -202,6 +229,7 @@ RectI focus_rect(const SettingsView& v, int ctl) {
   if (ctl >= kCtlKey0 && ctl < kCtlKey0 + kHotkeyActionCount) return l.key_box[size_t(ctl - kCtlKey0)];
   switch (ctl) {
     case kCtlMic: return l.mic;
+    case kCtlMicTest: return l.mic_test;
     case kCtlAppSound: return l.app_sound;
     case kCtlPicker: return l.picker;
     case kCtlSysSound: return l.sys_sound;
@@ -286,6 +314,7 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
   g.text(L"SAVE TO", m.content(l.save_label), pal.highlight, body);
   g.text(elide_left(v.save_dir_shown, l.save_path_chars), inset(m.content(l.save_path)), pal.highlight, body);
   if (v.s.chime) g.text(L"VOLUME", m.content(l.volume_label), pal.highlight, body);
+  paint_mic_meter(g, v, m, pal);
   if (v.advanced) g.text(L"ENCODER", m.content(l.encoder_label), pal.highlight, body);
   if (v.saved_visible) {
     const RectI t = m.content(l.saved);

@@ -1,0 +1,137 @@
+#include "settings_app/mic_test.h"
+
+#include <audioclient.h>
+#include <mmdeviceapi.h>
+#include <mmreg.h>
+#include <wrl/client.h>
+
+#include <atomic>
+
+#include "core/mic_meter.h"
+
+using Microsoft::WRL::ComPtr;
+
+namespace javil {
+
+struct MicTest::Impl {
+  HANDLE stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  std::atomic<float> peak{0.0f};
+  std::atomic<bool> quiet{false};  // stop() gave up waiting: post nothing more
+  HWND hwnd = nullptr;
+  UINT msg = 0;
+  LPARAM tag = 0;
+
+  ~Impl() {
+    if (stop_event) CloseHandle(stop_event);
+  }
+  void post(HRESULT hr) {
+    if (!quiet) PostMessageW(hwnd, msg, WPARAM(hr), tag);
+  }
+  void keep_peak(float p) {
+    float cur = peak.load();
+    while (p > cur && !peak.compare_exchange_weak(cur, p)) {
+    }
+  }
+  HRESULT open(HANDLE packet, ComPtr<IAudioClient>& client, ComPtr<IAudioCaptureClient>& capture);
+  void run();
+};
+
+HRESULT MicTest::Impl::open(HANDLE packet, ComPtr<IAudioClient>& client, ComPtr<IAudioCaptureClient>& capture) {
+  HRESULT hr;
+  ComPtr<IMMDeviceEnumerator> devices;
+  ComPtr<IMMDevice> device;
+  if (FAILED(hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&devices))))
+    return hr;
+  if (FAILED(hr = devices->GetDefaultAudioEndpoint(eCapture, eConsole, &device))) return hr;
+  if (FAILED(hr = device->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER, nullptr,
+                                   reinterpret_cast<void**>(client.GetAddressOf()))))
+    return hr;
+  WAVEFORMATEX f{};  // the recorder's format: 48 kHz float stereo, converted by Windows
+  f.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
+  f.nChannels = 2;
+  f.nSamplesPerSec = 48000;
+  f.wBitsPerSample = 32;
+  f.nBlockAlign = 8;
+  f.nAvgBytesPerSec = 48000 * 8;
+  const DWORD flags =
+      AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+  if (FAILED(hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2'000'000, 0, &f, nullptr))) return hr;  // 200 ms
+  if (FAILED(hr = client->SetEventHandle(packet))) return hr;
+  if (FAILED(hr = client->GetService(IID_PPV_ARGS(&capture)))) return hr;
+  return client->Start();
+}
+
+void MicTest::Impl::run() {
+  const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  const HANDLE packet = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+  {
+    ComPtr<IAudioClient> client;
+    ComPtr<IAudioCaptureClient> capture;
+    HRESULT hr = packet ? open(packet, client, capture) : HRESULT_FROM_WIN32(GetLastError());
+    post(hr);
+    const HANDLE waits[] = {stop_event, packet};
+    while (SUCCEEDED(hr) && WaitForMultipleObjects(2, waits, FALSE, INFINITE) == WAIT_OBJECT_0 + 1) {
+      for (;;) {
+        BYTE* data = nullptr;
+        UINT32 frames = 0;
+        DWORD bf = 0;
+        hr = capture->GetBuffer(&data, &frames, &bf, nullptr, nullptr);
+        if (hr == AUDCLNT_S_BUFFER_EMPTY) {
+          hr = S_OK;
+          break;
+        }
+        if (FAILED(hr)) {
+          post(hr);  // e.g. the microphone was unplugged
+          break;
+        }
+        if (!(bf & AUDCLNT_BUFFERFLAGS_SILENT)) keep_peak(peak_of(reinterpret_cast<const float*>(data), size_t(frames) * 2));
+        capture->ReleaseBuffer(frames);
+      }
+    }
+    if (client) client->Stop();
+  }
+  if (packet) CloseHandle(packet);
+  if (SUCCEEDED(co)) CoUninitialize();
+}
+
+MicTest::MicTest() = default;
+
+MicTest::~MicTest() { stop(); }
+
+void MicTest::start(HWND hwnd, UINT msg, LPARAM tag) {
+  stop();
+  impl_ = std::make_shared<Impl>();
+  impl_->hwnd = hwnd;
+  impl_->msg = msg;
+  impl_->tag = tag;
+  auto* keep = new std::shared_ptr<Impl>(impl_);  // the thread's own reference, released when it ends
+  thread_ = CreateThread(
+      nullptr, 0,
+      [](void* p) -> DWORD {
+        std::shared_ptr<Impl> self = std::move(*static_cast<std::shared_ptr<Impl>*>(p));
+        delete static_cast<std::shared_ptr<Impl>*>(p);
+        self->run();
+        return 0;
+      },
+      keep, 0, nullptr);
+  if (!thread_) {
+    delete keep;
+    PostMessageW(hwnd, msg, WPARAM(HRESULT_FROM_WIN32(GetLastError())), tag);
+    impl_.reset();
+  }
+}
+
+void MicTest::stop() {
+  if (!impl_) return;
+  SetEvent(impl_->stop_event);
+  if (thread_) {
+    if (WaitForSingleObject(thread_, 2000) != WAIT_OBJECT_0) impl_->quiet = true;
+    CloseHandle(thread_);
+    thread_ = nullptr;
+  }
+  impl_.reset();
+}
+
+float MicTest::take_peak() { return impl_ ? impl_->peak.exchange(0.0f) : 0.0f; }
+
+}  // namespace javil

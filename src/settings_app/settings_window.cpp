@@ -18,6 +18,7 @@
 #include "core/settings_model.h"
 #include "core/widgets_logic.h"
 #include "settings_app/intro_window.h"
+#include "settings_app/mic_test.h"
 #include "settings_app/settings_view.h"
 #include "ui/gfx.h"
 #include "ui/widgets.h"
@@ -29,9 +30,12 @@ namespace {
 
 constexpr UINT_PTR kBlinkTimer = 1;  // 500 ms repaint while a key box listens (animations on only)
 constexpr UINT_PTR kSavedTimer = 2;  // one-shot: hides [ SAVED ] after 1.5 s
+constexpr UINT_PTR kMeterTimer = 3;  // 33 ms while the microphone test runs: moves its level bar
 constexpr int kScrollStep = 20;      // design px per wheel line
 // Posted by the listening hook: wParam the virtual key, lParam the MOD_* bits held with it.
 constexpr UINT kMsgListenKey = WM_APP + 20;
+// From the microphone test's thread: wParam the HRESULT of opening (or of a later failure), lParam the test's number.
+constexpr UINT kMsgMicTest = WM_APP + 21;
 
 struct App {
   HWND hwnd = nullptr;
@@ -46,6 +50,9 @@ struct App {
   int drag_start_volume = 0;
   bool tracking_leave = false;
   int wheel_rest = 0;
+  MicTest mic;
+  LPARAM mic_tag = 0;      // the running test's number; messages from an earlier one are ignored
+  ULONGLONG mic_start = 0, mic_tick = 0;  // GetTickCount64 when it started, and at the last bar update
 };
 
 App* g_app = nullptr;
@@ -297,6 +304,54 @@ void end_drag(App& a) {
   if (a.v.s.chime_volume != a.drag_start_volume) commit(a);
 }
 
+void stop_mic_test(App& a, MicTestState shown) {
+  a.mic.stop();
+  KillTimer(a.hwnd, kMeterTimer);
+  a.v.mic_test = shown;
+  a.v.mic_level = 0;
+  redraw(a);
+}
+
+// TEST starts the microphone test; while it opens or runs the same button (STOP) ends it.
+void toggle_mic_test(App& a) {
+  if (a.v.mic_test == MicTestState::Opening || a.v.mic_test == MicTestState::Running) {
+    stop_mic_test(a, MicTestState::Off);
+    return;
+  }
+  a.v.mic_test = MicTestState::Opening;
+  a.v.mic_level = 0;
+  a.mic_start = a.mic_tick = GetTickCount64();
+  a.mic.start(a.hwnd, kMsgMicTest, ++a.mic_tag);
+  SetTimer(a.hwnd, kMeterTimer, 33, nullptr);
+  redraw(a);
+}
+
+void on_mic_message(App& a, HRESULT hr, LPARAM tag) {
+  if (tag != a.mic_tag || a.v.mic_test == MicTestState::Off) return;
+  const MicTestState s = mic_test_state(int32_t(hr));
+  if (s == MicTestState::Running) {
+    a.v.mic_test = s;
+    redraw(a);
+  } else {
+    stop_mic_test(a, s);
+  }
+}
+
+void meter_tick(App& a) {
+  const ULONGLONG now = GetTickCount64();
+  if (now - a.mic_start >= ULONGLONG(kMicTestSeconds) * 1000) {
+    stop_mic_test(a, MicTestState::Off);
+    return;
+  }
+  const float dt = float(now - a.mic_tick) / 1000.0f;
+  a.mic_tick = now;
+  const float level = meter_fall(a.v.mic_level, meter_position(a.mic.take_peak()), dt);
+  if (level != a.v.mic_level) {
+    a.v.mic_level = level;
+    redraw(a);
+  }
+}
+
 // A click or Space/Enter on a control. x is the pointer's x for the slider, or -1 from the keyboard.
 void activate(App& a, CtlRef t, int x) {
   Settings& s = a.v.s;
@@ -322,6 +377,7 @@ void activate(App& a, CtlRef t, int x) {
       s.theme = ThemeId(t.sub);
       break;
     case kCtlMic: s.mic = !s.mic; break;
+    case kCtlMicTest: toggle_mic_test(a); return;
     case kCtlAppSound: set_app_sound(s, !s.app_sound); break;
     case kCtlSysSound: set_system_sound(s, !s.system_sound); break;
     case kCtlAutostart: s.start_with_windows = !s.start_with_windows; break;
@@ -534,6 +590,9 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case kMsgListenKey:
       if (a.v.listening >= 0) feed_key(a, UINT(wp), UINT(lp));
       return 0;
+    case kMsgMicTest:
+      on_mic_message(a, HRESULT(int32_t(wp)), lp);
+      return 0;
     case WM_LBUTTONDOWN:
       on_lbuttondown(a, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
       return 0;
@@ -564,6 +623,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == kBlinkTimer) {
         a.v.listen_ms += 500;
         redraw(a);
+      } else if (wp == kMeterTimer) {
+        meter_tick(a);
       } else if (wp == kSavedTimer) {
         KillTimer(hwnd, kSavedTimer);
         a.v.saved_visible = false;
@@ -600,6 +661,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_DESTROY:
       stop_listening(a);
+      a.mic.stop();
+      KillTimer(hwnd, kMeterTimer);
       KillTimer(hwnd, kSavedTimer);
       PostQuitMessage(0);
       return 0;
