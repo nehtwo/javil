@@ -391,9 +391,12 @@ void Camera::Shared::on_sample(HRESULT hr, DWORD flags, IMFSample* sample) {
   if (flags & MF_SOURCE_READERF_ERROR) return fail(E_FAIL);
   if (flags & MF_SOURCE_READERF_ENDOFSTREAM) return fail(MF_E_END_OF_STREAM);
   if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) read_type(reader.Get());
-  if (sample && copy(sample) && status == S_FALSE) {
-    status = S_OK;
-    post(S_OK);
+  if (sample) {
+    if (!copy(sample)) return fail(MF_E_INVALIDMEDIATYPE);  // a buffer we cannot read: never stuck at S_FALSE
+    if (status == S_FALSE) {
+      status = S_OK;
+      post(S_OK);
+    }
   }
   if (FAILED(hr = reader->ReadSample(kVideo, 0, nullptr, nullptr, nullptr, nullptr))) return fail(hr);
   reading = true;
