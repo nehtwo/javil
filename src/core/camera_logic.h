@@ -11,6 +11,7 @@ namespace javil {
 
 inline constexpr int kCameraTestSeconds = 15;  // how long the settings preview runs
 inline constexpr int kCameraMinPx = 16;        // an overlay smaller than this is not drawn
+inline constexpr uint64_t kCameraStaleMs = 3000;  // a running camera with no new frame for this long has failed
 
 struct CameraMode {
   int w = 0, h = 0;
@@ -31,6 +32,12 @@ enum class CameraState { Off, Opening, Running, NoDevice, Blocked, InUse, Failed
 // The state a camera start reports: S_OK running, S_FALSE still opening, else the failure class.
 CameraState camera_state(int32_t hr);
 std::wstring_view camera_message(CameraState s);  // the settings preview line; empty when there is nothing to say
+// Whether a running camera whose newest frame came at `last_frame_ms` has stopped delivering by `now_ms` (both from
+// one millisecond clock): kCameraStaleMs or more without a frame. A clock reading before the frame is not stale.
+bool camera_stale(uint64_t last_frame_ms, uint64_t now_ms);
+// Whether a locked 2D buffer of `len` bytes holds every byte read from it: rows [top, bottom), bytes [l_byte, r_byte)
+// of each, row y starting at `scan0 + pitch * y` (offsets from the buffer's start; a negative pitch is bottom-up).
+bool camera_rows_fit(int64_t scan0, int64_t pitch, int top, int bottom, int64_t l_byte, int64_t r_byte, int64_t len);
 
 std::wstring_view camera_aspect_label(CameraAspect a);  // "16:9" "4:3" "1:1"
 std::wstring_view camera_size_label(CameraSize s);      // "SMALL" "MEDIUM" "LARGE"

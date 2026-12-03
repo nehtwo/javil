@@ -37,11 +37,13 @@ class Camera {
   // thread of its own, reading on MF's worker threads. With `hwnd`, posts `msg` (wParam the HRESULT, lParam `tag`)
   // once streaming (S_OK) or failed, and on a later failure. No camera at all: HRESULT_FROM_WIN32(ERROR_NOT_FOUND).
   void start(const std::wstring& link, int want_w, int want_h, HWND hwnd = nullptr, UINT msg = 0, LPARAM tag = 0);
-  // Closes the device (light off) and posts nothing more; safe twice, and while a frame is being delivered. Waits up
-  // to 2 s for an open still in progress, which then closes the device itself when it returns.
+  // Closes the device (light off) and posts nothing more; safe twice, and while a frame is being delivered. Never
+  // waits: an open still in progress closes the device itself when it sees the stop. Media Foundation stays started
+  // for the rest of the process once a camera has been started.
   void stop();
-  // S_FALSE opening, S_OK streaming, else the failure (also a later stream error, end of stream or a lost device).
-  // Before the first start(): S_FALSE. After stop(): what it was when stopped.
+  // S_FALSE opening, S_OK streaming, else the failure (also a later stream error, end of stream, a lost device, or no
+  // new frame for kCameraStaleMs: HRESULT_FROM_WIN32(ERROR_TIMEOUT)). Never waits on a frame being copied.
+  // Before the first start(): S_FALSE. After stop(): what it was when stopped. Any thread, also during stop().
   HRESULT status() const;
   CameraMode mode() const;  // the opened mode; {} until open, and after stop()
   // Copies the newest frame when its seq differs from f.seq; false when there is none (also after stop()).
@@ -51,7 +53,6 @@ class Camera {
   struct Shared;
   class Callback;
   std::shared_ptr<Shared> s_;  // shared with the open thread and the reader's callback
-  bool mf_ = false;            // holds a Media Foundation start
 };
 
 }  // namespace javil

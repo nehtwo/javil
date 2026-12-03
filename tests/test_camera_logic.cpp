@@ -74,3 +74,29 @@ TEST(camera_messages) {
   CHECK(camera_message(CameraState::Opening).empty());
   CHECK(camera_message(CameraState::Running).empty());
 }
+
+TEST(camera_stale_after_three_seconds) {
+  CHECK(!camera_stale(10000, 10000));
+  CHECK(!camera_stale(10000, 12999));
+  CHECK(camera_stale(10000, 13000));
+  CHECK(camera_stale(10000, 60000));
+  CHECK(!camera_stale(10000, 9000));  // a clock behind the frame never wraps into stale
+  CHECK(!camera_stale(UINT64_MAX, 0));
+}
+
+TEST(camera_rows_fit_bounds) {
+  // 4 rows of 16 bytes, pitch 16, top-down: the whole buffer is 64 bytes.
+  CHECK(camera_rows_fit(0, 16, 0, 4, 0, 16, 64));
+  CHECK(!camera_rows_fit(0, 16, 0, 4, 0, 16, 63));  // the last byte of the last row is past the end
+  CHECK(!camera_rows_fit(0, 16, 0, 5, 0, 16, 64));  // one row too many
+  CHECK(camera_rows_fit(0, 16, 1, 3, 4, 12, 44));   // a sub-rectangle ends at 2 * 16 + 12
+  CHECK(!camera_rows_fit(0, 16, 1, 3, 4, 12, 43));
+  CHECK(!camera_rows_fit(-1, 16, 0, 4, 0, 16, 64));  // the first byte before the start
+  // Bottom-up: row 0 is the last in memory (scan0 48), row 3 the first (offset 0).
+  CHECK(camera_rows_fit(48, -16, 0, 4, 0, 16, 64));
+  CHECK(!camera_rows_fit(48, -16, 0, 4, 0, 16, 63));  // row 0 ends at 64
+  CHECK(!camera_rows_fit(47, -16, 0, 4, 0, 16, 64));  // row 3 starts at -1
+  CHECK(!camera_rows_fit(48, -16, 0, 5, 0, 16, 64));  // row 4 would start at -16
+  CHECK(camera_rows_fit(48, -16, 1, 3, 4, 12, 64));
+  CHECK(!camera_rows_fit(0, 16, 2, 2, 0, 16, 64));   // nothing to read
+}

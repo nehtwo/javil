@@ -10,8 +10,7 @@
 #include <wrl/client.h>
 
 #include <atomic>
-#include <chrono>
-#include <condition_variable>
+#include <cstdint>
 #include <cstdlib>
 #include <mutex>
 
@@ -22,7 +21,6 @@ namespace javil {
 namespace {
 
 constexpr DWORD kVideo = DWORD(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
-constexpr auto kStopWait = std::chrono::seconds(2);
 
 // The Media Feature Pack's DLLs (N editions lack them): checked before the first delay-loaded call, which would throw.
 bool mf_present() {
@@ -37,7 +35,7 @@ bool mf_present() {
   return present;
 }
 
-// MFStartup on the first user, MFShutdown when the last one is done.
+// MFStartup on the first user, MFShutdown when the last one is done (until a Camera holds it: see mf_hold).
 std::mutex g_mf_mu;
 int g_mf_users = 0;
 
@@ -55,6 +53,13 @@ HRESULT mf_acquire() {
 void mf_release() {
   std::lock_guard lock(g_mf_mu);
   if (g_mf_users > 0 && --g_mf_users == 0) MFShutdown();
+}
+
+// A Camera's start of Media Foundation, taken on the first start() and kept until the process ends: an open thread or
+// a late callback may still be inside MF after stop(), so MFShutdown never runs under them (MFStartup is counted).
+HRESULT mf_hold() {
+  static const HRESULT hr = mf_acquire();
+  return hr;
 }
 
 struct MfScope {
@@ -154,6 +159,12 @@ NativeModes native_modes(IMFSourceReader* reader) {
   return n;
 }
 
+// A thread-pool work item: drops a reader reference that may be its last, off the reader's own callback thread.
+DWORD WINAPI release_reader(void* p) {
+  static_cast<IMFSourceReader*>(p)->Release();
+  return 0;
+}
+
 }  // namespace
 
 std::vector<CameraInfo> list_cameras() {
@@ -186,31 +197,30 @@ struct Camera::Shared {
   UINT msg = 0;
   LPARAM tag = 0;
 
-  mutable std::mutex mu;  // everything below up to frame_mu; never held while calling into MF from stop()
-  std::condition_variable idle;  // opening or reading went false
-  bool stopped = false;
-  bool opening = true;   // the open thread has not finished
-  bool reading = false;  // a ReadSample request is outstanding
-  HRESULT status = S_FALSE;
+  std::atomic<bool> stopped{false};        // set once, under mu: no read requested, frame copied or post after it
+  std::atomic<HRESULT> status{S_FALSE};    // S_FALSE, then S_OK on the first frame, then the first failure for good
+  std::atomic<uint64_t> last_frame_ms{0};  // GetTickCount64 at the newest frame, for the staleness watchdog
+
+  mutable std::mutex mu;  // everything below up to frame_mu; never held while ReadSample or Shutdown runs
   CameraMode mode;
   int buf_w = 0, buf_h = 0;  // the RGB32 output's buffer size (a decoder may pad it, e.g. 1080 to 1088 rows)
   RectI shown{};              // the part of it that is the picture (its display aperture), what frames hold
-  LONG stride = 0;            // of the RGB32 output, for buffers without IMF2DBuffer
+  LONG stride = 0;            // of the RGB32 output, for buffers read through Lock() (no usable IMF2DBuffer2)
   ComPtr<IMFMediaSource> source;
   ComPtr<IMFSourceReader> reader;
 
   mutable std::mutex frame_mu;  // taken after mu, never before it
   CameraFrame frame;
 
-  // Under mu, while not stopped: posts nothing after stop().
   void post(HRESULT hr) {
-    if (hwnd) PostMessageW(hwnd, msg, WPARAM(hr), tag);
+    if (hwnd && !stopped) PostMessageW(hwnd, msg, WPARAM(hr), tag);
   }
-  // Under mu. The first failure only: it ends the stream (no further reads).
+  // Any thread, no lock needed. The first failure only, never after stop(): it ends the stream (no further reads).
   void fail(HRESULT hr) {
-    if (stopped || FAILED(status)) return;
-    status = hr;
-    post(hr);
+    if (stopped) return;
+    HRESULT cur = status;
+    while (!FAILED(cur))
+      if (status.compare_exchange_weak(cur, hr)) return post(hr);
   }
   void read_type(IMFSourceReader* r);
   bool copy(IMFSample* sample);
@@ -281,10 +291,20 @@ bool Camera::Shared::copy(IMFSample* sample) {
   const int h = buf_h;
   ComPtr<IMFMediaBuffer> buf;
   if (buf_w <= 0 || h <= 0 || shown.w() <= 0 || FAILED(sample->GetBufferByIndex(0, &buf))) return false;
-  ComPtr<IMF2DBuffer> buf2d;
+  ComPtr<IMF2DBuffer2> buf2d;
   BYTE* top = nullptr;  // the top row; rows follow `pitch` apart (negative: bottom-up in memory)
   LONG pitch = 0;
-  const bool locked2d = SUCCEEDED(buf.As(&buf2d)) && SUCCEEDED(buf2d->Lock2D(&top, &pitch));
+  bool locked2d = false;
+  if (SUCCEEDED(buf.As(&buf2d))) {
+    BYTE* start = nullptr;
+    DWORD len = 0;
+    if (SUCCEEDED(buf2d->Lock2DSize(MF2DBuffer_LockFlags_Read, &top, &pitch, &start, &len))) {
+      // Only when every byte read below lies in the locked length; else the contiguous copy below.
+      locked2d = camera_rows_fit(reinterpret_cast<intptr_t>(top) - reinterpret_cast<intptr_t>(start), pitch, shown.t,
+                                 shown.b, int64_t(shown.l) * 4, int64_t(shown.r) * 4, len);
+      if (!locked2d) buf2d->Unlock2D();
+    }
+  }
   if (!locked2d) {
     BYTE* data = nullptr;
     DWORD len = 0;
@@ -318,18 +338,21 @@ bool Camera::Shared::copy(IMFSample* sample) {
 }
 
 // On the open thread: the source into `src` (kept for the thread to shut down if stopped meanwhile or failed), then
-// the reader, stored with the first read requested. S_OK also when stopped meanwhile.
+// the reader, stored, then the first read requested. S_OK also when stopped meanwhile (checked between the slow steps).
 HRESULT Camera::Shared::open(Callback* cb, ComPtr<IMFMediaSource>& src) {
   const std::wstring found = resolve_link(link);
   if (found.empty()) return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+  if (stopped) return S_OK;
   HRESULT hr;
   if (FAILED(hr = open_source(found, src))) return hr;
+  if (stopped) return S_OK;
   ComPtr<IMFAttributes> attr;
   ComPtr<IMFSourceReader> r;
   if (FAILED(hr = MFCreateAttributes(&attr, 2))) return hr;
   if (FAILED(hr = attr->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE))) return hr;
   if (FAILED(hr = attr->SetUnknown(MF_SOURCE_READER_ASYNC_CALLBACK, cb))) return hr;
   if (FAILED(hr = MFCreateSourceReaderFromMediaSource(src.Get(), attr.Get(), &r))) return hr;
+  if (stopped) return S_OK;
   r->SetStreamSelection(DWORD(MF_SOURCE_READER_ALL_STREAMS), FALSE);
   if (FAILED(hr = r->SetStreamSelection(kVideo, TRUE))) return hr;
 
@@ -348,15 +371,16 @@ HRESULT Camera::Shared::open(Callback* cb, ComPtr<IMFMediaSource>& src) {
   }
   if (FAILED(hr)) return hr;
 
-  std::lock_guard lock(mu);
-  if (stopped) return S_OK;
-  read_type(r.Get());
-  mode = n.modes[size_t(i)];
-  source = src;
-  reader = r;
-  if (FAILED(hr = r->ReadSample(kVideo, 0, nullptr, nullptr, nullptr, nullptr))) return hr;
-  reading = true;
-  return S_OK;
+  {
+    std::lock_guard lock(mu);
+    if (stopped) return S_OK;
+    read_type(r.Get());
+    mode = n.modes[size_t(i)];
+    source = src;
+    reader = r;
+  }
+  // Outside mu, as every read request: the reader may call on_event meanwhile. After stop() it only fails harmlessly.
+  return r->ReadSample(kVideo, 0, nullptr, nullptr, nullptr, nullptr);
 }
 
 void Camera::Shared::run(std::shared_ptr<Shared> self) {
@@ -366,40 +390,35 @@ void Camera::Shared::run(std::shared_ptr<Shared> self) {
     cb.Attach(new Callback(self));
     ComPtr<IMFMediaSource> src;
     const HRESULT hr = self->open(cb.Get(), src);
-    bool close;
-    {
-      std::lock_guard lock(self->mu);
-      if (FAILED(hr)) self->fail(hr);
-      close = self->stopped || FAILED(hr);
-    }
-    if (close && src) src->Shutdown();  // the device is free (light off) even if no one calls stop() yet
-  }  // this thread's MF objects are released: stop() may now end Media Foundation
-  {
-    std::lock_guard lock(self->mu);
-    self->opening = false;
-  }
-  self->idle.notify_all();
+    if (FAILED(hr)) self->fail(hr);
+    if ((self->stopped || FAILED(hr)) && src) src->Shutdown();  // the device is free (light off) even before stop()
+  }  // this thread's MF objects are released here, never on the thread that called stop()
   if (SUCCEEDED(co)) CoUninitialize();
 }
 
 void Camera::Shared::on_sample(HRESULT hr, DWORD flags, IMFSample* sample) {
-  std::lock_guard lock(mu);
-  reading = false;
-  idle.notify_all();  // stop() re-checks once this lock is released
-  if (stopped || !reader || FAILED(status)) return;
-  if (FAILED(hr)) return fail(hr);
-  if (flags & MF_SOURCE_READERF_ERROR) return fail(E_FAIL);
-  if (flags & MF_SOURCE_READERF_ENDOFSTREAM) return fail(MF_E_END_OF_STREAM);
-  if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) read_type(reader.Get());
-  if (sample) {
-    if (!copy(sample)) return fail(MF_E_INVALIDMEDIATYPE);  // a buffer we cannot read: never stuck at S_FALSE
-    if (status == S_FALSE) {
-      status = S_OK;
-      post(S_OK);
+  ComPtr<IMFSourceReader> r;
+  {
+    std::lock_guard lock(mu);
+    if (stopped || !reader || FAILED(status)) return;
+    if (FAILED(hr)) return fail(hr);
+    if (flags & MF_SOURCE_READERF_ERROR) return fail(E_FAIL);
+    if (flags & MF_SOURCE_READERF_ENDOFSTREAM) return fail(MF_E_END_OF_STREAM);
+    if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) read_type(reader.Get());
+    if (sample) {
+      if (!copy(sample)) return fail(MF_E_INVALIDMEDIATYPE);  // a buffer we cannot read: never stuck at S_FALSE
+      last_frame_ms = GetTickCount64();  // before Running is published, so the watchdog never sees Running without it
+      HRESULT opening = S_FALSE;
+      if (status.compare_exchange_strong(opening, S_OK)) post(S_OK);
     }
+    r = reader;
   }
-  if (FAILED(hr = reader->ReadSample(kVideo, 0, nullptr, nullptr, nullptr, nullptr))) return fail(hr);
-  reading = true;
+  if (FAILED(hr = r->ReadSample(kVideo, 0, nullptr, nullptr, nullptr, nullptr))) fail(hr);
+  // Not stopped: `reader` still holds it, so this is not the last reference. Stopped meanwhile: it may be, and the
+  // reader is never released inside its own callback.
+  std::lock_guard lock(mu);
+  if (stopped && QueueUserWorkItem(release_reader, r.Get(), WT_EXECUTEDEFAULT)) r.Detach();
+  r.Reset();  // under mu: stop() cannot drop `reader` in between
 }
 
 void Camera::Shared::on_event(IMFMediaEvent* e) {
@@ -413,10 +432,7 @@ void Camera::Shared::on_event(IMFMediaEvent* e) {
     hr = MF_E_VIDEO_RECORDING_DEVICE_PREEMPTED;
   else if (type == MEError)
     hr = FAILED(st) ? st : E_FAIL;
-  if (FAILED(hr)) {
-    std::lock_guard lock(mu);
-    fail(hr);
-  }
+  if (FAILED(hr)) fail(hr);  // no lock: the reader may hold its own while calling this
 }
 
 Camera::~Camera() { stop(); }
@@ -431,9 +447,8 @@ void Camera::start(const std::wstring& link, int want_w, int want_h, HWND hwnd, 
   s.hwnd = hwnd;
   s.msg = msg;
   s.tag = tag;
-  HRESULT hr = mf_acquire();
+  HRESULT hr = mf_hold();
   if (SUCCEEDED(hr)) {
-    mf_ = true;
     auto* keep = new std::shared_ptr<Shared>(s_);  // the thread's own reference
     const HANDLE thread = CreateThread(
         nullptr, 0,
@@ -451,8 +466,6 @@ void Camera::start(const std::wstring& link, int want_w, int want_h, HWND hwnd, 
     delete keep;
     hr = HRESULT_FROM_WIN32(GetLastError());
   }
-  std::lock_guard lock(s.mu);
-  s.opening = false;
   s.fail(hr);
 }
 
@@ -464,35 +477,23 @@ void Camera::stop() {
   {
     std::lock_guard lock(s.mu);
     if (s.stopped) return;
-    s.stopped = true;  // from here on no read is requested and nothing is posted
-    source = s.source;
-    reader = s.reader;
-  }
-  if (source) source->Shutdown();  // closes the device now: light off
-  bool idle;
-  {
-    std::unique_lock lock(s.mu);
-    idle = s.idle.wait_for(lock, kStopWait, [&s] { return !s.opening && !s.reading; });
-    s.source.Reset();  // not the last references: those are released below, outside the lock
-    s.reader.Reset();
+    s.stopped = true;  // from here on no read is requested, no frame copied and nothing posted
+    source.Swap(s.source);
+    reader.Swap(s.reader);
     s.mode = {};
   }
-  reader.Reset();  // the reader lets go of the callback, and so of the shared state
-  source.Reset();
-  {
-    std::lock_guard lock(s.frame_mu);
-    s.frame = {};
-  }
-  // A thread still opening, or a read still in flight, may yet call into MF: then Media Foundation stays started
-  // rather than end under it.
-  if (mf_ && idle) mf_release();
-  mf_ = false;
-}
+  if (source) source->Shutdown();  // closes the device now: light off. A pending read then fails into a stopped state.
+  std::lock_guard lock(s.frame_mu);
+  s.frame = {};
+}  // nothing waited for: an open thread or a late callback finishes on its own and finds the state stopped
 
 HRESULT Camera::status() const {
   if (!s_) return S_FALSE;
-  std::lock_guard lock(s_->mu);
-  return s_->status;
+  Shared& s = *s_;
+  // The watchdog: running, but no new frame for kCameraStaleMs. Failed for good, which also ends the reads.
+  if (s.status == S_OK && !s.stopped && camera_stale(s.last_frame_ms, GetTickCount64()))
+    s.fail(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+  return s.status;
 }
 
 CameraMode Camera::mode() const {

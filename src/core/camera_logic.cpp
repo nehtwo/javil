@@ -119,6 +119,17 @@ std::wstring_view camera_message(CameraState s) {
   }
 }
 
+bool camera_stale(uint64_t last_frame_ms, uint64_t now_ms) {
+  return now_ms >= last_frame_ms && now_ms - last_frame_ms >= kCameraStaleMs;
+}
+
+bool camera_rows_fit(int64_t scan0, int64_t pitch, int top, int bottom, int64_t l_byte, int64_t r_byte, int64_t len) {
+  if (top < 0 || bottom <= top || l_byte < 0 || r_byte <= l_byte || len <= 0) return false;
+  // Linear in y: the lowest and highest addresses read are at the first and last row (swapped when bottom-up).
+  const int64_t y_lo = pitch >= 0 ? top : bottom - 1, y_hi = pitch >= 0 ? bottom - 1 : top;
+  return scan0 + pitch * y_lo + l_byte >= 0 && scan0 + pitch * y_hi + r_byte <= len;
+}
+
 std::wstring_view camera_aspect_label(CameraAspect a) { return camera_aspect_key(a); }
 
 std::wstring_view camera_size_label(CameraSize s) {
