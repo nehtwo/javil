@@ -1,6 +1,7 @@
 #include "core/settings_model.h"
 
 #include <algorithm>
+#include <cwctype>
 
 #include "core/ipc.h"
 
@@ -67,6 +68,16 @@ std::wstring app_choice_label(const std::wstring& exe, size_t max_chars) {
   if (exe.empty()) return kRecordedWindowsApp;
   if (exe.size() <= max_chars || max_chars <= 3) return exe;
   return exe.substr(0, max_chars - 3) + L"...";
+}
+
+std::wstring device_label(const std::wstring& name, size_t max_chars) {
+  std::wstring up = name;
+  for (wchar_t& c : up) c = wchar_t(std::towupper(c));
+  if (up.size() <= max_chars) return up;
+  if (max_chars <= 3) return std::wstring(max_chars, L'.');
+  up.resize(max_chars - 3);
+  while (!up.empty() && up.back() == L' ') up.pop_back();
+  return up + L"...";
 }
 
 std::vector<std::wstring> app_picker_rows(const std::vector<std::wstring>& apps) {

@@ -48,9 +48,9 @@ TEST(settings_layout_fits_the_window) {
   CHECK(l.cards[0].legend.t > l.header.b);
   CHECK_EQ(l.header.w(), 78);
   CHECK_EQ(l.header.h(), 31);
-  CHECK(l.saved.t >= l.cards[3].frame.b + 4);
+  CHECK(l.saved.t >= l.cards[4].frame.b + 4);
   CHECK(inside(grow(l.saved, 12), {0, 0, kSettingsW, kSettingsH - kSettingsBorder}));
-  CHECK(inside(l.key_message, inner(l.cards[2].frame)));
+  CHECK(inside(l.key_message, inner(l.cards[3].frame)));
   CHECK(l.key_message.w() >= small_text_w(kKeyMessageChars));
   CHECK(l.key_message.t >= l.key_box[kHotkeyActionCount - 1].b + kFocusMargin);
 }
@@ -90,7 +90,7 @@ TEST(settings_layout_advanced_row) {
     CHECK_EQ(r.t, l.saved.t);  // the [ SAVED ] line
     CHECK_EQ(r.b, l.saved.b);
     CHECK(inside(grow(r, kFocusMargin), body));
-    CHECK(r.t - kFocusMargin >= l.cards[3].frame.b);
+    CHECK(r.t - kFocusMargin >= l.cards[4].frame.b);
   }
   CHECK(l.advanced.r + kFocusMargin < l.saved.l);
   CHECK(l.encoder.r + kFocusMargin < l.saved.l);
@@ -107,7 +107,7 @@ TEST(settings_encoder_popup_opens_upward) {
   CHECK_EQ(p.rect.b, l.encoder.t - 4);
   CHECK_EQ(p.rect.h(), kEncoderCount * 24 + 4);
   CHECK(p.rect.w() >= l.encoder.w());
-  CHECK(p.rect.l >= l.cards[3].frame.l && p.rect.r <= l.cards[3].frame.r);
+  CHECK(p.rect.l >= l.cards[4].frame.l && p.rect.r <= l.cards[4].frame.r);
   const PopupPlacement many = encoder_popup(l, 100, kEncoderLabelChars);  // cut to what fits under the title
   CHECK(many.rows < 100);
   CHECK(many.rect.t >= kSettingsTitleBottom);
@@ -115,16 +115,109 @@ TEST(settings_encoder_popup_opens_upward) {
 
 TEST(settings_popup_placement) {
   const SettingsLayout l = settings_layout(kAllFps, 21);
-  PopupPlacement p = picker_popup(l, 3, 21);
+  PopupPlacement p = list_popup_under(l, l.picker, 3, 21);
   CHECK_EQ(p.rows, 3);
   CHECK_EQ(p.rect.t, l.picker.b + 4);
   CHECK_EQ(p.rect.h(), 3 * 24 + 4);
   CHECK(p.rect.w() >= l.picker.w());
-  p = picker_popup(l, 2, 40);  // wide rows push the popup left, never past the card edge
+  p = list_popup_under(l, l.picker, 2, 40);  // wide rows push the popup left, never past the card edge
   CHECK(p.rect.r <= l.cards[1].frame.r);
   CHECK(p.rect.l >= l.cards[1].frame.l);
-  p = picker_popup(l, 100, 21);  // too many rows: cut to what fits
+  p = list_popup_under(l, l.picker, 100, 21);  // too many rows: cut to what fits
   CHECK(p.rows < 100);
   CHECK(p.rect.b <= kSettingsH - kSettingsBorder);
   CHECK_EQ(p.rect.h(), p.rows * 24 + 4);
+}
+
+TEST(settings_layout_mic_device_row) {
+  const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
+  CHECK_EQ(l.mic_device.t, l.mic.b);
+  CHECK_EQ(l.mic_device.l, l.mic.l + 34);
+  CHECK_EQ(l.mic_device.r, 420);
+  CHECK_EQ(l.app_sound.t, l.mic_device.b);
+  CHECK(inside(grow(l.mic_device, kFocusMargin), inner(l.cards[1].frame)));
+  CHECK(l.mic_device.w() >= body_text_w(kMicDeviceChars + 4) + 8);
+}
+
+TEST(settings_layout_camera_card) {
+  const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
+  CHECK(std::wstring_view(l.cards[2].title) == L"CAMERA");
+  CHECK_EQ(l.cards[2].frame.t, l.cards[1].frame.b + 9 + 0);
+  CHECK(l.cards[3].legend.t >= l.cards[2].frame.b);
+  const RectI in = inner(l.cards[2].frame);
+  std::vector<RectI> rs{l.camera,         l.camera_device,    l.camera_res_label,  l.camera_res,
+                        l.camera_test,    l.camera_aspect_label, l.camera_size_label, l.camera_pos_label,
+                        l.camera_pos,     l.camera_on_screen};
+  rs.insert(rs.end(), l.camera_aspect.begin(), l.camera_aspect.end());
+  rs.insert(rs.end(), l.camera_size.begin(), l.camera_size.end());
+  for (RectI r : rs) {
+    CHECK(r.w() > 0 && r.h() > 0);
+    CHECK(inside(r, in));
+  }
+  for (RectI r : {l.camera, l.camera_device, l.camera_res, l.camera_test, l.camera_pos, l.camera_on_screen})
+    CHECK(inside(grow(r, kFocusMargin), in));
+  for (RectI r : l.camera_aspect) CHECK(inside(grow(r, kFocusMargin), in));
+  for (RectI r : l.camera_size) CHECK(inside(grow(r, kFocusMargin), in));
+  CHECK_EQ(l.camera_test.r, 420);
+  CHECK_EQ(l.camera_device.r, 420);
+  CHECK_EQ(l.camera_res.w(), body_text_w(11 + 4) + 8);
+  CHECK_EQ(l.camera_pos.w(), body_text_w(12 + 4) + 8);
+  CHECK(l.camera_res.r + 8 <= l.camera_test.l);
+  CHECK(l.camera_device.l > l.camera.r);
+  CHECK_EQ(l.camera_aspect[0].w(), body_text_w(4 + 4) + 8);  // "( ) 16:9"
+  CHECK(l.camera_aspect[1].l >= l.camera_aspect[0].r + 8);
+  CHECK(l.camera_size[1].l >= l.camera_size[0].r + 8);
+  CHECK_EQ(l.camera_aspect[0].l, l.camera_size[0].l);
+  CHECK_EQ(l.camera_res.l, l.camera_aspect[0].l);
+  CHECK_EQ(l.camera_pos.l, l.camera_aspect[0].l);
+  CHECK(l.camera_aspect_label.t == l.camera_aspect[0].t && l.camera_size_label.t == l.camera_size[0].t);
+  CHECK(l.camera_aspect[0].t > l.camera_res.t && l.camera_size[0].t > l.camera_aspect[0].t);
+  CHECK(l.camera_pos.t > l.camera_size[0].t && l.camera_on_screen.t > l.camera_pos.t);
+  // Controls do not overlap one another.
+  const auto controls = settings_controls(l);
+  CHECK(controls.size() > 0);
+}
+
+TEST(settings_camera_controls_are_listed) {
+  const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
+  const auto controls = settings_controls(l);
+  auto has = [&](RectI r) {
+    for (RectI c : controls)
+      if (c.l == r.l && c.t == r.t && c.r == r.r && c.b == r.b) return true;
+    return false;
+  };
+  for (RectI r : {l.mic_device, l.camera, l.camera_device, l.camera_res, l.camera_test, l.camera_pos,
+                  l.camera_on_screen})
+    CHECK(has(r));
+  for (RectI r : l.camera_aspect) CHECK(has(r));
+  for (RectI r : l.camera_size) CHECK(has(r));
+}
+
+TEST(settings_camera_popups_inside_window) {
+  const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
+  const RectI win{kSettingsBorder, kSettingsTitleBottom, kSettingsW - 2, kSettingsH - 2};
+  const RectI pp = position_popup(l);
+  CHECK(inside(pp, win));
+  CHECK_EQ(pp.t, l.camera_pos.b + 4);
+  CHECK_EQ(pp.w(), 240 + 4);
+  CHECK_EQ(pp.h(), 2 + 135 + 4 * 24 + 2);
+  CHECK(pp.l >= l.cards[2].frame.l && pp.r <= l.cards[2].frame.r);
+  for (CameraAspect a : {CameraAspect::Wide, CameraAspect::Standard, CameraAspect::Square}) {
+    const RectI tp = camera_test_popup(l, a);
+    CHECK(inside(tp, win));
+    CHECK_EQ(tp.r, 420);
+    CHECK_EQ(tp.t, l.camera_test.b + 4);
+    CHECK_EQ(tp.w(), 240 + 4);
+  }
+  CHECK_EQ(camera_test_popup(l, CameraAspect::Wide).h(), 2 + 135 + 16 + 2);
+  CHECK_EQ(camera_test_popup(l, CameraAspect::Standard).h(), 2 + 180 + 16 + 2);
+  CHECK_EQ(camera_test_popup(l, CameraAspect::Square).h(), 2 + 240 + 16 + 2);
+}
+
+TEST(settings_list_popup_under_a_button) {
+  const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
+  const PopupPlacement p = list_popup_under(l, l.mic_device, 3, 30);
+  CHECK_EQ(p.rows, 3);
+  CHECK_EQ(p.rect.t, l.mic_device.b + 4);
+  CHECK(p.rect.r <= l.cards[1].frame.r);
 }

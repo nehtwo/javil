@@ -199,7 +199,7 @@ PopupPlacement settings_popup(const SettingsView& v) {
     widest = std::max(widest, std::wstring_view(kNoAppsNote).size());
     ++n;
   }
-  return picker_popup(v.layout, n, widest);
+  return list_popup_under(v.layout, v.layout.picker, n, widest);
 }
 
 int hit_popup(const SettingsView& v, const ViewMetrics& m, int x, int y) {

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "core/camera_logic.h"
 #include "core/theme.h"
 
 namespace javil {
@@ -68,18 +69,39 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   }
 
   // AUDIO.
-  y = card(l.cards[1], L"AUDIO", l.cards[0].frame.b, 4 * kRow);
+  y = card(l.cards[1], L"AUDIO", l.cards[0].frame.b, 5 * kRow);
   // Checkboxes start 4 px left of the content edge so their text (after the widget's 4 px inset) lines up with the
   // row labels; the picker's "[" lines up with the checkbox label text.
   l.mic = at(kCheckL, y, mark_w(10));                // MICROPHONE
   l.mic_test = at(l.mic.r + 12, y, mark_w(4));        // "[ TEST ]"
   l.mic_meter = {l.mic_test.r + 12, y + 4, kContentR, y + kRow - 4};
-  l.app_sound = at(kCheckL, y + kRow, mark_w(17));   // APPLICATION SOUND
-  l.picker = at(kCheckL + 34, y + 2 * kRow, body_text_w(picker_label_chars + 4) + 8);
-  l.sys_sound = at(kCheckL, y + 3 * kRow, mark_w(17));  // ALL SYSTEM SOUNDS
+  l.mic_device = {kCheckL + 34, y + kRow, kContentR, y + 2 * kRow};
+  l.app_sound = at(kCheckL, y + 2 * kRow, mark_w(17));   // APPLICATION SOUND
+  l.picker = at(kCheckL + 34, y + 3 * kRow, body_text_w(picker_label_chars + 4) + 8);
+  l.sys_sound = at(kCheckL, y + 4 * kRow, mark_w(17));  // ALL SYSTEM SOUNDS
+
+  // CAMERA.
+  y = card(l.cards[2], L"CAMERA", l.cards[1].frame.b, 6 * kRow);
+  l.camera = at(kCheckL, y, mark_w(6));  // WEBCAM
+  l.camera_device = {opts, y, kContentR, y + kRow};
+  l.camera_res_label = at(kContentL, y + kRow, body_text_w(10));
+  l.camera_res = at(opts, y + kRow, mark_w(11));  // "1280 x 720"
+  l.camera_test = {kContentR - mark_w(4), y + kRow, kContentR, y + 2 * kRow};
+  l.camera_aspect_label = at(kContentL, y + 2 * kRow, body_text_w(6));
+  l.camera_size_label = at(kContentL, y + 3 * kRow, body_text_w(4));
+  int ax = opts, sx = opts;
+  for (size_t i = 0; i < 3; ++i) {
+    l.camera_aspect[i] = at(ax, y + 2 * kRow, mark_w(camera_aspect_label(CameraAspect(i)).size()));
+    ax = l.camera_aspect[i].r + 8;
+    l.camera_size[i] = at(sx, y + 3 * kRow, mark_w(camera_size_label(CameraSize(i)).size()));
+    sx = l.camera_size[i].r + 8;
+  }
+  l.camera_pos_label = at(kContentL, y + 4 * kRow, body_text_w(8));
+  l.camera_pos = at(opts, y + 4 * kRow, mark_w(12));  // "BOTTOM RIGHT"
+  l.camera_on_screen = at(kCheckL, y + 5 * kRow, mark_w(33));  // SHOW ME ON SCREEN WHILE RECORDING
 
   // KEYBINDS: label, dotted leader, key box; then one 12 px message line across the card.
-  y = card(l.cards[2], L"KEYBINDS", l.cards[1].frame.b, (kHotkeyActionCount - 1) * kKeyPitch + kRow + 4 + 16);
+  y = card(l.cards[3], L"KEYBINDS", l.cards[2].frame.b, (kHotkeyActionCount - 1) * kKeyPitch + kRow + 4 + 16);
   const int box_l = kContentL + body_text_w(kKeyLeaderChars + 1) + 2;
   for (int a = 0; a < kHotkeyActionCount; ++a) {
     const size_t n = action_label(HotkeyAction(a)).size();
@@ -92,7 +114,7 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   l.key_message = {kContentL, msg_y, kContentR, msg_y + 16};
 
   // GENERAL: theme radios in two columns, save folder, start with Windows, chime and volume.
-  y = card(l.cards[3], L"GENERAL", l.cards[2].frame.b, 6 * kRow);
+  y = card(l.cards[4], L"GENERAL", l.cards[3].frame.b, 6 * kRow);
   const int th = kContentL + body_text_w(8) + 5;  // after "SAVE TO "
   l.theme_label = at(kContentL, y, body_text_w(5));
   int tw[2] = {0, 0};
@@ -112,7 +134,7 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
 
   // [ SAVED ] at the bottom right, 12 px bold.
   const int sw = small_text_w(9) + 8;
-  l.saved = {kCardR - sw, l.cards[3].frame.b + 8, kCardR, l.cards[3].frame.b + 8 + kRow};
+  l.saved = {kCardR - sw, l.cards[4].frame.b + 8, kCardR, l.cards[4].frame.b + 8 + kRow};
 
   // The advanced row on the same line, from the cards' left edge; ENCODER's "E" sits under the button's "[".
   l.advanced = at(kCardL, l.saved.t, mark_w(8));  // "[ ADVANCED ]"
@@ -125,17 +147,21 @@ std::vector<RectI> settings_controls(const SettingsLayout& l) {
   std::vector<RectI> v(l.res.begin(), l.res.end());
   v.insert(v.end(), l.fps.begin(), l.fps.end());
   v.insert(v.end(), l.quality.begin(), l.quality.end());
-  for (RectI r : {l.mic, l.mic_test, l.app_sound, l.picker, l.sys_sound}) v.push_back(r);
+  for (RectI r : {l.mic, l.mic_test, l.mic_device, l.app_sound, l.picker, l.sys_sound}) v.push_back(r);
+  for (RectI r : {l.camera, l.camera_device, l.camera_res, l.camera_test, l.camera_pos, l.camera_on_screen})
+    v.push_back(r);
+  v.insert(v.end(), l.camera_aspect.begin(), l.camera_aspect.end());
+  v.insert(v.end(), l.camera_size.begin(), l.camera_size.end());
   v.insert(v.end(), l.key_box.begin(), l.key_box.end());
   v.insert(v.end(), l.theme.begin(), l.theme.end());
   for (RectI r : {l.change, l.autostart, l.chime, l.volume}) v.push_back(r);
   return v;
 }
 
-PopupPlacement picker_popup(const SettingsLayout& l, int rows, size_t widest_chars) {
-  const int w = std::min(std::max(l.picker.w(), body_text_w(widest_chars) + 16 + 4), kCardR - kCardL);
-  int left = std::max(kCardL, std::min(l.picker.l, kCardR - w));
-  const int t = l.picker.b + 4;
+PopupPlacement list_popup_under(const SettingsLayout&, RectI button, int rows, size_t widest_chars) {
+  const int w = std::min(std::max(button.w(), body_text_w(widest_chars) + 16 + 4), kCardR - kCardL);
+  const int left = std::max(kCardL, std::min(button.l, kCardR - w));
+  const int t = button.b + 4;
   const int fit = (kSettingsH - kSettingsBorder - t - 4) / kPopupRow;
   const int n = std::clamp(rows, 0, std::max(fit, 0));
   return {{left, t, left + w, t + n * kPopupRow + 4}, n};
@@ -148,6 +174,19 @@ PopupPlacement encoder_popup(const SettingsLayout& l, int rows, size_t widest_ch
   const int fit = (b - kSettingsTitleBottom - 4) / kPopupRow;
   const int n = std::clamp(rows, 0, std::max(fit, 0));
   return {{left, b - n * kPopupRow - 4, left + w, b}, n};
+}
+
+RectI position_popup(const SettingsLayout& l) {
+  const int w = 240 + 2 * kSettingsBorder, h = 2 * kSettingsBorder + 135 + 4 * kPopupRow;
+  const int left = std::max(kCardL, std::min(l.camera_pos.l, kCardR - w));
+  const int t = l.camera_pos.b + 4;
+  return {left, t, left + w, t + h};
+}
+
+RectI camera_test_popup(const SettingsLayout& l, CameraAspect a) {
+  const int ph = a == CameraAspect::Wide ? 135 : a == CameraAspect::Standard ? 180 : 240;
+  const int t = l.camera_test.b + 4;
+  return {kContentR - (240 + 2 * kSettingsBorder), t, kContentR, t + 2 * kSettingsBorder + ph + 16};
 }
 
 }  // namespace javil

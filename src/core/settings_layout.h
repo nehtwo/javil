@@ -7,11 +7,12 @@
 
 #include "core/hotkey.h"
 #include "core/resolution.h"
+#include "core/settings.h"
 #include "core/settings_model.h"
 
 namespace javil {
 
-inline constexpr int kSettingsW = 444, kSettingsH = 723;
+inline constexpr int kSettingsW = 444, kSettingsH = 897;
 inline constexpr int kSettingsBorder = 2, kSettingsTitleBottom = 26;  // title strip is y 2..26
 inline constexpr int kFocusMargin = 4;                               // the focus outline paints 4 px outside a rect
 inline constexpr size_t kPickerLabelChars = 38;                      // longest app picker label
@@ -29,14 +30,19 @@ struct SettingsCard {
 struct SettingsLayout {
   RectI title, close;
   RectI header;  // the Javil wordmark: Jacquard 24 at one design px per font pixel (78 x 31)
-  std::array<SettingsCard, 4> cards{};
+  std::array<SettingsCard, 5> cards{};  // RECORDING, AUDIO, CAMERA, KEYBINDS, GENERAL
   RectI res_label, fps_label;
   std::array<RectI, kResolutionCount> res{};
   std::vector<RectI> fps;
   RectI quality_label;
   std::array<RectI, kQualityCount> quality{};
   RectI mic, app_sound, picker, sys_sound;
+  RectI mic_device;           // the chosen microphone, under MICROPHONE
   RectI mic_test, mic_meter;  // "[ TEST ]" / "[ STOP ]" after MICROPHONE, then its level bar (or what went wrong)
+  // CAMERA: [ ] WEBCAM and its device; RESOLUTION and [ TEST ]; ASPECT and SIZE radios; POSITION; show-me checkbox.
+  RectI camera, camera_device, camera_res_label, camera_res, camera_test;
+  RectI camera_aspect_label, camera_size_label, camera_pos_label, camera_pos, camera_on_screen;
+  std::array<RectI, 3> camera_aspect{}, camera_size{};
   std::array<RectI, kHotkeyActionCount> key_label{}, key_dots{}, key_box{};
   RectI key_message;
   RectI theme_label;
@@ -60,10 +66,15 @@ struct PopupPlacement {
   RectI rect;
   int rows = 0;  // rows that fit
 };
-// The app picker's list under its button: 24 px rows inside a 2 px border, wide enough for the widest row, moved
-// left to stay inside the cards and cut to the rows that fit above the window's bottom edge.
-PopupPlacement picker_popup(const SettingsLayout& l, int rows, size_t widest_chars);
+// A list under its button: 24 px rows inside a 2 px border, wide enough for the widest row, moved left to stay
+// inside the cards and cut to the rows that fit above the window's bottom edge.
+PopupPlacement list_popup_under(const SettingsLayout& l, RectI button, int rows, size_t widest_chars);
 // The encoder list over its button: the button is the last row, so the list opens upward, 4 px above it.
 PopupPlacement encoder_popup(const SettingsLayout& l, int rows, size_t widest_chars);
+// The position list under POSITION: a 2 px border round a 240 x 135 preview of the corners, then 4 rows of 24.
+RectI position_popup(const SettingsLayout& l);
+// The test preview under [ TEST ], its right edge at the content edge: a 2 px border round a 240 px wide preview at
+// the aspect, then a 16 px status line.
+RectI camera_test_popup(const SettingsLayout& l, CameraAspect a);
 
 }  // namespace javil

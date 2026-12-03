@@ -169,3 +169,13 @@ TEST(keys_in_use_message) {
   CHECK(keys_in_use_message(0x5) == L"2 KEYS IN USE BY ANOTHER APP. PICK OTHERS.");
   for (uint32_t m = 1; m < 16; ++m) CHECK(keys_in_use_message(m).size() <= kKeyMessageChars);
 }
+
+TEST(device_label_cuts) {
+  CHECK_EQ(device_label(L"Microphone Array (Realtek(R) Audio)", 20), std::wstring(L"MICROPHONE ARRAY..."));
+  CHECK_EQ(device_label(L"USB Mic", 20), std::wstring(L"USB MIC"));
+  CHECK_EQ(device_label(L"Exactly Twenty Chars!", 21), std::wstring(L"EXACTLY TWENTY CHARS!"));
+  CHECK_EQ(device_label(L"Averyverylongname", 10), std::wstring(L"AVERYVE..."));
+  CHECK_EQ(device_label(L"abcdef", 3), std::wstring(L"..."));
+  CHECK_EQ(device_label(L"", 10), std::wstring(L""));
+  CHECK(kMicDeviceChars == 38 && kCameraDeviceChars == 29);
+}

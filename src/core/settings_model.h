@@ -44,6 +44,10 @@ std::wstring elide_left(const std::wstring& s, size_t max_chars);
 // The app picker button's text (without brackets): RECORDED WINDOW'S APP, or the exe, cut with "..." to fit.
 std::wstring app_choice_label(const std::wstring& exe, size_t max_chars);
 
+inline constexpr size_t kMicDeviceChars = 38, kCameraDeviceChars = 29;  // what fits in the device buttons
+// A device name in capitals; one too long is cut with "..." at the end (spaces before the dots dropped).
+std::wstring device_label(const std::wstring& name, size_t max_chars);
+
 inline constexpr wchar_t kRecordedWindowsApp[] = L"RECORDED WINDOW'S APP";
 inline constexpr wchar_t kNoAppsNote[] = L"NO APPS PLAYING SOUND RIGHT NOW.";
 
