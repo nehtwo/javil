@@ -19,6 +19,9 @@ namespace {
 // cells and read as dither rather than a flat block. Text never relies on it: labels and controls sit on base plates.
 constexpr float kBackdropStrength = 0.9f;
 
+constexpr int kPreviewW = 240, kPreviewH = 135;  // the position popup's screen (design px)
+constexpr int kTestLineH = 16;                    // the TEST popup's status line under the image
+constexpr int kCameraSlot = 0;                    // Gfx::video_frame slot of the camera preview (one popup at a time)
 
 struct Placed {
   CtlRef ref;
@@ -123,7 +126,9 @@ std::vector<Placed> content_widgets(const SettingsView& v, const ViewMetrics& m)
   check(kCtlCamera, l.camera, L"WEBCAM", v.s.camera);
   drop(kCtlCameraDevice, l.camera_device, field_label(camera_choice_label(v.s), kCameraDeviceChars), PopupKind::Camera);
   drop(kCtlCameraRes, l.camera_res, camera_res_label(v.s.camera_w, v.s.camera_h), PopupKind::CameraRes);
-  drop(kCtlCameraTest, l.camera_test, L"TEST", PopupKind::CameraTest);
+  Button& cam_test = add<Button>(out, {kCtlCameraTest, 0}, m.content(l.camera_test));
+  cam_test.label = v.popup == PopupKind::CameraTest ? L"STOP" : L"TEST";
+  cam_test.focus = v.focus == kCtlCameraTest;
   for (int i = 0; i < 3; ++i) {
     Radio& r = add<Radio>(out, {kCtlCameraAspect, i}, m.content(l.camera_aspect[size_t(i)]));
     r.label = camera_aspect_label(CameraAspect(i));
@@ -176,12 +181,22 @@ std::vector<Placed> content_widgets(const SettingsView& v, const ViewMetrics& m)
   return out;
 }
 
+// The position popup's 240 x 135 screen inside its border (design px); its rows follow.
+RectI position_screen(const RectI& p) {
+  return {p.l + kSettingsBorder, p.t + kSettingsBorder, p.l + kSettingsBorder + kPreviewW,
+          p.t + kSettingsBorder + kPreviewH};
+}
+
+// The rows of a list popup. Position's start under its screen: their own top border falls on the screen's last two
+// rows, which the screen then paints over, so the screen keeps its full height.
 ListPopup make_popup(const SettingsView& v, const ViewMetrics& m) {
   ListPopup lp;
   lp.rows = v.popup_rows;
   lp.note = v.popup_note;
   lp.selected = v.popup_selected;
-  lp.rect = m.content(settings_popup(v).rect);
+  RectI r = settings_popup(v).rect;
+  if (v.popup == PopupKind::Position) r.t = position_screen(r).b - kSettingsBorder;
+  lp.rect = m.content(r);
   lp.hover_row = v.popup_hover;
   return lp;
 }
@@ -219,6 +234,74 @@ void paint_mic_meter(Gfx& g, const SettingsView& v, const ViewMetrics& m, const 
   }
 }
 
+// A dithered stand-in for the screen or the image: base with every other one-design-px cell in the dither colour.
+void paint_screen(Gfx& g, const ViewMetrics& m, const Palette& pal, RectI r) {
+  g.fill(r, pal.base);
+  g.dither_cover(r, pal.dither, 0.5f, std::max(1, m.S(1)));
+}
+
+// The newest camera frame, cropped to the overlay's aspect, scaled into `dst` (physical px). False when there is none
+// to show: not streaming yet, failed, or no frame so far.
+bool paint_camera_frame(Gfx& g, const SettingsView& v, RectI dst) {
+  const CameraFrame& f = v.camera_frame;
+  if (v.camera_state != CameraState::Running || f.w <= 0 || f.h <= 0 || f.px.size() != size_t(f.w) * size_t(f.h))
+    return false;
+  g.video_frame(kCameraSlot, f.w, f.h, f.px, camera_crop({f.w, f.h}, v.s.camera_aspect), dst);
+  return true;
+}
+
+// What went wrong with the camera, centred in `area` on a base plate (as the microphone meter shows its errors).
+void paint_camera_message(Gfx& g, const SettingsView& v, const ViewMetrics& m, const Palette& pal, RectI area) {
+  const std::wstring_view msg = camera_message(v.camera_state);
+  if (msg.empty()) return;
+  const TextStyle st{12.0f * m.scale, true, TextStyle::Center};
+  const std::wstring text(msg);
+  const int w = std::min(g.measure(text, st).w, area.w() - 2 * m.S(4));
+  const int cx = (area.l + area.r) / 2, cy = (area.t + area.b) / 2, pad = m.S(2);
+  const RectI row{cx - w / 2, cy - m.S(8), cx - w / 2 + w, cy + m.S(8)};
+  g.fill({row.l - pad, row.t - pad, row.r + pad, row.b + pad}, pal.base);
+  g.text(text, row, pal.highlight, st);
+}
+
+// POSITION: a dithered screen with the camera where it would sit (the hovered row's corner, else the saved one), then
+// the four corners. Until there is an image the camera is a base plate with an outline; a failure is told on the
+// screen, as the overlay is too small to hold the message.
+void paint_position_popup(Gfx& g, const SettingsView& v, const ViewMetrics& m, const Palette& pal) {
+  const RectI p = settings_popup(v).rect;
+  make_popup(v, m).paint(g, pal, m.scale);
+  const RectI sd = position_screen(p);
+  const RectI screen = m.content(sd);
+  paint_screen(g, m, pal, screen);
+  const CameraCorner c = v.popup_hover >= 0 ? CameraCorner(std::clamp(v.popup_hover, 0, 3)) : v.s.camera_corner;
+  const RectI cr = camera_rect({sd.w(), sd.h()}, v.s.camera_aspect, v.s.camera_size, c);
+  if (cr.w() > 0 && cr.h() > 0) {
+    const RectI cam = m.content({sd.l + cr.l, sd.t + cr.t, sd.l + cr.r, sd.t + cr.b});
+    if (!paint_camera_frame(g, v, cam)) {
+      g.fill(cam, pal.base);
+      g.frame(cam, pal.highlight, std::max(1, m.S(1)));
+    }
+  }
+  paint_camera_message(g, v, m, pal, screen);
+  g.frame(m.content(p), pal.highlight, m.S(kSettingsBorder));
+}
+
+// TEST: the frame cropped to the overlay's aspect at 240 px wide, then the capture size and rate once streaming.
+void paint_camera_test(Gfx& g, const SettingsView& v, const ViewMetrics& m, const Palette& pal) {
+  const RectI t = settings_popup(v).rect;
+  const int bd = kSettingsBorder;
+  const RectI img_d{t.l + bd, t.t + bd, t.r - bd, t.b - bd - kTestLineH};
+  g.fill(m.content(t), pal.base);
+  const RectI img = m.content(img_d);
+  if (!paint_camera_frame(g, v, img)) paint_screen(g, m, pal, img);
+  paint_camera_message(g, v, m, pal, img);
+  if (v.camera_state == CameraState::Running && v.camera_mode.w > 0) {
+    const std::wstring line = camera_test_line(v.camera_mode.w, v.camera_mode.h, v.camera_mode.fps);
+    g.text(line, m.content({img_d.l, img_d.b, img_d.r, t.b - bd}), pal.highlight,
+           {12.0f * m.scale, false, TextStyle::Center});
+  }
+  g.frame(m.content(t), pal.highlight, m.S(bd));
+}
+
 }  // namespace
 
 const ToneMap* backdrop_art() {
@@ -243,7 +326,9 @@ std::vector<int> focus_stops(const Settings& s, bool advanced) {
 }
 
 PopupPlacement settings_popup(const SettingsView& v) {
-  if (v.popup == PopupKind::None || v.popup == PopupKind::CameraTest) return {};
+  if (v.popup == PopupKind::None) return {};
+  if (v.popup == PopupKind::Position) return {position_popup(v.layout), 4};
+  if (v.popup == PopupKind::CameraTest) return {camera_test_popup(v.layout, v.s.camera_aspect), 0};
   if (v.popup == PopupKind::Encoder) return encoder_popup(v.layout, kEncoderCount, kEncoderLabelChars);
   size_t widest = v.popup_note.size();
   for (const auto& r : v.popup_rows) widest = std::max(widest, r.size());
@@ -252,9 +337,10 @@ PopupPlacement settings_popup(const SettingsView& v) {
 }
 
 int hit_popup(const SettingsView& v, const ViewMetrics& m, int x, int y) {
-  const ListPopup lp = make_popup(v, m);
-  if (!lp.contains(x, y)) return -2;
-  return lp.hit_test(x, y, m.scale);
+  const RectI r = m.content(settings_popup(v).rect);
+  if (x < r.l || x >= r.r || y < r.t || y >= r.b) return -2;
+  if (v.popup == PopupKind::CameraTest) return -1;
+  return make_popup(v, m).hit_test(x, y, m.scale);
 }
 
 CtlRef hit_settings(const SettingsView& v, const ViewMetrics& m, int x, int y) {
@@ -393,7 +479,9 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
     if (!p.w->focus) p.w->paint(g, pal, sc);
   for (Placed& p : ws)
     if (p.w->focus) p.w->paint(g, pal, sc);
-  if (v.popup != PopupKind::None && v.popup != PopupKind::CameraTest) make_popup(v, m).paint(g, pal, sc);
+  if (v.popup == PopupKind::Position) paint_position_popup(g, v, m, pal);
+  else if (v.popup == PopupKind::CameraTest) paint_camera_test(g, v, m, pal);
+  else if (v.popup != PopupKind::None) make_popup(v, m).paint(g, pal, sc);
 
   // Fixed chrome over the scrolled content: the title strip and the window border.
   const RectI title = m.fixed(l.title);

@@ -34,11 +34,14 @@ namespace {
 constexpr UINT_PTR kBlinkTimer = 1;  // 500 ms repaint while a key box listens (animations on only)
 constexpr UINT_PTR kSavedTimer = 2;  // one-shot: hides [ SAVED ] after 1.5 s
 constexpr UINT_PTR kMeterTimer = 3;  // 33 ms while the microphone test runs: moves its level bar
+constexpr UINT_PTR kCameraTimer = 4;  // 33 ms while TEST or the POSITION popup is open: takes the newest frame
 constexpr int kScrollStep = 20;      // design px per wheel line
 // Posted by the listening hook: wParam the virtual key, lParam the MOD_* bits held with it.
 constexpr UINT kMsgListenKey = WM_APP + 20;
 // From the microphone test's thread: wParam the HRESULT of opening (or of a later failure), lParam the test's number.
 constexpr UINT kMsgMicTest = WM_APP + 21;
+// From the camera: wParam the HRESULT of opening (or of a later failure), lParam the start's number.
+constexpr UINT kMsgCamera = WM_APP + 22;
 
 struct App {
   HWND hwnd = nullptr;
@@ -56,6 +59,9 @@ struct App {
   MicTest mic;
   LPARAM mic_tag = 0;      // the running test's number; messages from an earlier one are ignored
   ULONGLONG mic_start = 0, mic_tick = 0;  // GetTickCount64 when it started, and at the last bar update
+  Camera cam;              // runs only while TEST or the POSITION popup is open
+  LPARAM cam_tag = 0;      // the current start's number; messages from an earlier one are ignored
+  ULONGLONG cam_start = 0;  // GetTickCount64 at the start, for TEST's time limit
   // What the open device list's rows stand for, taken when it opened: microphones (after DEFAULT MICROPHONE),
   // cameras, or capture sizes.
   std::vector<AudioDevice> list_mics;
@@ -102,14 +108,15 @@ void set_scroll(App& a, int s) {
   }
 }
 
-// Scrolls so the focused control and its outline are inside the content area.
-void scroll_to_focus(App& a) {
-  const RectI r = focus_rect(a.v, a.v.focus);
+// Scrolls so design rect r and a focus outline round it are inside the content area; its top first.
+void scroll_into_view(App& a, RectI r) {
   const int top = kSettingsTitleBottom + a.v.scroll;
   const int bottom = int(double(a.client_h) / double(a.scale)) - kSettingsBorder + a.v.scroll;
   if (r.t - kFocusMargin < top) set_scroll(a, r.t - kFocusMargin - kSettingsTitleBottom);
   else if (r.b + kFocusMargin > bottom) set_scroll(a, a.v.scroll + (r.b + kFocusMargin - bottom));
 }
+
+void scroll_to_focus(App& a) { scroll_into_view(a, focus_rect(a.v, a.v.focus)); }
 
 // save_settings, then the tray reloads, then [ SAVED ] for 1.5 s.
 void commit(App& a) {
@@ -240,8 +247,45 @@ std::wstring mic_name_of(const std::wstring& id) {
   return {};
 }
 
+bool camera_popup(PopupKind k) { return k == PopupKind::Position || k == PopupKind::CameraTest; }
+
+// Opens the saved camera at the saved size for the popup just opened; frames arrive through kCameraTimer.
+void start_camera(App& a) {
+  a.v.camera_frame = {};  // seq 0: the new start's first frame (seq 1) is taken; no earlier image is shown
+  a.v.camera_mode = {};
+  a.v.camera_state = CameraState::Opening;
+  a.cam_start = GetTickCount64();
+  a.cam.start(a.v.s.camera_device, a.v.s.camera_w, a.v.s.camera_h, a.hwnd, kMsgCamera, ++a.cam_tag);
+  SetTimer(a.hwnd, kCameraTimer, 33, nullptr);
+}
+
+// Closes the device (the light goes off) and forgets the image.
+void stop_camera(App& a) {
+  KillTimer(a.hwnd, kCameraTimer);
+  a.cam.stop();
+  a.v.camera_state = CameraState::Off;
+  a.v.camera_frame = {};
+  a.v.camera_mode = {};
+}
+
+// Takes the camera's state and newest frame; repaints only when either changed. A failure closes the device at once
+// and leaves its message up until the popup closes.
+void sync_camera(App& a) {
+  if (!camera_popup(a.v.popup) || a.v.camera_state == CameraState::Off) return;
+  bool changed = a.cam.latest(a.v.camera_frame);
+  const CameraState st = camera_state(int32_t(a.cam.status()));
+  if (st != a.v.camera_state) {
+    a.v.camera_state = st;
+    changed = true;
+    if (st == CameraState::Running) a.v.camera_mode = a.cam.mode();
+    else if (st != CameraState::Opening) a.cam.stop();
+  }
+  if (changed) redraw(a);
+}
+
 void close_popup(App& a) {
   if (a.v.popup == PopupKind::None) return;
+  if (camera_popup(a.v.popup)) stop_camera(a);
   a.v.popup = PopupKind::None;
   a.v.popup_rows.clear();
   a.v.popup_note.clear();
@@ -251,6 +295,13 @@ void close_popup(App& a) {
   a.list_cams.clear();
   a.list_sizes.clear();
   redraw(a);
+}
+
+// The open popup and the button above it, to scroll into view together.
+RectI popup_with_button(const SettingsView& v, RectI button) {
+  RectI r = settings_popup(v).rect;
+  r.t = std::min(r.t, button.t);
+  return r;
 }
 
 // Opens a list popup with its rows taken now: the device lists are asked here, never while painting.
@@ -315,7 +366,32 @@ void open_list(App& a, PopupKind kind) {
   v.popup_note = std::move(note);
   v.popup_selected = sel;
   v.popup_hover = v.popup_rows.empty() ? -1 : std::max(0, sel);
+  if (kind == PopupKind::Position) {
+    scroll_into_view(a, popup_with_button(v, v.layout.camera_pos));
+    start_camera(a);
+  }
   redraw(a);
+}
+
+// TEST: the live preview under the button, until STOP, Esc, a click outside, focus leaving or kCameraTestSeconds.
+void open_camera_test(App& a) {
+  close_popup(a);
+  a.v.popup = PopupKind::CameraTest;
+  scroll_into_view(a, popup_with_button(a.v, a.v.layout.camera_test));
+  start_camera(a);
+  redraw(a);
+}
+
+void on_camera_message(App& a, LPARAM tag) {
+  if (tag == a.cam_tag) sync_camera(a);
+}
+
+void camera_tick(App& a) {
+  if (a.v.popup == PopupKind::CameraTest && GetTickCount64() - a.cam_start >= ULONGLONG(kCameraTestSeconds) * 1000) {
+    close_popup(a);
+    return;
+  }
+  sync_camera(a);
 }
 
 void pick_app(App& a, int row) {
@@ -527,7 +603,7 @@ void activate(App& a, CtlRef t, int x) {
     case kCtlCamera: s.camera = !s.camera; break;
     case kCtlCameraDevice: open_list(a, PopupKind::Camera); return;
     case kCtlCameraRes: open_list(a, PopupKind::CameraRes); return;
-    case kCtlCameraTest: return;  // the live preview comes with the camera test
+    case kCtlCameraTest: open_camera_test(a); return;  // while it is open, STOP is a click outside it
     case kCtlCameraPos: open_list(a, PopupKind::Position); return;
     case kCtlCameraOnScreen: s.camera_on_screen = !s.camera_on_screen; break;
     case kCtlAppSound: set_app_sound(s, !s.app_sound); break;
@@ -753,6 +829,9 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case kMsgMicTest:
       on_mic_message(a, HRESULT(int32_t(wp)), lp);
       return 0;
+    case kMsgCamera:  // the state itself is read from the camera
+      on_camera_message(a, lp);
+      return 0;
     case WM_LBUTTONDOWN:
       on_lbuttondown(a, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
       return 0;
@@ -785,6 +864,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         redraw(a);
       } else if (wp == kMeterTimer) {
         meter_tick(a);
+      } else if (wp == kCameraTimer) {
+        camera_tick(a);
       } else if (wp == kSavedTimer) {
         KillTimer(hwnd, kSavedTimer);
         a.v.saved_visible = false;
@@ -822,7 +903,9 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DESTROY:
       stop_listening(a);
       a.mic.stop();
+      a.cam.stop();
       KillTimer(hwnd, kMeterTimer);
+      KillTimer(hwnd, kCameraTimer);
       KillTimer(hwnd, kSavedTimer);
       PostQuitMessage(0);
       return 0;
