@@ -269,7 +269,8 @@ void stop_camera(App& a) {
 }
 
 // Takes the camera's state and newest frame; repaints only when either changed. A failure closes the device at once
-// and leaves its message up until the popup closes.
+// and leaves its message up until the popup closes; POSITION then has nothing left to poll (TEST keeps its timer for
+// its time limit).
 void sync_camera(App& a) {
   if (!camera_popup(a.v.popup) || a.v.camera_state == CameraState::Off) return;
   bool changed = a.cam.latest(a.v.camera_frame);
@@ -277,8 +278,12 @@ void sync_camera(App& a) {
   if (st != a.v.camera_state) {
     a.v.camera_state = st;
     changed = true;
-    if (st == CameraState::Running) a.v.camera_mode = a.cam.mode();
-    else if (st != CameraState::Opening) a.cam.stop();
+    if (st == CameraState::Running) {
+      a.v.camera_mode = a.cam.mode();
+    } else if (st != CameraState::Opening) {
+      a.cam.stop();
+      if (a.v.popup == PopupKind::Position) KillTimer(a.hwnd, kCameraTimer);
+    }
   }
   if (changed) redraw(a);
 }
