@@ -18,6 +18,9 @@ struct CaptureHotkey {
 struct StopHotkey {
   bool operator==(const StopHotkey&) const = default;
 };
+struct DrawHotkey {
+  bool operator==(const DrawHotkey&) const = default;
+};
 struct TrayLeftClick {
   bool operator==(const TrayLeftClick&) const = default;
 };
@@ -54,7 +57,7 @@ struct SettingsExited {
   bool operator==(const SettingsExited&) const = default;
 };
 
-using TrayEvent = std::variant<CaptureHotkey, StopHotkey, TrayLeftClick, MenuCapture, MenuStop, MenuSettings,
+using TrayEvent = std::variant<CaptureHotkey, StopHotkey, DrawHotkey, TrayLeftClick, MenuCapture, MenuStop, MenuSettings,
                                OpenSettingsRequest, StartupIntro, RecorderHello, RecordingStarted, RecorderResult,
                                RecorderExited, SettingsExited>;
 
@@ -65,6 +68,9 @@ struct SpawnRecorder {
 };
 struct SendStop {
   bool operator==(const SendStop&) const = default;
+};
+struct SendDraw {
+  bool operator==(const SendDraw&) const = default;
 };
 struct SpawnSettings {
   bool intro = false;  // play the start-up intro before Settings opens
@@ -100,7 +106,7 @@ struct NotifyFailed {
   bool operator==(const NotifyFailed&) const = default;
 };
 
-using TrayAction = std::variant<SpawnRecorder, SendStop, SpawnSettings, FocusSettings, SpawnShot, SpawnGif,
+using TrayAction = std::variant<SpawnRecorder, SendStop, SendDraw, SpawnSettings, FocusSettings, SpawnShot, SpawnGif,
                                 RegisterStop, UnregisterStop, IconRecording, IconIdle, NotifySaved, NotifyFailed>;
 
 // Recorder argument for a capture action; empty for Stop.

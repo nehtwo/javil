@@ -26,6 +26,7 @@ constexpr UINT WM_TRAY_CALLBACK = WM_APP + 10;
 constexpr UINT kIconId = 1;
 // Hotkey ids are the HotkeyAction index + 1; the scratch id is only held inside a kCopyTryHotkey request.
 constexpr int kStopHotkeyId = 1 + static_cast<int>(HotkeyAction::Stop);
+constexpr int kDrawHotkeyId = 1 + static_cast<int>(HotkeyAction::Draw);
 constexpr int kScratchHotkeyId = 0x100;
 // The kTrayClass window is message-only, and message-only windows never get broadcasts such as TaskbarCreated,
 // so a never-shown top-level window owns the notify icon and the menu.
@@ -50,6 +51,7 @@ struct Tray {
   HANDLE recorder = nullptr;  // child process handles, waited on by the message loop
   HANDLE settings_proc = nullptr;
   HWND recorder_wnd = nullptr;  // from the recorder's Hello
+  bool draw_this_recording = false;  // Draw was bound when this recording began; a settings reload keeps it
   HeldHotkeys held{};  // what is registered under each action id (id = action index + 1)
   std::wstring balloon_path;  // file selected when the last balloon is clicked; empty after a failure
   bool icon_added = false;
@@ -147,17 +149,17 @@ HotkeyOps hotkey_ops(Tray& t) {
           [&t](HotkeyAction a) { UnregisterHotKey(t.msg_wnd, static_cast<int>(a) + 1); }};
 }
 
-// Registers the bindings from settings: the four capture keys always, Stop only while a recorder exists.
-void bind_hotkeys(Tray& t, bool with_stop) {
-  t.held = rebind_hotkeys(t.held, t.settings.hotkeys, with_stop, hotkey_ops(t));
+// Registers the bindings from settings: the capture keys always; Stop, and Draw if this recording took it, only
+// while a recorder exists. Drawing is read when the recording starts, so a settings change applies from the next one.
+void bind_hotkeys(Tray& t, bool with_recording_keys) {
+  HeldHotkeys wanted = t.settings.hotkeys;
+  if (!t.draw_this_recording) wanted[static_cast<size_t>(HotkeyAction::Draw)] = {};
+  t.held = rebind_hotkeys(t.held, wanted, with_recording_keys, hotkey_ops(t));
 }
 
-void set_stop_hotkey(Tray& t, bool on) {
-  constexpr int s = static_cast<int>(HotkeyAction::Stop);
-  if (!t.held[s].empty()) UnregisterHotKey(t.msg_wnd, kStopHotkeyId);
-  t.held[s] = {};
-  Hotkey h = t.settings.hotkeys[s];
-  if (on && !h.empty() && RegisterHotKey(t.msg_wnd, kStopHotkeyId, h.mods | MOD_NOREPEAT, h.vk)) t.held[s] = h;
+void set_recording_hotkeys(Tray& t, bool on) {
+  t.draw_this_recording = on && t.settings.drawing;
+  bind_hotkeys(t, on);
 }
 
 // Returns the event to feed back once the current batch of actions is done (a child that failed to start).
@@ -170,6 +172,8 @@ std::optional<TrayEvent> apply(Tray& t, const TrayAction& a) {
           if (!t.recorder) return RecorderExited{};
         } else if constexpr (std::is_same_v<T, SendStop>) {
           if (t.recorder_wnd) PostMessageW(t.recorder_wnd, WM_JAVIL_STOP, 0, 0);  // never SendMessage: no deadlock
+        } else if constexpr (std::is_same_v<T, SendDraw>) {
+          if (t.recorder_wnd) PostMessageW(t.recorder_wnd, WM_JAVIL_DRAW, 0, 0);  // only to our own recorder
         } else if constexpr (std::is_same_v<T, SpawnSettings>) {
           t.settings_proc = start_process(own_exe_path(), x.intro ? L"--settings --intro" : L"--settings");
           if (!t.settings_proc) return SettingsExited{};
@@ -182,9 +186,9 @@ std::optional<TrayEvent> apply(Tray& t, const TrayAction& a) {
           if (!w) w = FindWindowW(kIntroClass, nullptr);  // Settings is still showing its intro
           if (w) SetForegroundWindow(w);
         } else if constexpr (std::is_same_v<T, RegisterStop>) {
-          set_stop_hotkey(t, true);
+          set_recording_hotkeys(t, true);
         } else if constexpr (std::is_same_v<T, UnregisterStop>) {
-          set_stop_hotkey(t, false);
+          set_recording_hotkeys(t, false);
         } else if constexpr (std::is_same_v<T, IconRecording>) {
           set_icon(t, true);
         } else if constexpr (std::is_same_v<T, IconIdle>) {
@@ -335,6 +339,8 @@ LRESULT CALLBACK msg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       int id = static_cast<int>(wp);
       if (id == kStopHotkeyId) {
         feed(*t, StopHotkey{});
+      } else if (id == kDrawHotkeyId) {
+        feed(*t, DrawHotkey{});
       } else if (id >= 1 && id < kStopHotkeyId) {
         feed(*t, CaptureHotkey{static_cast<HotkeyAction>(id - 1)});
       }

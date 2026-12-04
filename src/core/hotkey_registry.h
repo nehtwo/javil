@@ -16,9 +16,9 @@ struct HotkeyOps {
   std::function<void(HotkeyAction)> unreg;
 };
 
-// Releases every id in `held` first, then registers `wanted` (Stop only if `with_stop`), so a combination that
+// Releases every id in `held` first, then registers `wanted` (Stop and Draw only if `with_recording_keys`), so a combination that
 // moves between actions, or two actions that swap keys, never collide with the old binding. Returns what is held.
-HeldHotkeys rebind_hotkeys(const HeldHotkeys& held, const HeldHotkeys& wanted, bool with_stop, const HotkeyOps& ops);
+HeldHotkeys rebind_hotkeys(const HeldHotkeys& held, const HeldHotkeys& wanted, bool with_recording_keys, const HotkeyOps& ops);
 
 // Answer to WM_JAVIL_QUERY_HELD: kQueryHeldValid plus bit i for each capture action i held (Stop is never listed).
 LRESULT held_reply(const HeldHotkeys& held);

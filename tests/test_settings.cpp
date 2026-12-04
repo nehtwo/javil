@@ -14,6 +14,31 @@ TEST(settings_defaults) {
   CHECK(!s.start_with_windows && !s.chime);
   CHECK_EQ(s.chime_volume, 60);
   CHECK(hotkey_to_string(s.hotkeys[(int)HotkeyAction::Stop]) == L"ALT+SHIFT+S");
+  CHECK(s.drawing);
+  CHECK((s.hotkeys[(int)HotkeyAction::Draw] == Hotkey{MOD_ALT | MOD_SHIFT, 'P'}));
+}
+
+TEST(settings_drawing_ini) {
+  auto tmp = javil_test::tmp_path(L"draw.ini");
+  CHECK(load_settings(tmp).drawing);  // missing file
+  auto put = [&](const wchar_t* sec, const wchar_t* key, const wchar_t* v) {
+    WritePrivateProfileStringW(sec, key, v, tmp.c_str());
+    return load_settings(tmp);
+  };
+  DeleteFileW(tmp.c_str());
+  CHECK(put(L"recording", L"fps", L"60").drawing);  // key absent
+  CHECK(!put(L"recording", L"drawing", L"0").drawing);
+  CHECK(put(L"recording", L"drawing", L"banana").drawing);  // garbage keeps the default
+  auto s = default_settings();
+  s.drawing = false;
+  s.hotkeys[(int)HotkeyAction::Draw] = Hotkey{MOD_CONTROL | MOD_SHIFT, 'D'};
+  CHECK(save_settings(tmp, s));
+  auto r = load_settings(tmp);
+  CHECK(!r.drawing);
+  CHECK((r.hotkeys[(int)HotkeyAction::Draw] == Hotkey{MOD_CONTROL | MOD_SHIFT, 'D'}));
+  DeleteFileW(tmp.c_str());
+  CHECK(put(L"keys", L"draw", L"NONE").hotkeys[(int)HotkeyAction::Draw].empty());
+  DeleteFileW(tmp.c_str());
 }
 
 TEST(settings_roundtrip) {

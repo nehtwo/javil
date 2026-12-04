@@ -79,7 +79,9 @@ TEST(hotkey_conflict) {
                                             {MOD_ALT | MOD_SHIFT, 'F'},
                                             {0, VK_SNAPSHOT},
                                             {MOD_ALT | MOD_SHIFT, 'G'},
-                                            {MOD_ALT | MOD_SHIFT, 'S'}}};
+                                            {MOD_ALT | MOD_SHIFT, 'S'},
+                                            {MOD_ALT | MOD_SHIFT, 'P'}}};
+  CHECK(find_conflict(k, HotkeyAction::Region, {MOD_ALT | MOD_SHIFT, 'P'}) == HotkeyAction::Draw);
   CHECK(find_conflict(k, HotkeyAction::Region, {MOD_ALT | MOD_SHIFT, 'W'}) == HotkeyAction::Window);
   CHECK(find_conflict(k, HotkeyAction::Region, {0, VK_SNAPSHOT}) == HotkeyAction::Screenshot);
   CHECK(find_conflict(k, HotkeyAction::Region, {MOD_ALT | MOD_SHIFT, 'G'}) == HotkeyAction::Gif);
@@ -94,6 +96,7 @@ TEST(hotkey_labels) {
   CHECK(action_label(HotkeyAction::Window) == L"RECORD WINDOW");
   CHECK(action_label(HotkeyAction::FullScreen) == L"RECORD FULL SCREEN");
   CHECK(action_label(HotkeyAction::Stop) == L"STOP RECORDING");
+  CHECK(action_label(HotkeyAction::Draw) == L"DRAW ON SCREEN");
 }
 
 TEST(modifier_keys) {

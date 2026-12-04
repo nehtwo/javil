@@ -30,8 +30,8 @@ constexpr UINT AS = MOD_ALT | MOD_SHIFT;
 const Hotkey R{AS, 'R'}, D{AS, 'D'}, W{AS, 'W'}, F{AS, 'F'}, S{AS, 'S'}, X{AS, 'X'};
 
 HeldHotkeys keys(Hotkey region, Hotkey desktop, Hotkey window, Hotkey full, Hotkey stop, Hotkey shot = {},
-                 Hotkey gif = {}) {
-  return {region, desktop, window, full, shot, gif, stop};
+                 Hotkey gif = {}, Hotkey draw = {}) {
+  return {region, desktop, window, full, shot, gif, stop, draw};
 }
 
 }  // namespace
@@ -104,4 +104,18 @@ TEST(hotkey_gif_is_always_bound) {
   HeldHotkeys held = rebind_hotkeys({}, keys(R, D, W, F, S, P, G), false, reg.ops());
   CHECK(held == keys(R, D, W, F, {}, P, G));
   CHECK_EQ(held_reply(held), LRESULT(0x8000003F));
+}
+
+TEST(hotkey_rebind_draw_follows_recording_keys) {
+  const Hotkey P{AS, 'P'};
+  FakeRegistry a;
+  HeldHotkeys idle = rebind_hotkeys({}, keys(R, D, W, F, S, {}, {}, P), false, a.ops());
+  CHECK(idle == keys(R, D, W, F, {}));  // neither Stop nor Draw
+  FakeRegistry b;
+  HeldHotkeys rec = rebind_hotkeys({}, keys(R, D, W, F, S, {}, {}, P), true, b.ops());
+  CHECK(rec == keys(R, D, W, F, S, {}, {}, P));
+  FakeRegistry c;
+  HeldHotkeys nodraw = rebind_hotkeys({}, keys(R, D, W, F, S), true, c.ops());  // Draw unbound
+  CHECK(nodraw == keys(R, D, W, F, S));
+  CHECK_EQ(held_reply(rec), LRESULT(0x8000000F));  // Draw is not a capture action either
 }

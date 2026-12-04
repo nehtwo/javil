@@ -21,7 +21,7 @@ constexpr ResEntry kRes[] = {{ResolutionCap::Original, L"original"}, {Resolution
 constexpr int kFps[] = {24, 30, 60, 120};
 constexpr const wchar_t* kKeyNames[kHotkeyActionCount] = {L"region",     L"desktop_region", L"window",
                                                           L"full_screen", L"screenshot",     L"gif",
-                                                          L"stop"};
+                                                          L"stop",        L"draw"};
 // Distinguishes "key absent" from "key present but empty".
 constexpr const wchar_t* kMissing = L"\x01<missing>\x01";
 
@@ -85,6 +85,7 @@ Settings default_settings() {
   s.hotkeys[(int)HotkeyAction::Screenshot] = Hotkey{0, VK_SNAPSHOT};  // Print Screen
   s.hotkeys[(int)HotkeyAction::Gif] = Hotkey{MOD_ALT | MOD_SHIFT, 'G'};
   s.hotkeys[(int)HotkeyAction::Stop] = Hotkey{MOD_ALT | MOD_SHIFT, 'S'};
+  s.hotkeys[(int)HotkeyAction::Draw] = Hotkey{MOD_ALT | MOD_SHIFT, 'P'};
   return s;
 }
 
@@ -186,6 +187,8 @@ Settings load_settings(const std::wstring& p) {
     if (auto e = encoder_from_key(*v)) s.encoder = *e;
   }
 
+  s.drawing = read_bool(p, L"recording", L"drawing", s.drawing);
+
   s.mic = read_bool(p, L"audio", L"microphone", s.mic);
   s.app_sound = read_bool(p, L"audio", L"application", s.app_sound);
   s.system_sound = read_bool(p, L"audio", L"system", s.system_sound);
@@ -255,6 +258,8 @@ bool save_settings(const std::wstring& p, const Settings& s) {
   w(L"recording", L"fps", std::to_wstring(s.fps));
   w(L"recording", L"quality", std::wstring(quality_key(s.quality)));
   w(L"recording", L"encoder", std::wstring(encoder_key(s.encoder)));
+
+  w(L"recording", L"drawing", b(s.drawing));
 
   w(L"audio", L"microphone", b(s.mic));
   w(L"audio", L"application", b(s.app_sound));

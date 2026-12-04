@@ -20,6 +20,7 @@ inline constexpr UINT WM_JAVIL_OPEN_SETTINGS = WM_APP + 3;  // second instance -
 // settings -> tray (SendMessageTimeout): the reply has bit i set for each capture action (HotkeyAction index 0-3)
 // whose hotkey the tray holds, and kQueryHeldValid always, so a failed send (0) never reads as "holds nothing".
 inline constexpr UINT WM_JAVIL_QUERY_HELD = WM_APP + 4;
+inline constexpr UINT WM_JAVIL_DRAW = WM_APP + 5;  // tray -> recorder: toggle drawing on the screen
 inline constexpr LRESULT kQueryHeldValid = LRESULT(0x80000000u);
 
 // WM_COPYDATA dwData values (child -> tray).

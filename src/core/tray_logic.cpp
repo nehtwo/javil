@@ -18,7 +18,8 @@ std::string recorder_mode(HotkeyAction a) {
     case HotkeyAction::FullScreen: return "screen";
     case HotkeyAction::Screenshot:
     case HotkeyAction::Gif:
-    case HotkeyAction::Stop: break;
+    case HotkeyAction::Stop:
+    case HotkeyAction::Draw: break;
   }
   return {};
 }
@@ -49,6 +50,7 @@ std::vector<TrayAction> TrayController::on(const TrayEvent& e) {
     return recorder_running_ ? stop() : capture(HotkeyAction::Region);
   }
   if (std::holds_alternative<StopHotkey>(e) || std::holds_alternative<MenuStop>(e)) return stop();
+  if (std::holds_alternative<DrawHotkey>(e)) return recorder_running_ ? std::vector<TrayAction>{SendDraw{}} : std::vector<TrayAction>{};
   if (std::holds_alternative<MenuSettings>(e) || std::holds_alternative<OpenSettingsRequest>(e)) {
     return open_settings();
   }

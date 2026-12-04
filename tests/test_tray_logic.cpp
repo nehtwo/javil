@@ -47,6 +47,14 @@ TEST(tray_stop_paths) {
   CHECK(has(c.on(RecordingStarted{}), IconRecording{})); CHECK(c.recording());
   CHECK(has(c.on(StopHotkey{}), SendStop{}));
 }
+TEST(tray_draw_hotkey_forwards_only_while_recording) {
+  TrayController c;
+  CHECK(c.on(DrawHotkey{}).empty());  // nothing running
+  c.on(CaptureHotkey{HotkeyAction::Region}); c.on(RecorderHello{});
+  CHECK(c.on(DrawHotkey{}) == std::vector<TrayAction>{SendDraw{}});
+  c.on(RecorderExited{});
+  CHECK(c.on(DrawHotkey{}).empty());
+}
 TEST(tray_result_then_exit_notifies_once) {
   TrayController c; c.on(CaptureHotkey{HotkeyAction::Region}); c.on(RecorderHello{}); c.on(RecordingStarted{});
   RecordResultMsg r{}; r.ok = 1; wcscpy_s(r.path, L"C:\\v\\a.mp4");

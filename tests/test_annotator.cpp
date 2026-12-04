@@ -265,7 +265,7 @@ TEST(annotator_typing_edges) {
   a.press({10, 100});
   CHECK(a.caret_reset());
   const uint64_t v = a.version();
-  CHECK(a.type(L''));  // nothing to delete: still a keystroke
+  CHECK(a.type(L'\b'));  // nothing to delete: still a keystroke
   CHECK(a.caret_reset());
   CHECK_EQ(a.version(), v);
   a.type(L'a');
