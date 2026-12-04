@@ -340,3 +340,113 @@ TEST(annotator_add) {
   CHECK(a.undo());
   CHECK(a.doc().items().empty());
 }
+
+// ---- marks_changed: where the on-screen marks layer must be redrawn between two snapshots ------------------------
+
+namespace {
+
+bool covers(RectI r, float x, float y) { return x >= float(r.l) && x < float(r.r) && y >= float(r.t) && y < float(r.b); }
+bool empty_rect(RectI r) { return r.w() <= 0 || r.h() <= 0; }
+
+Stroke line_stroke(int n, float size = 4) {  // n points along y = 100, 20 px apart from x = 100
+  Stroke s;
+  s.size = size;
+  for (int i = 0; i < n; ++i) s.pts.push_back({100.0f + 20.0f * float(i), 100.0f});
+  return s;
+}
+
+}  // namespace
+
+TEST(marks_changed_nothing) {
+  MarksSnapshot a;
+  a.items.push_back(line_stroke(5));
+  a.live = Shape{};
+  CHECK(empty_rect(marks_changed(a, a)));
+  CHECK(empty_rect(marks_changed(MarksSnapshot{}, MarksSnapshot{})));
+}
+TEST(marks_changed_stroke_tail_only) {  // a long stroke growing by a point: only its end is redrawn
+  MarksSnapshot a, b;
+  a.live = line_stroke(50);
+  b.live = line_stroke(51);
+  const RectI r = marks_changed(a, b);
+  CHECK(covers(r, 100 + 20 * 50, 100));      // the new point
+  CHECK(covers(r, 100 + 20 * 49 + 4, 102));  // around the old end (its cap goes)
+  CHECK(!covers(r, 100, 100));               // not the start
+  CHECK(r.w() < 200);
+}
+TEST(marks_changed_stroke_committed) {  // the live stroke becoming an item looks the same: nothing (or its tail)
+  MarksSnapshot a, b;
+  a.items.push_back(Shape{});
+  a.live = line_stroke(50);
+  b.items = a.items;
+  b.items.push_back(line_stroke(50));
+  CHECK(empty_rect(marks_changed(a, b)));
+  b.items.back() = line_stroke(51);  // release added the pointer's last place
+  const RectI r = marks_changed(a, b);
+  CHECK(covers(r, 100 + 20 * 50, 100));
+  CHECK(!covers(r, 100, 100));
+}
+TEST(marks_changed_shape_old_and_new) {
+  Shape s;
+  s.kind = ShapeKind::Rectangle;
+  s.thickness = 4;
+  s.a = {10, 10};
+  s.b = {50, 50};
+  MarksSnapshot a, b;
+  a.live = s;
+  s.b = {300, 200};
+  b.live = s;
+  const RectI r = marks_changed(a, b);
+  CHECK(covers(r, 10, 10) && covers(r, 50, 50) && covers(r, 300, 200) && covers(r, 8, 8) && covers(r, 302, 202));
+  CHECK(!covers(r, 400, 400));
+}
+TEST(marks_changed_arrow_head_inside) {  // the head reaches past the box of a and b
+  Shape s;
+  s.kind = ShapeKind::Arrow;
+  s.thickness = 10;
+  s.a = {100, 100};
+  s.b = {300, 100};
+  MarksSnapshot a, b;
+  b.items.push_back(s);
+  const RectI r = marks_changed(a, b);
+  CHECK(covers(r, 270, 100 - 26) && covers(r, 270, 100 + 25));
+}
+TEST(marks_changed_undo_and_clear) {
+  MarksSnapshot a, b;
+  Stroke low = line_stroke(2);
+  for (PointF& p : low.pts) p.y += 500;
+  a.items = {line_stroke(3), low};
+  b.items = {line_stroke(3)};
+  RectI r = marks_changed(a, b);  // undo of the last one: only it
+  CHECK(covers(r, 110, 600) && !covers(r, 100, 100));
+  r = marks_changed(a, MarksSnapshot{});  // clear: all of them
+  CHECK(covers(r, 110, 600) && covers(r, 100, 100));
+}
+TEST(marks_changed_erase_mark_tail) {  // an eraser drag growing: only its end
+  EraseMark m;
+  m.size = 20;
+  for (int i = 0; i < 40; ++i) m.pts.push_back({100.0f + 10.0f * float(i), 300.0f});
+  MarksSnapshot a, b;
+  a.items = {line_stroke(30), m};
+  m.pts.push_back({100 + 10 * 40, 300});
+  b.items = {line_stroke(30), m};
+  const RectI r = marks_changed(a, b);
+  CHECK(covers(r, 100 + 10 * 40 + 9, 300));
+  CHECK(!covers(r, 100, 300));
+}
+TEST(marks_changed_text) {
+  TextItem t;
+  t.pos = {200, 100};
+  t.text = L"hi";
+  t.size = 20;
+  t.w = 40;
+  t.h = 30;
+  MarksSnapshot a, b;
+  b.live = t;
+  RectI r = marks_changed(a, b);
+  CHECK(covers(r, 200, 100) && covers(r, 239, 129));
+  t.w = t.h = 0;  // not measured: still covers a guess of its size
+  b.live = t;
+  r = marks_changed(a, b);
+  CHECK(covers(r, 200, 100) && covers(r, 230, 120));
+}

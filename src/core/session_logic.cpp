@@ -1,5 +1,6 @@
 #include "core/session_logic.h"
 
+#include <algorithm>
 #include <cwchar>
 
 #include "core/format.h"
@@ -54,6 +55,27 @@ RecordResultMsg saved_result(std::wstring_view path, uint32_t warnings, int64_t 
   r.out_h = choice.out.h;
   r.fps = choice.fps;
   copy_path(r, path);
+  return r;
+}
+
+PointI drawing_origin(const CaptureTarget& t, RectI window_bounds) {
+  const RectI r = t.mode == CaptureMode::Window ? window_bounds : t.rect;
+  return {r.l, r.t};
+}
+
+RectI live_toolbar_area(RectI area, RectI monitor) {
+  const RectI in{std::max(area.l, monitor.l), std::max(area.t, monitor.t), std::min(area.r, monitor.r),
+                 std::min(area.b, monitor.b)};
+  return in.w() > 0 && in.h() > 0 ? in : monitor;
+}
+
+RectI clear_of(RectI r, RectI obstacle, RectI screen, int gap) {
+  const bool overlap = obstacle.w() > 0 && obstacle.h() > 0 && r.l < obstacle.r && obstacle.l < r.r &&
+                       r.t < obstacle.b && obstacle.t < r.b;
+  if (!overlap) return r;
+  const int h = r.h();
+  if (obstacle.t - gap - h >= screen.t) return {r.l, obstacle.t - gap - h, r.r, obstacle.t - gap};
+  if (obstacle.b + gap + h <= screen.b) return {r.l, obstacle.b + gap, r.r, obstacle.b + gap + h};
   return r;
 }
 

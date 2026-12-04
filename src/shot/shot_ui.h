@@ -12,11 +12,14 @@
 
 namespace javil {
 
-enum class Btn { Draw, Marker, Text, Shape, Eraser, Undo, Save, Copy, Print, Google, Share, Close, Count };
+// Clear is live drawing's only: the editors never show it (its rect stays empty), and live drawing shows Draw to
+// Undo and Clear, without the output buttons.
+enum class Btn { Draw, Marker, Text, Shape, Eraser, Undo, Save, Copy, Print, Google, Share, Close, Clear, Count };
 constexpr int kBtnCount = int(Btn::Count);
 
 ShotTool tool_of(Btn b);  // ShotTool::None for the action buttons
-// "DRAW", "SAVE  CTRL+S", ...; in the GIF editor the actions say what they do with the GIF ("SAVE GIF  CTRL+S").
+// "DRAW", "SAVE  CTRL+S", "CLEAR ALL", ...; in the GIF editor the actions say what they do with the GIF
+// ("SAVE GIF  CTRL+S").
 std::wstring button_tip(Btn b, bool gif = false);
 
 // The swatches every colour row offers (a custom colour is a 13th choice).
@@ -50,11 +53,12 @@ struct UiHit {
 };
 
 struct ShotUi {
+  bool live = false;  // live drawing's toolbar (set before layout_toolbar): the tools, Undo and Clear
   float scale = 1.0f;
   int cell = 2;  // the scrolls' pixel size
   RectI screen{};  // the monitor area the toolbar and menu stay on
   RectI bar{};
-  std::array<RectI, kBtnCount> buttons{};
+  std::array<RectI, kBtnCount> buttons{};  // empty for the buttons this toolbar doesn't show
   ShotTool menu_tool = ShotTool::None;  // the menu shown (its tool)
   float menu_open = 0.0f;               // 0..1 unrolled
   RectI menu{};
@@ -87,8 +91,8 @@ int gif_strip_frame(const ShotUi& ui, int count, int x);
 void paint_gif_bar(Gfx& g, const ShotUi& ui, const Palette& pal, const GifBarState& st, GifHit hover);
 std::wstring gif_tip(GifHit h);
 
-// Toolbar size for a scale, and laying it out for a selection.
-Size toolbar_size(float scale);
+// Toolbar size for a scale (the live toolbar is shorter), and laying it out for a selection.
+Size toolbar_size(float scale, bool live = false);
 void layout_toolbar(ShotUi& ui, RectI selection, RectI screen, float scale);
 // Lays out the menu for `tool` under (or above) the toolbar; ShotTool::None closes it.
 void layout_menu(ShotUi& ui, ShotTool tool);
@@ -100,8 +104,9 @@ void scroll_font_list(ShotUi& ui, int rows);
 // A menu slider row's value for a pointer at x (for dragging the knob outside the row).
 float slider_value_at(const ShotUi& ui, int row, int x);
 
-// `active` is the selected tool; `can_undo` greys Undo.
-void paint_toolbar(Gfx& g, const ShotUi& ui, const Palette& pal, ShotTool active, bool can_undo);
+// `active` is the selected tool; `can_undo` greys Undo, `can_clear` Clear.
+void paint_toolbar(Gfx& g, const ShotUi& ui, const Palette& pal, ShotTool active, bool can_undo,
+                   bool can_clear = true);
 void paint_menu(Gfx& g, const ShotUi& ui, const Palette& pal, const ShotSettings& s);
 // A small plate with a line of text near `anchor` (tooltips, "SAVED").
 void paint_tip(Gfx& g, const ShotUi& ui, const Palette& pal, const std::wstring& text, RectI anchor);

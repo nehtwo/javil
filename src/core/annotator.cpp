@@ -211,4 +211,145 @@ MarksSnapshot Annotator::snapshot() const { return {doc_.items(), live()}; }
 
 bool Annotator::caret_reset() { return std::exchange(caret_reset_, false); }
 
+namespace {
+
+// A float box grown point by point; empty until the first point.
+struct Box {
+  float l = 0, t = 0, r = 0, b = 0;
+  bool any = false;
+  void add(PointF p, float pad) {
+    if (!any) {
+      l = p.x - pad, t = p.y - pad, r = p.x + pad, b = p.y + pad;
+      any = true;
+      return;
+    }
+    l = std::min(l, p.x - pad), t = std::min(t, p.y - pad), r = std::max(r, p.x + pad), b = std::max(b, p.y + pad);
+  }
+  void add(const Box& o) {
+    if (!o.any) return;
+    add({o.l, o.t}, 0);
+    add({o.r, o.b}, 0);
+  }
+  RectI rect() const {
+    if (!any) return {0, 0, 0, 0};
+    return {int(std::floor(l)) - 1, int(std::floor(t)) - 1, int(std::ceil(r)) + 1, int(std::ceil(b)) + 1};
+  }
+};
+
+// Points from `from` on, padded for a line `width` wide through them. Catmull-Rom curves bulge past their points by
+// up to a fraction of a segment, so the pad grows with the longest segment.
+Box path_box(const std::vector<PointF>& pts, size_t from, float width) {
+  Box box;
+  float seg = 0;
+  for (size_t i = from; i < pts.size(); ++i) {
+    if (i > from) seg = std::max(seg, std::hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
+  }
+  const float pad = width + seg * 0.5f + 2.0f;
+  for (size_t i = from; i < pts.size(); ++i) box.add(pts[i], pad);
+  return box;
+}
+
+Box item_box(const ShotItem& item) {
+  Box box;
+  if (const auto* st = std::get_if<Stroke>(&item)) return path_box(st->pts, 0, st->size);
+  if (const auto* m = std::get_if<EraseMark>(&item)) return path_box(m->pts, 0, m->size);
+  if (const auto* sh = std::get_if<Shape>(&item)) {
+    const float pad = sh->thickness + 2.0f;
+    box.add(sh->a, pad);
+    box.add(sh->b, pad);
+    if (sh->kind == ShapeKind::Arrow || sh->kind == ShapeKind::DoubleArrow) {
+      for (PointF p : arrow_head(sh->a, sh->b, sh->thickness, sh->head)) box.add(p, pad);
+      if (sh->kind == ShapeKind::DoubleArrow)
+        for (PointF p : arrow_head(sh->b, sh->a, sh->thickness, sh->head)) box.add(p, pad);
+    }
+    return box;
+  }
+  if (const auto* t = std::get_if<TextItem>(&item)) {
+    float w = t->w, h = t->h;
+    if (w <= 0 || h <= 0) {  // a guess: wide glyphs, tall lines
+      size_t longest = 0, cur = 0, lines = 1;
+      for (wchar_t c : t->text) {
+        if (c == L'\n') {
+          ++lines;
+          cur = 0;
+        } else {
+          longest = std::max(longest, ++cur);
+        }
+      }
+      w = float(longest) * t->size * 0.75f + t->size;
+      h = float(lines) * t->size * 1.5f;
+    }
+    const float pad = t->size * 0.3f + 2.0f;  // italic and glyph overhang
+    box.add(t->pos, pad);
+    box.add({t->pos.x + w, t->pos.y + h}, pad);
+  }
+  return box;
+}
+
+// `b` is `a` with more points (the same stroke or eraser drag, grown): the box of its changed end. False otherwise.
+bool grown(const ShotItem& a, const ShotItem& b, Box& out) {
+  auto ends = [&](const std::vector<PointF>& pa, const std::vector<PointF>& pb, float width) {
+    if (pa.empty() || pb.size() < pa.size() || !std::equal(pa.begin(), pa.end(), pb.begin())) return false;
+    // Adding a point reshapes the curve from three points back (Catmull-Rom) and moves the end cap.
+    out = path_box(pb, pa.size() >= 3 ? pa.size() - 3 : 0, width);
+    return true;
+  };
+  if (const auto* sa = std::get_if<Stroke>(&a)) {
+    const auto* sb = std::get_if<Stroke>(&b);
+    if (!sb) return false;
+    Stroke x = *sa, y = *sb;
+    x.pts.clear();
+    y.pts.clear();
+    return x == y && ends(sa->pts, sb->pts, sa->size);
+  }
+  if (const auto* ma = std::get_if<EraseMark>(&a)) {
+    const auto* mb = std::get_if<EraseMark>(&b);
+    return mb && ma->size == mb->size && ends(ma->pts, mb->pts, ma->size);
+  }
+  return false;
+}
+
+// `a` shown is now `b`: nothing, the grown end, or both whole.
+void changed_pair(const ShotItem* a, const ShotItem* b, Box& acc) {
+  if (a && b && *a == *b) return;
+  Box end;
+  if (a && b && grown(*a, *b, end)) {
+    acc.add(end);
+    return;
+  }
+  if (a) acc.add(item_box(*a));
+  if (b) acc.add(item_box(*b));
+}
+
+}  // namespace
+
+RectI ink_bounds(const ShotItem& item) { return item_box(item).rect(); }
+
+RectI marks_changed(const MarksSnapshot& before, const MarksSnapshot& after) {
+  Box acc;
+  const std::vector<ShotItem>& a = before.items;
+  const std::vector<ShotItem>& b = after.items;
+  const ShotItem* a_live = before.live ? &*before.live : nullptr;
+  const ShotItem* b_live = after.live ? &*after.live : nullptr;
+  // The live item committed: the new last item is what was on show as live.
+  if (a_live && !b_live && b.size() == a.size() + 1 && std::equal(a.begin(), a.end(), b.begin())) {
+    changed_pair(a_live, &b.back(), acc);
+    return acc.rect();
+  }
+  // The items: the run between their common start and common end changed.
+  size_t pre = 0;
+  while (pre < a.size() && pre < b.size() && a[pre] == b[pre]) ++pre;
+  size_t post = 0;
+  while (post < a.size() - pre && post < b.size() - pre && a[a.size() - 1 - post] == b[b.size() - 1 - post]) ++post;
+  const size_t na = a.size() - pre - post, nb = b.size() - pre - post;
+  if (na == 1 && nb == 1) {
+    changed_pair(&a[pre], &b[pre], acc);
+  } else {
+    for (size_t i = 0; i < na; ++i) acc.add(item_box(a[pre + i]));
+    for (size_t i = 0; i < nb; ++i) acc.add(item_box(b[pre + i]));
+  }
+  changed_pair(a_live, b_live, acc);
+  return acc.rect();
+}
+
 }  // namespace javil

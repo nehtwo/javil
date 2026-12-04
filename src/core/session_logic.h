@@ -6,6 +6,7 @@
 #include <string_view>
 
 #include "core/ipc.h"
+#include "core/picker_logic.h"  // CaptureTarget
 #include "core/resolution.h"
 
 namespace javil {
@@ -27,5 +28,16 @@ RecordResultMsg cancelled_result();
 RecordResultMsg failed_result(uint32_t warnings, std::wstring_view path);
 RecordResultMsg saved_result(std::wstring_view path, uint32_t warnings, int64_t duration_ms, uint64_t bytes,
                              EncodeChoice choice);
+
+// Drawing while recording. Marks are in the recorded content's pixels; this is where content pixel (0,0) is on
+// screen: target.rect's top-left, or in Window mode `window_bounds` top-left (the window's
+// DWMWA_EXTENDED_FRAME_BOUNDS now, which is what window capture records).
+PointI drawing_origin(const CaptureTarget& t, RectI window_bounds);
+// The area the live toolbar is placed against: the part of the recorded `area` on `monitor` (the REC bar's), or the
+// whole monitor when the area is not on it.
+RectI live_toolbar_area(RectI area, RectI monitor);
+// `r` moved off `obstacle` (the REC bar) when they overlap: above it, `gap` apart, if that stays on `screen`, else
+// below it; unchanged when they don't overlap or neither fits.
+RectI clear_of(RectI r, RectI obstacle, RectI screen, int gap);
 
 }  // namespace javil

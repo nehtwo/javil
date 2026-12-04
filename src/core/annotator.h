@@ -17,6 +17,13 @@ struct MarksSnapshot {
   std::optional<ShotItem> live;  // the stroke, shape or text being made
 };
 
+// The area an item's ink can cover (generously: line widths, caps, arrowheads, glyph overhang), in its own pixels.
+// A TextItem not yet measured (w, h 0) gets a guess from its text and size.
+RectI ink_bounds(const ShotItem& item);
+// Where a layer showing `before` must be redrawn to show `after`; empty when they look the same. A stroke or eraser
+// drag that grew by a few points, and a live stroke committed as it was drawn, cost only their ends.
+RectI marks_changed(const MarksSnapshot& before, const MarksSnapshot& after);
+
 class Annotator {
  public:
   // `set` is read at every press, so changed tool options apply from the next stroke on. `measure` lays out a

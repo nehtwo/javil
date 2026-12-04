@@ -21,11 +21,23 @@ constexpr int kBarH = 24, kBtnW = 18, kSep = 3, kGroupExtra = 3;
 constexpr int kIconW = 16, kIconH = 14;
 constexpr int kSlotTop = 3, kSlotBottom = kBarH - 3;  // rows of each button's slot
 
+// The buttons each toolbar shows, left to right. The editors: Draw to Close; live drawing: the tools, Undo, Clear.
+constexpr Btn kEditorSlots[] = {Btn::Draw, Btn::Marker, Btn::Text,   Btn::Shape, Btn::Eraser, Btn::Undo,
+                                Btn::Save, Btn::Copy,   Btn::Print,  Btn::Google, Btn::Share, Btn::Close};
+constexpr Btn kLiveSlots[] = {Btn::Draw, Btn::Marker, Btn::Text, Btn::Shape, Btn::Eraser, Btn::Undo, Btn::Clear};
+struct Slots {
+  const Btn* b;
+  int n;
+};
+Slots slots(bool live) {
+  return live ? Slots{kLiveSlots, int(std::size(kLiveSlots))} : Slots{kEditorSlots, int(std::size(kEditorSlots))};
+}
+
 int bar_curl() { return scroll_curl_width(kBarH, true); }
-int slot_left(int i) {  // cells from the toolbar's left edge
+int slot_left(int i) {  // cells from the toolbar's left edge to slot i
   return bar_curl() + 2 + i * (kBtnW + kSep) + (i > int(Btn::Undo) ? kGroupExtra : 0);
 }
-int bar_cells_w() { return slot_left(kBtnCount - 1) + kBtnW + bar_curl() + 2; }
+int bar_cells_w(bool live = false) { return slot_left(slots(live).n - 1) + kBtnW + bar_curl() + 2; }
 constexpr int kMenuW = 400;                 // design px
 constexpr int kRowH = 26;                   // design px
 constexpr int kLabelW = 78;                 // design px
@@ -44,6 +56,7 @@ constexpr const char* kIcons[kBtnCount][14] = {
     {"....######......", "..##......##....", ".#..........#...", ".#....####..#...", "#....#.......#..", "#....#.###...#..", "#....#...#...#..", ".#....###...#...", ".#..........#...", "..##......####..", "....######..###.", ".............###", "..............##", "................"},  // google
     {".......##.......", "......####......", ".....######.....", "....##.##.##....", ".......##.......", ".......##.......", ".......##.......", "##.....##.....##", "##............##", "##............##", "##............##", "################", "################", "................"},  // share
     {"##...........##.", "###.........###.", ".###.......###..", "..###.....###...", "...###...###....", "....###.###.....", ".....#####......", ".....#####......", "....###.###.....", "...###...###....", "..###.....###...", ".###.......###..", "###.........###.", "##...........##."},  // close
+    {"......####......", "..############..", "..############..", "................", "...##########...", "...#..#..#..#...", "...#..#..#..#...", "...#..#..#..#...", "...#..#..#..#...", "...#..#..#..#...", "...#..#..#..#...", "...#..#..#..#...", "...##########...", "................"},  // clear
 };
 
 // 9 x 7 icons for the shape, line-style and arrowhead chips.
@@ -201,6 +214,7 @@ std::wstring button_tip(Btn b, bool gif) {
     case Btn::Google: return L"SEARCH SIMILAR ON GOOGLE  CTRL+G";
     case Btn::Share: return L"SHARE";
     case Btn::Close: return L"CLOSE  ESC";
+    case Btn::Clear: return L"CLEAR ALL";
     default: return L"";
   }
 }
@@ -346,20 +360,23 @@ void set_colour(ShotSettings& s, ShotTool tool, Rgb c) {
   }
 }
 
-Size toolbar_size(float scale) {
+Size toolbar_size(float scale, bool live) {
   const int cell = std::max(2, int(std::lround(2.0f * scale)));
-  return {bar_cells_w() * cell, (kBarH + 2) * cell};  // the scroll and its two shadow rows
+  return {bar_cells_w(live) * cell, (kBarH + 2) * cell};  // the scroll and its two shadow rows
 }
 
 void layout_toolbar(ShotUi& ui, RectI selection, RectI screen, float scale) {
   ui.scale = scale;
   ui.cell = std::max(2, int(std::lround(2.0f * scale)));
   ui.screen = screen;
-  const Size sz = toolbar_size(scale);
+  const Size sz = toolbar_size(scale, ui.live);
   ui.bar = place_toolbar(selection, screen, sz.w, sz.h, S(scale, 10));
-  for (int i = 0; i < kBtnCount; ++i) {
+  ui.buttons.fill({});
+  const Slots sl = slots(ui.live);
+  for (int i = 0; i < sl.n; ++i) {
     const int x = ui.bar.l + slot_left(i) * ui.cell;
-    ui.buttons[size_t(i)] = {x, ui.bar.t + kSlotTop * ui.cell, x + kBtnW * ui.cell, ui.bar.t + kSlotBottom * ui.cell};
+    ui.buttons[size_t(sl.b[i])] = {x, ui.bar.t + kSlotTop * ui.cell, x + kBtnW * ui.cell,
+                                   ui.bar.t + kSlotBottom * ui.cell};
   }
   if (ui.gif) {
     // Cells from the timeline's left edge: the play slot, the strip (whatever is left), the time and two chips.
@@ -612,18 +629,19 @@ void scroll_font_list(ShotUi& ui, int rows) {
   ui.font_top = std::clamp(ui.font_top + rows, 0, std::max(0, int(ui.fonts.size()) - kFontRows));
 }
 
-void paint_toolbar(Gfx& g, const ShotUi& ui, const Palette& pal, ShotTool active, bool can_undo) {
-  const ScrollCells sc = scroll_cells(1.0f, bar_cells_w(), kBarH, true);
+void paint_toolbar(Gfx& g, const ShotUi& ui, const Palette& pal, ShotTool active, bool can_undo, bool can_clear) {
+  const Slots sl = slots(ui.live);
+  const ScrollCells sc = scroll_cells(1.0f, bar_cells_w(ui.live), kBarH, true);
   std::vector<uint32_t> px = scroll_pixels(sc, pal, false);
   const Rgb dark = darkest(pal), light = lightest(pal);
   auto put = [&](int x, int y, Rgb c) {
     if (x >= 0 && y >= 0 && x < sc.w && y < sc.h) px[size_t(y) * size_t(sc.w) + size_t(x)] = bgra(c);
   };
-  for (int i = 0; i < kBtnCount; ++i) {
-    const Btn b = Btn(i);
+  for (int i = 0; i < sl.n; ++i) {
+    const Btn b = sl.b[i];
     const int x0 = slot_left(i);
     const bool on = tool_of(b) != ShotTool::None && tool_of(b) == active;
-    const bool hov = ui.hover_button == i && !on;
+    const bool hov = ui.hover_button == int(b) && !on;
     // Each button sits on a plain plate, so its icon reads clearly on the parchment: dark with a light icon for
     // the chosen tool, the dither colour where the pointer is.
     for (int y = kSlotTop; y < kSlotBottom; ++y)
@@ -632,14 +650,14 @@ void paint_toolbar(Gfx& g, const ShotUi& ui, const Palette& pal, ShotTool active
         else if (hov) put(x, y, pal.dither);
         else if (y > kSlotTop && y < kSlotBottom - 1 && x > x0 && x < x0 + kBtnW - 1) put(x, y, light);
       }
-    const bool disabled = b == Btn::Undo && !can_undo;
+    const bool disabled = (b == Btn::Undo && !can_undo) || (b == Btn::Clear && !can_clear);
     const Rgb ink = on ? light : disabled ? pal.dither : dark;
     const int ix = x0 + (kBtnW - kIconW) / 2, iy = kSlotTop + (kSlotBottom - kSlotTop - kIconH) / 2;
     for (int y = 0; y < kIconH; ++y)
       for (int x = 0; x < kIconW; ++x)
-        if (kIcons[i][y][x] == '#') put(ix + x, iy + y, ink);
+        if (kIcons[int(b)][y][x] == '#') put(ix + x, iy + y, ink);
     // A short dithered line after each button but the last; a full-height one between tools and actions.
-    if (i + 1 < kBtnCount) {
+    if (i + 1 < sl.n) {
       const bool group = i == int(Btn::Undo);
       const int lx = x0 + kBtnW + (kSep + (group ? kGroupExtra : 0)) / 2;
       const int top = group ? kSlotTop : kSlotTop + 3, bot = group ? kSlotBottom : kSlotBottom - 3;
