@@ -126,8 +126,8 @@ Windows, or when you open Settings from the tray.
 In the picker, press **1** to **4** or click the mode bar to switch mode. **Esc** cancels. For a region, drag, adjust
 with the handles if needed, then press **Enter** or click **[ RECORD ]**.
 
-While recording, a border marks the area and a small bar shows `REC` and the elapsed time with a **[ STOP ]** button.
-The border and the bar are never in the video.
+While recording, a border marks the area and a small bar shows `REC` and the elapsed time with a **[ STOP ]** button
+(and **[ DRAW ]**, see below). The border and the bar are never in the video.
 
 With **WEBCAM** on in Settings, the camera is drawn into the video, in the corner and at the size you chose (in a
 window recording, in the corner of the window). GIFs and screenshots never include it. While recording, the same
@@ -135,6 +135,43 @@ picture also sits on screen exactly where it is in the video, so you can see you
 (so the video never shows you twice), and clicks go straight through it. Turn off **SHOW ME ON SCREEN WHILE
 RECORDING** to keep the camera in the video without showing it on screen. If the camera is missing, in use, blocked
 by Windows privacy settings or stops working, the clip is recorded without it, and the notification says so.
+
+### Drawing while recording
+
+While a recording runs you can draw on the recorded area, and the drawing goes into the video: viewers see the
+circles, arrows, highlights and notes appear as you make them.
+
+Click **[ DRAW ]** on the REC bar (`REC 00:42  [ DRAW ]  [ STOP ]`), or press the DRAW ON SCREEN key, **Alt+Shift+P**
+by default. The key works in video recordings; in a GIF recording, use the button. `[ DRAW ]` stays highlighted while
+you draw, and the screenshot editor's toolbar appears by the recorded area, with the same tools and options:
+
+| Button | What it does |
+|---|---|
+| Draw | Freehand lines with four brushes (round, calligraphy, pencil, dither), size, colour, opacity and smoothness. |
+| Marker | A flat marker, or a see-through highlighter. |
+| Text | Click and type, in any installed font; Enter starts a new line. Ctrl+V pastes text. |
+| Lines, arrows, shapes | Line, arrow, double arrow, rectangle, rounded rectangle, ellipse, triangle, diamond, star. Hold Shift for 45 degree lines and squares. |
+| Eraser | Rubs out exactly what it passes over, or whole items. |
+| Undo (Ctrl+Z) | Takes back the last change. Ctrl+Y (or Ctrl+Shift+Z) puts it back. |
+| CLEAR | Removes every mark at once. One Undo brings them all back. |
+
+The options are the screenshot editor's own: a colour picked here is picked there too, and the other way round.
+While you draw, clicks outside the recorded area still reach the apps there.
+
+To go back to using your apps, press **Esc**, click **[ DRAW ]** again, or press the DRAW ON SCREEN key. (If you are
+typing text, the first Esc finishes the text.) The toolbar goes away, clicks and keys reach your apps again, and the
+app you were typing in gets the keyboard back. What you drew stays, on screen and in the recording, until you undo
+it, rub it out or CLEAR it. Click **[ DRAW ]** again to add more. **[ STOP ]** works while drawing too; text you are
+typing goes into the video.
+
+The marks are drawn into the recording itself, in every mode and in GIFs. In a window recording they stay on the
+window when it moves. The toolbar, its menus, the eraser's ring and the drawing layer are never in the video or the
+GIF. Marks are not kept after the recording ends, and in a GIF they are part of the frames, so the GIF editor cannot
+take them off.
+
+Recording a game, or never want it? Turn off **DRAWING WHILE RECORDING** in Settings. Recordings then have no
+`[ DRAW ]`, the DRAW ON SCREEN key is not taken, and the recorder does no drawing work at all. The change applies from
+the next recording.
 
 ### Default hotkeys
 
@@ -147,8 +184,10 @@ by Windows privacy settings or stops working, the clip is recorded without it, a
 | Take screenshot | Print Screen |
 | Record GIF | Alt+Shift+G |
 | Stop recording | Alt+Shift+S |
+| Draw on screen | Alt+Shift+P |
 
-The Stop hotkey is only held while a recording runs, so idle javil does not take Alt+Shift+S from other apps.
+The Stop and Draw on screen hotkeys are only held while a video recording runs (Draw on screen only while
+**DRAWING WHILE RECORDING** is on), so idle javil does not take Alt+Shift+S or Alt+Shift+P from other apps.
 
 If another app already owns a combination when javil starts, that one key does nothing and the others still work.
 Settings shows it: the key box is shaded and a line such as `RECORD WINDOW: IN USE BY ANOTHER APP. PICK ANOTHER.`
@@ -231,7 +270,8 @@ app holds Print Screen, javil's Settings says so; pick another key for TAKE SCRE
 Press **Alt+Shift+G** (or pick **Record GIF** in the tray menu) and pick the area the same way as for a screenshot:
 drag an area, click a window (its area is recorded), or press **Space** for the whole screen. A border and a small `REC` bar show what is
 being recorded; neither is in the GIF. Click **[ STOP ]** or press Alt+Shift+G again. It stops by itself at 30
-seconds.
+seconds. **[ DRAW ]** on the bar lets you draw while it records, as for videos (see
+[Drawing while recording](#drawing-while-recording)).
 
 The GIF then plays in place, in the same editor as screenshots: the same toolbar, the same tools and the same
 options. What you draw shows on every frame of the GIF.
@@ -276,8 +316,10 @@ Open Settings from the tray menu (or launch `javil.exe` a second time). Changes 
 - **Quality:** Standard (default), High or Max: the H.264 video bitrate the encoder aims for. At 1080p and 60 fps
   that is about 15, 25 and 40 Mbps; it scales with the output size and frame rate, between 4 and 100 Mbps. It is an
   average, so still screens use less. High and Max keep fast games sharper, with bigger files.
-- **Drawing while recording:** **DRAWING WHILE RECORDING** (on by default) lets the DRAW ON SCREEN key start live
-  drawing over the recorded area. Turn it off and the key does nothing during a recording.
+- **Drawing while recording:** **DRAWING WHILE RECORDING** (on by default) puts **[ DRAW ]** on the REC bar and holds
+  the DRAW ON SCREEN key during video recordings (see [Drawing while recording](#drawing-while-recording)). Turn it off,
+  for games for example, and recordings show no `[ DRAW ]`, the key is not taken and nothing extra is drawn. It
+  applies from the next recording.
 - **Audio:** Microphone, Application Sound (one app's audio, by default the recorded window's app) and All System
   Sounds. All are off by default. Everything is mixed into one AAC track.
   The drop-down next to Microphone picks **DEFAULT MICROPHONE** (whatever Windows uses) or one microphone by name. If
@@ -292,8 +334,8 @@ Open Settings from the tray menu (or launch `javil.exe` a second time). Changes 
   is 16:9 (default), 4:3 or 1:1, **SIZE** is SMALL, MEDIUM (default) or LARGE, and **POSITION** picks a corner (bottom
   right by default) from a list that previews the camera, live, where it would sit. **SHOW ME ON SCREEN WHILE
   RECORDING** (on by default) also shows the camera on screen while you record.
-- **Keybinds:** click a box, press the new combination. Esc cancels, Backspace clears. DRAW ON SCREEN is the key for
-  live drawing while recording.
+- **Keybinds:** click a box, press the new combination. Esc cancels, Backspace clears. DRAW ON SCREEN (Alt+Shift+P
+  by default) is the key for drawing while recording.
 - **Theme:** Monochrome (default), Blue Screen, Terminal, Radiation and Paper (light). The window's background
   art, an Annunciation woodcut, is dithered in the theme's own colours, so it changes with the theme.
 - **Save to:** the folder for clips.
