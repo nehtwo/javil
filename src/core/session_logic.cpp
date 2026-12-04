@@ -19,6 +19,7 @@ void copy_path(RecordResultMsg& r, std::wstring_view path) {
 
 std::wstring control_bar_label(int64_t elapsed_ms) { return L"REC " + format_duration(elapsed_ms); }
 std::wstring control_bar_stop_label() { return L"[ STOP ]"; }
+std::wstring control_bar_draw_label() { return L"[ DRAW ]"; }
 
 bool rec_dot_on(int64_t elapsed_ms, bool animate) {
   return !animate || elapsed_ms < 0 || (elapsed_ms / 500) % 2 == 0;

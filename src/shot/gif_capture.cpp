@@ -82,7 +82,8 @@ GifRecorder::GifRecorder() : impl_(std::make_unique<Impl>()) {}
 
 GifRecorder::~GifRecorder() { stop(); }
 
-HRESULT GifRecorder::start(const CaptureTarget& target, ThemeId theme, GifClip& clip, HWND notify, UINT done_msg) {
+HRESULT GifRecorder::start(const CaptureTarget& target, ThemeId theme, GifClip& clip, HWND notify, UINT done_msg,
+                           bool drawing, const std::wstring& ini) {
   Impl& s = *impl_;
   s.clip = &clip;
   s.notify = notify;
@@ -106,6 +107,9 @@ HRESULT GifRecorder::start(const CaptureTarget& target, ThemeId theme, GifClip& 
   clip.reset(s.out);
   const RectI desk = desktop_bounds(monitors);
   if (FAILED(hr = s.compositor.init(s.gpu, canvas, canvas, window, {desk.w(), desk.h()}))) return hr;
+  // The marks layer read_back draws over each frame. If it cannot be made the GIF goes without marks, and drawing is
+  // not offered (it could not be recorded).
+  const bool marks = drawing && SUCCEEDED(s.compositor.enable_marks(s.gpu));
   Impl* p = &s;
   hr = s.capture.start(s.gpu, s.compositor, [p](uint32_t) { p->end(SourceGone); }, 2 * kGifCaptureFps);
   if (FAILED(hr)) {
@@ -113,7 +117,8 @@ HRESULT GifRecorder::start(const CaptureTarget& target, ThemeId theme, GifClip& 
     return hr;
   }
   s.capture.wait_first_frames(1000);
-  s.ui.create(target, theme, [p] { p->end(Stopped); });
+  s.ui.create(target, theme, [p] { p->end(Stopped); },
+              {marks, ini, [p](std::shared_ptr<const MarksSnapshot> m) { p->compositor.set_marks(std::move(m)); }});
   LARGE_INTEGER now{};
   QueryPerformanceCounter(&now);
   s.ui.show(now.QuadPart);
@@ -123,10 +128,13 @@ HRESULT GifRecorder::start(const CaptureTarget& target, ThemeId theme, GifClip& 
 
 void GifRecorder::stop() {
   Impl& s = *impl_;
+  s.ui.finish_drawing();  // before the pacer stops: text being typed is in the last frames
   if (s.stop_event) SetEvent(s.stop_event);
   if (s.pacer.joinable()) s.pacer.join();
   s.capture.stop();
   s.ui.destroy();
 }
+
+bool GifRecorder::in_use() const { return impl_->ui.in_use(); }
 
 }  // namespace javil

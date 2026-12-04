@@ -174,10 +174,14 @@ RectI monitor_rect(HMONITOR m, float* scale) {
   return {mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right, mi.rcMonitor.bottom};
 }
 
-// The custom colour dialog is a window too: excluded from capture like the rest, or closed at once.
-UINT_PTR CALLBACK colour_hook(HWND dlg, UINT msg, WPARAM, LPARAM) {
-  if (msg == WM_INITDIALOG && !SetWindowDisplayAffinity(dlg, WDA_EXCLUDEFROMCAPTURE))
-    PostMessageW(dlg, WM_COMMAND, IDCANCEL, 0);
+// The custom colour dialog is a window too: excluded from capture like the rest, or closed at once. Its handle goes
+// to the HWND that lCustData points at, so finish() can cancel it.
+UINT_PTR CALLBACK colour_hook(HWND dlg, UINT msg, WPARAM, LPARAM lp) {
+  if (msg == WM_INITDIALOG) {
+    const auto* cc = reinterpret_cast<const CHOOSECOLORW*>(lp);
+    if (cc && cc->lCustData) *reinterpret_cast<HWND*>(cc->lCustData) = dlg;
+    if (!SetWindowDisplayAffinity(dlg, WDA_EXCLUDEFROMCAPTURE)) PostMessageW(dlg, WM_COMMAND, IDCANCEL, 0);
+  }
   return 0;
 }
 
@@ -226,6 +230,8 @@ struct LiveDraw::Impl {
   int slider_row = 0;
   ULONGLONG menu_start = 0;
   bool in_dialog = false;
+  HWND dialog = nullptr;  // the colour dialog, while it is open
+  int depth = 0;          // window procedures of ours on the stack (in_use)
   ShotTool tb_tool = ShotTool::None;
   bool tb_undo = false, tb_clear = false;
 
@@ -627,9 +633,11 @@ struct LiveDraw::Impl {
     cc.lpCustColors = custom;
     cc.Flags = CC_FULLOPEN | CC_RGBINIT | CC_ENABLEHOOK;
     cc.lpfnHook = colour_hook;
+    cc.lCustData = reinterpret_cast<LPARAM>(&dialog);
     in_dialog = true;
     const bool ok = ChooseColorW(&cc) != FALSE;
     in_dialog = false;
+    dialog = nullptr;
     if (ok) {
       set_colour(set, ann.tool(), {GetRValue(cc.rgbResult), GetGValue(cc.rgbResult), GetBValue(cc.rgbResult)});
       ann.sync_text_style();
@@ -951,7 +959,10 @@ LRESULT CALLBACK route(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                       reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
   auto* s = reinterpret_cast<LiveDraw::Impl*>(GetWindowLongPtrW(h, GWLP_USERDATA));
   if (!s || s->*Self != h) return DefWindowProcW(h, msg, wp, lp);
-  return (s->*Proc)(h, msg, wp, lp);
+  ++s->depth;  // in_use(): nothing may delete *s until this returns
+  const LRESULT r = (s->*Proc)(h, msg, wp, lp);
+  --s->depth;
+  return r;
 }
 
 }  // namespace
@@ -1091,9 +1102,12 @@ void LiveDraw::on_left(std::function<void()> cb) { impl_->on_left = std::move(cb
 
 void LiveDraw::finish() {
   Impl& s = *impl_;
+  if (s.dialog) PostMessageW(s.dialog, WM_COMMAND, IDCANCEL, 0);
   s.commit_text();
   s.sync(true);
 }
+
+bool LiveDraw::in_use() const { return impl_->depth > 0; }
 
 void LiveDraw::destroy() { impl_->destroy(); }
 

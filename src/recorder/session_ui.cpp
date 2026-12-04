@@ -3,12 +3,15 @@
 //  - border: one topmost window over the target grown by 2px on each side, shaped with SetWindowRgn to the 2px ring
 //    and filled with `highlight`. Layered and transparent to the mouse, so clicks on it reach the app underneath.
 //  - bar: a Gfx-drawn topmost tool window that never activates. `dither` fill and `base` bold text like the picker's
-//    mode bar; `[ STOP ]` inverts to `highlight` on hover and stops on a release inside it. The dot is drawn as an
+//    mode bar; `[ STOP ]` inverts to `highlight` on hover and stops on a release inside it. With drawing offered,
+//    `[ DRAW ]` before it does the same and toggles drawing, and stays inverted while drawing. The dot is drawn as an
 //    aliased disc (IBM Plex Mono has no U+25CF); its place is kept while it blinks off, so the text never shifts.
 //    The dot blinks at 1 Hz (500 ms on, 500 ms off; steady when animations are off). A one-shot timer re-armed for
 //    the next 500 ms step (the next whole second when steady) is the only redraw; the clock text changes on whole
 //    seconds, which fall on those steps.
 //    Closing or destroying the bar from outside stops the recording, so it is never left running without its Stop.
+//  - live drawing (LiveDraw): the overlay over the recorded area and its toolbar, under the bar, which is raised over
+//    them whenever the overlay shows or drawing toggles. Every stop finishes drawing first.
 #include "recorder/session_ui.h"
 
 #include <windows.h>
@@ -74,16 +77,41 @@ struct SessionUi::Impl {
   bool hover = false, pressed = false, tracking = false;
   int64_t qpc_start = 0, qpc_freq = 1;
   bool shown = false;
+  // Drawing while recording: offered once LiveDraw is created; [ DRAW ] is hit-tested like [ STOP ].
+  LiveDraw live;
+  bool draw_offered = false;
+  RectI draw_rect{0, 0, 0, 0};  // bar-local
+  bool draw_hover = false, draw_pressed = false;
 
   int64_t elapsed_ms() const {
     LARGE_INTEGER now{};
     QueryPerformanceCounter(&now);
     return (now.QuadPart - qpc_start) * 1000 / qpc_freq;
   }
-  // `[ STOP ]` and the text before it, with the dot's place in front.
-  std::wstring text() const { return label + L"  " + control_bar_stop_label(); }
+  // `[ DRAW ]` when offered, `[ STOP ]` and the text before them, with the dot's place in front.
+  std::wstring draw_part() const { return draw_offered ? control_bar_draw_label() + L"  " : std::wstring(); }
+  std::wstring text() const { return label + L"  " + draw_part() + control_bar_stop_label(); }
   int dot_size() const { return S(8, scale); }
   int text_x() const { return S(12, scale) + dot_size() + S(8, scale); }
+
+  // The bar back over the topmost windows (the overlay and toolbar): it always takes clicks.
+  void raise_bar() {
+    if (bar && shown) SetWindowPos(bar, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+  }
+  void finish_drawing() {
+    if (draw_offered) live.finish();
+  }
+  // Every stop: drawing is finished first (text being typed is committed into the recording).
+  void stop() {
+    finish_drawing();
+    if (on_stop) on_stop();
+  }
+  void toggle_drawing() {
+    if (!draw_offered || !shown) return;
+    live.set_drawing(!live.drawing());
+    raise_bar();
+    if (bar) InvalidateRect(bar, nullptr, FALSE);
+  }
 
   void layout();
   void paint();
@@ -170,9 +198,14 @@ void SessionUi::Impl::layout() {
   const RectI around{target.rect.l - bw, target.rect.t - bw, target.rect.r + bw, target.rect.b + bw};
   const PointI at = control_bar_position(around, size, monitor, S(8, scale));
   const RectI r{at.x, at.y, at.x + size.w, at.y + size.h};
-  const int before = gfx.measure(label + L"  ", bar_style(scale)).w;
+  const int before = gfx.measure(label + L"  " + draw_part(), bar_style(scale)).w;
   const int stop_w = gfx.measure(control_bar_stop_label(), bar_style(scale)).w;
   stop_rect = {text_x() + before - S(4, scale), 0, text_x() + before + stop_w + S(4, scale), size.h};
+  if (draw_offered) {
+    const int before_draw = gfx.measure(label + L"  ", bar_style(scale)).w;
+    const int draw_w = gfx.measure(control_bar_draw_label(), bar_style(scale)).w;
+    draw_rect = {text_x() + before_draw - S(4, scale), 0, text_x() + before_draw + draw_w + S(4, scale), size.h};
+  }
   if (r != bar_rect) {
     SetWindowPos(bar, nullptr, r.l, r.t, r.w(), r.h(), SWP_NOZORDER | SWP_NOACTIVATE);
     if (r.w() != bar_rect.w() || r.h() != bar_rect.h()) gfx.resize(UINT(r.w()), UINT(r.h()));
@@ -201,6 +234,11 @@ void SessionUi::Impl::paint() {
     gfx.text(control_bar_stop_label(), {stop_rect.l + S(4, scale), 0, stop_rect.r, r.b}, pal.base,
              bar_style(scale));
   }
+  if (draw_offered && (draw_hover || draw_pressed || live.drawing())) {  // `[ DRAW ]` too, and while drawing
+    gfx.fill(draw_rect, pal.highlight);
+    gfx.text(control_bar_draw_label(), {draw_rect.l + S(4, scale), 0, draw_rect.r, r.b}, pal.base,
+             bar_style(scale));
+  }
   gfx.end();
 }
 
@@ -218,12 +256,12 @@ void SessionUi::Impl::tick() {
 LRESULT SessionUi::Impl::bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
   switch (msg) {
     case WM_CLOSE:  // e.g. Alt+F4 or another app closing it: the same as [ STOP ]; destroy() removes the bar
-      if (on_stop) on_stop();
+      stop();
       return 0;
     case WM_DESTROY:  // destroyed by anything but destroy() (which detaches first): stop rather than run on without it
       KillTimer(h, kTickTimer);
       bar = nullptr;
-      if (on_stop) on_stop();
+      stop();
       return 0;
     case WM_MOUSEACTIVATE:
       return MA_NOACTIVATE;
@@ -246,38 +284,54 @@ LRESULT SessionUi::Impl::bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         TRACKMOUSEEVENT tme{sizeof tme, TME_LEAVE, h, 0};
         tracking = TrackMouseEvent(&tme) != FALSE;
       }
-      const bool over = contains(stop_rect, {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
-      if (over != hover) {
+      const PointI p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+      const bool over = contains(stop_rect, p);
+      const bool over_draw = draw_offered && contains(draw_rect, p);
+      if (over != hover || over_draw != draw_hover) {
         hover = over;
+        draw_hover = over_draw;
         InvalidateRect(h, nullptr, FALSE);
       }
       return 0;
     }
     case WM_MOUSELEAVE:
       tracking = false;
-      if (hover) {
-        hover = false;
+      if (hover || draw_hover) {
+        hover = draw_hover = false;
         InvalidateRect(h, nullptr, FALSE);
       }
       return 0;
-    case WM_LBUTTONDOWN:
-      if (contains(stop_rect, {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)})) {
+    case WM_LBUTTONDOWN: {
+      const PointI p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+      if (contains(stop_rect, p)) {
         pressed = true;
+        SetCapture(h);
+        InvalidateRect(h, nullptr, FALSE);
+      } else if (draw_offered && contains(draw_rect, p)) {
+        draw_pressed = true;
         SetCapture(h);
         InvalidateRect(h, nullptr, FALSE);
       }
       return 0;
-    case WM_LBUTTONUP:
+    }
+    case WM_LBUTTONUP: {
+      const PointI p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
       if (pressed) {
         pressed = false;
         ReleaseCapture();
         InvalidateRect(h, nullptr, FALSE);
-        if (contains(stop_rect, {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}) && on_stop) on_stop();
+        if (contains(stop_rect, p)) stop();
+      } else if (draw_pressed) {
+        draw_pressed = false;
+        ReleaseCapture();
+        InvalidateRect(h, nullptr, FALSE);
+        if (contains(draw_rect, p)) toggle_drawing();
       }
       return 0;
+    }
     case WM_CAPTURECHANGED:
-      if (pressed) {
-        pressed = false;
+      if (pressed || draw_pressed) {
+        pressed = draw_pressed = false;
         InvalidateRect(h, nullptr, FALSE);
       }
       return 0;
@@ -289,7 +343,8 @@ SessionUi::SessionUi() : impl_(std::make_unique<Impl>()) {}
 
 SessionUi::~SessionUi() { destroy(); }
 
-void SessionUi::create(const CaptureTarget& target, ThemeId theme, std::function<void()> on_stop) {
+void SessionUi::create(const CaptureTarget& target, ThemeId theme, std::function<void()> on_stop,
+                       SessionDrawing drawing) {
   Impl& s = *impl_;
   s.pal = palette_for(theme);
   s.target = target;
@@ -330,6 +385,16 @@ void SessionUi::create(const CaptureTarget& target, ThemeId theme, std::function
     }
     if (s.bar) s.layout();  // clear of the border
   }
+
+  // Drawing while recording: offered only if LiveDraw can be made (else the bar is exactly as without it).
+  if (drawing.enabled && s.live.create(target, theme, drawing.ini, std::move(drawing.sink))) {
+    s.draw_offered = true;
+    s.live.on_left([&s] {  // Esc or the overlay closing ended drawing: [ DRAW ] is no longer inverted
+      s.raise_bar();
+      if (s.bar) InvalidateRect(s.bar, nullptr, FALSE);
+    });
+    if (s.bar) s.layout();  // wider, with [ DRAW ]
+  }
 }
 
 bool SessionUi::has_bar() const { return impl_->bar != nullptr; }
@@ -339,6 +404,7 @@ void SessionUi::show(int64_t qpc_start) {
   s.qpc_start = qpc_start;
   constexpr UINT kShow = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
   if (s.border) SetWindowPos(s.border, HWND_TOPMOST, 0, 0, 0, 0, kShow);
+  if (s.draw_offered) s.live.show();  // the overlay first: the bar goes over it
   if (s.bar) {
     SetWindowPos(s.bar, HWND_TOPMOST, 0, 0, 0, 0, kShow);
     s.tick();
@@ -346,8 +412,15 @@ void SessionUi::show(int64_t qpc_start) {
   s.shown = true;
 }
 
+void SessionUi::toggle_drawing() { impl_->toggle_drawing(); }
+
+void SessionUi::finish_drawing() { impl_->finish_drawing(); }
+
+bool SessionUi::in_use() const { return impl_->live.in_use(); }
+
 void SessionUi::destroy() {
   Impl& s = *impl_;
+  s.live.destroy();  // windows only: safe while its code is on the stack; the keyboard goes back where it was
   if (s.bar) {
     KillTimer(s.bar, kTickTimer);
     HWND bar = s.bar;

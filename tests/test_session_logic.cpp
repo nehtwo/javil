@@ -10,6 +10,7 @@ TEST(control_bar_label_text) {
   CHECK_EQ(control_bar_label(3'723'000), std::wstring(L"REC 1:02:03"));
   CHECK_EQ(control_bar_stop_label(), std::wstring(L"[ STOP ]"));
 }
+TEST(control_bar_draw_label_text) { CHECK_EQ(control_bar_draw_label(), std::wstring(L"[ DRAW ]")); }
 TEST(rec_dot_blinks_at_1_hz) {  // on 500 ms, off 500 ms: one blink a second, never faster
   CHECK(rec_dot_on(0, true));
   CHECK(rec_dot_on(499, true));

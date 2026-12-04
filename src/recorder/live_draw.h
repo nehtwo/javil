@@ -42,8 +42,13 @@ class LiveDraw {
   void set_drawing(bool on);
   // Runs (on this thread) when drawing ends by itself: Esc, or the overlay being closed. Not for set_drawing(false).
   void on_left(std::function<void()> cb);
-  void finish();   // commits text being typed and sends the last snapshot (before the recording stops)
-  void destroy();  // safe twice
+  // Commits text being typed and sends the last snapshot (before the recording stops). An open colour dialog is
+  // cancelled (it closes once the stack unwinds to its loop).
+  void finish();
+  void destroy();  // safe twice; the object stays usable (so it may run while LiveDraw's own code is on the stack)
+  // LiveDraw's code is on this thread's stack (e.g. its colour dialog's modal loop is dispatching): the object must
+  // not be deleted or created again until it returns.
+  bool in_use() const;
   HWND overlay() const;  // for z-order: the REC bar is raised above it
 
   struct Impl;

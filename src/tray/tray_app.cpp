@@ -173,7 +173,13 @@ std::optional<TrayEvent> apply(Tray& t, const TrayAction& a) {
         } else if constexpr (std::is_same_v<T, SendStop>) {
           if (t.recorder_wnd) PostMessageW(t.recorder_wnd, WM_JAVIL_STOP, 0, 0);  // never SendMessage: no deadlock
         } else if constexpr (std::is_same_v<T, SendDraw>) {
-          if (t.recorder_wnd) PostMessageW(t.recorder_wnd, WM_JAVIL_DRAW, 0, 0);  // only to our own recorder
+          if (t.recorder_wnd) {  // only to our own recorder
+            // The hotkey gave the tray the foreground right; drawing takes the keyboard, so the recorder gets it.
+            DWORD pid = 0;
+            GetWindowThreadProcessId(t.recorder_wnd, &pid);
+            if (pid) AllowSetForegroundWindow(pid);
+            PostMessageW(t.recorder_wnd, WM_JAVIL_DRAW, 0, 0);
+          }
         } else if constexpr (std::is_same_v<T, SpawnSettings>) {
           t.settings_proc = start_process(own_exe_path(), x.intro ? L"--settings --intro" : L"--settings");
           if (!t.settings_proc) return SettingsExited{};

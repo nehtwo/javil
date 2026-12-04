@@ -77,6 +77,7 @@ struct Shot {
   // GIF mode (--gif): the selection is recorded, then edited here as it plays.
   bool gif = false;
   ThemeId theme = ThemeId{};
+  bool drawing = false;  // drawing while recording ([recording] drawing, read when the editor opens)
   GifClip clip;
   std::unique_ptr<GifRecorder> recorder;
   GifBarState gb;
@@ -471,8 +472,21 @@ void set_playing(Shot& s, bool on) {
 void finish_recording(Shot& s, GifRecorder::End why) {
   if (s.phase != Shot::Phase::Recording) return;
   if (s.recorder) {
-    s.recorder->stop();
+    s.recorder->stop();  // safe while live drawing's code is on the stack: it only finishes and destroys windows
+    if (s.recorder->in_use()) {
+      // Delivered by live drawing's colour dialog loop (stop() has closed the dialog): the recorder is deleted, and
+      // the editor opens, once that code has returned.
+      PostMessageW(s.hwnd, kMsgGifDone, why, 0);
+      return;
+    }
     s.recorder.reset();
+  }
+  if (s.drawing) {
+    // Live drawing may have changed the tool options in [shot] meanwhile: the editor goes on from them (and saves
+    // them at close). The GIF's LOW / HIGH stays the editor's own.
+    const GifQuality q = s.set.gif_quality;
+    s.set = load_shot_settings(s.ini);
+    s.set.gif_quality = q;
   }
   if (s.clip.count() == 0) {
     close_shot(s);
@@ -589,7 +603,7 @@ void start_recording(Shot& s, RectI sel) {
   const std::vector<MonitorInfo> mons = enumerate_monitors(false);
   const CaptureTarget target{CaptureMode::Region, r, 0, 0, monitors_touching(r, mons)};
   s.recorder = std::make_unique<GifRecorder>();
-  if (FAILED(s.recorder->start(target, s.theme, s.clip, s.hwnd, kMsgGifDone))) {
+  if (FAILED(s.recorder->start(target, s.theme, s.clip, s.hwnd, kMsgGifDone, s.drawing, s.ini))) {
     s.recorder.reset();
     s.phase = Shot::Phase::Selecting;
     ShowWindow(s.hwnd, SW_SHOW);
@@ -1032,6 +1046,7 @@ void load_state(Shot& s) {
   const Settings settings = load_settings(settings_path());
   s.pal = palette_for(settings.theme);
   s.theme = settings.theme;
+  s.drawing = settings.drawing;
   s.ini = settings_path();
   s.set = load_shot_settings(s.ini);
   s.save_dir = choose_save_dir(settings.save_dir, default_save_dir(), ensure_dir).dir;

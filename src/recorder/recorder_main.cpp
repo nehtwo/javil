@@ -49,10 +49,12 @@ struct TrayLink {
   void send_result(const RecordResultMsg& r) { send(kCopyResult, &r, sizeof r); }
 };
 
-// What WM_JAVIL_STOP and [ STOP ] set; the recorder's message window and the session loop read it.
+// What WM_JAVIL_STOP and [ STOP ] set; the recorder's message window and the session loop read it. `ui` is the
+// session's bar and live drawing from its creation until the recording finishes (WM_JAVIL_DRAW goes to it).
 struct StopState {
   bool picking = false;
   bool requested = false;
+  SessionUi* ui = nullptr;
 };
 StopState g_stop;
 
@@ -60,6 +62,13 @@ LRESULT CALLBACK recorder_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   if (msg == WM_JAVIL_STOP) {
     g_stop.requested = true;
     if (g_stop.picking) cancel_picker();  // Stop while choosing: a cancel, silent like Esc
+    // Text being typed goes into the recording, and a colour dialog open in live drawing closes, so the stack
+    // unwinds to the session loop, which stops.
+    if (g_stop.ui) g_stop.ui->finish_drawing();
+    return 0;
+  }
+  if (msg == WM_JAVIL_DRAW) {  // the DRAW key: drawing on or off (only toggles; nothing is made or deleted here)
+    if (g_stop.ui && !g_stop.requested) g_stop.ui->toggle_drawing();
     return 0;
   }
   return DefWindowProcW(hwnd, msg, wp, lp);
@@ -171,8 +180,13 @@ int record(CaptureMode initial, TrayLink& link) {
   GetLocalTime(&now);
   const std::wstring path = unique_clip_path(dir.dir, now, file_exists);
 
+  // Before the bar, which hands it the live drawing marks (and is destroyed before it).
+  VideoSession session;
   SessionUi ui;
-  ui.create(*target, settings.theme, [] { g_stop.requested = true; });
+  ui.create(*target, settings.theme, [] { g_stop.requested = true; },
+            {settings.drawing, settings_path(), [&session](std::shared_ptr<const MarksSnapshot> m) {
+               session.set_marks(std::move(m));
+             }});
   if (!ui.has_bar() && !link.tray) {  // nothing could stop the recording: do not start it
     OutputDebugStringW(L"javil: no control bar and no tray, not recording\n");
     return 3;
@@ -181,7 +195,6 @@ int record(CaptureMode initial, TrayLink& link) {
   CameraWindow cam_window;
   if (settings.camera && settings.camera_on_screen) cam_window.create(*target, settings, camera);
 
-  VideoSession session;
   KeepAwake awake;  // no sleep and no display time-out while recording
   int rc = 0;
   bool finished = false, ending = false;
@@ -190,6 +203,8 @@ int record(CaptureMode initial, TrayLink& link) {
   const auto finish = [&] {
     if (finished) return;
     finished = true;
+    g_stop.ui = nullptr;
+    ui.finish_drawing();  // text being typed and the last marks go into the video before it stops
     cam_window.destroy();
     ui.destroy();
     session.stop();
@@ -226,6 +241,7 @@ int record(CaptureMode initial, TrayLink& link) {
     link.send_result(failed_result(warnings | session.warnings(), L""));
     return 4;
   }
+  g_stop.ui = &ui;  // WM_JAVIL_DRAW and WM_JAVIL_STOP reach the bar from now until finish()
   link.send(kCopyRecordingStarted, nullptr, 0);
   // Not when the video went without the camera (it could not be drawn there), or the window would show what the clip
   // lacks; a camera failing later hides it.

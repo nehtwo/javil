@@ -1,20 +1,32 @@
 #pragma once
-// What is on screen while recording, recorder process only: a 2px `highlight` border around a Region or
-// Desktop target, and the control bar `● REC 00:42  [ STOP ]` styled as a QRush title bar. Every window is excluded
-// from screen capture; one that cannot be is never shown. All windows live on the calling (UI) thread.
+// What is on screen while recording (the recorder process for videos, the GIF editor for GIFs): a 2px `highlight`
+// border around a Region or Desktop target, and the control bar `● REC 00:42  [ STOP ]` styled as a QRush title bar;
+// with drawing while recording, `● REC 00:42  [ DRAW ]  [ STOP ]` and the live drawing windows (LiveDraw). Every
+// window is excluded from screen capture; one that cannot be is never shown. All windows live on the calling (UI)
+// thread.
 #include <windows.h>
 
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <string>
 
 #include "core/picker_logic.h"  // CaptureTarget
 #include "core/theme.h"
+#include "recorder/live_draw.h"
 
 namespace javil {
 
 // The control bar's window class. Live drawing finds the bar on its thread by it, to keep its windows off the bar.
 inline constexpr wchar_t kRecBarClass[] = L"javil.session.bar";
+
+// Drawing while recording: offered when `enabled` and LiveDraw can be created. `ini` is settings.ini (the tool
+// options in [shot]); `sink` takes each new marks snapshot for the recording.
+struct SessionDrawing {
+  bool enabled = false;
+  std::wstring ini;
+  LiveDraw::Sink sink;
+};
 
 class SessionUi {
  public:
@@ -24,16 +36,25 @@ class SessionUi {
   SessionUi& operator=(const SessionUi&) = delete;
 
   // Creates the windows, hidden. `on_stop` runs (on this thread) when [ STOP ] is clicked, or when the bar is closed
-  // or destroyed by anything but destroy(). COM (STA) must be
-  // initialised on this thread (the bar draws with Gfx).
-  void create(const CaptureTarget& target, ThemeId theme, std::function<void()> on_stop);
+  // or destroyed by anything but destroy(); drawing is finished (finish_drawing) first. COM (STA) must be
+  // initialised on this thread (the bar draws with Gfx). With drawing off, or LiveDraw failing, the bar is exactly as
+  // without drawing.
+  void create(const CaptureTarget& target, ThemeId theme, std::function<void()> on_stop,
+              SessionDrawing drawing = {});
   // The control bar exists (created and excluded from capture). Without it the recording can only be stopped from
   // the tray.
   bool has_bar() const;
   // Shows the windows; the bar's clock counts from `qpc_start`. The bar redraws every 500 ms while its dot blinks
   // (1 Hz), every second when animations are off: its only timer.
   void show(int64_t qpc_start);
-  // Destroys every window. Safe to call twice.
+  // Drawing on or off, as [ DRAW ] does; the bar is raised over the overlay. No-op when drawing is not offered or
+  // before show().
+  void toggle_drawing();
+  // Commits text being typed and hands over the last snapshot (LiveDraw::finish): before the recording stops.
+  void finish_drawing();
+  // Live drawing's code is on the stack (LiveDraw::in_use): this object must not be deleted until it returns.
+  bool in_use() const;
+  // Destroys every window. Safe to call twice, and while in_use() (the object itself stays).
   void destroy();
 
   struct Impl;
