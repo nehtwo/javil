@@ -19,6 +19,7 @@ enum SettingsCtl : int {
   kCtlRes,
   kCtlFps,
   kCtlQuality,
+  kCtlDrawing,
   kCtlMic,
   kCtlMicTest,
   kCtlMicDevice,

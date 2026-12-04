@@ -276,6 +276,8 @@ Open Settings from the tray menu (or launch `javil.exe` a second time). Changes 
 - **Quality:** Standard (default), High or Max: the H.264 video bitrate the encoder aims for. At 1080p and 60 fps
   that is about 15, 25 and 40 Mbps; it scales with the output size and frame rate, between 4 and 100 Mbps. It is an
   average, so still screens use less. High and Max keep fast games sharper, with bigger files.
+- **Drawing while recording:** **DRAWING WHILE RECORDING** (on by default) lets the DRAW ON SCREEN key start live
+  drawing over the recorded area. Turn it off and the key does nothing during a recording.
 - **Audio:** Microphone, Application Sound (one app's audio, by default the recorded window's app) and All System
   Sounds. All are off by default. Everything is mixed into one AAC track.
   The drop-down next to Microphone picks **DEFAULT MICROPHONE** (whatever Windows uses) or one microphone by name. If
@@ -290,7 +292,8 @@ Open Settings from the tray menu (or launch `javil.exe` a second time). Changes 
   is 16:9 (default), 4:3 or 1:1, **SIZE** is SMALL, MEDIUM (default) or LARGE, and **POSITION** picks a corner (bottom
   right by default) from a list that previews the camera, live, where it would sit. **SHOW ME ON SCREEN WHILE
   RECORDING** (on by default) also shows the camera on screen while you record.
-- **Keybinds:** click a box, press the new combination. Esc cancels, Backspace clears.
+- **Keybinds:** click a box, press the new combination. Esc cancels, Backspace clears. DRAW ON SCREEN is the key for
+  live drawing while recording.
 - **Theme:** Monochrome (default), Blue Screen, Terminal, Radiation and Paper (light). The window's background
   art, an Annunciation woodcut, is dithered in the theme's own colours, so it changes with the theme.
 - **Save to:** the folder for clips.

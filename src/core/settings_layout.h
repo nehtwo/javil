@@ -12,7 +12,7 @@
 
 namespace javil {
 
-inline constexpr int kSettingsW = 444, kSettingsH = 921;
+inline constexpr int kSettingsW = 444, kSettingsH = 941;
 inline constexpr int kSettingsBorder = 2, kSettingsTitleBottom = 26;  // title strip is y 2..26
 inline constexpr int kFocusMargin = 4;                               // the focus outline paints 4 px outside a rect
 inline constexpr size_t kPickerLabelChars = 38;                      // longest app picker label
@@ -35,6 +35,7 @@ struct SettingsLayout {
   std::array<RectI, kResolutionCount> res{};
   std::vector<RectI> fps;
   RectI quality_label;
+  RectI drawing;  // [ ] DRAWING WHILE RECORDING, under the quality presets
   std::array<RectI, kQualityCount> quality{};
   RectI mic, app_sound, picker, sys_sound;
   RectI mic_device;           // the chosen microphone, under MICROPHONE

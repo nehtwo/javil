@@ -106,6 +106,7 @@ std::vector<Placed> content_widgets(const SettingsView& v, const ViewMetrics& m)
     c.checked = on;
     c.focus = v.focus == ctl;
   };
+  check(kCtlDrawing, l.drawing, L"DRAWING WHILE RECORDING", v.s.drawing);
   check(kCtlMic, l.mic, L"MICROPHONE", v.s.mic);
   Button& test = add<Button>(out, {kCtlMicTest, 0}, m.content(l.mic_test));
   test.label = v.mic_test == MicTestState::Opening || v.mic_test == MicTestState::Running ? L"STOP" : L"TEST";
@@ -363,6 +364,7 @@ RectI focus_rect(const SettingsView& v, int ctl) {
   if (ctl == kCtlQuality) return l.quality[size_t(v.s.quality)];
   if (ctl >= kCtlKey0 && ctl < kCtlKey0 + kHotkeyActionCount) return l.key_box[size_t(ctl - kCtlKey0)];
   switch (ctl) {
+    case kCtlDrawing: return l.drawing;
     case kCtlMic: return l.mic;
     case kCtlMicTest: return l.mic_test;
     case kCtlMicDevice: return l.mic_device;

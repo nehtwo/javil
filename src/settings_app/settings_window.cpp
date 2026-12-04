@@ -602,6 +602,7 @@ void activate(App& a, CtlRef t, int x) {
       if (s.camera_size == CameraSize(t.sub)) return;
       s.camera_size = CameraSize(t.sub);
       break;
+    case kCtlDrawing: s.drawing = !s.drawing; break;
     case kCtlMic: s.mic = !s.mic; break;
     case kCtlMicTest: toggle_mic_test(a); return;
     case kCtlMicDevice: open_list(a, PopupKind::MicDevice); return;

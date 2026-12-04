@@ -221,3 +221,31 @@ TEST(settings_list_popup_under_a_button) {
   CHECK_EQ(p.rect.t, l.mic_device.b + 4);
   CHECK(p.rect.r <= l.cards[1].frame.r);
 }
+
+TEST(settings_layout_drawing_tick_box) {
+  const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
+  const RectI in = inner(l.cards[0].frame);
+  CHECK(inside(grow(l.drawing, kFocusMargin), in));
+  CHECK(l.drawing.t >= l.quality[0].b);
+  CHECK_EQ(l.drawing.w(), body_text_w(23 + 4) + 8);  // "DRAWING WHILE RECORDING"
+  CHECK_EQ(l.drawing.l, l.mic.l);                     // tick boxes share one left edge
+  CHECK_EQ(l.drawing.h(), l.camera_on_screen.h());
+  const auto controls = settings_controls(l);
+  bool listed = false;
+  for (RectI c : controls) listed |= c.l == l.drawing.l && c.t == l.drawing.t && c.r == l.drawing.r && c.b == l.drawing.b;
+  CHECK(listed);
+  CHECK(l.cards[1].legend.t >= l.cards[0].frame.b);
+}
+
+TEST(settings_layout_all_inside_for_the_new_height) {
+  const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
+  CHECK_EQ(kSettingsH, 941);
+  const RectI win{kSettingsBorder, kSettingsTitleBottom, kSettingsW - kSettingsBorder, kSettingsH - kSettingsBorder};
+  for (RectI r : settings_controls(l)) CHECK(inside(grow(r, kFocusMargin), win));
+  CHECK(inside(l.cards[4].frame, win));
+  CHECK(inside(grow(l.saved, 12), {0, 0, kSettingsW, kSettingsH - kSettingsBorder}));
+  // The eighth key row (DRAW ON SCREEN) sits inside the KEYBINDS card.
+  CHECK_EQ(kHotkeyActionCount, 8);
+  CHECK(inside(grow(l.key_box[7], kFocusMargin), inner(l.cards[3].frame)));
+  CHECK(inside(l.key_label[7], inner(l.cards[3].frame)));
+}
