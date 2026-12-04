@@ -13,6 +13,7 @@
 #include <optional>
 #include <thread>
 
+#include "core/annotator.h"
 #include "core/format.h"
 #include "core/gif_logic.h"
 #include "core/intro_logic.h"
@@ -58,7 +59,7 @@ struct Shot {
   std::wstring ini;
   std::wstring save_dir;
   ShotUi ui;
-  ShotDoc doc;
+  Annotator ann{set, [](TextItem& t) { measure_text(t); }};  // the tools' input, shared with live drawing
 
   enum class Phase { Selecting, Recording, Editing } phase = Phase::Selecting;
   RectI sel{};
@@ -66,12 +67,6 @@ struct Shot {
   POINT down{}, cursor{};
   RectI hover_win{};
 
-  ShotTool tool = ShotTool::None;
-  bool drawing = false, shaping = false, erasing = false, typing = false;
-  Stroke live_stroke;
-  PointF last;
-  Shape live_shape;
-  TextItem live_text;
   bool caret_on = true;
   bool slider_drag = false;
   int slider_row = 0;
@@ -176,13 +171,6 @@ void plate(Gfx& g, const Palette& pal, const std::wstring& text, int cx, int top
   g.text(text, r, pal.highlight, st);
 }
 
-std::optional<ShotItem> live_item(const Shot& s) {
-  if (s.drawing) return ShotItem{s.live_stroke};
-  if (s.shaping) return ShotItem{s.live_shape};
-  if (s.typing) return ShotItem{s.live_text};
-  return std::nullopt;
-}
-
 void paint_shot(Gfx& g, Shot& s) {
   ID2D1RenderTarget* rt = g.target();
   if (!rt) return;
@@ -219,23 +207,24 @@ void paint_shot(Gfx& g, Shot& s) {
       rt->DrawBitmap(f, D2D1::RectF(float(s.sel.l), float(s.sel.t), float(s.sel.r), float(s.sel.b)), 1.0f,
                      D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
   }
-  const std::optional<ShotItem> live = live_item(s);
-  draw_items(rt, s.doc.items(), live ? &*live : nullptr, 0, 0);
-  if (s.typing && s.caret_on) {
+  const std::optional<ShotItem> live = s.ann.live();
+  draw_items(rt, s.ann.doc().items(), live ? &*live : nullptr, 0, 0);
+  const TextItem* typed = s.ann.typing() && live ? std::get_if<TextItem>(&*live) : nullptr;
+  if (typed && s.caret_on) {
     // The caret after the last character of the last line.
-    TextItem whole = s.live_text;
+    TextItem whole = *typed;
     measure_text(whole);
-    const size_t nl = s.live_text.text.find_last_of(L'\n');
-    const int lines = 1 + int(std::count(s.live_text.text.begin(), s.live_text.text.end(), L'\n'));
-    TextItem last = s.live_text;
-    last.text = nl == std::wstring::npos ? s.live_text.text : s.live_text.text.substr(nl + 1);
-    const float x = s.live_text.pos.x + (last.text.empty() ? 0.0f : (measure_text(last), last.w));
+    const size_t nl = typed->text.find_last_of(L'\n');
+    const int lines = 1 + int(std::count(typed->text.begin(), typed->text.end(), L'\n'));
+    TextItem last = *typed;
+    last.text = nl == std::wstring::npos ? typed->text : typed->text.substr(nl + 1);
+    const float x = typed->pos.x + (last.text.empty() ? 0.0f : (measure_text(last), last.w));
     const float line_h = whole.h / float(lines);
-    const float y = s.live_text.pos.y + line_h * float(lines - 1);
+    const float y = typed->pos.y + line_h * float(lines - 1);
     g.fill({int(x) + 1, int(y + line_h * 0.12f), int(x) + 1 + std::max(2, int(scale * 2)), int(y + line_h * 0.92f)},
-           s.live_text.colour);
+           typed->colour);
   }
-  if (s.tool == ShotTool::Eraser && inside(s.sel, s.cursor.x, s.cursor.y) && !inside(s.ui.bar, s.cursor.x, s.cursor.y) &&
+  if (s.ann.tool() == ShotTool::Eraser && inside(s.sel, s.cursor.x, s.cursor.y) && !inside(s.ui.bar, s.cursor.x, s.cursor.y) &&
       !inside(s.ui.gif_bar, s.cursor.x, s.cursor.y)) {
     // The eraser's reach, as a ring.
     ComPtr<ID2D1SolidColorBrush> a, b;
@@ -249,10 +238,10 @@ void paint_shot(Gfx& g, Shot& s) {
   rt->PopAxisAlignedClip();
   g.frame(s.sel, s.pal.highlight, std::max(2, int(2 * scale)));
 
-  paint_toolbar(g, s.ui, s.pal, s.tool, s.doc.can_undo());
+  paint_toolbar(g, s.ui, s.pal, s.ann.tool(), s.ann.doc().can_undo());
   if (s.gif) paint_gif_bar(g, s.ui, s.pal, s.gb, s.gif_drag != GifHit::None ? s.gif_drag : s.gif_hover);
   paint_menu(g, s.ui, s.pal, s.set);
-  const bool busy = s.drawing || s.shaping || s.erasing || s.gif_drag != GifHit::None;
+  const bool busy = s.ann.busy() || s.gif_drag != GifHit::None;
   if (!s.toast.empty()) {
     paint_tip(g, s.ui, s.pal, s.toast, s.ui.bar);
   } else if (s.ui.hover_button >= 0 && !busy) {
@@ -283,7 +272,7 @@ ShotImage export_image(const Shot& s) {
       D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
   if (SUCCEEDED(g.target()->CreateBitmap(D2D1::SizeU(UINT(r.w()), UINT(r.h())), crop.data(), UINT(r.w() * 4), bp, &b)))
     g.target()->DrawBitmap(b.Get(), D2D1::RectF(0, 0, float(r.w()), float(r.h())));
-  draw_items(g.target(), s.doc.items(), nullptr, float(-r.l), float(-r.t));
+  draw_items(g.target(), s.ann.doc().items(), nullptr, float(-r.l), float(-r.t));
   if (FAILED(g.end()) || !g.read_pixels(img.px)) return {};
   img.w = r.w();
   img.h = r.h();
@@ -301,15 +290,21 @@ void set_toast(Shot& s, const std::wstring& text) {
   redraw(s);
 }
 
-void commit_text(Shot& s) {
-  if (!s.typing) return;
-  s.typing = false;
+// Typing ended (committed or dropped): the caret stops blinking.
+void typing_ended(Shot& s) {
   if (s.hwnd) KillTimer(s.hwnd, kCaretTimer);
-  if (!s.live_text.text.empty()) {
-    measure_text(s.live_text);
-    s.doc.add(s.live_text);
-  }
   redraw(s);
+}
+
+void commit_text(Shot& s) {
+  if (s.ann.commit_text()) typing_ended(s);
+}
+
+// After a keystroke: the caret shows and its blink starts over.
+void restart_caret(Shot& s) {
+  if (!s.ann.caret_reset()) return;
+  s.caret_on = true;
+  if (s.hwnd) SetTimer(s.hwnd, kCaretTimer, 500, nullptr);
 }
 
 // ---- GIF editing -------------------------------------------------------------------------------------------------
@@ -318,7 +313,7 @@ void commit_text(Shot& s) {
 // over `frame` (opaque, out-sized) when given. Empty when there is nothing to draw.
 std::vector<uint32_t> gif_layer(const Shot& s, Size out, const std::vector<uint32_t>* frame) {
   std::vector<uint32_t> px;
-  if ((!frame && !has_ink(s.doc.items())) || out.w <= 0 || out.h <= 0 || s.sel.w() <= 0 || s.sel.h() <= 0) return px;
+  if ((!frame && !has_ink(s.ann.doc().items())) || out.w <= 0 || out.h <= 0 || s.sel.w() <= 0 || s.sel.h() <= 0) return px;
   Gfx g;
   if (!g.init_wic(UINT(out.w), UINT(out.h))) return px;
   g.begin();
@@ -331,7 +326,7 @@ std::vector<uint32_t> gif_layer(const Shot& s, Size out, const std::vector<uint3
       g.target()->DrawBitmap(b.Get(), D2D1::RectF(0, 0, float(out.w), float(out.h)));
   }
   g.target()->SetTransform(D2D1::Matrix3x2F::Scale(float(out.w) / float(s.sel.w()), float(out.h) / float(s.sel.h())));
-  draw_items(g.target(), s.doc.items(), nullptr, float(-s.sel.l), float(-s.sel.t));
+  draw_items(g.target(), s.ann.doc().items(), nullptr, float(-s.sel.l), float(-s.sel.t));
   g.target()->SetTransform(D2D1::Matrix3x2F::Identity());
   if (FAILED(g.end()) || !g.read_pixels(px)) px.clear();
   return px;
@@ -549,16 +544,6 @@ void step_frame(Shot& s, int d) {
   redraw(s);
 }
 
-void sync_live_text(Shot& s) {
-  if (!s.typing) return;
-  s.live_text.font = s.set.text.font;
-  s.live_text.size = s.set.text.size;
-  s.live_text.colour = s.set.text.colour;
-  s.live_text.opacity = s.set.text.opacity;
-  s.live_text.bold = s.set.text.bold;
-  s.live_text.italic = s.set.text.italic;
-}
-
 void open_menu(Shot& s, ShotTool t) {
   layout_menu(s.ui, t);
   s.ui.menu_open = s.animate ? 0.0f : 1.0f;
@@ -569,12 +554,12 @@ void open_menu(Shot& s, ShotTool t) {
 
 void pick_tool(Shot& s, ShotTool t) {
   commit_text(s);
-  if (s.tool == t) {
+  if (s.ann.tool() == t) {
     // The same tool again: its menu folds away or comes back; the tool stays.
     if (s.ui.menu_tool == t) layout_menu(s.ui, ShotTool::None);
     else open_menu(s, t);
   } else {
-    s.tool = t;
+    s.ann.set_tool(t);
     open_menu(s, t);
   }
   redraw(s);
@@ -630,7 +615,7 @@ void do_action(Shot& s, Btn b) {
   commit_text(s);
   switch (b) {
     case Btn::Undo:
-      if (s.doc.undo()) redraw(s);
+      if (s.ann.undo()) redraw(s);
       return;
     case Btn::Close: close_shot(s); return;
     default: break;
@@ -668,7 +653,7 @@ void do_action(Shot& s, Btn b) {
 
 void pick_custom_colour(Shot& s) {
   static COLORREF custom[16]{};
-  const Rgb cur = colour_value(s.set, s.tool);
+  const Rgb cur = colour_value(s.set, s.ann.tool());
   CHOOSECOLORW cc{};
   cc.lStructSize = sizeof cc;
   cc.hwndOwner = s.hwnd;
@@ -676,8 +661,8 @@ void pick_custom_colour(Shot& s) {
   cc.lpCustColors = custom;
   cc.Flags = CC_FULLOPEN | CC_RGBINIT;
   if (ChooseColorW(&cc)) {
-    set_colour(s.set, s.tool, {GetRValue(cc.rgbResult), GetGValue(cc.rgbResult), GetBValue(cc.rgbResult)});
-    sync_live_text(s);
+    set_colour(s.set, s.ann.tool(), {GetRValue(cc.rgbResult), GetGValue(cc.rgbResult), GetBValue(cc.rgbResult)});
+    s.ann.sync_text_style();
   }
 }
 
@@ -693,20 +678,20 @@ bool click_ui(Shot& s, int x, int y) {
     }
     case UiHit::Chip:
       set_chip(s.set, s.ui.menu_tool, h.row, h.index);
-      sync_live_text(s);
+      s.ann.sync_text_style();
       redraw(s);
       return true;
     case UiHit::Slider:
       s.slider_drag = true;
       s.slider_row = h.row;
       set_slider(s.set, s.ui.menu_tool, h.row, h.value);
-      sync_live_text(s);
+      s.ann.sync_text_style();
       SetCapture(s.hwnd);
       redraw(s);
       return true;
     case UiHit::Swatch:
       set_colour(s.set, s.ui.menu_tool, swatch(h.index));
-      sync_live_text(s);
+      s.ann.sync_text_style();
       redraw(s);
       return true;
     case UiHit::CustomColour: pick_custom_colour(s); redraw(s); return true;
@@ -722,7 +707,7 @@ bool click_ui(Shot& s, int x, int y) {
     case UiHit::FontRow:
       if (h.index < int(s.ui.fonts.size())) s.set.text.font = s.ui.fonts[size_t(h.index)];
       s.ui.fonts_open = false;
-      sync_live_text(s);
+      s.ann.sync_text_style();
       redraw(s);
       return true;
     case UiHit::MenuBody: return true;
@@ -739,97 +724,19 @@ bool click_ui(Shot& s, int x, int y) {
 PointF pf(int x, int y) { return {float(x), float(y)}; }
 
 void start_tool(Shot& s, int x, int y) {
-  const PointF p = pf(x, y);
-  switch (s.tool) {
-    case ShotTool::Draw:
-    case ShotTool::Marker: {
-      Stroke st;
-      st.pts = {p};
-      if (s.tool == ShotTool::Draw) {
-        st.brush = s.set.draw.brush;
-        st.size = s.set.draw.size;
-        st.colour = s.set.draw.colour;
-        st.opacity = s.set.draw.opacity;
-      } else {
-        st.marker = s.set.marker.type == MarkerType::Marker;
-        st.highlighter = !st.marker;
-        st.size = s.set.marker.size;
-        st.colour = s.set.marker.colour;
-        st.opacity = s.set.marker.opacity;
-      }
-      s.live_stroke = st;
-      s.last = p;
-      s.drawing = true;
-      break;
-    }
-    case ShotTool::Shape: {
-      Shape sh;
-      sh.kind = s.set.shape.kind;
-      sh.line = s.set.shape.line;
-      sh.head = s.set.shape.head;
-      sh.thickness = s.set.shape.thickness;
-      sh.colour = s.set.shape.colour;
-      sh.opacity = s.set.shape.opacity;
-      sh.filled = s.set.shape.filled;
-      sh.a = sh.b = p;
-      s.live_shape = sh;
-      s.shaping = true;
-      break;
-    }
-    case ShotTool::Eraser:
-      s.doc.begin_change();
-      if (s.set.eraser.whole) erase_items_at(s.doc.changing(), p, s.set.eraser.size / 2);
-      else begin_erase_mark(s.doc.changing(), p, s.set.eraser.size);
-      s.erasing = true;
-      break;
-    case ShotTool::Text:
-      commit_text(s);
-      s.live_text = TextItem{};
-      s.live_text.pos = {p.x, p.y - s.set.text.size * 0.6f};  // the click is about the middle of the first line
-      s.typing = true;
-      sync_live_text(s);
-      s.caret_on = true;
-      if (s.hwnd) SetTimer(s.hwnd, kCaretTimer, 500, nullptr);
-      break;
-    default: return;
-  }
-  if (s.hwnd && s.tool != ShotTool::Text) SetCapture(s.hwnd);
+  if (!s.ann.press(pf(x, y))) return;
+  restart_caret(s);
+  if (s.hwnd && s.ann.tool() != ShotTool::Text) SetCapture(s.hwnd);
   redraw(s);
 }
 
 void move_tool(Shot& s, int x, int y, bool shift) {
-  const PointF p = pf(x, y);
-  if (s.drawing) {
-    const float smooth = s.tool == ShotTool::Draw ? s.set.draw.smooth : 0.3f;
-    const PointF sm = smooth_point(s.last, p, smooth);
-    if (far_enough(s.live_stroke.pts.back(), sm, std::max(1.5f, s.live_stroke.size * 0.12f))) s.live_stroke.pts.push_back(sm);
-    s.last = sm;
-    redraw(s);
-  } else if (s.shaping) {
-    s.live_shape.b = shift ? constrain_shape(s.live_shape.kind, s.live_shape.a, p) : p;
-    redraw(s);
-  } else if (s.erasing) {
-    if (s.set.eraser.whole) erase_items_at(s.doc.changing(), p, s.set.eraser.size / 2);
-    else extend_erase_mark(s.doc.changing(), p);
-    redraw(s);
-  }
+  s.ann.move(pf(x, y), shift);
+  redraw(s);
 }
 
 void end_tool(Shot& s, int x, int y) {
-  if (s.drawing) {
-    s.drawing = false;
-    const PointF p = pf(x, y);
-    if (far_enough(s.live_stroke.pts.back(), p, 1.0f)) s.live_stroke.pts.push_back(p);  // reach the pointer
-    s.doc.add(s.live_stroke);
-  } else if (s.shaping) {
-    s.shaping = false;
-    const PointF d{s.live_shape.b.x - s.live_shape.a.x, s.live_shape.b.y - s.live_shape.a.y};
-    if (std::abs(d.x) + std::abs(d.y) > 3) s.doc.add(s.live_shape);
-  } else if (s.erasing) {
-    s.erasing = false;
-    if (!s.set.eraser.whole) drop_idle_erase_mark(s.doc.changing());
-    s.doc.end_change();
-  }
+  s.ann.release(pf(x, y));
   if (GetCapture() == s.hwnd) ReleaseCapture();
   redraw(s);
 }
@@ -863,7 +770,7 @@ void on_key(Shot& s, UINT vk) {
     else if (ctrl && vk == 'A') enter_editing(s, {0, 0, s.grab.virt.w(), s.grab.virt.h()});
     return;
   }
-  if (s.gif && !s.typing && !ctrl) {
+  if (s.gif && !s.ann.typing() && !ctrl) {
     if (vk == VK_SPACE) {
       set_playing(s, !s.gb.playing);
       return;
@@ -874,7 +781,7 @@ void on_key(Shot& s, UINT vk) {
     }
   }
   if (vk == VK_ESCAPE) {
-    if (s.typing) commit_text(s);
+    if (s.ann.typing()) commit_text(s);
     else if (s.ui.fonts_open) {
       s.ui.fonts_open = false;
       redraw(s);
@@ -888,27 +795,32 @@ void on_key(Shot& s, UINT vk) {
     case 'P': do_action(s, Btn::Print); break;
     case 'G': do_action(s, Btn::Google); break;
     case 'Z':
-      if (s.typing) {  // undo while typing drops the text being typed
-        s.typing = false;
-        redraw(s);
-      } else if (shift ? s.doc.redo() : s.doc.undo()) {
+      // While typing, undo (with or without Shift) drops the text being typed.
+      if (s.ann.typing()) {
+        s.ann.undo();
+        typing_ended(s);
+      } else if (shift ? s.ann.redo() : s.ann.undo()) {
         redraw(s);
       }
       break;
     case 'Y':
-      commit_text(s);
-      if (s.doc.redo()) redraw(s);
+      if (s.ann.typing()) {
+        s.ann.redo();  // commits the text first
+        typing_ended(s);
+      } else if (s.ann.redo()) {
+        redraw(s);
+      }
       break;
     case 'V':
-      if (s.typing && OpenClipboard(s.hwnd)) {
+      if (s.ann.typing() && OpenClipboard(s.hwnd)) {
         if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
           if (const wchar_t* t = static_cast<const wchar_t*>(GlobalLock(h))) {
-            for (const wchar_t* c = t; *c; ++c)
-              if (*c != L'\r') s.live_text.text += *c;
+            s.ann.paste(t);
             GlobalUnlock(h);
           }
         }
         CloseClipboard();
+        restart_caret(s);
         redraw(s);
       }
       break;
@@ -916,17 +828,8 @@ void on_key(Shot& s, UINT vk) {
 }
 
 void on_char(Shot& s, wchar_t c) {
-  if (!s.typing) return;
-  if (c == L'\b') {
-    if (!s.live_text.text.empty()) s.live_text.text.pop_back();
-  } else if (c == L'\r') {
-    s.live_text.text += L'\n';
-  } else if (c >= 32) {
-    s.live_text.text += c;
-  } else {
-    return;
-  }
-  s.caret_on = true;
+  if (!s.ann.type(c)) return;
+  restart_caret(s);
   redraw(s);
 }
 
@@ -944,8 +847,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                  hit_gif_bar(s.ui, s.gb, s.cursor.x, s.cursor.y) != GifHit::None) {
         c = IDC_HAND;
       } else if (inside(s.sel, s.cursor.x, s.cursor.y)) {
-        if (s.tool == ShotTool::Text) c = IDC_IBEAM;
-        else if (s.tool != ShotTool::None) c = IDC_CROSS;
+        if (s.ann.tool() == ShotTool::Text) c = IDC_IBEAM;
+        else if (s.ann.tool() != ShotTool::None) c = IDC_CROSS;
       }
       SetCursor(LoadCursorW(nullptr, c));
       return TRUE;
@@ -969,11 +872,11 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       }
       if (s.slider_drag) {
         set_slider(s.set, s.ui.menu_tool, s.slider_row, slider_value_at(s.ui, s.slider_row, x));
-        sync_live_text(s);
+        s.ann.sync_text_style();
         redraw(s);
         return 0;
       }
-      if (s.drawing || s.shaping || s.erasing) {
+      if (s.ann.busy()) {
         move_tool(s, x, y, (wp & MK_SHIFT) != 0);
         return 0;
       }
@@ -986,7 +889,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       s.ui.hover = h;
       s.ui.hover_button = hb;
       s.gif_hover = gh;
-      if (changed || gif_changed || s.tool == ShotTool::Eraser) redraw(s);
+      if (changed || gif_changed || s.ann.tool() == ShotTool::Eraser) redraw(s);
       return 0;
     }
     case WM_LBUTTONDOWN: {
@@ -999,9 +902,9 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (s.phase != Shot::Phase::Editing) return 0;
       if (click_ui(s, x, y)) return 0;
       if (s.gif && click_gif_bar(s, x, y)) return 0;
-      if (inside(s.sel, x, y) && s.tool != ShotTool::None) {
+      if (inside(s.sel, x, y) && s.ann.tool() != ShotTool::None) {
         start_tool(s, x, y);
-      } else if (!s.gif && s.tool == ShotTool::None && !s.doc.can_undo() && s.doc.items().empty() &&
+      } else if (!s.gif && s.ann.tool() == ShotTool::None && !s.ann.doc().can_undo() && s.ann.doc().items().empty() &&
                  !inside(s.sel, x, y)) {
         // Nothing drawn yet: a drag outside starts a new selection.
         s.phase = Shot::Phase::Selecting;
@@ -1031,11 +934,18 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_RBUTTONDOWN:
       if (s.phase == Shot::Phase::Selecting) {
         close_shot(s);
-      } else if (s.typing) {
+      } else if (s.ann.typing()) {
         commit_text(s);
-      } else if (s.tool != ShotTool::None) {  // right-click puts the tool down
-        s.tool = ShotTool::None;
+      } else if (s.ann.tool() != ShotTool::None) {  // right-click puts the tool down
+        s.ann.set_tool(ShotTool::None);
         layout_menu(s.ui, ShotTool::None);
+        redraw(s);
+      }
+      return 0;
+    case WM_CAPTURECHANGED:
+      // The window lost the mouse mid-drag without a button-up: finish the stroke where the pointer was last seen.
+      if (s.ann.busy() && reinterpret_cast<HWND>(lp) != hwnd) {
+        s.ann.release(pf(s.cursor.x, s.cursor.y));
         redraw(s);
       }
       return 0;
@@ -1299,7 +1209,7 @@ bool render_shot_png(const std::wstring& path, ThemeId theme, float scale, const
     st.colour = c;
     for (int i = 0; i <= 24; ++i)
       st.pts.push_back({(300 + i * 12) * scale, (y0 + 18 * std::sin(i * 0.5f)) * scale});
-    s.doc.add(st);
+    s.ann.add(st);
   };
   stroke(BrushType::Round, 260, swatch(3), 5);
   stroke(BrushType::Calligraphy, 320, swatch(8), 12);
@@ -1311,14 +1221,14 @@ bool render_shot_png(const std::wstring& path, ThemeId theme, float scale, const
   hl.colour = swatch(5);
   hl.opacity = 0.45f;
   hl.pts = {{300 * scale, 520 * scale}, {640 * scale, 520 * scale}};
-  s.doc.add(hl);
+  s.ann.add(hl);
   Shape arrow;
   arrow.kind = ShapeKind::Arrow;
   arrow.a = {700 * scale, 600 * scale};
   arrow.b = {900 * scale, 460 * scale};
   arrow.thickness = 5 * scale;
   arrow.colour = swatch(3);
-  s.doc.add(arrow);
+  s.ann.add(arrow);
   Shape rect;
   rect.kind = ShapeKind::RoundedRect;
   rect.line = LineStyle::Dashed;
@@ -1326,7 +1236,7 @@ bool render_shot_png(const std::wstring& path, ThemeId theme, float scale, const
   rect.b = {950 * scale, 380 * scale};
   rect.thickness = 3 * scale;
   rect.colour = swatch(6);
-  s.doc.add(rect);
+  s.ann.add(rect);
   Shape star;
   star.kind = ShapeKind::Star;
   star.filled = true;
@@ -1334,7 +1244,7 @@ bool render_shot_png(const std::wstring& path, ThemeId theme, float scale, const
   star.b = {1140 * scale, 390 * scale};
   star.colour = swatch(4);
   star.opacity = 0.8f;
-  s.doc.add(star);
+  s.ann.add(star);
   TextItem t;
   t.pos = {980 * scale, 560 * scale};
   t.text = L"Look here";
@@ -1343,12 +1253,12 @@ bool render_shot_png(const std::wstring& path, ThemeId theme, float scale, const
   t.bold = true;
   t.colour = swatch(3);
   measure_text(t);
-  s.doc.add(t);
+  s.ann.add(t);
   if (tool == L"eraser") {  // erased: a drag down through the brushes, one across the star, a click on the text,
     // then a stroke drawn afterwards across the first, which shows in full
     auto mark = [&](std::vector<PointF> pts) {
       for (PointF& p : pts) p = {p.x * scale, p.y * scale};
-      s.doc.add(EraseMark{std::move(pts), s.set.eraser.size * scale});
+      s.ann.add(EraseMark{std::move(pts), s.set.eraser.size * scale});
     };
     mark({{420, 230}, {420, 545}});
     mark({{1010, 270}, {1130, 380}});
@@ -1357,7 +1267,7 @@ bool render_shot_png(const std::wstring& path, ThemeId theme, float scale, const
     after.size = 5 * scale;
     after.colour = swatch(4);
     after.pts = {{380 * scale, 480 * scale}, {460 * scale, 480 * scale}};
-    s.doc.add(after);
+    s.ann.add(after);
   }
 
   const std::pair<const wchar_t*, ShotTool> tools[] = {{L"draw", ShotTool::Draw},   {L"marker", ShotTool::Marker},
@@ -1365,12 +1275,12 @@ bool render_shot_png(const std::wstring& path, ThemeId theme, float scale, const
                                                        {L"eraser", ShotTool::Eraser}};
   for (const auto& [key, t2] : tools)
     if (tool == key) {
-      s.tool = t2;
+      s.ann.set_tool(t2);
       layout_menu(s.ui, t2);
       s.ui.menu_open = 1.0f;
     }
   if (tool == L"fonts") {  // the Text menu with its font list open
-    s.tool = ShotTool::Text;
+    s.ann.set_tool(ShotTool::Text);
     layout_menu(s.ui, ShotTool::Text);
     s.ui.menu_open = 1.0f;
     s.ui.fonts = installed_fonts(&s.ui.symbol_fonts);
