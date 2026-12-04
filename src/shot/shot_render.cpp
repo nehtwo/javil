@@ -16,9 +16,9 @@ namespace {
 D2D1_POINT_2F pt(PointF p, float dx, float dy) { return D2D1::Point2F(p.x + dx, p.y + dy); }
 D2D1_COLOR_F col(Rgb c, float a = 1.0f) { return D2D1::ColorF(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, a); }
 
-ComPtr<ID2D1PathGeometry> curve_path(const std::vector<PointF>& pts, float dx, float dy) {
+ComPtr<ID2D1PathGeometry> curve_path(ID2D1Factory* f, const std::vector<PointF>& pts, float dx, float dy) {
   ComPtr<ID2D1PathGeometry> geo;
-  if (FAILED(Gfx::d2d()->CreatePathGeometry(&geo))) return nullptr;
+  if (FAILED(f->CreatePathGeometry(&geo))) return nullptr;
   ComPtr<ID2D1GeometrySink> sink;
   if (FAILED(geo->Open(&sink))) return nullptr;
   sink->BeginFigure(pt(pts[0], dx, dy), D2D1_FIGURE_BEGIN_HOLLOW);
@@ -33,9 +33,9 @@ ComPtr<ID2D1PathGeometry> curve_path(const std::vector<PointF>& pts, float dx, f
   return geo;
 }
 
-ComPtr<ID2D1PathGeometry> polygon_path(const std::vector<PointF>& pts, float dx, float dy, bool closed) {
+ComPtr<ID2D1PathGeometry> polygon_path(ID2D1Factory* f, const std::vector<PointF>& pts, float dx, float dy, bool closed) {
   ComPtr<ID2D1PathGeometry> geo;
-  if (pts.empty() || FAILED(Gfx::d2d()->CreatePathGeometry(&geo))) return nullptr;
+  if (pts.empty() || FAILED(f->CreatePathGeometry(&geo))) return nullptr;
   ComPtr<ID2D1GeometrySink> sink;
   if (FAILED(geo->Open(&sink))) return nullptr;
   sink->SetFillMode(D2D1_FILL_MODE_WINDING);  // a calligraphy outline crossing itself stays filled
@@ -46,13 +46,13 @@ ComPtr<ID2D1PathGeometry> polygon_path(const std::vector<PointF>& pts, float dx,
   return geo;
 }
 
-ComPtr<ID2D1StrokeStyle> stroke_style(D2D1_CAP_STYLE cap, D2D1_LINE_JOIN join, LineStyle line) {
+ComPtr<ID2D1StrokeStyle> stroke_style(ID2D1Factory* f, D2D1_CAP_STYLE cap, D2D1_LINE_JOIN join, LineStyle line) {
   const std::vector<float> dashes = dash_pattern(line);
   D2D1_STROKE_STYLE_PROPERTIES p = D2D1::StrokeStyleProperties(
       cap, cap, line == LineStyle::Dotted || line == LineStyle::DashDot ? D2D1_CAP_STYLE_ROUND : cap, join, 10.0f,
       dashes.empty() ? D2D1_DASH_STYLE_SOLID : D2D1_DASH_STYLE_CUSTOM, 0.0f);
   ComPtr<ID2D1StrokeStyle> s;
-  Gfx::d2d()->CreateStrokeStyle(p, dashes.empty() ? nullptr : dashes.data(), UINT32(dashes.size()), &s);
+  f->CreateStrokeStyle(p, dashes.empty() ? nullptr : dashes.data(), UINT32(dashes.size()), &s);
   return s;
 }
 
@@ -97,13 +97,16 @@ struct Layer {
 
 void draw_stroke(ID2D1RenderTarget* rt, const Stroke& s, float dx, float dy) {
   if (s.pts.empty()) return;
+  ComPtr<ID2D1Factory> factory;
+  rt->GetFactory(&factory);
+  ID2D1Factory* f = factory.Get();
   Layer layer(rt, s.opacity);
   ComPtr<ID2D1SolidColorBrush> brush;
   rt->CreateSolidColorBrush(col(s.colour), &brush);
   if (s.marker || s.highlighter) {
     // Flat-tipped: square ends, mitred corners.
-    auto geo = curve_path(s.pts, dx, dy);
-    auto style = stroke_style(D2D1_CAP_STYLE_SQUARE, D2D1_LINE_JOIN_ROUND, LineStyle::Solid);
+    auto geo = curve_path(f, s.pts, dx, dy);
+    auto style = stroke_style(f, D2D1_CAP_STYLE_SQUARE, D2D1_LINE_JOIN_ROUND, LineStyle::Solid);
     if (geo) rt->DrawGeometry(geo.Get(), brush.Get(), s.size, style.Get());
     return;
   }
@@ -118,15 +121,15 @@ void draw_stroke(ID2D1RenderTarget* rt, const Stroke& s, float dx, float dy) {
                            u * u * u * b.p0.y + 3 * u * u * t * b.c1.y + 3 * u * t * t * b.c2.y + t * t * t * b.p1.y});
         }
       dense.push_back(s.pts.back());
-      if (auto geo = polygon_path(calligraphy_outline(dense, s.size), dx, dy, true)) rt->FillGeometry(geo.Get(), brush.Get());
+      if (auto geo = polygon_path(f, calligraphy_outline(dense, s.size), dx, dy, true)) rt->FillGeometry(geo.Get(), brush.Get());
       break;
     }
     case BrushType::Pencil:
     case BrushType::Dither: {
       const bool pencil = s.brush == BrushType::Pencil;
       auto pattern = pattern_brush(rt, s.colour, pencil ? 0.72f : 0.5f, pencil ? 1 : std::max(2, int(s.size / 5)));
-      auto geo = curve_path(s.pts, dx, dy);
-      auto style = stroke_style(D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND, LineStyle::Solid);
+      auto geo = curve_path(f, s.pts, dx, dy);
+      auto style = stroke_style(f, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND, LineStyle::Solid);
       if (geo && pattern) {
         pattern->SetTransform(D2D1::Matrix3x2F::Translation(dx, dy));  // the grain stays put on the image
         rt->DrawGeometry(geo.Get(), pattern.Get(), pencil ? std::max(1.0f, s.size * 0.7f) : s.size, style.Get());
@@ -134,27 +137,30 @@ void draw_stroke(ID2D1RenderTarget* rt, const Stroke& s, float dx, float dy) {
       break;
     }
     default: {
-      auto geo = curve_path(s.pts, dx, dy);
-      auto style = stroke_style(D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND, LineStyle::Solid);
+      auto geo = curve_path(f, s.pts, dx, dy);
+      auto style = stroke_style(f, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND, LineStyle::Solid);
       if (geo) rt->DrawGeometry(geo.Get(), brush.Get(), s.size, style.Get());
     }
   }
 }
 
 void draw_shape(ID2D1RenderTarget* rt, const Shape& s, float dx, float dy) {
+  ComPtr<ID2D1Factory> factory;
+  rt->GetFactory(&factory);
+  ID2D1Factory* f = factory.Get();
   Layer layer(rt, s.opacity);
   ComPtr<ID2D1SolidColorBrush> brush;
   rt->CreateSolidColorBrush(col(s.colour), &brush);
-  const auto style = stroke_style(D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND, s.line);
+  const auto style = stroke_style(f, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND, s.line);
   const float t = s.thickness;
   const float l = std::min(s.a.x, s.b.x) + dx, tp = std::min(s.a.y, s.b.y) + dy;
   const float r = std::max(s.a.x, s.b.x) + dx, bt = std::max(s.a.y, s.b.y) + dy;
   auto head = [&](PointF from, PointF tip) {
     const auto pts = arrow_head(from, tip, t, s.head);
-    auto plain = stroke_style(D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND, LineStyle::Solid);
+    auto plain = stroke_style(f, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND, LineStyle::Solid);
     if (s.head == ArrowHead::Filled) {
-      if (auto g = polygon_path(pts, dx, dy, true)) rt->FillGeometry(g.Get(), brush.Get());
-    } else if (auto g = polygon_path(pts, dx, dy, false)) {
+      if (auto g = polygon_path(f, pts, dx, dy, true)) rt->FillGeometry(g.Get(), brush.Get());
+    } else if (auto g = polygon_path(f, pts, dx, dy, false)) {
       rt->DrawGeometry(g.Get(), brush.Get(), s.head == ArrowHead::Thin ? std::max(1.0f, t * 0.6f) : t, plain.Get());
     }
   };
@@ -192,7 +198,7 @@ void draw_shape(ID2D1RenderTarget* rt, const Shape& s, float dx, float dy) {
       break;
     }
     default: {
-      if (auto g = polygon_path(shape_polygon(s.kind, s.a, s.b), dx, dy, true)) {
+      if (auto g = polygon_path(f, shape_polygon(s.kind, s.a, s.b), dx, dy, true)) {
         if (s.filled) rt->FillGeometry(g.Get(), brush.Get());
         rt->DrawGeometry(g.Get(), brush.Get(), t, style.Get());
       }
@@ -234,8 +240,7 @@ void draw_item(ID2D1RenderTarget* rt, const ShotItem& item, float dx, float dy) 
 }
 
 // The area an erase mark clears: its path widened to its size with round ends, or one circle for a click.
-ComPtr<ID2D1Geometry> mark_area(const EraseMark& m, float dx, float dy) {
-  ID2D1Factory* f = Gfx::d2d();
+ComPtr<ID2D1Geometry> mark_area(ID2D1Factory* f, const EraseMark& m, float dx, float dy) {
   if (m.pts.empty() || m.size <= 0) return nullptr;
   const float r = m.size / 2;
   if (m.pts.size() == 1) {
@@ -243,8 +248,8 @@ ComPtr<ID2D1Geometry> mark_area(const EraseMark& m, float dx, float dy) {
     if (FAILED(f->CreateEllipseGeometry(D2D1::Ellipse(pt(m.pts[0], dx, dy), r, r), &e))) return nullptr;
     return e;
   }
-  auto line = polygon_path(m.pts, dx, dy, false);
-  auto style = stroke_style(D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND, LineStyle::Solid);
+  auto line = polygon_path(f, m.pts, dx, dy, false);
+  auto style = stroke_style(f, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND, LineStyle::Solid);
   ComPtr<ID2D1PathGeometry> wide;
   if (!line || FAILED(f->CreatePathGeometry(&wide))) return nullptr;
   ComPtr<ID2D1GeometrySink> sink;
@@ -254,21 +259,21 @@ ComPtr<ID2D1Geometry> mark_area(const EraseMark& m, float dx, float dy) {
   return wide;
 }
 
-ComPtr<ID2D1Geometry> combine(ID2D1Geometry* a, ID2D1Geometry* b, D2D1_COMBINE_MODE mode) {
+ComPtr<ID2D1Geometry> combine(ID2D1Factory* f, ID2D1Geometry* a, ID2D1Geometry* b, D2D1_COMBINE_MODE mode) {
   ComPtr<ID2D1PathGeometry> out;
-  if (FAILED(Gfx::d2d()->CreatePathGeometry(&out))) return nullptr;
+  if (FAILED(f->CreatePathGeometry(&out))) return nullptr;
   ComPtr<ID2D1GeometrySink> sink;
   if (FAILED(out->Open(&sink))) return nullptr;
   if (FAILED(a->CombineWithGeometry(b, mode, nullptr, sink.Get())) || FAILED(sink->Close())) return nullptr;
   return out;
 }
 
-ComPtr<ID2D1Geometry> everything_but(ID2D1Geometry* cleared) {
+ComPtr<ID2D1Geometry> everything_but(ID2D1Factory* f, ID2D1Geometry* cleared) {
   ComPtr<ID2D1RectangleGeometry> all;
   constexpr float kFar = 1 << 20;  // past any screenshot or GIF, in any of the draw paths' coordinates
-  if (!cleared || FAILED(Gfx::d2d()->CreateRectangleGeometry(D2D1::RectF(-kFar, -kFar, kFar, kFar), &all)))
+  if (!cleared || FAILED(f->CreateRectangleGeometry(D2D1::RectF(-kFar, -kFar, kFar, kFar), &all)))
     return nullptr;
-  return combine(all.Get(), cleared, D2D1_COMBINE_MODE_EXCLUDE);
+  return combine(f, all.Get(), cleared, D2D1_COMBINE_MODE_EXCLUDE);
 }
 
 // Where ink may still show, per erase mark. The last mark (the one an eraser drag is extending) gets an area of its
@@ -277,13 +282,14 @@ ComPtr<ID2D1Geometry> everything_but(ID2D1Geometry* cleared) {
 struct MaskCache {
   std::vector<EraseMark> chain;  // the marks but the last, in order
   float dx = 0, dy = 0;
+  ComPtr<ID2D1Factory> factory;  // the factory the geometries below were built with (held, so its address stays unique)
   std::vector<ComPtr<ID2D1Geometry>> visible;  // per chain mark
   EraseMark last;
   bool has_last = false;
   ComPtr<ID2D1Geometry> last_visible;
 };
 
-const MaskCache& masks_for(const std::vector<ShotItem>& items, float dx, float dy) {
+const MaskCache& masks_for(ID2D1Factory* f, const std::vector<ShotItem>& items, float dx, float dy) {
   thread_local MaskCache cache;
   std::vector<EraseMark> chain;
   for (const ShotItem& item : items)
@@ -294,25 +300,27 @@ const MaskCache& masks_for(const std::vector<ShotItem>& items, float dx, float d
     last = std::move(chain.back());
     chain.pop_back();
   }
-  const bool same_place = cache.dx == dx && cache.dy == dy;
+  // Geometries belong to the factory that made them: a cache built for another factory is useless here.
+  const bool same_place = cache.dx == dx && cache.dy == dy && cache.factory.Get() == f;
   if (!same_place || chain != cache.chain) {
     cache.chain = std::move(chain);
     cache.visible.assign(cache.chain.size(), nullptr);
     ComPtr<ID2D1Geometry> cleared;  // the union of the chain marks from here to its end
     for (size_t i = cache.chain.size(); i-- > 0;) {
-      ComPtr<ID2D1Geometry> area = mark_area(cache.chain[i], dx, dy);
+      ComPtr<ID2D1Geometry> area = mark_area(f, cache.chain[i], dx, dy);
       if (!area) continue;
-      cleared = cleared ? combine(cleared.Get(), area.Get(), D2D1_COMBINE_MODE_UNION) : area;
-      cache.visible[i] = everything_but(cleared.Get());
+      cleared = cleared ? combine(f, cleared.Get(), area.Get(), D2D1_COMBINE_MODE_UNION) : area;
+      cache.visible[i] = everything_but(f, cleared.Get());
     }
   }
   if (!same_place || has_last != cache.has_last || !(last == cache.last)) {
     cache.has_last = has_last;
     cache.last = std::move(last);
-    cache.last_visible = has_last ? everything_but(mark_area(cache.last, dx, dy).Get()) : nullptr;
+    cache.last_visible = has_last ? everything_but(f, mark_area(f, cache.last, dx, dy).Get()) : nullptr;
   }
   cache.dx = dx;
   cache.dy = dy;
+  cache.factory = f;
   return cache;
 }
 
@@ -327,7 +335,10 @@ bool push_mask(ID2D1RenderTarget* rt, ID2D1Geometry* visible) {
 }  // namespace
 
 void draw_items(ID2D1RenderTarget* rt, const std::vector<ShotItem>& items, const ShotItem* live, float dx, float dy) {
-  if (!rt || !Gfx::d2d()) return;
+  if (!rt) return;
+  ComPtr<ID2D1Factory> factory;
+  rt->GetFactory(&factory);
+  if (!factory) return;
   const D2D1_ANTIALIAS_MODE was = rt->GetAntialiasMode();
   const D2D1_TEXT_ANTIALIAS_MODE text_was = rt->GetTextAntialiasMode();
   ComPtr<IDWriteRenderingParams> params_was;
@@ -343,7 +354,7 @@ void draw_items(ID2D1RenderTarget* rt, const std::vector<ShotItem>& items, const
   int last_mark = -1;
   for (size_t i = 0; i < items.size(); ++i)
     if (std::holds_alternative<EraseMark>(items[i])) last_mark = int(i);
-  const MaskCache* masks = last_mark >= 0 ? &masks_for(items, dx, dy) : nullptr;
+  const MaskCache* masks = last_mark >= 0 ? &masks_for(factory.Get(), items, dx, dy) : nullptr;
   // The chain index of each mark (its place among the marks), for masks->visible.
   std::vector<int> chain_index(items.size(), -1);
   for (size_t i = 0, k = 0; i < items.size(); ++i)
