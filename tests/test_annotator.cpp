@@ -240,3 +240,84 @@ TEST(annotator_caret_reset) {
   CHECK(a.caret_reset());
   CHECK(!a.caret_reset());
 }
+
+TEST(annotator_press_while_busy_ends_the_drag) {
+  ShotSettings set;
+  Annotator a(set, fake_measure);
+  a.set_tool(ShotTool::Draw);
+  CHECK(a.press({0, 0}));
+  a.move({50, 0}, false);
+  CHECK(a.press({0, 40}));  // the first drag never got its release
+  CHECK(a.busy());
+  CHECK_EQ(a.doc().items().size(), size_t(1));
+  const Stroke* first = last_as<Stroke>(a.doc());
+  CHECK(first != nullptr);
+  CHECK(first->pts.back() == (PointF{0, 40}));  // ended as release at the new press point would
+  a.release({30, 40});
+  CHECK(!a.busy());
+  CHECK_EQ(a.doc().items().size(), size_t(2));
+}
+
+TEST(annotator_typing_edges) {
+  ShotSettings set;
+  Annotator a(set, fake_measure);
+  a.set_tool(ShotTool::Text);
+  a.press({10, 100});
+  CHECK(a.caret_reset());
+  const uint64_t v = a.version();
+  CHECK(a.type(L''));  // nothing to delete: still a keystroke
+  CHECK(a.caret_reset());
+  CHECK_EQ(a.version(), v);
+  a.type(L'a');
+  CHECK(a.drop_text());
+  CHECK(!a.typing());
+  CHECK(a.doc().items().empty());
+  CHECK(!a.drop_text());
+}
+
+TEST(annotator_commits_text_first) {
+  ShotSettings set;
+  {
+    Annotator a(set, fake_measure);
+    a.set_tool(ShotTool::Text);
+    a.press({10, 100});
+    a.type(L'a');
+    a.set_tool(ShotTool::Draw);
+    CHECK(!a.typing());
+    CHECK_EQ(a.doc().items().size(), size_t(1));
+  }
+  {
+    Annotator a(set, fake_measure);
+    a.set_tool(ShotTool::Text);
+    a.press({10, 100});
+    a.type(L'a');
+    CHECK(a.redo());
+    CHECK(!a.typing());
+    CHECK_EQ(a.doc().items().size(), size_t(1));
+  }
+  {
+    Annotator a(set, fake_measure);
+    a.set_tool(ShotTool::Text);
+    a.press({10, 100});
+    a.type(L'a');
+    CHECK(a.clear());
+    CHECK(!a.typing());
+    CHECK(a.doc().items().empty());
+    CHECK(a.undo());  // the committed text, then cleared, comes back
+    CHECK_EQ(a.doc().items().size(), size_t(1));
+  }
+}
+
+TEST(annotator_add) {
+  ShotSettings set;
+  Annotator a(set, fake_measure);
+  const uint64_t v = a.version();
+  Shape sh;
+  sh.a = {0, 0};
+  sh.b = {20, 20};
+  a.add(sh);
+  CHECK(a.version() != v);
+  CHECK_EQ(a.doc().items().size(), size_t(1));
+  CHECK(a.undo());
+  CHECK(a.doc().items().empty());
+}

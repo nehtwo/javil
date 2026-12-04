@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace javil {
 
@@ -14,7 +15,7 @@ void Annotator::set_tool(ShotTool t) {
 }
 
 bool Annotator::press(PointF p) {
-  if (busy()) return false;
+  if (busy()) release(p);  // a drag that never saw its button-up ends here
   switch (tool_) {
     case ShotTool::Draw:
     case ShotTool::Marker: {
@@ -181,6 +182,11 @@ bool Annotator::clear() {
   const bool cleared = doc_.clear();
   if (cleared) bump();
   return committed || cleared;
+}
+
+void Annotator::add(ShotItem item) {
+  doc_.add(std::move(item));
+  bump();
 }
 
 void Annotator::sync_text_style() {

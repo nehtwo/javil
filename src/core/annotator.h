@@ -28,7 +28,8 @@ class Annotator {
   bool busy() const { return drawing_ || shaping_ || erasing_; }  // a stroke, shape or eraser drag is under way
   bool typing() const { return typing_; }
 
-  // True if a tool started (Text: typing starts, after committing any text already typed).
+  // True if a tool started (Text: typing starts, after committing any text already typed). Pressing while a drag
+  // is under way first ends that drag as release(p) would.
   bool press(PointF p);
   // True if anything visible changed. Strokes are smoothed and thinned as they go; shift snaps a shape.
   bool move(PointF p, bool shift);
@@ -48,6 +49,7 @@ class Annotator {
   bool undo();
   bool redo();   // commits text first
   bool clear();  // commits text first, then removes every item as one undo step
+  void add(ShotItem item);  // adds an item to the document as one undo step
   // The text being typed takes the current Text settings.
   void sync_text_style();
 
