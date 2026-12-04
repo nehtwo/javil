@@ -307,6 +307,7 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
 
 void VideoSession::stop() {
   Impl& s = *impl_;
+  s.running = false;  // set_marks does nothing from here on
   s.audio.stop();  // nothing reaches the mixer after this
   SetEvent(s.stop_event);
   if (s.pacer.joinable()) s.pacer.join();

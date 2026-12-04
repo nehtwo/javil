@@ -69,7 +69,9 @@ class Compositor {
   bool marks_failed() const { return marks_failed_; }
   // With a camera frame and room for it, or marks to show: copies the content to the frame texture, draws the
   // camera's crop (camera_crop) into camera_rect(content) with linear filtering, then the marks over the content,
-  // and scales that. Otherwise (no marks: no items and nothing live) the canvas, as is.
+  // and scales that. Otherwise the canvas, as is: straight from the canvas until a frame has gone through the frame
+  // texture, then through it (copied, nothing drawn) for the rest of the recording, so the video processor never
+  // switches back to an input it may repeat a stale picture from.
   HRESULT blit(ID3D11VideoProcessorOutputView* out);
   // GIF recording: copies what the canvas shows (its top-left content px), with the marks drawn over it, into
   // `staging`, a CPU-readable texture made on first use, and reads it into `out` as top-down BGRA. `content` gets
@@ -80,13 +82,19 @@ class Compositor {
   // Under mu_. The frame texture, its input view and the Direct2D context over it, shared by the camera and the
   // marks; made once, released by release_frame once neither uses it.
   HRESULT ensure_frame(const Gpu& gpu);
-  void release_frame();  // unless the camera or the marks still use it
-  void fail_marks();     // releases the marks for good; marks_failed() from now on
+  void release_frame();  // unless the camera or the marks use it, or a frame has gone through it (via_frame_)
+  // Snapshots let go of under mu_, freed by the caller once it has unlocked (never under mu_ or mt_).
+  struct Released {
+    std::shared_ptr<const MarksSnapshot> drawn, committed;
+  };
+  // Releases the marks for good; marks_failed() from now on. The snapshots it held go to `released` if given.
+  void fail_marks(Released* released = nullptr);
   // Under mu_: the newest snapshot when the marks are on and it has anything to draw, else null (then no GPU work).
   std::shared_ptr<const MarksSnapshot> marks_to_show();
-  // Under mu_ and mt_: renders `m` into marks_bmp_ unless it is the one already there. False after a failure
-  // (fail_marks has run).
-  bool draw_marks(const std::shared_ptr<const MarksSnapshot>& m);
+  // Under mu_ and mt_: makes shown_ show `m` unless it already does. The committed items are rendered into
+  // committed_bmp_ only when they differ from the last ones; a live item goes into marks_bmp_ over a copy of them.
+  // False after a failure (fail_marks has run).
+  bool draw_marks(const std::shared_ptr<const MarksSnapshot>& m, Released& released);
   // Under mu_ and mt_: the content into frame_, then the camera (if `cam`) and the marks (if `marks`) over it.
   HRESULT compose(bool cam, RectI cam_rect, RectI cam_crop, bool marks);
 
@@ -116,10 +124,16 @@ class Compositor {
   ComPtr<ID3D11Texture2D> cam_tex_;  // the newest camera frame
   ComPtr<ID2D1Bitmap1> cam_bmp_;
   Size cam_px_{0, 0};
-  // The marks (pacing thread, under mu_): a premultiplied target bitmap of the allocated size and the snapshot drawn
-  // in it (kept, so a new snapshot is never mistaken for it).
+  // A frame has gone to the video processor through frame_ (pacing thread, under mu_): every later one does too.
+  bool via_frame_ = false;
+  // The marks (pacing thread, under mu_): premultiplied target bitmaps of the allocated size, one with the committed
+  // items and one with those plus the live item, the one blit shows, and the snapshots drawn in them (kept, so a new
+  // snapshot is never mistaken for one of them).
   bool marks_ = false;
+  ComPtr<ID2D1Bitmap1> committed_bmp_;
   ComPtr<ID2D1Bitmap1> marks_bmp_;
+  ID2D1Bitmap1* shown_ = nullptr;
+  std::shared_ptr<const MarksSnapshot> committed_drawn_;
   std::shared_ptr<const MarksSnapshot> marks_drawn_;
   std::atomic<bool> marks_failed_{false};
   // The newest snapshot set_marks handed over; its own small mutex, never held while drawing.

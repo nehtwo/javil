@@ -48,8 +48,8 @@ class VideoSession {
   int64_t duration_ms() const;
 
   // The live drawing marks to draw from now on (content pixels). Any thread; never waits on a frame. Does nothing
-  // before start(), without settings.drawing, or once the marks failed: a marks failure drops them for the rest of
-  // the recording (DrawingFailed) and never stops it.
+  // before start(), from stop() on, or once the marks failed: a marks failure drops them for the rest of the
+  // recording (DrawingFailed) and never stops it. Without settings.drawing the marks are never drawn.
   void set_marks(std::shared_ptr<const MarksSnapshot> m);
 
   // Warning bits: StepDown, Hdr, DiskFull, WriteFailed, WindowClosed, MonitorLost, MicBlocked, MicFallback,

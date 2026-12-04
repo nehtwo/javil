@@ -81,6 +81,7 @@ struct Stroke {
   float size = 4;
   Rgb colour{};
   float opacity = 1.0f;
+  bool operator==(const Stroke&) const = default;
 };
 struct Shape {
   ShapeKind kind = ShapeKind::Line;
@@ -91,6 +92,7 @@ struct Shape {
   Rgb colour{};
   float opacity = 1.0f;
   bool filled = false;
+  bool operator==(const Shape&) const = default;
 };
 struct TextItem {
   PointF pos;  // top-left
@@ -101,6 +103,7 @@ struct TextItem {
   float opacity = 1.0f;
   bool bold = false, italic = false;
   float w = 0, h = 0;  // laid-out size, measured by the editor, for hit testing
+  bool operator==(const TextItem&) const = default;
 };
 // One eraser drag: a circle `size` across swept along `pts` (one point: a single circle). It hides the ink of every
 // item before it under that path, so the image underneath shows through; items after it are drawn as usual. The

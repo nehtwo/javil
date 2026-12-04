@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 #include "core/camera_logic.h"
 #include "core/video_logic.h"
@@ -206,7 +207,7 @@ HRESULT Compositor::ensure_frame(const Gpu& gpu) {
 }
 
 void Compositor::release_frame() {
-  if (camera_ || marks_) return;
+  if (camera_ || marks_ || via_frame_) return;
   if (dc_) dc_->SetTarget(nullptr);
   frame_bmp_.Reset();
   dc_.Reset();
@@ -270,8 +271,10 @@ HRESULT Compositor::enable_marks(const Gpu& gpu) {
     const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
         D2D1_BITMAP_OPTIONS_TARGET, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
         96.0f, 96.0f);
+    const D2D1_SIZE_U px = D2D1::SizeU(UINT32(alloc_.w), UINT32(alloc_.h));
     mt_->Enter();
-    hr = dc_->CreateBitmap(D2D1::SizeU(UINT32(alloc_.w), UINT32(alloc_.h)), nullptr, 0, &props, &marks_bmp_);
+    hr = dc_->CreateBitmap(px, nullptr, 0, &props, &committed_bmp_);
+    if (SUCCEEDED(hr)) hr = dc_->CreateBitmap(px, nullptr, 0, &props, &marks_bmp_);
     mt_->Leave();
   }
   if (FAILED(hr)) {
@@ -290,13 +293,20 @@ void Compositor::set_marks(std::shared_ptr<const MarksSnapshot> m) {
   // The snapshot it replaces is freed here, outside the lock.
 }
 
-void Compositor::fail_marks() {
+void Compositor::fail_marks(Released* released) {
   if (!marks_failed_) OutputDebugStringW(L"javil: live drawing dropped from the recording\n");
   marks_failed_ = true;
   marks_ = false;
+  shown_ = nullptr;
   marks_bmp_.Reset();
+  committed_bmp_.Reset();
+  if (released) {
+    released->drawn = std::move(marks_drawn_);
+    released->committed = std::move(committed_drawn_);
+  }
   marks_drawn_.reset();
-  release_frame();
+  committed_drawn_.reset();
+  release_frame();  // kept as a copy-through once a frame went through it (via_frame_)
 }
 
 std::shared_ptr<const MarksSnapshot> Compositor::marks_to_show() {
@@ -310,37 +320,59 @@ std::shared_ptr<const MarksSnapshot> Compositor::marks_to_show() {
   return m;
 }
 
-bool Compositor::draw_marks(const std::shared_ptr<const MarksSnapshot>& m) {
+bool Compositor::draw_marks(const std::shared_ptr<const MarksSnapshot>& m, Released& released) {
   if (m == marks_drawn_) return true;
-  dc_->SetTarget(marks_bmp_.Get());
-  dc_->BeginDraw();
-  dc_->Clear(D2D1::ColorF(0, 0, 0, 0));
-  draw_items(dc_.Get(), m->items, m->live ? &*m->live : nullptr, 0, 0);
-  const HRESULT hr = dc_->EndDraw();
+  // The committed items only when they changed (an item added, undo, clear, an eraser drag); the live item alone
+  // goes over a copy of them, so a stroke being drawn costs the same however much is on screen.
+  const bool same_items = committed_drawn_ && committed_drawn_->items == m->items;
+  HRESULT hr = S_OK;
+  if (!same_items) {
+    dc_->SetTarget(committed_bmp_.Get());
+    dc_->BeginDraw();
+    dc_->Clear(D2D1::ColorF(0, 0, 0, 0));
+    draw_items(dc_.Get(), m->items, nullptr, 0, 0);
+    hr = dc_->EndDraw();
+  }
+  if (SUCCEEDED(hr) && m->live) {
+    static const std::vector<ShotItem> kNone;
+    hr = marks_bmp_->CopyFromBitmap(nullptr, committed_bmp_.Get(), nullptr);
+    if (SUCCEEDED(hr)) {
+      dc_->SetTarget(marks_bmp_.Get());
+      dc_->BeginDraw();
+      draw_items(dc_.Get(), kNone, &*m->live, 0, 0);
+      hr = dc_->EndDraw();
+    }
+  }
   dc_->SetTarget(frame_bmp_.Get());
   if (FAILED(hr)) {
-    fail_marks();
+    fail_marks(&released);
     return false;
   }
-  marks_drawn_ = m;
+  if (!same_items) released.committed = std::exchange(committed_drawn_, m);
+  released.drawn = std::exchange(marks_drawn_, m);
+  shown_ = m->live ? marks_bmp_.Get() : committed_bmp_.Get();
   return true;
 }
 
 HRESULT Compositor::compose(bool cam, RectI r, RectI c, bool marks) {
+  if (!frame_) return E_FAIL;
   const D3D11_BOX box{0, 0, 0, UINT(content_.w), UINT(content_.h), 1};
   ctx_->CopySubresourceRegion(frame_.Get(), 0, 0, 0, 0, canvas_.Get(), 0, &box);
+  if (!cam && !marks) return S_OK;  // the canvas as is, through the frame texture
   dc_->BeginDraw();
   if (cam)
     dc_->DrawBitmap(cam_bmp_.Get(), D2D1::RectF(float(r.l), float(r.t), float(r.r), float(r.b)), 1.0f,
                     D2D1_INTERPOLATION_MODE_LINEAR, D2D1::RectF(float(c.l), float(c.t), float(c.r), float(c.b)));
   if (marks) {  // the camera goes under the marks, so people can draw on it too
     const D2D1_RECT_F all = D2D1::RectF(0, 0, float(content_.w), float(content_.h));
-    dc_->DrawBitmap(marks_bmp_.Get(), all, 1.0f, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, all);
+    dc_->DrawBitmap(shown_, all, 1.0f, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, all);
   }
   return dc_->EndDraw();
 }
 
 HRESULT Compositor::blit(ID3D11VideoProcessorOutputView* out) {
+  Released released;  // snapshots this frame lets go of: freed after mu_ is unlocked
+  std::shared_ptr<const MarksSnapshot> marks;
   std::lock_guard lock(mu_);
   ID3D11VideoProcessorInputView* input = input_.Get();
   RectI r{}, c{};
@@ -350,18 +382,25 @@ HRESULT Compositor::blit(ID3D11VideoProcessorOutputView* out) {
     c = camera_crop(cam_px_, cam_aspect_);
     cam = r.w() > 0 && r.h() > 0 && c.w() > 0 && c.h() > 0;
   }
-  const std::shared_ptr<const MarksSnapshot> marks = marks_to_show();
-  if (cam || marks) {  // the canvas with the camera and the marks drawn on it
+  marks = marks_to_show();
+  // The canvas with the camera and the marks drawn on it. Once a frame has gone through the frame texture, every
+  // later one does too (a plain copy when there is nothing to draw): switching the video processor back to the
+  // canvas can repeat the old, drawn picture for as long as the canvas is not written again (a still screen).
+  if (via_frame_ || cam || marks) {
     // One batch of device calls: D2D sets pipeline state the capture and encoder threads must not interleave with.
     mt_->Enter();
-    const bool with_marks = marks && draw_marks(marks);
-    HRESULT drawn = cam || with_marks ? compose(cam, r, c, with_marks) : E_FAIL;
+    const bool with_marks = marks && draw_marks(marks, released);
+    HRESULT drawn = compose(cam, r, c, with_marks);
     if (FAILED(drawn) && with_marks) {  // record this frame without the marks, and the rest too
-      fail_marks();
-      drawn = cam ? compose(cam, r, c, false) : E_FAIL;
+      fail_marks(&released);
+      drawn = compose(cam, r, c, false);
     }
+    if (FAILED(drawn) && cam) drawn = compose(false, r, c, false);  // the canvas alone
     mt_->Leave();
-    if (SUCCEEDED(drawn)) input = frame_input_.Get();  // any failure records the canvas alone
+    if (SUCCEEDED(drawn)) {
+      input = frame_input_.Get();
+      via_frame_ = true;
+    }
   }
   const RECT src{0, 0, content_.w, content_.h};
   RECT dst{0, 0, out_.w, out_.h};
@@ -378,6 +417,8 @@ HRESULT Compositor::blit(ID3D11VideoProcessorOutputView* out) {
 }
 
 HRESULT Compositor::read_back(ComPtr<ID3D11Texture2D>& staging, std::vector<uint32_t>& out, Size& content) {
+  Released released;  // freed after mu_ is unlocked
+  std::shared_ptr<const MarksSnapshot> marks;
   std::lock_guard lock(mu_);
   if (!staging) {
     D3D11_TEXTURE2D_DESC td{};
@@ -392,11 +433,11 @@ HRESULT Compositor::read_back(ComPtr<ID3D11Texture2D>& staging, std::vector<uint
   content = content_;
   const D3D11_BOX box{0, 0, 0, UINT(content_.w), UINT(content_.h), 1};
   ID3D11Texture2D* src = canvas_.Get();
-  if (const std::shared_ptr<const MarksSnapshot> marks = marks_to_show()) {  // the marks over the canvas
+  if ((marks = marks_to_show())) {  // the marks over the canvas
     mt_->Enter();
-    bool ok = draw_marks(marks);
+    bool ok = draw_marks(marks, released);
     if (ok && FAILED(compose(false, {}, {}, true))) {  // this frame and the rest without the marks
-      fail_marks();
+      fail_marks(&released);
       ok = false;
     }
     if (ok) src = frame_.Get();

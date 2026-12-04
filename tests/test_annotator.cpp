@@ -229,6 +229,25 @@ TEST(annotator_snapshot) {
   CHECK(std::holds_alternative<Stroke>(*snap.live));
 }
 
+TEST(annotator_snapshot_items_compare) {  // the recorder re-renders the committed items only when they differ
+  ShotSettings set;
+  Annotator a(set, fake_measure);
+  a.set_tool(ShotTool::Draw);
+  a.press({0, 0});
+  a.release({50, 0});
+  a.press({0, 20});
+  a.move({40, 20}, false);
+  const MarksSnapshot before = a.snapshot();
+  a.move({80, 30}, false);  // only the live stroke moves
+  const MarksSnapshot moved = a.snapshot();
+  CHECK(moved.items == before.items);
+  CHECK(!(*moved.live == *before.live));
+  a.release({90, 30});
+  CHECK(!(a.snapshot().items == before.items));
+  a.undo();
+  CHECK(a.snapshot().items == before.items);
+}
+
 TEST(annotator_caret_reset) {
   ShotSettings set;
   Annotator a(set, fake_measure);
