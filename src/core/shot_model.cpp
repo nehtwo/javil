@@ -350,6 +350,17 @@ RectI place_menu(RectI bar, RectI screen, int menu_w, int menu_h, int gap) {
   return {left, top, left + menu_w, top + menu_h};
 }
 
+RectI first_clear(std::initializer_list<RectI> options, std::initializer_list<RectI> avoid, RectI screen) {
+  auto meets = [](RectI a, RectI b) {
+    return a.w() > 0 && a.h() > 0 && b.w() > 0 && b.h() > 0 && a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+  };
+  for (const RectI& r : options) {
+    if (r.l < screen.l || r.t < screen.t || r.r > screen.r || r.b > screen.b) continue;
+    if (std::none_of(avoid.begin(), avoid.end(), [&](RectI a) { return meets(r, a); })) return r;
+  }
+  return options.size() ? *options.begin() : RectI{0, 0, 0, 0};
+}
+
 RectI place_timeline(RectI sel, RectI screen, RectI bar, int w, int h, int gap) {
   const int left = std::clamp(bar.l, screen.l + gap, std::max(screen.l + gap, screen.r - gap - w));
   auto at = [&](int top) { return RectI{left, top, left + w, top + h}; };

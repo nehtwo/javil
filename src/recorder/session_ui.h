@@ -13,6 +13,9 @@
 
 namespace javil {
 
+// The control bar's window class. Live drawing finds the bar on its thread by it, to keep its windows off the bar.
+inline constexpr wchar_t kRecBarClass[] = L"javil.session.bar";
+
 class SessionUi {
  public:
   SessionUi();

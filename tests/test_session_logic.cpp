@@ -80,17 +80,3 @@ TEST(live_toolbar_area_is_the_recorded_part_of_the_monitor) {
   CHECK(live_toolbar_area({1500, 900, 2500, 1300}, mon) == (RectI{1500, 900, 1920, 1080}));
   CHECK(live_toolbar_area({2000, 0, 3000, 500}, mon) == mon);             // all on another monitor: this whole one
 }
-TEST(toolbar_moves_off_the_rec_bar) {
-  const RectI screen{0, 0, 1920, 1080};
-  const RectI bar{800, 1000, 1200, 1052};
-  // Apart: unchanged.
-  CHECK(clear_of({800, 900, 1200, 952}, bar, screen, 8) == (RectI{800, 900, 1200, 952}));
-  CHECK(clear_of({800, 900, 1200, 952}, {0, 0, 0, 0}, screen, 8) == (RectI{800, 900, 1200, 952}));
-  // Overlapping: above the bar, gap apart.
-  CHECK(clear_of({700, 1010, 1100, 1062}, bar, screen, 8) == (RectI{700, 940, 1100, 992}));
-  // No room above (the bar at the top): below it.
-  const RectI top_bar{800, 4, 1200, 56};
-  CHECK(clear_of({700, 20, 1100, 72}, top_bar, screen, 8) == (RectI{700, 64, 1100, 116}));
-  // No room either way: unchanged.
-  CHECK(clear_of({0, 0, 100, 60}, {0, 0, 100, 60}, {0, 0, 100, 60}, 8) == (RectI{0, 0, 100, 60}));
-}

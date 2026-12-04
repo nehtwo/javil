@@ -8,7 +8,8 @@
 // drawing, the background is alpha 0 and the window is WS_EX_TRANSPARENT | WS_EX_NOACTIVATE (clicks reach the apps
 // underneath, ink included); drawing, the background is alpha 1, so the whole area takes clicks, and the window can
 // activate to take the keyboard. Its place in the z-order is pinned (WM_WINDOWPOSCHANGING drops z-order changes but
-// our own), so activating it never lifts it over the REC bar or the toolbar.
+// our own), so activating it never lifts it over the REC bar or the toolbar. The REC bar is raised over both whenever
+// they are put on top, and the toolbar, its menus, the font list and tooltips are laid out off the bar.
 //
 // Toolbar: one layered topmost tool window the size of the REC bar's monitor that never activates, alpha 0 except the
 // toolbar scroll, the open menu, the font list and a tooltip, so clicks elsewhere pass through. Painted by the
@@ -34,6 +35,7 @@
 #include "core/intro_logic.h"  // ease_out
 #include "core/session_logic.h"
 #include "core/shot_model.h"
+#include "recorder/session_ui.h"  // kRecBarClass
 #include "shot/shot_render.h"
 #include "shot/shot_ui.h"
 #include "ui/gfx.h"
@@ -47,7 +49,6 @@ namespace {
 
 constexpr wchar_t kOverlayClass[] = L"javil.live.overlay";
 constexpr wchar_t kToolbarClass[] = L"javil.live.toolbar";
-constexpr wchar_t kRecBarClass[] = L"javil.session.bar";  // SessionUi's REC bar, on this thread
 constexpr UINT_PTR kFollowTimer = 1;  // overlay, Window mode: 33 ms, follows the recorded window
 constexpr UINT_PTR kCaretTimer = 2;   // overlay: 500 ms caret blink while typing
 constexpr UINT_PTR kAnimTimer = 3;    // toolbar: ~60 fps while a menu unrolls
@@ -156,6 +157,12 @@ HWND find_rec_bar() {
   return found;
 }
 
+// The REC bar back on top of the topmost windows (above the overlay and toolbar), so it always takes clicks.
+void raise_rec_bar() {
+  if (const HWND bar = find_rec_bar())
+    SetWindowPos(bar, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
 RectI monitor_rect(HMONITOR m, float* scale) {
   MONITORINFO mi{};
   mi.cbSize = sizeof mi;
@@ -194,7 +201,6 @@ struct LiveDraw::Impl {
   ComPtr<ID2D1DCRenderTarget> rt;
   RectI area{};  // screen px; its top-left is drawing_origin
   bool shown = false, visible = false, drawing = false;
-  bool placed = false;  // shown once: its z-order is set
   bool own_z = false;  // our own z-order change is under way (WM_WINDOWPOSCHANGING lets it through)
   bool full = true;    // the whole overlay must be redrawn
   std::shared_ptr<const MarksSnapshot> marks = std::make_shared<const MarksSnapshot>();  // the newest (sent)
@@ -243,18 +249,20 @@ struct LiveDraw::Impl {
     SetWindowLongPtrW(overlay, GWL_EXSTYLE, ex);
   }
 
-  // The first show puts it on top of the topmost windows (the REC bar is raised over it after); showing it again
-  // after the recorded window was minimised keeps its place under the bar and the toolbar.
+  // Its place in the z-order, given once by show() (visible or not): on top of the topmost windows, then the REC bar
+  // over it. Showing and hiding keep that place, under the bar and the toolbar.
+  void place_z() {
+    if (!overlay) return;
+    own_z = true;
+    SetWindowPos(overlay, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    own_z = false;
+    raise_rec_bar();
+  }
   void set_visible(bool on) {
     if (!overlay || on == visible) return;
     visible = on;
-    const bool first = on && !placed;
-    placed = placed || on;
-    own_z = first;
-    SetWindowPos(overlay, first ? HWND_TOPMOST : nullptr, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | (first ? 0 : SWP_NOZORDER) |
-                     (on ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
-    own_z = false;
+    SetWindowPos(overlay, nullptr, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | (on ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
   }
 
   // Window mode: follows the recorded window, hides while it is minimised or gone.
@@ -362,7 +370,7 @@ struct LiveDraw::Impl {
       return;
     }
     const RECT rc{d.l, d.t, d.r, d.b};
-    if (FAILED(rt->BindDC(dib.dc, &rc))) return;
+    if (!rt || FAILED(rt->BindDC(dib.dc, &rc))) return;  // no target (it could not be made again): not this tile
     rt->BeginDraw();
     rt->SetTransform(D2D1::Matrix3x2F::Translation(float(-d.l), float(-d.t)));
     rt->Clear(D2D1::ColorF(0, 0, 0, drawing ? 1.0f / 255.0f : 0.0f));  // alpha 1 takes the clicks while drawing
@@ -516,17 +524,20 @@ struct LiveDraw::Impl {
       tpainted = {};
     }
     ui.live = true;
+    // The menu, font list and tooltips keep off the bar too (shot_ui); the bar is also raised above all of them.
+    ui.keep_clear = has_bar ? RectI{br.left, br.top, br.right, br.bottom} : RectI{0, 0, 0, 0};
     const ShotTool open = ui.menu_tool;
     layout_toolbar(ui, live_toolbar_area(area, mon), mon, sc);
-    if (has_bar) {
-      const RectI moved = clear_of(ui.bar, {br.left, br.top, br.right, br.bottom}, mon, S(sc, 8));
-      const int dy = moved.t - ui.bar.t;
-      if (dy != 0) {
-        ui.bar.t += dy;
-        ui.bar.b += dy;
-        for (RectI& b : ui.buttons)
-          if (!empty(b)) b.t += dy, b.b += dy;
-      }
+    if (has_bar) {  // off the bar: above it, else below it, else beside it
+      const RectI k = ui.keep_clear, t = ui.bar;
+      const int g = S(sc, 8), w = t.w(), h = t.h();
+      auto at = [&](int l, int y) { return RectI{l, y, l + w, y + h}; };
+      const RectI moved = first_clear(
+          {t, at(t.l, k.t - g - h), at(t.l, k.b + g), at(k.l - g - w, t.t), at(k.r + g, t.t)}, {k}, mon);
+      const int dx = moved.l - t.l, dy = moved.t - t.t;
+      ui.bar = moved;
+      for (RectI& b : ui.buttons)
+        if (!empty(b)) b.l += dx, b.r += dx, b.t += dy, b.b += dy;
     }
     layout_menu(ui, open);
     ui.menu_open = open != ShotTool::None ? 1.0f : 0.0f;
@@ -676,11 +687,25 @@ struct LiveDraw::Impl {
         ann.sync_text_style();
         save_tools();
         break;
+      case UiHit::MenuBody: break;  // the menu's own background: nothing, the font list stays (as the editor)
       default:
         ui.fonts_open = false;
         break;
     }
     paint_toolbar_window();
+    sync();
+  }
+
+  // A right-click, on the overlay or the toolbar (as the editor's): commits typing, else puts the tool down.
+  void right_click() {
+    if (!drawing || in_dialog) return;
+    if (ann.typing()) {
+      commit_text();
+    } else if (ann.tool() != ShotTool::None) {
+      ann.set_tool(ShotTool::None);
+      layout_menu(ui, ShotTool::None);
+      paint_toolbar_window();
+    }
     sync();
   }
 
@@ -764,15 +789,7 @@ LRESULT LiveDraw::Impl::overlay_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
       sync();
       return 0;
     case WM_RBUTTONDOWN:
-      if (!drawing) return 0;
-      if (ann.typing()) {
-        commit_text();
-      } else if (ann.tool() != ShotTool::None) {  // right-click puts the tool down
-        ann.set_tool(ShotTool::None);
-        layout_menu(ui, ShotTool::None);
-        paint_toolbar_window();
-      }
-      sync();
+      right_click();
       return 0;
     case WM_CAPTURECHANGED:
       // The mouse went elsewhere mid-drag without a button-up: the stroke ends where the pointer was last seen.
@@ -807,12 +824,30 @@ LRESULT LiveDraw::Impl::overlay_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CLOSE:  // e.g. Alt+F4 while drawing: drawing ends, the overlay stays
       if (drawing) leave();
       return 0;
-    case WM_DESTROY:  // destroyed from outside: forget it (marks drop off the screen; the recording goes on)
+    case WM_DESTROY: {  // destroyed from outside: forget it (marks drop off the screen; the recording goes on)
       KillTimer(h, kFollowTimer);
       KillTimer(h, kCaretTimer);
+      if (GetCapture() == h) ReleaseCapture();
       overlay = nullptr;
       visible = false;
+      if (!drawing) return 0;
+      // Drawing ends with it: the marks are finished and sent, the toolbar hides, and the REC bar hears of it.
+      if (ann.busy()) ann.release(pf(cursor.x, cursor.y));
+      ann.commit_text();
+      if (slider_drag) end_slider();
+      ui.fonts_open = false;
+      drawing = false;
+      sync();
+      if (toolbar) {
+        paint_toolbar_window();
+        ShowWindow(toolbar, SW_HIDE);
+      }
+      const HWND fg = GetForegroundWindow();
+      if ((!fg || fg == h || fg == toolbar) && before && IsWindow(before)) SetForegroundWindow(before);
+      before = nullptr;
+      if (on_left) on_left();
       return 0;
+    }
   }
   return DefWindowProcW(h, msg, wp, lp);
 }
@@ -871,6 +906,9 @@ LRESULT LiveDraw::Impl::toolbar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_LBUTTONUP:
       end_slider();
+      return 0;
+    case WM_RBUTTONDOWN:
+      right_click();
       return 0;
     case WM_CAPTURECHANGED:
       if (slider_drag && reinterpret_cast<HWND>(lp) != h) {
@@ -935,6 +973,7 @@ void LiveDraw::Impl::set_drawing(bool on) {
     if (toolbar) {
       place_toolbar_window();
       SetWindowPos(toolbar, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+      raise_rec_bar();  // the bar above the toolbar: it always takes clicks
       paint_toolbar_window();
     }
     SetForegroundWindow(overlay);
@@ -982,7 +1021,7 @@ void LiveDraw::Impl::destroy() {
   tdib.free();
   tgfx.reset();
   tg_w = tg_h = 0;
-  drawing = shown = visible = placed = false;
+  drawing = shown = visible = false;
   slider_drag = false;
   before = nullptr;
 }
@@ -1035,6 +1074,7 @@ void LiveDraw::show() {
   Impl& s = *impl_;
   if (!s.overlay) return;
   s.shown = true;
+  s.place_z();  // now, even if it shows later (Window mode: the window minimised), so it never lands over the bar
   if (s.target.mode == CaptureMode::Window) {
     SetTimer(s.overlay, kFollowTimer, kFollowMs, nullptr);
     s.follow();

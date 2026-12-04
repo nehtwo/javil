@@ -54,6 +54,7 @@ struct UiHit {
 
 struct ShotUi {
   bool live = false;  // live drawing's toolbar (set before layout_toolbar): the tools, Undo and Clear
+  RectI keep_clear{};  // live drawing: the REC bar; the menu, font list and tooltips open off it
   float scale = 1.0f;
   int cell = 2;  // the scrolls' pixel size
   RectI screen{};  // the monitor area the toolbar and menu stay on
@@ -108,6 +109,9 @@ float slider_value_at(const ShotUi& ui, int row, int x);
 void paint_toolbar(Gfx& g, const ShotUi& ui, const Palette& pal, ShotTool active, bool can_undo,
                    bool can_clear = true);
 void paint_menu(Gfx& g, const ShotUi& ui, const Palette& pal, const ShotSettings& s);
+// Where a w x h tooltip for `anchor` goes: under it, or above the toolbar when a menu has unrolled below or there
+// is no room; off keep_clear, above or below the toolbar and its menu.
+RectI place_tip(const ShotUi& ui, int w, int h, RectI anchor);
 // A small plate with a line of text near `anchor` (tooltips, "SAVED").
 void paint_tip(Gfx& g, const ShotUi& ui, const Palette& pal, const std::wstring& text, RectI anchor);
 

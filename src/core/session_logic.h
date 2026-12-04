@@ -36,8 +36,5 @@ PointI drawing_origin(const CaptureTarget& t, RectI window_bounds);
 // The area the live toolbar is placed against: the part of the recorded `area` on `monitor` (the REC bar's), or the
 // whole monitor when the area is not on it.
 RectI live_toolbar_area(RectI area, RectI monitor);
-// `r` moved off `obstacle` (the REC bar) when they overlap: above it, `gap` apart, if that stays on `screen`, else
-// below it; unchanged when they don't overlap or neither fits.
-RectI clear_of(RectI r, RectI obstacle, RectI screen, int gap);
 
 }  // namespace javil

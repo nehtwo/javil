@@ -245,6 +245,18 @@ TEST(shot_toolbar_under_above_or_inside) {
   CHECK(m.b <= 1000 - 8 + 1 && m.r <= 1912);  // no room below: above, moved in
 }
 
+TEST(first_clear_takes_the_first_option_off_the_obstacles) {
+  const RectI screen{0, 0, 1920, 1080};
+  const RectI bar{800, 1000, 1200, 1052};
+  const RectI over{700, 1010, 1100, 1062}, above{700, 940, 1100, 992}, left{390, 1010, 790, 1062};
+  CHECK(first_clear({above, over}, {bar}, screen) == above);
+  CHECK(first_clear({over, above}, {bar}, screen) == above);  // the one on the bar is skipped
+  CHECK(first_clear({over, {700, 1060, 1100, 1112}, left}, {bar}, screen) == left);  // off the screen: skipped
+  CHECK(first_clear({over, above}, {bar, {0, 950, 1920, 960}}, screen) == over);  // none clear: the first
+  CHECK(first_clear({over}, {RectI{0, 0, 0, 0}}, screen) == over);  // an empty rect avoids nothing
+  CHECK(first_clear({{800, 948, 1200, 1000}}, {bar}, screen) == (RectI{800, 948, 1200, 1000}));  // touching is clear
+}
+
 TEST(shot_doc_clear) {
   ShotDoc d;
   CHECK(!d.clear());

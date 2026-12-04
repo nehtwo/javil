@@ -28,7 +28,6 @@ namespace javil {
 namespace {
 
 constexpr wchar_t kBorderClass[] = L"javil.session.border";
-constexpr wchar_t kBarClass[] = L"javil.session.bar";
 constexpr UINT_PTR kTickTimer = 1;
 
 int S(int v, float scale) { return int(std::lround(double(v) * double(scale))); }
@@ -154,7 +153,7 @@ bool register_classes() {
   wc.lpszClassName = kBorderClass;
   if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
   wc.lpfnWndProc = bar_proc;
-  wc.lpszClassName = kBarClass;
+  wc.lpszClassName = kRecBarClass;
   return RegisterClassExW(&wc) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
 }
 
@@ -302,7 +301,7 @@ void SessionUi::create(const CaptureTarget& target, ThemeId theme, std::function
   s.monitor = monitor_for(target.rect);
 
   // The bar first: placed on its monitor so GetDpiForWindow reports that monitor's scale.
-  s.bar = make_window(kBarClass, 0, {s.monitor.l, s.monitor.t, s.monitor.l + 1, s.monitor.t + 1}, &s);
+  s.bar = make_window(kRecBarClass, 0, {s.monitor.l, s.monitor.t, s.monitor.l + 1, s.monitor.t + 1}, &s);
   if (s.bar) {
     s.scale = float(GetDpiForWindow(s.bar)) / 96.0f;
     s.bar_rect = {s.monitor.l, s.monitor.t, s.monitor.l + 1, s.monitor.t + 1};

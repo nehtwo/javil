@@ -3,6 +3,7 @@
 // marker and highlighter, shapes and arrows, text), undo and redo, the eraser, input smoothing, and where the
 // toolbar goes.
 #include <cstdint>
+#include <initializer_list>
 #include <string>
 #include <variant>
 #include <vector>
@@ -195,6 +196,9 @@ RectI place_toolbar(RectI selection, RectI screen, int bar_w, int bar_h, int gap
 // Where an option menu opens for a toolbar: below it if it fits, else above it; left-aligned with the toolbar,
 // moved in to stay on the screen.
 RectI place_menu(RectI toolbar, RectI screen, int menu_w, int menu_h, int gap);
+// The first of `options` that lies on `screen` and meets none of `avoid` (an empty rect avoids nothing; touching is
+// not meeting); options[0] when none does. Live drawing keeps its toolbar, menus and tooltips off the REC bar with it.
+RectI first_clear(std::initializer_list<RectI> options, std::initializer_list<RectI> avoid, RectI screen);
 // Where the GIF editor's timeline goes for a toolbar placed by place_toolbar: on the other side of the selection
 // (above it when the toolbar is below, and the other way round) if it fits, else inside the selection's top edge
 // (bottom edge when the toolbar is above). Left-aligned with the toolbar.

@@ -28,16 +28,28 @@ constexpr Btn kLiveSlots[] = {Btn::Draw, Btn::Marker, Btn::Text, Btn::Shape, Btn
 struct Slots {
   const Btn* b;
   int n;
+  int group;  // the last slot of the editing group (Undo): a wider gap and a full-height line follow it
 };
-Slots slots(bool live) {
-  return live ? Slots{kLiveSlots, int(std::size(kLiveSlots))} : Slots{kEditorSlots, int(std::size(kEditorSlots))};
+template <size_t N>
+constexpr Slots slots_of(const Btn (&b)[N]) {
+  int g = 0;
+  for (size_t i = 0; i < N; ++i)
+    if (b[i] == Btn::Undo) g = int(i);
+  return {b, int(N), g};
 }
+Slots slots(bool live) { return live ? slots_of(kLiveSlots) : slots_of(kEditorSlots); }
 
 int bar_curl() { return scroll_curl_width(kBarH, true); }
-int slot_left(int i) {  // cells from the toolbar's left edge to slot i
-  return bar_curl() + 2 + i * (kBtnW + kSep) + (i > int(Btn::Undo) ? kGroupExtra : 0);
+int slot_left(const Slots& sl, int i) {  // cells from the toolbar's left edge to slot i
+  return bar_curl() + 2 + i * (kBtnW + kSep) + (i > sl.group ? kGroupExtra : 0);
 }
-int bar_cells_w(bool live = false) { return slot_left(slots(live).n - 1) + kBtnW + bar_curl() + 2; }
+int bar_cells_w(bool live = false) {
+  const Slots sl = slots(live);
+  return slot_left(sl, sl.n - 1) + kBtnW + bar_curl() + 2;
+}
+bool rects_meet(RectI a, RectI b) {
+  return a.w() > 0 && a.h() > 0 && b.w() > 0 && b.h() > 0 && a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+}
 constexpr int kMenuW = 400;                 // design px
 constexpr int kRowH = 26;                   // design px
 constexpr int kLabelW = 78;                 // design px
@@ -374,7 +386,7 @@ void layout_toolbar(ShotUi& ui, RectI selection, RectI screen, float scale) {
   ui.buttons.fill({});
   const Slots sl = slots(ui.live);
   for (int i = 0; i < sl.n; ++i) {
-    const int x = ui.bar.l + slot_left(i) * ui.cell;
+    const int x = ui.bar.l + slot_left(sl, i) * ui.cell;
     ui.buttons[size_t(sl.b[i])] = {x, ui.bar.t + kSlotTop * ui.cell, x + kBtnW * ui.cell,
                                    ui.bar.t + kSlotBottom * ui.cell};
   }
@@ -531,6 +543,16 @@ void layout_menu(ShotUi& ui, ShotTool tool) {
   const int pad_y = S(ui.scale, 12);
   const int h = (int(rows.size()) * S(ui.scale, kRowH) + 2 * pad_y) / ui.cell * ui.cell + ui.cell;
   ui.menu = place_menu(ui.bar, ui.screen, w, h, S(ui.scale, 6));
+  if (rects_meet(ui.menu, ui.keep_clear)) {
+    // Live drawing: off the REC bar. The other side of the toolbar, else above or below the bar, else beside it.
+    const RectI k = ui.keep_clear, m = ui.menu;
+    const int g = S(ui.scale, 6);
+    auto at = [&](int l, int t) { return RectI{l, t, l + w, t + h}; };
+    const bool below = m.t >= ui.bar.b;
+    ui.menu = first_clear({m, at(m.l, below ? ui.bar.t - g - h : ui.bar.b + g), at(m.l, k.t - g - h),
+                           at(m.l, k.b + g), at(k.l - g - w, m.t), at(k.r + g, m.t)},
+                          {k, ui.bar}, ui.screen);
+  }
   const int cw = scroll_curl_width(ui.menu.h() / ui.cell, true);
   const int l = ui.menu.l + (cw + 3) * ui.cell + S(ui.scale, kLabelW), r = ui.menu.r - (cw + 3) * ui.cell;
   int y = ui.menu.t + pad_y;
@@ -610,6 +632,16 @@ void open_font_list(ShotUi& ui, const std::wstring& current) {
   left = std::clamp(left, ui.screen.l + 4, std::max(ui.screen.l + 4, ui.screen.r - 4 - w));
   const int top = std::clamp(ui.menu.t, ui.screen.t + 4, std::max(ui.screen.t + 4, ui.screen.b - 4 - h));
   ui.font_list = {left, top, left + w, top + h};
+  if (rects_meet(ui.font_list, ui.keep_clear)) {
+    // Live drawing: off the REC bar. The menu's other side, else above or below the bar, on either side.
+    const RectI k = ui.keep_clear;
+    const int g = S(ui.scale, 6);
+    const int other = left >= ui.menu.r ? ui.menu.l - g - w : ui.menu.r + g;
+    auto at = [&](int l, int t) { return RectI{l, t, l + w, t + h}; };
+    ui.font_list = first_clear({ui.font_list, at(other, top), at(left, k.t - g - h), at(other, k.t - g - h),
+                                at(left, k.b + g), at(other, k.b + g)},
+                               {k, ui.bar, ui.menu}, ui.screen);
+  }
   const auto it = std::find(ui.fonts.begin(), ui.fonts.end(), current);
   const int idx = it == ui.fonts.end() ? 0 : int(it - ui.fonts.begin());
   ui.font_top = 0;
@@ -639,7 +671,7 @@ void paint_toolbar(Gfx& g, const ShotUi& ui, const Palette& pal, ShotTool active
   };
   for (int i = 0; i < sl.n; ++i) {
     const Btn b = sl.b[i];
-    const int x0 = slot_left(i);
+    const int x0 = slot_left(sl, i);
     const bool on = tool_of(b) != ShotTool::None && tool_of(b) == active;
     const bool hov = ui.hover_button == int(b) && !on;
     // Each button sits on a plain plate, so its icon reads clearly on the parchment: dark with a light icon for
@@ -658,7 +690,7 @@ void paint_toolbar(Gfx& g, const ShotUi& ui, const Palette& pal, ShotTool active
         if (kIcons[int(b)][y][x] == '#') put(ix + x, iy + y, ink);
     // A short dithered line after each button but the last; a full-height one between tools and actions.
     if (i + 1 < sl.n) {
-      const bool group = i == int(Btn::Undo);
+      const bool group = i == sl.group;
       const int lx = x0 + kBtnW + (kSep + (group ? kGroupExtra : 0)) / 2;
       const int top = group ? kSlotTop : kSlotTop + 3, bot = group ? kSlotBottom : kSlotBottom - 3;
       for (int y = top; y < bot; ++y)
@@ -805,17 +837,28 @@ void paint_menu(Gfx& g, const ShotUi& ui, const Palette& pal, const ShotSettings
   }
 }
 
+RectI place_tip(const ShotUi& ui, int w, int h, RectI anchor) {
+  const int x =
+      std::clamp((anchor.l + anchor.r) / 2 - w / 2, ui.screen.l + 4, std::max(ui.screen.l + 4, ui.screen.r - 4 - w));
+  // Under the anchor, unless a menu has unrolled there (then above it), or there is no room.
+  const bool menu = ui.menu_tool != ShotTool::None;
+  const bool menu_below = menu && ui.menu.t >= ui.bar.t;
+  int y = anchor.b + S(ui.scale, 6);
+  if (menu_below || y + h > ui.screen.b - 4) y = std::min(anchor.t, ui.bar.t) - S(ui.scale, 6) - h;
+  const RectI r{x, y, x + w, y + h};
+  if (!rects_meet(r, ui.keep_clear)) return r;
+  // Live drawing: off the REC bar, above or below the toolbar and its menu.
+  const int g = S(ui.scale, 6);
+  const int top = std::min(anchor.t, menu ? std::min(ui.bar.t, ui.menu.t) : ui.bar.t) - g - h;
+  const int bottom = std::max(anchor.b, menu ? std::max(ui.bar.b, ui.menu.b) : ui.bar.b) + g;
+  return first_clear({r, {x, top, x + w, top + h}, {x, bottom, x + w, bottom + h}}, {ui.keep_clear}, ui.screen);
+}
+
 void paint_tip(Gfx& g, const ShotUi& ui, const Palette& pal, const std::wstring& text, RectI anchor) {
   if (text.empty()) return;
   const TextStyle st{11.0f * ui.scale, true, TextStyle::Center};
   const Size t = g.measure(text, st);
-  const int w = t.w + S(ui.scale, 16), h = S(ui.scale, 22);
-  int x = std::clamp((anchor.l + anchor.r) / 2 - w / 2, ui.screen.l + 4, std::max(ui.screen.l + 4, ui.screen.r - 4 - w));
-  // Under the anchor, unless a menu has unrolled there (then above it), or there is no room.
-  const bool menu_below = ui.menu_tool != ShotTool::None && ui.menu.t >= ui.bar.t;
-  int y = anchor.b + S(ui.scale, 6);
-  if (menu_below || y + h > ui.screen.b - 4) y = std::min(anchor.t, ui.bar.t) - S(ui.scale, 6) - h;
-  const RectI r{x, y, x + w, y + h};
+  const RectI r = place_tip(ui, t.w + S(ui.scale, 16), S(ui.scale, 22), anchor);
   g.fill(r, pal.base);
   g.frame(r, pal.highlight, 1);
   g.text(text, r, pal.highlight, st);

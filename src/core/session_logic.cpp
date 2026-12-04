@@ -69,14 +69,4 @@ RectI live_toolbar_area(RectI area, RectI monitor) {
   return in.w() > 0 && in.h() > 0 ? in : monitor;
 }
 
-RectI clear_of(RectI r, RectI obstacle, RectI screen, int gap) {
-  const bool overlap = obstacle.w() > 0 && obstacle.h() > 0 && r.l < obstacle.r && obstacle.l < r.r &&
-                       r.t < obstacle.b && obstacle.t < r.b;
-  if (!overlap) return r;
-  const int h = r.h();
-  if (obstacle.t - gap - h >= screen.t) return {r.l, obstacle.t - gap - h, r.r, obstacle.t - gap};
-  if (obstacle.b + gap + h <= screen.b) return {r.l, obstacle.b + gap, r.r, obstacle.b + gap + h};
-  return r;
-}
-
 }  // namespace javil
