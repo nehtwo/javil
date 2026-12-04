@@ -244,3 +244,18 @@ TEST(shot_toolbar_under_above_or_inside) {
   const RectI m = place_menu({1700, 1000, 1900, 1040}, screen, 320, 200, 8);
   CHECK(m.b <= 1000 - 8 + 1 && m.r <= 1912);  // no room below: above, moved in
 }
+
+TEST(shot_doc_clear) {
+  ShotDoc d;
+  CHECK(!d.clear());
+  CHECK(!d.can_undo());
+  d.add(line_stroke(0, 3));
+  d.add(line_stroke(5, 3));
+  CHECK(d.clear());
+  CHECK(d.items().empty());
+  CHECK(d.undo());
+  CHECK_EQ(d.items().size(), size_t(2));
+  CHECK(d.redo());
+  CHECK(d.items().empty());
+  CHECK(!d.clear());
+}

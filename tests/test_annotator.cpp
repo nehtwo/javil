@@ -1,0 +1,242 @@
+#include <cmath>
+
+#include "check.h"
+#include "core/annotator.h"
+
+using namespace javil;
+
+namespace {
+
+void fake_measure(TextItem& t) {
+  t.w = 10.0f * float(t.text.size());
+  t.h = 20;
+}
+
+template <class T>
+const T* last_as(const ShotDoc& d) {
+  return d.items().empty() ? nullptr : std::get_if<T>(&d.items().back());
+}
+
+}  // namespace
+
+TEST(annotator_draw_stroke) {
+  ShotSettings set;
+  Annotator a(set, fake_measure);
+  a.set_tool(ShotTool::Draw);
+  CHECK(a.press({0, 0}));
+  CHECK(a.busy());
+  a.move({50, 0}, false);
+  a.release({100, 0});
+  CHECK(!a.busy());
+  CHECK_EQ(a.doc().items().size(), size_t(1));
+  const Stroke* s = last_as<Stroke>(a.doc());
+  CHECK(s != nullptr);
+  CHECK(s->pts.front() == (PointF{0, 0}));
+  CHECK(s->pts.back() == (PointF{100, 0}));
+  CHECK(s->brush == set.draw.brush);
+  CHECK_EQ(s->size, set.draw.size);
+  CHECK(s->colour == set.draw.colour);
+  CHECK_EQ(s->opacity, set.draw.opacity);
+}
+
+TEST(annotator_marker_kinds) {
+  ShotSettings set;
+  Annotator a(set, fake_measure);
+  a.set_tool(ShotTool::Marker);
+  set.marker.type = MarkerType::Highlighter;
+  a.press({0, 0});
+  a.release({40, 0});
+  const Stroke* s = last_as<Stroke>(a.doc());
+  CHECK(s && s->highlighter && !s->marker);
+  set.marker.type = MarkerType::Marker;
+  a.press({0, 10});
+  a.release({40, 10});
+  s = last_as<Stroke>(a.doc());
+  CHECK(s && s->marker && !s->highlighter);
+  CHECK_EQ(a.doc().items().size(), size_t(2));
+}
+
+TEST(annotator_shape_snaps_and_drops_tiny) {
+  ShotSettings set;
+  set.shape.kind = ShapeKind::Line;
+  Annotator a(set, fake_measure);
+  a.set_tool(ShotTool::Shape);
+  a.press({0, 0});
+  a.move({100, 10}, true);
+  const auto live = a.live();
+  CHECK(live.has_value());
+  const Shape* sh = std::get_if<Shape>(&*live);
+  CHECK(sh != nullptr);
+  CHECK(sh->b == constrain_shape(ShapeKind::Line, {0, 0}, {100, 10}));
+  a.release({100, 10});
+  CHECK_EQ(a.doc().items().size(), size_t(1));
+  CHECK(!a.live().has_value());
+  a.press({5, 5});
+  a.move({6, 6}, false);
+  a.release({6, 6});
+  CHECK_EQ(a.doc().items().size(), size_t(1));
+  CHECK(!a.busy());
+}
+
+TEST(annotator_text_typing) {
+  ShotSettings set;
+  Annotator a(set, fake_measure);
+  a.set_tool(ShotTool::Text);
+  CHECK(a.press({10, 100}));
+  CHECK(a.typing());
+  auto live = a.live();
+  CHECK(live.has_value());
+  const TextItem* t = std::get_if<TextItem>(&*live);
+  CHECK(t != nullptr);
+  CHECK_EQ(t->pos.x, 10.0f);
+  CHECK_EQ(t->pos.y, 100.0f - 28 * 0.6f);
+  CHECK(a.type(L'a'));
+  CHECK(a.type(L'\r'));
+  CHECK(a.type(L'b'));
+  CHECK(a.type(L'\b'));
+  CHECK(!a.type(L'\x01'));
+  live = a.live();
+  CHECK(std::get_if<TextItem>(&*live)->text == L"a\n");
+  CHECK(a.paste(L"x\r\ny"));
+  live = a.live();
+  CHECK(std::get_if<TextItem>(&*live)->text == L"a\nx\ny");
+  CHECK(a.type(L'\b'));
+  CHECK(a.type(L'\b'));
+  CHECK(a.type(L'\b'));
+  CHECK(a.commit_text());
+  CHECK(!a.typing());
+  CHECK_EQ(a.doc().items().size(), size_t(1));
+  const TextItem* c = last_as<TextItem>(a.doc());
+  CHECK(c != nullptr);
+  CHECK_EQ(c->w, 10.0f * float(c->text.size()));
+  CHECK_EQ(c->h, 20.0f);
+  CHECK(!a.type(L'z'));
+  CHECK(!a.paste(L"z"));
+}
+
+TEST(annotator_text_undo_drops) {
+  ShotSettings set;
+  Annotator a(set, fake_measure);
+  a.set_tool(ShotTool::Text);
+  a.press({10, 100});
+  a.type(L'a');
+  a.type(L'b');
+  CHECK(a.undo());
+  CHECK(!a.typing());
+  CHECK(a.doc().items().empty());
+  CHECK(!a.live().has_value());
+}
+
+TEST(annotator_eraser_parts_and_whole) {
+  ShotSettings set;
+  Annotator a(set, fake_measure);
+  a.set_tool(ShotTool::Draw);
+  a.press({0, 0});
+  a.move({50, 0}, false);
+  a.release({100, 0});
+  a.set_tool(ShotTool::Eraser);
+  set.eraser.whole = false;
+  a.press({20, 0});
+  a.move({60, 0}, false);
+  a.release({60, 0});
+  CHECK_EQ(a.doc().items().size(), size_t(2));
+  CHECK(std::holds_alternative<EraseMark>(a.doc().items().back()));
+  CHECK(a.doc().can_undo());
+  CHECK(a.undo());
+  CHECK_EQ(a.doc().items().size(), size_t(1));
+  a.press({20, 500});  // over nothing
+  a.move({60, 500}, false);
+  a.release({60, 500});
+  CHECK_EQ(a.doc().items().size(), size_t(1));
+  set.eraser.whole = true;
+  a.press({20, 0});
+  a.move({60, 0}, false);
+  a.release({60, 0});
+  CHECK(a.doc().items().empty());
+}
+
+TEST(annotator_clear) {
+  ShotSettings set;
+  Annotator a(set, fake_measure);
+  a.set_tool(ShotTool::Draw);
+  for (float y : {0.0f, 30.0f}) {
+    a.press({0, y});
+    a.release({50, y});
+  }
+  CHECK_EQ(a.doc().items().size(), size_t(2));
+  CHECK(a.clear());
+  CHECK(a.doc().items().empty());
+  CHECK(a.undo());
+  CHECK_EQ(a.doc().items().size(), size_t(2));
+  CHECK(a.clear());
+  CHECK(a.redo() == false);
+  ShotSettings set2;
+  Annotator b(set2, fake_measure);
+  CHECK(!b.clear());
+  CHECK(!b.doc().can_undo());
+}
+
+TEST(annotator_version_bumps) {
+  ShotSettings set;
+  Annotator a(set, fake_measure);
+  a.set_tool(ShotTool::Draw);
+  uint64_t v = a.version();
+  a.move({10, 10}, false);  // nothing under way
+  CHECK_EQ(a.version(), v);
+  a.press({0, 0});
+  CHECK(a.version() != v);
+  v = a.version();
+  a.move({50, 0}, false);
+  CHECK(a.version() != v);
+  v = a.version();
+  a.release({100, 0});
+  CHECK(a.version() != v);
+  v = a.version();
+  CHECK(a.undo());
+  CHECK(a.version() != v);
+  v = a.version();
+  CHECK(!a.undo());
+  CHECK_EQ(a.version(), v);
+  a.redo();
+  v = a.version();
+  a.set_tool(ShotTool::Text);
+  a.press({10, 100});
+  v = a.version();
+  a.type(L'a');
+  CHECK(a.version() != v);
+  v = a.version();
+  a.commit_text();
+  CHECK(a.version() != v);
+  v = a.version();
+  CHECK(a.clear());
+  CHECK(a.version() != v);
+  v = a.version();
+  CHECK(!a.clear());
+  CHECK_EQ(a.version(), v);
+}
+
+TEST(annotator_snapshot) {
+  ShotSettings set;
+  Annotator a(set, fake_measure);
+  a.set_tool(ShotTool::Draw);
+  a.press({0, 0});
+  a.release({50, 0});
+  a.press({0, 20});
+  a.move({40, 20}, false);
+  const MarksSnapshot snap = a.snapshot();
+  CHECK_EQ(snap.items.size(), size_t(1));
+  CHECK(snap.live.has_value());
+  CHECK(std::holds_alternative<Stroke>(*snap.live));
+}
+
+TEST(annotator_caret_reset) {
+  ShotSettings set;
+  Annotator a(set, fake_measure);
+  a.set_tool(ShotTool::Text);
+  a.press({0, 50});
+  CHECK(a.caret_reset());
+  CHECK(!a.caret_reset());
+  a.type(L'a');
+  CHECK(a.caret_reset());
+  CHECK(!a.caret_reset());
+}

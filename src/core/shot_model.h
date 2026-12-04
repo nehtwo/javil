@@ -122,6 +122,8 @@ class ShotDoc {
   void begin_change();
   std::vector<ShotItem>& changing() { return items_; }
   void end_change();
+  // Removes every item as one undo step. False, and no undo step, when there is nothing to remove.
+  bool clear();
   bool undo();
   bool redo();
   bool can_undo() const { return !undo_.empty(); }

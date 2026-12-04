@@ -103,6 +103,14 @@ void ShotDoc::end_change() {
   before_.clear();
 }
 
+bool ShotDoc::clear() {
+  if (items_.empty()) return false;
+  undo_.push_back(std::move(items_));
+  redo_.clear();
+  items_.clear();
+  return true;
+}
+
 bool ShotDoc::undo() {
   if (undo_.empty()) return false;
   redo_.push_back(std::move(items_));
