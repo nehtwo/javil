@@ -1,5 +1,5 @@
 // The D3D11 side of the video pipeline: the device, the canvas and the video processor (scale + BGRA -> NV12), and the
-// webcam overlay Direct2D draws on the way.
+// webcam overlay and live drawing marks Direct2D draws on the way.
 #include <windows.h>
 
 #include <d2d1_1.h>
@@ -14,6 +14,7 @@
 #include "core/video_logic.h"
 #include "media/camera.h"
 #include "recorder/video_parts.h"
+#include "shot/shot_render.h"
 
 namespace javil::video {
 
@@ -166,31 +167,56 @@ void Compositor::copy_from_window(ID3D11Texture2D* frame, Size content) {
   content_ = {w, h};
 }
 
+HRESULT Compositor::ensure_frame(const Gpu& gpu) {
+  if (frame_ && frame_input_ && dc_ && frame_bmp_) return S_OK;
+  const HRESULT hr = [&] {
+    HRESULT hr;
+    if (FAILED(hr = gpu.context.As(&mt_))) return hr;
+    D3D11_TEXTURE2D_DESC td{};
+    canvas_->GetDesc(&td);  // BGRA, render target and shader resource, the allocated size
+    if (FAILED(hr = gpu.device->CreateTexture2D(&td, nullptr, &frame_))) return hr;
+    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC iv{};
+    iv.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+    if (FAILED(hr = vdev_->CreateVideoProcessorInputView(frame_.Get(), enum_.Get(), &iv, &frame_input_))) return hr;
+
+    // Single-threaded: only the pacing thread draws. The D3D11 calls it makes are kept together under mt_ (see blit).
+    ComPtr<ID2D1Factory1> factory;
+    if (FAILED(hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.GetAddressOf()))) return hr;
+    ComPtr<IDXGIDevice> dxgi;
+    if (FAILED(hr = gpu.device.As(&dxgi))) return hr;
+    ComPtr<ID2D1Device> d2d;
+    if (FAILED(hr = factory->CreateDevice(dxgi.Get(), &d2d))) return hr;
+    if (FAILED(hr = d2d->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc_))) return hr;
+    dc_->SetUnitMode(D2D1_UNIT_MODE_PIXELS);
+    if (FAILED(hr = bitmap_on(dc_.Get(), frame_.Get(), D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                              &frame_bmp_)))
+      return hr;
+    dc_->SetTarget(frame_bmp_.Get());
+    device_ = gpu.device;
+    return S_OK;
+  }();
+  if (FAILED(hr)) {  // nothing uses a half-made frame: the camera and the marks turn on only after this succeeds
+    if (dc_) dc_->SetTarget(nullptr);
+    frame_bmp_.Reset();
+    dc_.Reset();
+    frame_input_.Reset();
+    frame_.Reset();
+  }
+  return hr;
+}
+
+void Compositor::release_frame() {
+  if (camera_ || marks_) return;
+  if (dc_) dc_->SetTarget(nullptr);
+  frame_bmp_.Reset();
+  dc_.Reset();
+  frame_input_.Reset();
+  frame_.Reset();
+}
+
 HRESULT Compositor::enable_camera(const Gpu& gpu, CameraAspect a, CameraSize s, CameraCorner c) {
   std::lock_guard lock(mu_);
-  HRESULT hr;
-  if (FAILED(hr = gpu.context.As(&mt_))) return hr;
-  D3D11_TEXTURE2D_DESC td{};
-  canvas_->GetDesc(&td);  // BGRA, render target and shader resource, the allocated size
-  if (FAILED(hr = gpu.device->CreateTexture2D(&td, nullptr, &frame_))) return hr;
-  D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC iv{};
-  iv.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
-  if (FAILED(hr = vdev_->CreateVideoProcessorInputView(frame_.Get(), enum_.Get(), &iv, &frame_input_))) return hr;
-
-  // Single-threaded: only the pacing thread draws. The D3D11 calls it makes are kept together under mt_ (see blit).
-  ComPtr<ID2D1Factory1> factory;
-  if (FAILED(hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.GetAddressOf()))) return hr;
-  ComPtr<IDXGIDevice> dxgi;
-  if (FAILED(hr = gpu.device.As(&dxgi))) return hr;
-  ComPtr<ID2D1Device> d2d;
-  if (FAILED(hr = factory->CreateDevice(dxgi.Get(), &d2d))) return hr;
-  if (FAILED(hr = d2d->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc_))) return hr;
-  dc_->SetUnitMode(D2D1_UNIT_MODE_PIXELS);
-  if (FAILED(hr = bitmap_on(dc_.Get(), frame_.Get(), D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-                            &frame_bmp_)))
-    return hr;
-  dc_->SetTarget(frame_bmp_.Get());
-  device_ = gpu.device;
+  if (HRESULT hr = ensure_frame(gpu); FAILED(hr)) return hr;
   cam_aspect_ = a;
   cam_size_ = s;
   cam_corner_ = c;
@@ -231,31 +257,111 @@ void Compositor::drop_camera() {
   cam_bmp_.Reset();
   cam_tex_.Reset();
   cam_px_ = {0, 0};
-  if (dc_) dc_->SetTarget(nullptr);
-  frame_bmp_.Reset();
-  dc_.Reset();
-  frame_input_.Reset();
-  frame_.Reset();
+  release_frame();
+}
+
+HRESULT Compositor::enable_marks(const Gpu& gpu) {
+  std::lock_guard lock(mu_);
+  if (marks_failed_) return E_FAIL;
+  if (marks_) return S_OK;
+  HRESULT hr = ensure_frame(gpu);
+  if (SUCCEEDED(hr)) {
+    // Transparent where nothing is drawn (erased ink included), drawn over the content with its own alpha.
+    const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
+        D2D1_BITMAP_OPTIONS_TARGET, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+        96.0f, 96.0f);
+    mt_->Enter();
+    hr = dc_->CreateBitmap(D2D1::SizeU(UINT32(alloc_.w), UINT32(alloc_.h)), nullptr, 0, &props, &marks_bmp_);
+    mt_->Leave();
+  }
+  if (FAILED(hr)) {
+    fail_marks();
+    return hr;
+  }
+  marks_ = true;
+  return S_OK;
+}
+
+void Compositor::set_marks(std::shared_ptr<const MarksSnapshot> m) {
+  {
+    std::lock_guard lock(pending_mu_);
+    pending_.swap(m);
+  }
+  // The snapshot it replaces is freed here, outside the lock.
+}
+
+void Compositor::fail_marks() {
+  if (!marks_failed_) OutputDebugStringW(L"javil: live drawing dropped from the recording\n");
+  marks_failed_ = true;
+  marks_ = false;
+  marks_bmp_.Reset();
+  marks_drawn_.reset();
+  release_frame();
+}
+
+std::shared_ptr<const MarksSnapshot> Compositor::marks_to_show() {
+  if (!marks_) return nullptr;
+  std::shared_ptr<const MarksSnapshot> m;
+  {
+    std::lock_guard lock(pending_mu_);
+    m = pending_;
+  }
+  if (!m || (m->items.empty() && !m->live)) return nullptr;
+  return m;
+}
+
+bool Compositor::draw_marks(const std::shared_ptr<const MarksSnapshot>& m) {
+  if (m == marks_drawn_) return true;
+  dc_->SetTarget(marks_bmp_.Get());
+  dc_->BeginDraw();
+  dc_->Clear(D2D1::ColorF(0, 0, 0, 0));
+  draw_items(dc_.Get(), m->items, m->live ? &*m->live : nullptr, 0, 0);
+  const HRESULT hr = dc_->EndDraw();
+  dc_->SetTarget(frame_bmp_.Get());
+  if (FAILED(hr)) {
+    fail_marks();
+    return false;
+  }
+  marks_drawn_ = m;
+  return true;
+}
+
+HRESULT Compositor::compose(bool cam, RectI r, RectI c, bool marks) {
+  const D3D11_BOX box{0, 0, 0, UINT(content_.w), UINT(content_.h), 1};
+  ctx_->CopySubresourceRegion(frame_.Get(), 0, 0, 0, 0, canvas_.Get(), 0, &box);
+  dc_->BeginDraw();
+  if (cam)
+    dc_->DrawBitmap(cam_bmp_.Get(), D2D1::RectF(float(r.l), float(r.t), float(r.r), float(r.b)), 1.0f,
+                    D2D1_INTERPOLATION_MODE_LINEAR, D2D1::RectF(float(c.l), float(c.t), float(c.r), float(c.b)));
+  if (marks) {  // the camera goes under the marks, so people can draw on it too
+    const D2D1_RECT_F all = D2D1::RectF(0, 0, float(content_.w), float(content_.h));
+    dc_->DrawBitmap(marks_bmp_.Get(), all, 1.0f, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, all);
+  }
+  return dc_->EndDraw();
 }
 
 HRESULT Compositor::blit(ID3D11VideoProcessorOutputView* out) {
   std::lock_guard lock(mu_);
   ID3D11VideoProcessorInputView* input = input_.Get();
-  if (camera_ && cam_bmp_) {  // the canvas with the camera drawn on it; any failure records the canvas alone
-    const RectI r = camera_rect(content_, cam_aspect_, cam_size_, cam_corner_);
-    const RectI c = camera_crop(cam_px_, cam_aspect_);
-    if (r.w() > 0 && r.h() > 0 && c.w() > 0 && c.h() > 0) {
-      const D3D11_BOX box{0, 0, 0, UINT(content_.w), UINT(content_.h), 1};
-      // One batch of device calls: D2D sets pipeline state the capture and encoder threads must not interleave with.
-      mt_->Enter();
-      ctx_->CopySubresourceRegion(frame_.Get(), 0, 0, 0, 0, canvas_.Get(), 0, &box);
-      dc_->BeginDraw();
-      dc_->DrawBitmap(cam_bmp_.Get(), D2D1::RectF(float(r.l), float(r.t), float(r.r), float(r.b)), 1.0f,
-                      D2D1_INTERPOLATION_MODE_LINEAR, D2D1::RectF(float(c.l), float(c.t), float(c.r), float(c.b)));
-      const HRESULT drawn = dc_->EndDraw();
-      mt_->Leave();
-      if (SUCCEEDED(drawn)) input = frame_input_.Get();
+  RectI r{}, c{};
+  bool cam = false;
+  if (camera_ && cam_bmp_) {
+    r = camera_rect(content_, cam_aspect_, cam_size_, cam_corner_);
+    c = camera_crop(cam_px_, cam_aspect_);
+    cam = r.w() > 0 && r.h() > 0 && c.w() > 0 && c.h() > 0;
+  }
+  const std::shared_ptr<const MarksSnapshot> marks = marks_to_show();
+  if (cam || marks) {  // the canvas with the camera and the marks drawn on it
+    // One batch of device calls: D2D sets pipeline state the capture and encoder threads must not interleave with.
+    mt_->Enter();
+    const bool with_marks = marks && draw_marks(marks);
+    HRESULT drawn = cam || with_marks ? compose(cam, r, c, with_marks) : E_FAIL;
+    if (FAILED(drawn) && with_marks) {  // record this frame without the marks, and the rest too
+      fail_marks();
+      drawn = cam ? compose(cam, r, c, false) : E_FAIL;
     }
+    mt_->Leave();
+    if (SUCCEEDED(drawn)) input = frame_input_.Get();  // any failure records the canvas alone
   }
   const RECT src{0, 0, content_.w, content_.h};
   RECT dst{0, 0, out_.w, out_.h};
@@ -285,7 +391,20 @@ HRESULT Compositor::read_back(ComPtr<ID3D11Texture2D>& staging, std::vector<uint
   }
   content = content_;
   const D3D11_BOX box{0, 0, 0, UINT(content_.w), UINT(content_.h), 1};
-  ctx_->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, canvas_.Get(), 0, &box);
+  ID3D11Texture2D* src = canvas_.Get();
+  if (const std::shared_ptr<const MarksSnapshot> marks = marks_to_show()) {  // the marks over the canvas
+    mt_->Enter();
+    bool ok = draw_marks(marks);
+    if (ok && FAILED(compose(false, {}, {}, true))) {  // this frame and the rest without the marks
+      fail_marks();
+      ok = false;
+    }
+    if (ok) src = frame_.Get();
+    ctx_->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, src, 0, &box);
+    mt_->Leave();
+  } else {
+    ctx_->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, src, 0, &box);
+  }
   D3D11_MAPPED_SUBRESOURCE m{};
   if (HRESULT hr = ctx_->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m); FAILED(hr)) return hr;
   out.resize(size_t(content_.w) * size_t(content_.h));

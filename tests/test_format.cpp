@@ -124,3 +124,15 @@ TEST(saved_body_camera_warnings) {
   CHECK(failed_body(RecorderFailed | CameraBlocked | CameraFailed | MicFallback) ==
         L"Recorder stopped unexpectedly. Try again.");
 }
+
+TEST(saved_body_drawing_failed) {
+  CHECK_EQ(uint32_t(DrawingFailed), 131072u);
+  SavedInfo i{L"a.mp4", 1000, 2048, DrawingFailed, 1920, 1080, 30};
+  CHECK(saved_body(i) == L"a.mp4 ... 00:01 ... 2 KB\nDrawing could not be added to the recording.");
+  // Listed after the others, like every warning bit.
+  i.warnings = CameraFailed | DrawingFailed;
+  CHECK(saved_body(i) == L"a.mp4 ... 00:01 ... 2 KB\nCamera not available. Recorded without it.\n"
+                         L"Drawing could not be added to the recording.");
+  // Not a cause of a failed recording.
+  CHECK(failed_body(RecorderFailed | DrawingFailed) == L"Recorder stopped unexpectedly. Try again.");
+}

@@ -41,11 +41,12 @@ const wchar_t* warning_text(uint32_t bit) {
     case CameraBlocked: return L"Camera blocked by Windows privacy settings. Recorded without it.";
     case CameraFailed: return L"Camera not available. Recorded without it.";
     case MicFallback: return L"Chosen microphone not found. Recorded with the default.";
+    case DrawingFailed: return L"Drawing could not be added to the recording.";
   }
   return L"";
 }
 
-constexpr uint32_t kLastWarning = MicFallback;
+constexpr uint32_t kLastWarning = DrawingFailed;
 // What ended or prevented a recording; the other warnings only describe a saved clip.
 constexpr uint32_t kFailureCauses = DiskFull | WindowClosed | MonitorLost | MediaMissing | WriteFailed | GpuFailed |
                                     SaveFailed;

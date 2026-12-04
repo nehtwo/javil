@@ -17,6 +17,7 @@
 namespace javil {
 
 class Camera;
+struct MarksSnapshot;
 
 class VideoSession {
  public:
@@ -35,6 +36,7 @@ class VideoSession {
   // With `camera` (started by the caller, which stops it only after stop()), its newest frame is drawn into every
   // video frame at settings.camera_aspect / camera_size / camera_corner; a camera that fails, now or later, is
   // dropped and the recording goes on without it (CameraBlocked or CameraFailed). One still opening is not a warning.
+  // With settings.drawing, the marks set_marks hands over are drawn into every video frame, over the camera.
   HRESULT start(const CaptureTarget& target, const Settings& settings, const std::wstring& out_path,
                 int64_t qpc_start, Camera* camera = nullptr);
   // Stops the sound capture, the pacing thread and the video capture, writes the rest of the sound (silence up to the
@@ -45,9 +47,14 @@ class VideoSession {
   // The clip's length: the video ticks written (the last one included) at the chosen frame rate. Valid after stop().
   int64_t duration_ms() const;
 
+  // The live drawing marks to draw from now on (content pixels). Any thread; never waits on a frame. Does nothing
+  // before start(), without settings.drawing, or once the marks failed: a marks failure drops them for the rest of
+  // the recording (DrawingFailed) and never stops it.
+  void set_marks(std::shared_ptr<const MarksSnapshot> m);
+
   // Warning bits: StepDown, Hdr, DiskFull, WriteFailed, WindowClosed, MonitorLost, MicBlocked, MicFallback,
-  // AppNotRunning, AudioFailed, CameraBlocked, CameraFailed; after a failed start(), GpuFailed or WindowClosed when
-  // that was the cause.
+  // AppNotRunning, AudioFailed, CameraBlocked, CameraFailed, DrawingFailed; after a failed start(), GpuFailed or
+  // WindowClosed when that was the cause.
   uint32_t warnings() const;
   EncodeChoice choice() const;
   // The video goes through a hardware encoder (false: the software one, by setting or as the fallback).

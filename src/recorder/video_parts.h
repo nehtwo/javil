@@ -17,6 +17,7 @@
 
 #include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
 
+#include "core/annotator.h"  // MarksSnapshot
 #include "core/picker_logic.h"
 #include "core/resolution.h"
 #include "core/settings.h"
@@ -39,7 +40,8 @@ struct Gpu {
 HRESULT create_gpu(HMONITOR monitor, Gpu& gpu);
 
 // The canvas the capture writes into, and the video processor that turns it into an NV12 frame of the output size.
-// Capture threads call copy_*; the pacing thread calls blit and the camera calls. A mutex orders them.
+// Capture threads call copy_*; the pacing thread calls blit, read_back and the camera calls. A mutex orders them.
+// set_marks is the exception: any thread, never waiting on a frame.
 class Compositor {
  public:
   // `canvas` is the target size. Window mode allocates `window_alloc` (at least `canvas`) so a window that grows still
@@ -56,15 +58,38 @@ class Compositor {
   HRESULT enable_camera(const Gpu& gpu, CameraAspect a, CameraSize s, CameraCorner c);
   // Uploads `f` into the camera texture (made again when the frame size changes); blit draws it from then on.
   void update_camera(const CameraFrame& f);
-  void drop_camera();  // no camera from now on; releases what enable_camera made
-  // With a camera frame and room for it: copies the content to the frame texture, draws the camera's crop
-  // (camera_crop) into camera_rect(content) with linear filtering, and scales that. Otherwise the canvas, as is.
+  void drop_camera();  // no camera from now on; releases what enable_camera made (but what the marks still use)
+  // Live drawing: a transparent marks bitmap of the allocated size on the same Direct2D context (and the frame
+  // texture, if the camera has not made it). Idempotent. A failure here counts as marks_failed().
+  HRESULT enable_marks(const Gpu& gpu);
+  // The marks to draw from now on, in content pixels from the top-left. Any thread; it only swaps a pointer. The
+  // pacing thread renders a snapshot into the marks bitmap once, the first time it sees it.
+  void set_marks(std::shared_ptr<const MarksSnapshot> m);
+  // A marks step failed: the marks are off for the rest of the recording (each frame is recorded without them).
+  bool marks_failed() const { return marks_failed_; }
+  // With a camera frame and room for it, or marks to show: copies the content to the frame texture, draws the
+  // camera's crop (camera_crop) into camera_rect(content) with linear filtering, then the marks over the content,
+  // and scales that. Otherwise (no marks: no items and nothing live) the canvas, as is.
   HRESULT blit(ID3D11VideoProcessorOutputView* out);
-  // GIF recording: copies what the canvas shows (its top-left content px) into `staging`, a CPU-readable texture
-  // made on first use, and reads it into `out` as top-down BGRA. `content` gets its size. Never the camera.
+  // GIF recording: copies what the canvas shows (its top-left content px), with the marks drawn over it, into
+  // `staging`, a CPU-readable texture made on first use, and reads it into `out` as top-down BGRA. `content` gets
+  // its size. Never the camera.
   HRESULT read_back(ComPtr<ID3D11Texture2D>& staging, std::vector<uint32_t>& out, Size& content);
 
  private:
+  // Under mu_. The frame texture, its input view and the Direct2D context over it, shared by the camera and the
+  // marks; made once, released by release_frame once neither uses it.
+  HRESULT ensure_frame(const Gpu& gpu);
+  void release_frame();  // unless the camera or the marks still use it
+  void fail_marks();     // releases the marks for good; marks_failed() from now on
+  // Under mu_: the newest snapshot when the marks are on and it has anything to draw, else null (then no GPU work).
+  std::shared_ptr<const MarksSnapshot> marks_to_show();
+  // Under mu_ and mt_: renders `m` into marks_bmp_ unless it is the one already there. False after a failure
+  // (fail_marks has run).
+  bool draw_marks(const std::shared_ptr<const MarksSnapshot>& m);
+  // Under mu_ and mt_: the content into frame_, then the camera (if `cam`) and the marks (if `marks`) over it.
+  HRESULT compose(bool cam, RectI cam_rect, RectI cam_crop, bool marks);
+
   std::mutex mu_;
   ComPtr<ID3D11DeviceContext> ctx_;
   ComPtr<ID3D11VideoContext> vctx_;
@@ -91,6 +116,15 @@ class Compositor {
   ComPtr<ID3D11Texture2D> cam_tex_;  // the newest camera frame
   ComPtr<ID2D1Bitmap1> cam_bmp_;
   Size cam_px_{0, 0};
+  // The marks (pacing thread, under mu_): a premultiplied target bitmap of the allocated size and the snapshot drawn
+  // in it (kept, so a new snapshot is never mistaken for it).
+  bool marks_ = false;
+  ComPtr<ID2D1Bitmap1> marks_bmp_;
+  std::shared_ptr<const MarksSnapshot> marks_drawn_;
+  std::atomic<bool> marks_failed_{false};
+  // The newest snapshot set_marks handed over; its own small mutex, never held while drawing.
+  std::mutex pending_mu_;
+  std::shared_ptr<const MarksSnapshot> pending_;
 };
 
 // Windows.Graphics.Capture sessions: one per monitor the target touches, or one for the window.

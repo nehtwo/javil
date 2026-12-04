@@ -9,6 +9,7 @@
 #include <atomic>
 #include <iterator>
 #include <thread>
+#include <utility>
 
 #include "core/audio_mix.h"
 #include "core/camera_logic.h"
@@ -57,6 +58,7 @@ struct VideoSession::Impl {
   Camera* camera = nullptr;  // drawn into the video while set; the pacing thread's once started
   CameraFrame camera_frame;  // the pacing thread's scratch
   int64_t video_end_tick = 0;  // the tick after the last one written; the pacing thread's, read after the join
+  std::atomic<bool> running{false};  // start() succeeded: set_marks hands marks to the compositor
   bool finalized = false;
   bool saved = false;
   std::wstring folder;
@@ -286,6 +288,8 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
       s.warnings |= CameraFailed;
     }
   }
+  // A marks layer that cannot be made is DrawingFailed (warnings()); the recording goes on without it.
+  if (SUCCEEDED(hr) && settings.drawing) s.compositor.enable_marks(s.gpu);
   if (SUCCEEDED(hr)) hr = s.capture.start(s.gpu, s.compositor, [&s](uint32_t w) { s.end(w); }, s.choice.fps);
   if (FAILED(hr)) {
     s.warnings |= capture_failed();
@@ -297,6 +301,7 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
   s.capture.wait_first_frames(1000);  // a covered or minimised window may send nothing; record black then
   s.pacer = std::thread([&s] { s.pace(); });
   started = true;
+  s.running = true;
   return S_OK;
 }
 
@@ -317,7 +322,15 @@ void VideoSession::stop() {
   }
 }
 
-uint32_t VideoSession::warnings() const { return impl_->warnings | impl_->audio.warnings(); }
+void VideoSession::set_marks(std::shared_ptr<const MarksSnapshot> m) {
+  if (!impl_->running || impl_->compositor.marks_failed()) return;
+  impl_->compositor.set_marks(std::move(m));
+}
+
+uint32_t VideoSession::warnings() const {
+  const uint32_t drawing = impl_->compositor.marks_failed() ? uint32_t(DrawingFailed) : 0u;
+  return impl_->warnings | impl_->audio.warnings() | drawing;
+}
 EncodeChoice VideoSession::choice() const { return impl_->choice; }
 bool VideoSession::hardware_encoder() const { return impl_->hardware; }
 DWORD VideoSession::audio_stream_index() const { return impl_->encoder.audio_stream(); }
