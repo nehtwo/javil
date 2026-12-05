@@ -11,6 +11,13 @@ TEST(control_bar_label_text) {
   CHECK_EQ(control_bar_stop_label(), std::wstring(L"[ STOP ]"));
 }
 TEST(control_bar_draw_label_text) { CHECK_EQ(control_bar_draw_label(), std::wstring(L"[ DRAW ]")); }
+TEST(control_bar_draw_part_keeps_stop_in_place) {  // the bar's text between `REC 00:42  ` and `[ STOP ]`
+  CHECK_EQ(control_bar_draw_part(false, false), std::wstring());
+  CHECK_EQ(control_bar_draw_part(true, false), std::wstring(L"[ DRAW ]  "));
+  // Withdrawn mid-recording: blanks as wide as `[ DRAW ]  `, so `[ STOP ]` never moves under the cursor.
+  CHECK_EQ(control_bar_draw_part(false, true), std::wstring(10, L' '));
+  CHECK_EQ(control_bar_draw_part(false, true).size(), control_bar_draw_part(true, false).size());
+}
 TEST(rec_dot_blinks_at_1_hz) {  // on 500 ms, off 500 ms: one blink a second, never faster
   CHECK(rec_dot_on(0, true));
   CHECK(rec_dot_on(499, true));

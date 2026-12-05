@@ -82,6 +82,7 @@ struct SessionUi::Impl {
   // Drawing while recording: offered once LiveDraw is created; [ DRAW ] is hit-tested like [ STOP ].
   LiveDraw live;
   bool draw_offered = false;
+  bool draw_withdrawn = false;  // offered, then taken away mid-recording: its place stays blank
   RectI draw_rect{0, 0, 0, 0};  // bar-local
   bool draw_hover = false, draw_pressed = false;
   std::function<bool()> enable_marks;  // the first time drawing turns on
@@ -93,7 +94,7 @@ struct SessionUi::Impl {
     return (now.QuadPart - qpc_start) * 1000 / qpc_freq;
   }
   // `[ DRAW ]` when offered, `[ STOP ]` and the text before them, with the dot's place in front.
-  std::wstring draw_part() const { return draw_offered ? control_bar_draw_label() + L"  " : std::wstring(); }
+  std::wstring draw_part() const { return control_bar_draw_part(draw_offered, draw_withdrawn); }
   std::wstring text() const { return label + L"  " + draw_part() + control_bar_stop_label(); }
   int dot_size() const { return S(8, scale); }
   int text_x() const { return S(12, scale) + dot_size() + S(8, scale); }
@@ -126,10 +127,12 @@ struct SessionUi::Impl {
     raise_bar();
     if (bar) InvalidateRect(bar, nullptr, FALSE);
   }
-  // Drawing is no longer offered: the LiveDraw windows go and the bar is as without drawing.
+  // Drawing is no longer offered: the LiveDraw windows go and `[ DRAW ]` is blanked out. The bar keeps its size and
+  // place, so `[ STOP ]` does not slide under a cursor that is still over where `[ DRAW ]` was.
   void withdraw_drawing() {
     live.destroy();
     draw_offered = false;
+    draw_withdrawn = true;
     draw_hover = draw_pressed = false;
     draw_rect = {0, 0, 0, 0};
     if (bar) {

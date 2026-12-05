@@ -16,6 +16,9 @@ namespace javil {
 std::wstring control_bar_label(int64_t elapsed_ms);
 std::wstring control_bar_stop_label();  // `[ STOP ]`
 std::wstring control_bar_draw_label();  // `[ DRAW ]`
+// The bar's text before `[ STOP ]`, after the time: `[ DRAW ]  ` when drawing is offered, nothing when it never was,
+// and as many blanks when it was withdrawn mid-recording, so `[ STOP ]` stays where the user last saw it.
+std::wstring control_bar_draw_part(bool offered, bool withdrawn);
 // The dot blinks at 1 Hz: on for 500 ms, off for 500 ms; always on when animations are off.
 bool rec_dot_on(int64_t elapsed_ms, bool animate);
 // Milliseconds from `elapsed_ms` to the bar's next redraw, its only timer: the next 500 ms step while the dot blinks
