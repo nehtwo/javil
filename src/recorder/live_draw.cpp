@@ -362,7 +362,8 @@ struct LiveDraw::Impl {
   }
 
   void render_tile(RectI d, const std::optional<RectI>& car) {
-    // Only the items whose ink reaches the tile (erase marks too: one that misses it hides nothing in it).
+    // Only the items whose ink reaches the tile (erase marks too: one that misses it hides nothing in it). The erase
+    // masks for each tile's marks are kept between repaints (draw_items keeps them per list of marks).
     clipped.clear();
     for (const ItemList::Ptr& it : marks->items.ptrs())
       if (!empty(overlap(ink_bounds(*it), d))) clipped.push_back(it);
