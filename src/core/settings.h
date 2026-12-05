@@ -36,7 +36,7 @@ struct Settings {
   std::wstring save_dir;  // empty: the default folder
   bool start_with_windows = false, chime = false;
   int chime_volume = 60;  // 0-100
-  bool drawing = true;  // the DRAW key works during a recording
+  bool drawing = true;  // drawing while recording as a whole: [ DRAW ], the DRAW key, the overlay and the marks
   bool camera = false;
   std::wstring camera_device, camera_name;  // empty device: the first camera found
   int camera_w = 1280, camera_h = 720;      // wanted capture size, each 16..8192

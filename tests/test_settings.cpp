@@ -41,6 +41,31 @@ TEST(settings_drawing_ini) {
   DeleteFileW(tmp.c_str());
 }
 
+TEST(settings_draw_default_never_collides) {  // an upgrade: [keys] draw absent, a capture action already on Alt+Shift+P
+  auto tmp = javil_test::tmp_path(L"drawkey.ini");
+  const Hotkey P{MOD_ALT | MOD_SHIFT, 'P'};
+  auto load_with = [&](const wchar_t* key, const wchar_t* v) {
+    DeleteFileW(tmp.c_str());
+    WritePrivateProfileStringW(L"keys", key, v, tmp.c_str());
+    return load_settings(tmp);
+  };
+  Settings r = load_with(L"region", L"ALT+SHIFT+P");
+  CHECK(r.hotkeys[(int)HotkeyAction::Region] == P);
+  CHECK(r.hotkeys[(int)HotkeyAction::Draw].empty());  // absent and taken: NONE
+  r = load_with(L"region", L"ALT+SHIFT+Q");
+  CHECK(r.hotkeys[(int)HotkeyAction::Draw] == P);  // absent and free: the default
+  r = load_with(L"stop", L"ALT+SHIFT+P");
+  CHECK(r.hotkeys[(int)HotkeyAction::Draw].empty());  // Stop counts too
+  WritePrivateProfileStringW(L"keys", L"draw", L"ALT+SHIFT+P", tmp.c_str());
+  r = load_settings(tmp);
+  CHECK(r.hotkeys[(int)HotkeyAction::Draw] == P);  // set explicitly: kept, even though it collides
+  CHECK(r.hotkeys[(int)HotkeyAction::Stop] == P);
+  WritePrivateProfileStringW(L"keys", L"draw", L"CTRL+SHIFT+D", tmp.c_str());
+  r = load_settings(tmp);
+  CHECK((r.hotkeys[(int)HotkeyAction::Draw] == Hotkey{MOD_CONTROL | MOD_SHIFT, 'D'}));
+  DeleteFileW(tmp.c_str());
+}
+
 TEST(settings_roundtrip) {
   auto tmp = javil_test::tmp_path(L"rt.ini");
   auto s = default_settings();

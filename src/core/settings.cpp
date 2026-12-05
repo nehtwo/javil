@@ -205,6 +205,11 @@ Settings load_settings(const std::wstring& p) {
       s.hotkeys[i] = *h;  // includes NONE; a combination Settings would refuse keeps the default
     }
   }
+  // An ini from before the DRAW key had no [keys] draw: its default is taken only if no other action has it already
+  // (else NONE), so an upgrade never binds two actions to one combination.
+  constexpr auto kDraw = HotkeyAction::Draw;
+  if (!read_raw(p, L"keys", kKeyNames[size_t(kDraw)]) && find_conflict(s.hotkeys, kDraw, s.hotkeys[size_t(kDraw)]))
+    s.hotkeys[size_t(kDraw)] = Hotkey{};
 
   if (auto v = read_raw(p, L"general", L"theme")) {
     if (auto t = theme_from_key(*v)) s.theme = *t;
