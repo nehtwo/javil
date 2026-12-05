@@ -18,6 +18,9 @@ ShotTool tool_of(Btn b);  // ShotTool::None for the action buttons
 // "DRAW", "SAVE  CTRL+S", "CLEAR ALL", ...; in the GIF editor the actions say what they do with the GIF
 // ("SAVE GIF  CTRL+S").
 std::wstring button_tip(Btn b, bool gif = false);
+// True for an action that closes the editor once it has worked: Copy in the screenshot editor (the copied picture is
+// what the user came for), and Close. The GIF editor stays open after a copy.
+bool closes_editor(Btn b, bool gif = false);
 
 // The toolbar is one wide scroll kToolbarH cells tall; each button is a kToolbarBtnW-cell slot on it, kToolbarSep
 // cells apart (kToolbarGroupExtra more after Undo), its rows kToolbarSlotTop up to kToolbarSlotBottom.

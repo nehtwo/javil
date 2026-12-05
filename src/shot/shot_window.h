@@ -16,7 +16,8 @@ int run_shot();
 int run_gif();
 
 // --render-shot: the editor over a made-up screen (1600 x 1000 at `scale`) with sample annotations, the toolbar
-// and `tool`'s menu open (draw, marker, text, shape, eraser or none). Caller owns COM (STA).
+// and `tool`'s menu open (draw, marker, text, shape, eraser or none), or `pick`: the picker with the area settled.
+// Caller owns COM (STA).
 // --record-gif (testing): records `rect` (virtual-desktop px) as a GIF for `seconds` (or until it stops by itself) and
 // writes it at quality q, without the editor. Returns `saved=<path> frames=<n> ...` or `failed...`. COM (STA) is the
 // caller's.

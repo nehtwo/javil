@@ -81,8 +81,8 @@ int run_render_intro(int argc, wchar_t** argv) {
   return ok ? 0 : 3;
 }
 
-// --render-shot <file.png> --theme <key> --scale <f> [--tool <draw|marker|text|shape|eraser>]
-// --render-gif <file.png> ... the same, for the GIF editor.
+// --render-shot <file.png> --theme <key> --scale <f> [--tool <draw|marker|text|shape|eraser|fonts|pick>]
+// --render-gif <file.png> ... the same, for the GIF editor. `pick`: the picker with an area settled.
 int run_render_shot(int argc, wchar_t** argv) {
   const bool gif = arg_value(argc, argv, L"--render-gif") != nullptr;
   const wchar_t* png = arg_value(argc, argv, gif ? L"--render-gif" : L"--render-shot");

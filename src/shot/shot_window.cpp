@@ -17,6 +17,7 @@
 #include "core/format.h"
 #include "core/gif_logic.h"
 #include "core/intro_logic.h"
+#include "core/picker_logic.h"
 #include "core/ipc.h"
 #include "core/selection.h"
 #include "recorder/recorder_main.h"
@@ -63,7 +64,12 @@ struct Shot {
 
   enum class Phase { Selecting, Recording, Editing } phase = Phase::Selecting;
   RectI sel{};
-  bool pressed = false, dragging = false;
+  // The area being picked, and the screenshot editor's area while it is adjusted: the pickers' shared selection, in
+  // desktop pixels. A GIF's area settles with grips and waits for Enter or [ RECORD ]; a screenshot's opens the
+  // editor at once and is adjusted there.
+  RegionSelect area{CaptureMode::Desktop, {}, 4};
+  bool pressed = false;  // a press in the picker that is not a drag yet: a click picks the window under it
+  bool record_pressed = false, record_hover = false;  // the GIF picker's [ RECORD ]
   POINT down{}, cursor{};
   RectI hover_win{};
 
@@ -102,12 +108,29 @@ struct Shot {
 
 Shot* g_shot = nullptr;
 
-RectI norm(POINT a, POINT b) {
-  return {std::min(a.x, b.x), std::min(a.y, b.y), std::max(a.x, b.x) + 1, std::max(a.y, b.y) + 1};
-}
 bool inside(RectI r, int x, int y) { return x >= r.l && x < r.r && y >= r.t && y < r.b; }
 float dpi_scale(const Shot& s, int x, int y) {
   return float(s.grab.monitor_dpi[size_t(monitor_at(s.grab, x, y))]) / 96.0f;
+}
+
+// The grabbed monitors as the shared selection takes them (desktop pixels).
+std::vector<MonitorInfo> grab_monitors(const ScreenGrab& g) {
+  std::vector<MonitorInfo> m;
+  for (size_t i = 0; i < g.monitors.size(); ++i) m.push_back({g.monitors[i], uint64_t(i), 60, false});
+  return m;
+}
+
+// The grips' drawn size and the slightly larger size a press finds them by, at the DPI under the area's centre.
+float area_scale(const Shot& s) {
+  const auto& r = s.area.rect();
+  return r ? dpi_scale(s, (r->l + r->r) / 2, (r->t + r->b) / 2) : dpi_scale(s, s.cursor.x, s.cursor.y);
+}
+int grip_draw_size(const Shot& s) { return std::max(6, int(std::lround(8 * area_scale(s)))); }
+int grip_hit_size(const Shot& s) { return std::max(8, int(std::lround(12 * area_scale(s)))); }
+
+// The GIF picker's area has settled: it waits for Enter or [ RECORD ], and can still be adjusted.
+bool gif_area_settled(const Shot& s) {
+  return s.gif && s.phase == Shot::Phase::Selecting && s.area.confirmable();
 }
 
 void redraw(Shot& s) {
@@ -162,14 +185,51 @@ void dim_outside(Gfx& g, const Shot& s, RectI lit, int dot) {
   g.dither_cover({lit.r, lit.t, w, lit.b}, s.pal.base, k, dot);
 }
 
-void plate(Gfx& g, const Palette& pal, const std::wstring& text, int cx, int top, float scale) {
+Size plate_size(Gfx& g, const std::wstring& text, float scale) {
+  const Size t = g.measure(text, TextStyle{11.0f * scale, true, TextStyle::Center});
+  return {t.w + int(18 * scale), int(22 * scale)};
+}
+
+void plate_in(Gfx& g, const Palette& pal, const std::wstring& text, RectI r, float scale, bool inverted = false) {
   const TextStyle st{11.0f * scale, true, TextStyle::Center};
-  const Size t = g.measure(text, st);
-  const int w = t.w + int(18 * scale), h = int(22 * scale);
-  const RectI r{cx - w / 2, top, cx - w / 2 + w, top + h};
-  g.fill(r, pal.base);
+  g.fill(r, inverted ? pal.highlight : pal.base);
   g.frame(r, pal.highlight, 1);
-  g.text(text, r, pal.highlight, st);
+  g.text(text, r, inverted ? pal.base : pal.highlight, st);
+}
+
+void plate(Gfx& g, const Palette& pal, const std::wstring& text, int cx, int top, float scale) {
+  const Size sz = plate_size(g, text, scale);
+  plate_in(g, pal, text, {cx - sz.w / 2, top, cx - sz.w / 2 + sz.w, top + sz.h}, scale);
+}
+
+constexpr wchar_t kRecordText[] = L"[ RECORD ]";
+
+// The GIF picker's [ RECORD ], right-aligned under the settled area (else above it, else inside it); empty while
+// there is nothing to record.
+RectI record_rect(Shot& s, Gfx& g) {
+  if (!gif_area_settled(s)) return {0, 0, 0, 0};
+  const RectI a = *s.area.rect();
+  const float scale = area_scale(s);
+  const Size sz = plate_size(g, kRecordText, scale);
+  const RectI mon = s.grab.monitors[size_t(monitor_at(s.grab, (a.l + a.r) / 2, (a.t + a.b) / 2))];
+  const PointI p = tag_row_position(a, sz, mon, int(8 * scale));
+  return {p.x, p.y, p.x + sz.w, p.y + sz.h};
+}
+
+// The eight grips around a settled area: highlight squares edged in base.
+void paint_grips(Gfx& g, const Shot& s, RectI r) {
+  const int gs = grip_draw_size(s);
+  for (Grip k : kGrips) {
+    const RectI q = grip_rect(r, k, gs);
+    g.fill(q, s.pal.highlight);
+    g.frame(q, s.pal.base, 1);
+  }
+}
+
+// "W × H" over the top-left of the area, while it is dragged or adjusted.
+void paint_size_plate(Gfx& g, const Shot& s, RectI r, float scale) {
+  plate(g, s.pal, std::to_wstring(r.w()) + L" × " + std::to_wstring(r.h()), r.l + int(50 * scale),
+        std::max(0, r.t - int(28 * scale)), scale);
 }
 
 void paint_shot(Gfx& g, Shot& s) {
@@ -182,16 +242,22 @@ void paint_shot(Gfx& g, Shot& s) {
   if (s.phase == Shot::Phase::Selecting) {
     const float scale = dpi_scale(s, s.cursor.x, s.cursor.y);
     const int dot = std::max(1, int(std::lround(2.0f * scale)));
-    const RectI lit = s.dragging ? s.sel : s.hover_win;
+    const bool picked = s.area.rect().has_value();
+    const RectI lit = picked ? *s.area.rect() : s.hover_win;
     dim_outside(g, s, lit, dot);
     if (lit.w() > 0) g.frame(lit, s.pal.highlight, std::max(2, int(2 * scale)));
-    if (s.dragging)
-      plate(g, s.pal, std::to_wstring(s.sel.w()) + L" × " + std::to_wstring(s.sel.h()), s.sel.l + int(50 * scale),
-            std::max(0, s.sel.t - int(28 * scale)), scale);
+    if (picked && s.area.active()) paint_size_plate(g, s, lit, scale);
+    const bool settled = gif_area_settled(s);
+    if (settled) {
+      paint_grips(g, s, lit);
+      paint_size_plate(g, s, lit, area_scale(s));
+      plate_in(g, s.pal, kRecordText, record_rect(s, g), area_scale(s), s.record_hover || s.record_pressed);
+    }
     const RectI mon = s.grab.monitors[size_t(monitor_at(s.grab, s.cursor.x, s.cursor.y))];
     plate(g, s.pal,
-          s.gif ? L"DRAG AN AREA TO RECORD A GIF   ·   CLICK A WINDOW   ·   SPACE: WHOLE SCREEN   ·   ESC: CANCEL"
-                : L"DRAG AN AREA   ·   CLICK A WINDOW   ·   SPACE: WHOLE SCREEN   ·   ESC: CANCEL",
+          settled  ? L"DRAG THE HANDLES TO RESIZE   ·   DRAG INSIDE TO MOVE   ·   ENTER: RECORD   ·   ESC: CANCEL"
+          : s.gif  ? L"DRAG AN AREA TO RECORD A GIF   ·   CLICK A WINDOW   ·   SPACE: WHOLE SCREEN   ·   ESC: CANCEL"
+                   : L"DRAG AN AREA   ·   CLICK A WINDOW   ·   SPACE: WHOLE SCREEN   ·   ESC: CANCEL",
           (mon.l + mon.r) / 2, mon.t + int(24 * scale), scale);
     if (!s.toast.empty()) plate(g, s.pal, s.toast, (mon.l + mon.r) / 2, mon.t + int(54 * scale), scale);
     return;
@@ -238,6 +304,10 @@ void paint_shot(Gfx& g, Shot& s) {
   }
   rt->PopAxisAlignedClip();
   g.frame(s.sel, s.pal.highlight, std::max(2, int(2 * scale)));
+  if (!s.gif) {  // the screenshot's area can still be resized and moved
+    paint_grips(g, s, s.sel);
+    if (s.area.active()) paint_size_plate(g, s, s.sel, scale);
+  }
 
   paint_toolbar(g, s.ui, s.pal, s.ann.tool(), s.ann.doc().can_undo());
   if (s.gif) paint_gif_bar(g, s.ui, s.pal, s.gb, s.gif_drag != GifHit::None ? s.gif_drag : s.gif_hover);
@@ -580,13 +650,29 @@ void pick_tool(Shot& s, ShotTool t) {
 }
 
 // The toolbar (and the GIF timeline) for the selection, on the monitor under its centre.
+void lay_out_toolbar(Shot& s) {
+  const int cx = (s.sel.l + s.sel.r) / 2, cy = (s.sel.t + s.sel.b) / 2;
+  const RectI screen = s.grab.monitors[size_t(monitor_at(s.grab, cx, cy))];
+  layout_toolbar(s.ui, s.sel, screen, dpi_scale(s, cx, cy));
+}
+
 void begin_editing(Shot& s, RectI sel) {
   s.sel = sel;
   s.phase = Shot::Phase::Editing;
   s.ui.gif = s.gif;
-  const int cx = (sel.l + sel.r) / 2, cy = (sel.t + sel.b) / 2;
-  const RectI screen = s.grab.monitors[size_t(monitor_at(s.grab, cx, cy))];
-  layout_toolbar(s.ui, sel, screen, dpi_scale(s, cx, cy));
+  if (!s.gif) s.area.set(sel);  // resized and moved from here on, in the editor
+  lay_out_toolbar(s);
+  redraw(s);
+}
+
+// The screenshot editor's area follows an adjustment (a grip or a move), and the toolbar follows the area.
+void follow_area(Shot& s) {
+  const RectI a = *s.area.rect();
+  const RectI clipped{std::max(a.l, 0), std::max(a.t, 0), std::min(a.r, s.grab.virt.w()),
+                      std::min(a.b, s.grab.virt.h())};
+  if (clipped.w() < 2 || clipped.h() < 2) return;
+  s.sel = clipped;
+  lay_out_toolbar(s);
   redraw(s);
 }
 
@@ -596,7 +682,7 @@ void start_recording(Shot& s, RectI sel) {
   if (r.w() < 2 || r.h() < 2) return;
   s.sel = {r.l - s.grab.virt.l, r.t - s.grab.virt.t, r.r - s.grab.virt.l, r.b - s.grab.virt.t};
   s.phase = Shot::Phase::Recording;
-  s.pressed = s.dragging = false;
+  s.pressed = s.record_pressed = false;
   if (GetCapture() == s.hwnd) ReleaseCapture();
   ShowWindow(s.hwnd, SW_HIDE);
   DwmFlush();  // the frozen screen is off the desktop before the first frame
@@ -613,6 +699,7 @@ void start_recording(Shot& s, RectI sel) {
 }
 
 void enter_editing(Shot& s, RectI sel) {
+  s.pressed = false;
   sel = {std::max(sel.l, 0), std::max(sel.t, 0), std::min(sel.r, s.grab.virt.w()), std::min(sel.b, s.grab.virt.h())};
   if (sel.w() < 2 || sel.h() < 2) return;
   if (s.gif) start_recording(s, sel);
@@ -649,7 +736,11 @@ void do_action(Shot& s, Btn b) {
       if (!path.empty()) set_toast(s, L"SAVED");
       break;
     }
-    case Btn::Copy: set_toast(s, copy_image(s.hwnd, img) ? L"COPIED" : L"COULDN'T COPY"); break;
+    case Btn::Copy:
+      if (!copy_image(s.hwnd, img)) set_toast(s, L"COULDN'T COPY");
+      else if (closes_editor(b)) close_shot(s);  // like Lightshot: the copied picture is what the user came for
+      else set_toast(s, L"COPIED");
+      break;
     case Btn::Print:
       if (print_image(s.hwnd, img)) set_toast(s, L"SENT TO THE PRINTER");
       break;
@@ -755,30 +846,81 @@ void end_tool(Shot& s, int x, int y) {
   redraw(s);
 }
 
+// The GIF picker: records the settled area.
+void confirm_area(Shot& s) {
+  if (gif_area_settled(s)) enter_editing(s, *s.area.rect());
+}
+
+// A press in the picker: on a settled area's grips or inside it, an adjustment; on [ RECORD ], recording once the
+// button is released over it; anywhere else, a click or the start of a new drag.
 void select_down(Shot& s, int x, int y) {
-  s.pressed = true;
-  s.dragging = false;
-  s.down = {x, y};
   SetCapture(s.hwnd);
+  const PointI p{x, y};
+  if (inside(record_rect(s, s.gfx), x, y)) {
+    s.record_pressed = true;
+    redraw(s);
+    return;
+  }
+  if (s.area.hit(p, grip_hit_size(s)) != RegionSelect::Press::NewDrag) {
+    s.area.press(p, grip_hit_size(s));
+    redraw(s);
+    return;
+  }
+  s.pressed = true;
+  s.down = {x, y};
+}
+
+void select_move(Shot& s, int x, int y) {
+  const PointI p{x, y};
+  if (s.area.active()) {
+    s.area.move(p);
+  } else if (s.pressed && std::abs(x - s.down.x) + std::abs(y - s.down.y) > 4) {
+    s.pressed = false;
+    s.area.press({s.down.x, s.down.y}, grip_hit_size(s));  // a new drag: the press was off the area
+    s.area.move(p);
+  } else if (!s.pressed && !s.area.rect()) {
+    s.hover_win = window_or_monitor_at(s.grab, x, y);
+  }
+  const bool rh = inside(record_rect(s, s.gfx), x, y);
+  if (rh != s.record_hover) s.record_hover = rh;
+  redraw(s);
 }
 
 void select_up(Shot& s, int x, int y) {
-  if (!s.pressed) return;
-  s.pressed = false;
-  if (GetCapture() == s.hwnd) ReleaseCapture();
-  if (s.dragging && s.sel.w() >= 4 && s.sel.h() >= 4) {
-    s.dragging = false;
-    enter_editing(s, s.sel);
-  } else {
-    s.dragging = false;
-    enter_editing(s, window_or_monitor_at(s.grab, x, y));
+  const bool record = s.record_pressed, click = s.pressed;
+  s.record_pressed = s.pressed = false;
+  const bool dragged = s.area.active(), new_drag = s.area.new_drag();
+  if (dragged) s.area.release({x, y});
+  if (GetCapture() == s.hwnd) ReleaseCapture();  // only now: losing the mouse ends a drag where it was last seen
+  if (record) {
+    if (inside(record_rect(s, s.gfx), x, y)) confirm_area(s);
+    redraw(s);
+    return;
   }
+  if (dragged && (!new_drag || s.area.confirmable())) {
+    // An adjustment (undone if it left the area too small), or a new area: a GIF's waits for Enter or [ RECORD ],
+    // a screenshot's opens the editor, where it is adjusted.
+    if (new_drag && !s.gif) enter_editing(s, *s.area.rect());
+    redraw(s);
+    return;
+  }
+  if (!dragged && !click) return;
+  // A click, or a drag too small to make an area.
+  if (s.area.rect()) {  // a click off a settled area lets it go
+    s.area.clear();
+    s.hover_win = window_or_monitor_at(s.grab, x, y);
+    redraw(s);
+    return;
+  }
+  enter_editing(s, window_or_monitor_at(s.grab, x, y));
 }
 
 void on_key(Shot& s, UINT vk) {
   const bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
   if (s.phase == Shot::Phase::Selecting) {
     if (vk == VK_ESCAPE) close_shot(s);
+    else if (vk == VK_RETURN && gif_area_settled(s)) confirm_area(s);
+    else if (s.area.active()) return;  // mid-drag
     else if (vk == VK_SPACE || vk == VK_RETURN)
       enter_editing(s, s.grab.monitors[size_t(monitor_at(s.grab, s.cursor.x, s.cursor.y))]);
     else if (ctrl && vk == 'A') enter_editing(s, {0, 0, s.grab.virt.w(), s.grab.virt.h()});
@@ -854,12 +996,22 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   switch (msg) {
     case WM_SETCURSOR: {
       if (LOWORD(lp) != HTCLIENT) break;
+      const PointI p{s.cursor.x, s.cursor.y};
       LPCWSTR c = IDC_ARROW;
       if (s.phase == Shot::Phase::Selecting) {
-        c = IDC_CROSS;
+        if (inside(record_rect(s, s.gfx), p.x, p.y)) c = IDC_HAND;
+        else {
+          SetCursor(load_pick_cursor(s.area.cursor_at(p, grip_hit_size(s))));
+          return TRUE;
+        }
       } else if (hit_ui(s.ui, s.set, s.cursor.x, s.cursor.y).kind != UiHit::None ||
                  hit_gif_bar(s.ui, s.gb, s.cursor.x, s.cursor.y) != GifHit::None) {
         c = IDC_HAND;
+      } else if (!s.gif && s.phase == Shot::Phase::Editing &&
+                 (s.area.active() || s.area.hit(p, grip_hit_size(s)) == RegionSelect::Press::Grip ||
+                  (s.ann.tool() == ShotTool::None && inside(s.sel, p.x, p.y)))) {
+        SetCursor(load_pick_cursor(s.area.cursor_at(p, grip_hit_size(s))));
+        return TRUE;
       } else if (inside(s.sel, s.cursor.x, s.cursor.y)) {
         if (s.ann.tool() == ShotTool::Text) c = IDC_IBEAM;
         else if (s.ann.tool() != ShotTool::None) c = IDC_CROSS;
@@ -871,13 +1023,12 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       const int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
       s.cursor = {x, y};
       if (s.phase == Shot::Phase::Selecting) {
-        if (s.pressed && (s.dragging || std::abs(x - s.down.x) + std::abs(y - s.down.y) > 4)) {
-          s.dragging = true;
-          s.sel = norm(s.down, {x, y});
-        } else if (!s.pressed) {
-          s.hover_win = window_or_monitor_at(s.grab, x, y);
-        }
-        redraw(s);
+        select_move(s, x, y);
+        return 0;
+      }
+      if (s.area.active()) {  // the screenshot editor's area, by a grip or moved
+        s.area.move({x, y});
+        follow_area(s);
         return 0;
       }
       if (s.gif_drag != GifHit::None) {
@@ -916,12 +1067,24 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (s.phase != Shot::Phase::Editing) return 0;
       if (click_ui(s, x, y)) return 0;
       if (s.gif && click_gif_bar(s, x, y)) return 0;
+      if (!s.gif) {
+        // The area's grips resize it from any tool; with no tool, a drag inside moves it.
+        const RegionSelect::Press h = s.area.hit({x, y}, grip_hit_size(s));
+        if (h == RegionSelect::Press::Grip || (h == RegionSelect::Press::Move && s.ann.tool() == ShotTool::None)) {
+          commit_text(s);
+          s.area.press({x, y}, grip_hit_size(s));
+          SetCapture(hwnd);
+          redraw(s);
+          return 0;
+        }
+      }
       if (inside(s.sel, x, y) && s.ann.tool() != ShotTool::None) {
         start_tool(s, x, y);
       } else if (!s.gif && s.ann.tool() == ShotTool::None && !s.ann.doc().can_undo() && s.ann.doc().items().empty() &&
                  !inside(s.sel, x, y)) {
         // Nothing drawn yet: a drag outside starts a new selection.
         s.phase = Shot::Phase::Selecting;
+        s.area.clear();
         layout_menu(s.ui, ShotTool::None);
         select_down(s, x, y);
       } else {
@@ -933,6 +1096,10 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       const int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
       if (s.phase == Shot::Phase::Selecting) {
         select_up(s, x, y);
+      } else if (s.area.active()) {
+        s.area.release({x, y});
+        if (GetCapture() == hwnd) ReleaseCapture();
+        follow_area(s);
       } else if (s.gif_drag != GifHit::None) {
         s.gif_drag = GifHit::None;
         if (GetCapture() == hwnd) ReleaseCapture();
@@ -957,11 +1124,23 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       }
       return 0;
     case WM_CAPTURECHANGED:
-      // The window lost the mouse mid-drag without a button-up: finish the stroke where the pointer was last seen.
-      if (s.ann.busy() && reinterpret_cast<HWND>(lp) != hwnd) {
+      // The window lost the mouse mid-drag without a button-up: finish the stroke, or the area's drag, where the
+      // pointer was last seen.
+      if (reinterpret_cast<HWND>(lp) == hwnd) return 0;
+      if (s.ann.busy()) {
         s.ann.release(pf(s.cursor.x, s.cursor.y));
         redraw(s);
       }
+      if (s.area.active()) {
+        if (s.phase == Shot::Phase::Selecting && !s.gif && s.area.new_drag()) {
+          s.area.clear();  // a screenshot's area half dragged: dropped, as if never started
+        } else {
+          s.area.release({s.cursor.x, s.cursor.y});
+          if (s.phase == Shot::Phase::Editing) follow_area(s);
+        }
+        redraw(s);
+      }
+      s.pressed = s.record_pressed = false;
       return 0;
     case WM_MOUSEWHEEL:
       if (s.ui.fonts_open) {
@@ -1071,6 +1250,7 @@ int run_editor(bool gif) {
     g_shot = &s;
     // The screen is frozen first, before any window of ours exists.
     if (grab_screen(s.grab)) {
+      s.area = RegionSelect(CaptureMode::Desktop, grab_monitors(s.grab), 4);
       load_state(s);
       s.animate = animations_on();
       GetCursorPos(&s.cursor);
@@ -1174,6 +1354,7 @@ bool render_shot_png(const std::wstring& path, ThemeId theme, float scale, const
   s.grab.virt = {0, 0, w, h};
   s.grab.monitors = {{0, 0, w, h}};
   s.grab.monitor_dpi = {UINT(96 * scale)};
+  s.area = RegionSelect(CaptureMode::Desktop, grab_monitors(s.grab), 4);
   // A made-up desktop: a soft gradient with two windows on it.
   s.grab.px.resize(size_t(w) * size_t(h));
   for (int y = 0; y < h; ++y)
@@ -1302,6 +1483,11 @@ bool render_shot_png(const std::wstring& path, ThemeId theme, float scale, const
     open_font_list(s.ui, s.set.text.font);
   }
   s.ui.hover_button = int(Btn::Save);
+  if (tool == L"pick") {  // the picker with the area settled: for a GIF, its grips and [ RECORD ]
+    layout_menu(s.ui, ShotTool::None);
+    s.phase = Shot::Phase::Selecting;
+    s.area.set(sel);
+  }
 
   Gfx g;
   if (!g.init_wic(UINT(w), UINT(h))) return false;

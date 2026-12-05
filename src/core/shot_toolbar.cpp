@@ -36,6 +36,8 @@ ShotTool tool_of(Btn b) {
   }
 }
 
+bool closes_editor(Btn b, bool gif) { return b == Btn::Close || (b == Btn::Copy && !gif); }
+
 std::wstring button_tip(Btn b, bool gif) {
   if (gif) {
     switch (b) {

@@ -147,15 +147,122 @@ TEST(picker_grip_adjusts_and_undoes_unusable) {
   CHECK(s.confirmable());
 }
 
-TEST(picker_press_inside_selection_does_nothing) {
+TEST(picker_drag_inside_moves_selection) {
   RegionSelect s(CaptureMode::Region, two_mons);
   s.press({100, 100}, 8);
   s.release({500, 400});
-  CHECK(s.press({300, 250}, 8) == RegionSelect::Press::Nothing);
+  CHECK(s.hit({300, 250}, 8) == RegionSelect::Press::Move);
+  CHECK(s.press({300, 250}, 8) == RegionSelect::Press::Move);
+  CHECK(s.active());
+  CHECK(s.moving());
+  s.move({350, 200});
+  CHECK(s.rect() == RectI{150, 50, 550, 350});
+  CHECK(!s.confirmable());  // not while moving
+  s.release({350, 200});
   CHECK(!s.active());
-  s.move({900, 900});
-  s.release({900, 900});
-  CHECK(s.rect() == RectI{100, 100, 500, 400});
+  CHECK(s.rect() == RectI{150, 50, 550, 350});
+  CHECK(s.confirmable());
+  // Moved past the monitor's edge, it stops at the edge with its size kept.
+  s.press({300, 200}, 8);
+  s.release({-5000, 9000});
+  CHECK(s.rect() == RectI{0, 1140, 400, 1440});
+}
+
+TEST(picker_hit_says_what_a_press_does) {
+  RegionSelect s(CaptureMode::Region, two_mons);
+  CHECK(s.hit({300, 250}, 8) == RegionSelect::Press::NewDrag);  // nothing selected yet
+  s.press({100, 100}, 8);
+  CHECK(s.hit({300, 250}, 8) == RegionSelect::Press::NewDrag);  // still dragging
+  s.release({500, 400});
+  CHECK(s.hit({500, 250}, 8) == RegionSelect::Press::Grip);
+  CHECK(s.hit({300, 250}, 8) == RegionSelect::Press::Move);
+  CHECK(s.hit({1000, 1000}, 8) == RegionSelect::Press::NewDrag);
+  CHECK(s.rect() == RectI{100, 100, 500, 400});  // hit() changes nothing
+}
+
+TEST(picker_cursor_follows_what_a_press_does) {
+  RegionSelect s(CaptureMode::Region, two_mons);
+  CHECK(s.cursor_at({300, 250}, 8) == PickCursor::Cross);
+  s.press({100, 100}, 8);
+  s.release({500, 400});
+  CHECK(s.cursor_at({100, 100}, 8) == PickCursor::SizeNWSE);
+  CHECK(s.cursor_at({500, 100}, 8) == PickCursor::SizeNESW);
+  CHECK(s.cursor_at({500, 250}, 8) == PickCursor::SizeWE);
+  CHECK(s.cursor_at({300, 400}, 8) == PickCursor::SizeNS);
+  CHECK(s.cursor_at({300, 250}, 8) == PickCursor::Move);
+  CHECK(s.cursor_at({1000, 1000}, 8) == PickCursor::Cross);
+  // During a drag the drag's own shape, wherever the pointer is.
+  s.press({500, 250}, 8);
+  CHECK(s.cursor_at({1000, 1000}, 8) == PickCursor::SizeWE);
+  s.release({600, 250});
+  s.press({300, 250}, 8);
+  CHECK(s.cursor_at({1000, 1000}, 8) == PickCursor::Move);
+  s.release({300, 250});
+  s.press({2000, 1000}, 8);
+  CHECK(s.cursor_at({300, 250}, 8) == PickCursor::Cross);
+}
+
+TEST(picker_grip_cursors) {
+  CHECK(grip_cursor(Grip::TopLeft) == PickCursor::SizeNWSE);
+  CHECK(grip_cursor(Grip::BottomRight) == PickCursor::SizeNWSE);
+  CHECK(grip_cursor(Grip::TopRight) == PickCursor::SizeNESW);
+  CHECK(grip_cursor(Grip::BottomLeft) == PickCursor::SizeNESW);
+  CHECK(grip_cursor(Grip::Left) == PickCursor::SizeWE);
+  CHECK(grip_cursor(Grip::Top) == PickCursor::SizeNS);
+  CHECK(grip_cursor(Grip::None) == PickCursor::Cross);
+}
+
+TEST(picker_move_rect_keeps_size_inside_clamp) {
+  const RectI clamp{0, 0, 1000, 800};
+  CHECK(move_rect({100, 100, 300, 200}, 50, -20, clamp) == RectI{150, 80, 350, 180});
+  CHECK(move_rect({100, 100, 300, 200}, -500, -500, clamp) == RectI{0, 0, 200, 100});
+  CHECK(move_rect({100, 100, 300, 200}, 5000, 5000, clamp) == RectI{800, 700, 1000, 800});
+  // Too big for the clamp that way: moved as asked on that axis.
+  CHECK(move_rect({0, 0, 1200, 100}, 10, 10, clamp) == RectI{10, 10, 1210, 110});
+}
+
+TEST(picker_drag_to_the_last_pixel_reaches_the_edge) {
+  RegionSelect s(CaptureMode::Region, two_mons);
+  s.press({2000, 1000}, 8);
+  s.release({2559, 1439});  // the last pixel the pointer can reach
+  CHECK(s.rect() == RectI{2000, 1000, 2560, 1440});
+  // The same for a grip dragged there.
+  RegionSelect g(CaptureMode::Region, two_mons);
+  g.press({2000, 1000}, 8);
+  g.release({2100, 1100});
+  CHECK(g.press({2100, 1050}, 8) == RegionSelect::Press::Grip);
+  g.release({2559, 1050});
+  CHECK(g.rect() == RectI{2000, 1000, 2560, 1100});
+  // Desktop mode: the bottom of the upper, shorter monitor too.
+  RegionSelect d(CaptureMode::Desktop, two_mons);
+  d.press({1000, -900}, 8);
+  d.release({1200, -1});
+  CHECK(d.rect() == RectI{1000, -900, 1200, 0});
+}
+
+TEST(picker_set_settles_a_selection_with_its_clamp) {
+  RegionSelect s(CaptureMode::Region, two_mons);
+  s.set({400, -800, 1400, -200});  // on the upper monitor
+  CHECK(!s.active());
+  CHECK(s.confirmable());
+  CHECK(s.clamp_bounds() == two_mons[1].bounds);
+  CHECK(s.press({1400, -500}, 8) == RegionSelect::Press::Grip);
+  s.release({9999, -500});
+  CHECK(s.rect() == RectI{400, -800, 2259, -200});
+  RegionSelect d(CaptureMode::Desktop, two_mons);
+  d.set({400, -800, 1400, -200});
+  CHECK(d.clamp_bounds() == RectI{0, -1080, 2560, 1440});
+}
+
+TEST(picker_min_side_is_configurable) {
+  RegionSelect s(CaptureMode::Desktop, two_mons, 4);
+  s.press({500, 500}, 8);
+  s.release({510, 506});
+  CHECK(s.rect() == RectI{500, 500, 510, 506});
+  CHECK(s.confirmable());
+  s.press({900, 900}, 8);
+  s.release({902, 902});
+  CHECK(!s.rect());
 }
 
 TEST(picker_press_outside_starts_new_drag) {

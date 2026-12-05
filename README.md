@@ -43,7 +43,7 @@ Windows 11's Snipping Tool also records the screen and takes screenshots. How th
 | Text | Text boxes in any installed font, size, bold, italic, colour, opacity | None in the tool (Edit with Paint) |
 | Shapes and arrows | Line, arrow, double arrow, rectangle, rounded rectangle, ellipse, triangle, diamond, star; solid, dashed, dotted or dash-dot; three arrowheads; outline or filled | Rectangle, oval, line and arrow; emojis |
 | Eraser and undo | Eraser (exactly what it passes over, or whole items), undo and redo | Eraser, undo and redo |
-| Crop | Drag a new area before marking up; no crop afterwards | Crop after capture |
+| Crop | Resize or move the area with its handles at any time, even after marking up | Crop after capture |
 | Text from the image (OCR) | None | Text actions: copy the text, redact emails and phone numbers |
 | Delay timer | None | 3, 5 or 10 seconds |
 | Output | Save As, copy, print, Windows share, search with Google Lens | Saved and copied automatically; print, share |
@@ -123,8 +123,9 @@ Windows, or when you open Settings from the tray.
 | Window | One window, picked by clicking it. Keeps recording if the window is covered. |
 | Full screen | One whole monitor, picked by clicking it. |
 
-In the picker, press **1** to **4** or click the mode bar to switch mode. **Esc** cancels. For a region, drag, adjust
-with the handles if needed, then press **Enter** or click **[ RECORD ]**.
+In the picker, press **1** to **4** or click the mode bar to switch mode. **Esc** cancels. For a region, drag, then
+adjust it if needed: drag the handles on its edges and corners to resize it, or drag inside it to move it. Press
+**Enter** or click **[ RECORD ]** to start.
 
 While recording, a border marks the area and a small bar shows `REC` and the elapsed time with a **[ STOP ]** button
 (and **[ DRAW ]**, see below). The border and the bar are never in the video.
@@ -216,6 +217,8 @@ What it can do:
 
 - **Drag** an area, **click** a window, or press **Space** for the whole screen under the pointer (**Ctrl+A**: every
   screen). Esc or a right-click cancels.
+- **Adjust the area** at any time, as in Lightshot: drag the handles on its edges and corners to resize it, or, with
+  no tool picked, drag inside it to move it. The toolbar follows.
 - A toolbar shaped like a parchment scroll appears under the area, or above it, or inside its bottom-right corner when
   the area fills the screen. Point at a button to see what it does.
 
@@ -228,7 +231,7 @@ What it can do:
 | Eraser | Rubs out exactly what it passes over, like a paint program: any drawing, shape or text, showing the picture underneath. Or whole items. |
 | Undo (Ctrl+Z) | Takes back the last change. Ctrl+Y (or Ctrl+Shift+Z) puts it back. |
 | Save (Ctrl+S) | A Save As window in your save folder, with a ready-made `javil-...png` name. |
-| Copy (Ctrl+C) | Copies the image (as a bitmap and as PNG). |
+| Copy (Ctrl+C) | Copies the image with your drawings (as a bitmap and as PNG), then closes the editor. |
 | Print (Ctrl+P) | The print window, then the image fitted to the page. |
 | Search similar (Ctrl+G) | Opens Google Lens in your browser, already searching by the image. |
 | Share | Windows' share panel (Mail, Nearby Share, and apps such as X, WhatsApp or Instagram if installed). |
@@ -268,7 +271,8 @@ app holds Print Screen, javil's Settings says so; pick another key for TAKE SCRE
 </p>
 
 Press **Alt+Shift+G** (or pick **Record GIF** in the tray menu) and pick the area the same way as for a screenshot:
-drag an area, click a window (its area is recorded), or press **Space** for the whole screen. A border and a small `REC` bar show what is
+drag an area, click a window (its area is recorded), or press **Space** for the whole screen. A dragged area waits
+for you: resize it with its handles or drag inside it to move it, then press **Enter** or click **[ RECORD ]**. A border and a small `REC` bar show what is
 being recorded; neither is in the GIF. Click **[ STOP ]** or press Alt+Shift+G again. It stops by itself at 30
 seconds. **[ DRAW ]** on the bar lets you draw while it records, as for videos (see
 [Drawing while recording](#drawing-while-recording)).

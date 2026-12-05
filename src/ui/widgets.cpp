@@ -70,6 +70,19 @@ bool animations_on() {
   return on != FALSE;
 }
 
+HCURSOR load_pick_cursor(PickCursor c) {
+  LPCWSTR id = IDC_CROSS;
+  switch (c) {
+    case PickCursor::Cross: break;
+    case PickCursor::Move: id = IDC_SIZEALL; break;
+    case PickCursor::SizeNWSE: id = IDC_SIZENWSE; break;
+    case PickCursor::SizeNESW: id = IDC_SIZENESW; break;
+    case PickCursor::SizeWE: id = IDC_SIZEWE; break;
+    case PickCursor::SizeNS: id = IDC_SIZENS; break;
+  }
+  return LoadCursorW(nullptr, id);
+}
+
 bool KeyBox::caret_visible(uint64_t ms_since_listen) const {
   return caret_visible_at(ms_since_listen, animations_on());
 }

@@ -83,3 +83,14 @@ TEST(toolbar_live_is_narrower) {
   CHECK_EQ(toolbar_cell(0.5f), 2);
   CHECK_EQ(toolbar_cell(2.0f), 4);
 }
+
+TEST(shot_copy_closes_the_screenshot_editor_only) {
+  CHECK(closes_editor(Btn::Copy));
+  CHECK(!closes_editor(Btn::Copy, true));
+  CHECK(closes_editor(Btn::Close));
+  CHECK(closes_editor(Btn::Close, true));
+  for (Btn b : {Btn::Save, Btn::Print, Btn::Google, Btn::Share, Btn::Undo, Btn::Draw}) {
+    CHECK(!closes_editor(b));
+    CHECK(!closes_editor(b, true));
+  }
+}

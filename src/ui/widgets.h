@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "core/hotkey.h"
+#include "core/picker_logic.h"
 #include "core/widgets_logic.h"
 #include "ui/gfx.h"
 
@@ -14,6 +15,9 @@ namespace javil {
 // Windows animation effects (SPI_GETCLIENTAREAANIMATION); true when the setting can't be read. Every blink and
 // caret in javil's UI holds still when this is false.
 bool animations_on();
+
+// The system cursor for a pointer shape over a selection.
+HCURSOR load_pick_cursor(PickCursor c);
 
 struct Widget {
   RectI rect{0, 0, 0, 0};

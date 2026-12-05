@@ -91,53 +91,145 @@ RectI drag_grip(RectI r, Grip g, PointI p, RectI clamp) {
   return clamp_rect(normalize({r.l, r.t}, {r.r, r.b}), clamp);
 }
 
-RegionSelect::RegionSelect(CaptureMode mode, std::vector<MonitorInfo> mons) : mode_(mode), mons_(std::move(mons)) {}
+RectI move_rect(RectI r, int dx, int dy, RectI clamp) {
+  r = {r.l + dx, r.t + dy, r.r + dx, r.b + dy};
+  auto slide = [](int& lo, int& hi, int min, int max) {
+    if (hi - lo > max - min) return;  // it does not fit: leave it
+    if (lo < min) hi += min - lo, lo = min;
+    if (hi > max) lo -= hi - max, hi = max;
+  };
+  slide(r.l, r.r, clamp.l, clamp.r);
+  slide(r.t, r.b, clamp.t, clamp.b);
+  return r;
+}
 
-RegionSelect::Press RegionSelect::press(PointI p, int grip_size) {
-  if (rect_ && !active_) {
-    const Grip g = grip_at(*rect_, p, grip_size);
-    if (g != Grip::None) {
-      active_ = true;
-      grip_ = g;
-      at_press_ = *rect_;
-      return Press::Grip;
-    }
-    if (contains(*rect_, p)) return Press::Nothing;
+PickCursor grip_cursor(Grip g) {
+  switch (g) {
+    case Grip::TopLeft:
+    case Grip::BottomRight: return PickCursor::SizeNWSE;
+    case Grip::TopRight:
+    case Grip::BottomLeft: return PickCursor::SizeNESW;
+    case Grip::Left:
+    case Grip::Right: return PickCursor::SizeWE;
+    case Grip::Top:
+    case Grip::Bottom: return PickCursor::SizeNS;
+    case Grip::None: break;
   }
-  active_ = true;
-  grip_ = Grip::None;
-  start_ = p;
+  return PickCursor::Cross;
+}
+
+RegionSelect::RegionSelect(CaptureMode mode, std::vector<MonitorInfo> mons, int min_side)
+    : mode_(mode), mons_(std::move(mons)), min_side_(min_side) {}
+
+RectI RegionSelect::clamp_for(PointI p) const {
   const auto mon = mode_ == CaptureMode::Region ? monitor_at(p, mons_) : std::nullopt;
-  clamp_ = mon ? mons_[*mon].bounds : desktop_bounds(mons_);
-  rect_ = region_for_drag(p, p, mode_, mons_);
+  return mon ? mons_[*mon].bounds : desktop_bounds(mons_);
+}
+
+RectI RegionSelect::snap_far_edges(RectI r) const {
+  auto snap = [](int& v, int edge) {
+    if (v == edge - 1) v = edge;
+  };
+  const RectI was = r;
+  snap(r.r, clamp_.r);
+  snap(r.b, clamp_.b);
+  for (const MonitorInfo& m : mons_) {  // a monitor beside or under it, within the clamp
+    const RectI& b = m.bounds;
+    if (b.r <= clamp_.r && was.t < b.b && was.b > b.t) snap(r.r, b.r);
+    if (b.b <= clamp_.b && was.l < b.r && was.r > b.l) snap(r.b, b.b);
+  }
+  return r;
+}
+
+RegionSelect::Press RegionSelect::hit(PointI p, int grip_size) const {
+  if (rect_ && !active()) {
+    if (grip_at(*rect_, p, grip_size) != Grip::None) return Press::Grip;
+    if (contains(*rect_, p)) return Press::Move;
+  }
   return Press::NewDrag;
 }
 
+RegionSelect::Press RegionSelect::press(PointI p, int grip_size) {
+  const Press what = hit(p, grip_size);
+  start_ = p;
+  switch (what) {
+    case Press::Grip:
+      drag_ = Drag::Grip;
+      grip_ = grip_at(*rect_, p, grip_size);
+      at_press_ = *rect_;
+      break;
+    case Press::Move:
+      drag_ = Drag::Move;
+      grip_ = Grip::None;
+      at_press_ = *rect_;
+      break;
+    case Press::NewDrag:
+      drag_ = Drag::New;
+      grip_ = Grip::None;
+      clamp_ = clamp_for(p);
+      rect_ = region_for_drag(p, p, mode_, mons_);
+      break;
+  }
+  return what;
+}
+
 void RegionSelect::move(PointI p) {
-  if (!active_) return;
-  rect_ = grip_ == Grip::None ? region_for_drag(start_, p, mode_, mons_) : drag_grip(at_press_, grip_, p, clamp_);
+  switch (drag_) {
+    case Drag::None: return;
+    case Drag::New: rect_ = snap_far_edges(region_for_drag(start_, p, mode_, mons_)); return;
+    case Drag::Grip: rect_ = snap_far_edges(drag_grip(at_press_, grip_, p, clamp_)); return;
+    case Drag::Move: rect_ = move_rect(at_press_, p.x - start_.x, p.y - start_.y, clamp_); return;
+  }
 }
 
 void RegionSelect::release(PointI p) {
-  if (!active_) return;
+  if (!active()) return;
   move(p);
-  active_ = false;
-  if (!is_usable_region(*rect_)) {
-    if (grip_ == Grip::None)
+  const Drag was = drag_;
+  drag_ = Drag::None;
+  grip_ = Grip::None;
+  if (!usable(*rect_)) {
+    if (was == Drag::New)
       rect_.reset();
     else
       rect_ = at_press_;
   }
-  grip_ = Grip::None;
 }
 
 void RegionSelect::clear() {
   rect_.reset();
-  active_ = false;
+  drag_ = Drag::None;
   grip_ = Grip::None;
 }
 
-bool RegionSelect::confirmable() const { return rect_ && !active_ && is_usable_region(*rect_); }
+void RegionSelect::set(RectI r) {
+  clamp_ = clamp_for({r.l + r.w() / 2, r.t + r.h() / 2});
+  rect_ = r;
+  drag_ = Drag::None;
+  grip_ = Grip::None;
+}
+
+bool RegionSelect::usable(RectI r) const {
+  const RectI e = even_rect(r);
+  return e.w() >= min_side_ && e.h() >= min_side_;
+}
+
+bool RegionSelect::confirmable() const { return rect_ && !active() && usable(*rect_); }
+
+PickCursor RegionSelect::cursor_at(PointI p, int grip_size) const {
+  switch (drag_) {
+    case Drag::New: return PickCursor::Cross;
+    case Drag::Grip: return grip_cursor(grip_);
+    case Drag::Move: return PickCursor::Move;
+    case Drag::None: break;
+  }
+  switch (hit(p, grip_size)) {
+    case Press::Grip: return grip_cursor(grip_at(*rect_, p, grip_size));
+    case Press::Move: return PickCursor::Move;
+    case Press::NewDrag: break;
+  }
+  return PickCursor::Cross;
+}
 
 PointI tag_row_position(RectI sel, Size row, RectI mon, int gap) {
   auto fits = [&](int y) { return y >= mon.t && y + row.h <= mon.b; };

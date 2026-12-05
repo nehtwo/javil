@@ -48,30 +48,54 @@ Grip grip_at(RectI r, PointI p, int size);
 // `r` as it was when the grip was pressed, with the gripped edges moved to `p`, normalised and clamped.
 RectI drag_grip(RectI r, Grip g, PointI p, RectI clamp);
 
-// Region / Desktop selection: drag a new rectangle, or adjust a settled one by its grips.
+// `r` moved by (dx, dy), its size kept, then slid back inside `clamp` (when it fits there).
+RectI move_rect(RectI r, int dx, int dy, RectI clamp);
+
+// The pointer shape over a selection: a cross to drag a new one, four-way arrows to move it, a resize arrow per grip.
+enum class PickCursor { Cross, Move, SizeNWSE, SizeNESW, SizeWE, SizeNS };
+PickCursor grip_cursor(Grip g);  // Cross for Grip::None
+
+// Region / Desktop selection, shared by every picker (screenshots, GIFs, videos): drag a new rectangle, then adjust
+// the settled one by its grips or move it by dragging inside it.
 class RegionSelect {
  public:
-  enum class Press { NewDrag, Grip, Nothing };
+  enum class Press { NewDrag, Grip, Move };
 
-  RegionSelect(CaptureMode mode, std::vector<MonitorInfo> mons);
-  // A press inside a settled selection (off its grips) does nothing.
+  // A selection is usable once even_rect() of it is at least `min_side` px each way.
+  RegionSelect(CaptureMode mode, std::vector<MonitorInfo> mons, int min_side = 64);
+  // What a press at `p` would do: a grip or the inside of a settled selection adjusts it, anywhere else starts anew.
+  Press hit(PointI p, int grip_size) const;
   Press press(PointI p, int grip_size);
   void move(PointI p);
   // A new drag that ends unusable clears the selection; an adjustment that ends unusable is undone.
   void release(PointI p);
   void clear();
+  // A settled selection made some other way (a window, a whole screen), clamped as a drag started at its centre.
+  void set(RectI r);
 
-  bool active() const { return active_; }
+  bool active() const { return drag_ != Drag::None; }
+  bool new_drag() const { return drag_ == Drag::New; }
+  bool moving() const { return drag_ == Drag::Move; }
   const std::optional<RectI>& rect() const { return rect_; }
   // The monitor a Region selection is clamped to, else the desktop bounds.
   RectI clamp_bounds() const { return clamp_; }
+  bool usable(RectI r) const;
   bool confirmable() const;
+  // The pointer shape at `p`: during a drag, the drag's own; otherwise what a press there would do.
+  PickCursor cursor_at(PointI p, int grip_size) const;
 
  private:
+  enum class Drag { None, New, Grip, Move };
+  RectI clamp_for(PointI p) const;
+  // A right or bottom edge one pixel short of the clamp or a monitor's edge goes to that edge: the pointer can only
+  // reach the last pixel, not the edge past it.
+  RectI snap_far_edges(RectI r) const;
+
   CaptureMode mode_;
   std::vector<MonitorInfo> mons_;
+  int min_side_;
   std::optional<RectI> rect_;
-  bool active_ = false;
+  Drag drag_ = Drag::None;
   Grip grip_ = Grip::None;
   PointI start_{0, 0};
   RectI at_press_{0, 0, 0, 0};

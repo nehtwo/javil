@@ -571,20 +571,7 @@ HCURSOR cursor_for(Picker& pk) {
   const PointI p{c.x, c.y};
   if (bar_part_at(pk, p) >= 0 || on_record(pk, p) || !is_region_mode(pk.mode))
     return LoadCursorW(nullptr, IDC_ARROW);
-  if (pk.sel.rect() && !pk.sel.active()) {
-    switch (grip_at(*pk.sel.rect(), p, grip_hit_size(pk))) {
-      case Grip::TopLeft:
-      case Grip::BottomRight: return LoadCursorW(nullptr, IDC_SIZENWSE);
-      case Grip::TopRight:
-      case Grip::BottomLeft: return LoadCursorW(nullptr, IDC_SIZENESW);
-      case Grip::Left:
-      case Grip::Right: return LoadCursorW(nullptr, IDC_SIZEWE);
-      case Grip::Top:
-      case Grip::Bottom: return LoadCursorW(nullptr, IDC_SIZENS);
-      case Grip::None: break;
-    }
-  }
-  return LoadCursorW(nullptr, IDC_CROSS);
+  return load_pick_cursor(pk.sel.cursor_at(p, grip_hit_size(pk)));
 }
 
 // ---- painting ------------------------------------------------------------------------------------------------------
