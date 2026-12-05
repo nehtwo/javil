@@ -277,10 +277,9 @@ ComPtr<ID2D1Geometry> everything_but(ID2D1Factory* f, ID2D1Geometry* cleared) {
   return combine(f, all.Get(), cleared, D2D1_COMBINE_MODE_EXCLUDE);
 }
 
-// Where ink may still show, per erase mark, for one list of marks (a chain). The last mark (the one an eraser drag is
-// extending) gets an area of its own; every other mark gets "everything minus it and the later marks before the last",
-// kept between paints since only the last mark changes while the eraser moves. Keyed on the marks themselves (items
-// are shared and never change, so the same pointer is the same mark).
+// Where ink may still show, per erase mark, for one list of marks. The last mark (the one an eraser drag is extending)
+// gets an area of its own; every other mark (the chain) gets "everything minus it and the later marks before the
+// last". Keyed on the marks themselves (items are shared and never change, so the same pointer is the same mark).
 struct MaskCache {
   ItemList::Ptrs chain;  // the marks but the last, in order
   float dx = 0, dy = 0;
@@ -290,11 +289,12 @@ struct MaskCache {
   ComPtr<ID2D1Geometry> last_visible;
 };
 
-// The masks for the erase marks in `items`. Several chains are kept, the most recently used first: the live overlay
-// draws in tiles, each with the marks that reach it, so a repaint finds every tile's masks again rather than building
-// them anew for each tile. One set per thread: GIF export draws on a worker.
+// The masks for the erase marks in `items`. Several lists of marks are kept, the most recently used first: the live
+// overlay draws in tiles, each with the marks that reach it, so a repaint finds every tile's masks again rather than
+// building them anew for each tile. A list whose marks but the last are known (an eraser drag extends the last one)
+// shares the earlier marks' areas and makes only the last mark's. One set per thread: GIF export draws on a worker.
 const MaskCache& masks_for(ID2D1Factory* f, const ItemList& items, float dx, float dy) {
-  constexpr size_t kChainsKept = 64;  // more than the tiles of a 4K overlay
+  constexpr size_t kKept = 64;  // more than the tiles of a 4K overlay
   thread_local std::vector<std::unique_ptr<MaskCache>> caches;
   ItemList::Ptrs chain;
   for (const ItemList::Ptr& p : items.ptrs())
@@ -305,34 +305,40 @@ const MaskCache& masks_for(ID2D1Factory* f, const ItemList& items, float dx, flo
     chain.pop_back();
   }
   // Geometries belong to the factory that made them: a cache built for another factory is useless here.
-  auto it = std::find_if(caches.begin(), caches.end(), [&](const std::unique_ptr<MaskCache>& c) {
-    return c->dx == dx && c->dy == dy && c->factory.Get() == f && c->chain == chain;
-  });
-  const bool fresh = it == caches.end();
-  if (fresh) {  // a new one, or the least recently used made over
-    if (caches.size() < kChainsKept) caches.push_back(std::make_unique<MaskCache>());
-    it = caches.end() - 1;
-    MaskCache& c = **it;
-    c.chain = std::move(chain);
-    c.visible.assign(c.chain.size(), nullptr);
-    ComPtr<ID2D1Geometry> cleared;  // the union of the chain marks from here to its end
-    for (size_t i = c.chain.size(); i-- > 0;) {
-      ComPtr<ID2D1Geometry> area = mark_area(f, std::get<EraseMark>(*c.chain[i]), dx, dy);
-      if (!area) continue;
-      cleared = cleared ? combine(f, cleared.Get(), area.Get(), D2D1_COMBINE_MODE_UNION) : area;
-      c.visible[i] = everything_but(f, cleared.Get());
+  auto find = [&](bool same_last) {
+    return std::find_if(caches.begin(), caches.end(), [&](const std::unique_ptr<MaskCache>& c) {
+      return c->dx == dx && c->dy == dy && c->factory.Get() == f && c->chain == chain &&
+             (!same_last || c->last == last);
+    });
+  };
+  auto it = find(true);
+  if (it == caches.end()) {
+    auto made = std::make_unique<MaskCache>();
+    MaskCache& c = *made;
+    if (const auto known = find(false); known != caches.end()) {
+      c = **known;  // the earlier marks' areas, shared
+    } else {
+      c.chain = std::move(chain);
+      c.visible.assign(c.chain.size(), nullptr);
+      ComPtr<ID2D1Geometry> cleared;  // the union of the chain marks from here to its end
+      for (size_t i = c.chain.size(); i-- > 0;) {
+        ComPtr<ID2D1Geometry> area = mark_area(f, std::get<EraseMark>(*c.chain[i]), dx, dy);
+        if (!area) continue;
+        cleared = cleared ? combine(f, cleared.Get(), area.Get(), D2D1_COMBINE_MODE_UNION) : area;
+        c.visible[i] = everything_but(f, cleared.Get());
+      }
+      c.dx = dx;
+      c.dy = dy;
+      c.factory = f;
     }
-    c.dx = dx;
-    c.dy = dy;
-    c.factory = f;
-  }
-  std::rotate(caches.begin(), it, it + 1);  // the most recently used first
-  MaskCache& c = *caches.front();
-  if (fresh || last != c.last) {
     c.last = std::move(last);
     c.last_visible = c.last ? everything_but(f, mark_area(f, std::get<EraseMark>(*c.last), dx, dy).Get()) : nullptr;
+    if (caches.size() < kKept) caches.push_back(std::move(made));
+    else caches.back() = std::move(made);  // the least recently used goes
+    it = caches.end() - 1;
   }
-  return c;
+  std::rotate(caches.begin(), it, it + 1);  // the most recently used first
+  return *caches.front();
 }
 
 // False (and nothing pushed) if the layer could not be made.
