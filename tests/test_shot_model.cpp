@@ -33,6 +33,61 @@ TEST(shot_doc_undo_redo) {
   CHECK(!d.can_redo());
 }
 
+TEST(shot_item_list_shares_items) {
+  const ItemList a{line_stroke(0, 3), Shape{}};
+  ItemList b = a;  // a copy shares the list and its items
+  CHECK(b.same(a));
+  CHECK(&b[0] == &a[0]);
+  b.push_back(line_stroke(5, 2));  // a change makes a new list; the copy keeps the old one
+  CHECK(!b.same(a));
+  CHECK_EQ(a.size(), size_t(2));
+  CHECK_EQ(b.size(), size_t(3));
+  CHECK(&b[0] == &a[0] && &b[1] == &a[1]);  // the items it kept are shared
+  CHECK(b.ptr(0) == a.ptr(0));
+  const ItemList c{line_stroke(0, 3), Shape{}};  // equal items in a list of its own
+  CHECK(c == a && !c.same(a));
+  CHECK(!(b == a));
+  b.pop_back();
+  CHECK(b == a && !b.same(a));
+  ItemList none;
+  CHECK(none.empty() && none == ItemList{} && none.same(ItemList{}));
+  size_t n = 0;
+  for (const ShotItem& it : a) n += std::holds_alternative<Stroke>(it) ? 1 : 10;
+  CHECK_EQ(n, size_t(11));
+}
+
+TEST(shot_item_list_changes_leave_copies_alone) {
+  ItemList items{line_stroke(0, 11)};
+  begin_erase_mark(items, {50, 0}, 12);
+  const ItemList before = items;
+  extend_erase_mark(items, {80, 0});  // the mark grows in a new list: the copy still has the one point
+  CHECK_EQ(std::get<EraseMark>(before.back()).pts.size(), size_t(1));
+  CHECK_EQ(std::get<EraseMark>(items.back()).pts.size(), size_t(2));
+  CHECK(&items[0] == &before[0]);
+  CHECK(!erase_items_at(items, {500, 500}, 4));  // nothing erased: the same list
+  const ItemList kept = items;
+  CHECK(erase_items_at(items, {50, 2}, 4));
+  CHECK_EQ(kept.size(), size_t(2));
+  CHECK_EQ(items.size(), size_t(1));
+}
+
+TEST(shot_doc_undo_states_share_items) {
+  ShotDoc d;
+  d.add(line_stroke(0, 3));
+  const ShotItem* first = &d.items()[0];
+  d.add(Shape{});
+  d.add(line_stroke(5, 2));
+  CHECK(&d.items()[0] == first);  // never copied: every undo state shares it
+  CHECK(d.undo() && d.undo());
+  CHECK(&d.items()[0] == first);
+  CHECK(d.redo());
+  CHECK(&d.items()[0] == first);
+  const ItemList now = d.items();
+  CHECK(d.clear());
+  CHECK(d.undo());
+  CHECK(d.items().same(now));  // undo gives back the very list
+}
+
 TEST(shot_doc_eraser_drag_is_one_step) {
   ShotDoc d;
   d.add(line_stroke(0, 11));  // x 0..100
@@ -63,22 +118,22 @@ TEST(shot_erase_mark_touches_along_its_path) {
   thin.pts = {{100, 0}, {100, 200}};
   thin.size = 2;
   // A fast drag: two samples far either side of the line still crosses it.
-  std::vector<ShotItem> items{thin};
+  ItemList items{thin};
   begin_erase_mark(items, {0, 100}, 8);
   extend_erase_mark(items, {200, 100});
   CHECK(erase_mark_touches(items, 1));
   drop_idle_erase_mark(items);
   CHECK_EQ(items.size(), size_t(2));
   // Only items before the mark count: a mark over a later stroke touches nothing.
-  std::vector<ShotItem> later;
+  ItemList later;
   begin_erase_mark(later, {0, 100}, 8);
   later.push_back(thin);
   CHECK(!erase_mark_touches(later, 0));
   // A single click erases a full circle: it touches ink within its radius.
-  std::vector<ShotItem> click{thin};
+  ItemList click{thin};
   begin_erase_mark(click, {105, 50}, 12);
   CHECK(erase_mark_touches(click, 1));
-  std::vector<ShotItem> miss{thin};
+  ItemList miss{thin};
   begin_erase_mark(miss, {120, 50}, 12);
   drop_idle_erase_mark(miss);
   CHECK_EQ(miss.size(), size_t(1));
@@ -87,7 +142,7 @@ TEST(shot_erase_mark_touches_along_its_path) {
 TEST(shot_erase_mark_kept_over_ink_the_outline_misses) {
   // Ink drawn beyond an item's hit outline still keeps the mark that erased it, so it can't reappear on release.
   auto kept = [](ShotItem item, PointF c, float size) {
-    std::vector<ShotItem> items{std::move(item)};
+    ItemList items{std::move(item)};
     begin_erase_mark(items, c, size);
     drop_idle_erase_mark(items);
     return items.size() == 2;
@@ -117,7 +172,7 @@ TEST(shot_erase_marks_keep_shapes_and_text) {
   t.pos = {400, 400};
   t.w = 100;
   t.h = 30;
-  std::vector<ShotItem> items{Shape{ShapeKind::Rectangle, {200, 200}, {300, 300}}, t};
+  ItemList items{Shape{ShapeKind::Rectangle, {200, 200}, {300, 300}}, t};
   begin_erase_mark(items, {200, 250}, 10);  // over the rectangle's edge
   extend_erase_mark(items, {450, 415});     // and on through the text
   drop_idle_erase_mark(items);
@@ -127,7 +182,7 @@ TEST(shot_erase_marks_keep_shapes_and_text) {
 }
 
 TEST(shot_eraser_whole_items) {
-  std::vector<ShotItem> items{line_stroke(0, 11), Shape{ShapeKind::Rectangle, {200, 200}, {300, 300}}};
+  ItemList items{line_stroke(0, 11), Shape{ShapeKind::Rectangle, {200, 200}, {300, 300}}};
   begin_erase_mark(items, {50, 0}, 8);
   CHECK(erase_items_at(items, {50, 2}, 4));
   CHECK_EQ(items.size(), size_t(2));             // the stroke went whole; the mark stays (it has no ink)
@@ -139,7 +194,7 @@ TEST(shot_eraser_whole_items) {
 
 TEST(shot_first_mark_after) {
   const Stroke a = line_stroke(0, 2), b = line_stroke(10, 2), c = line_stroke(20, 2);
-  const std::vector<ShotItem> items{a, EraseMark{{{0, 0}}, 8}, b, EraseMark{{{0, 10}}, 8}, c};
+  const ItemList items{a, EraseMark{{{0, 0}}, 8}, b, EraseMark{{{0, 10}}, 8}, c};
   CHECK(first_mark_after(items) == (std::vector<int>{1, -1, 3, -1, -1}));
   CHECK(first_mark_after({}).empty());
   CHECK(has_ink(items));

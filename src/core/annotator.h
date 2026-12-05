@@ -11,9 +11,10 @@
 
 namespace javil {
 
-// What the recording draws; immutable once handed over.
+// What the recording draws; immutable once handed over. `items` shares the document's items (and is the very same
+// list, ItemList::same, until they change), so a snapshot costs no copy of them.
 struct MarksSnapshot {
-  std::vector<ShotItem> items;
+  ItemList items;
   std::optional<ShotItem> live;  // the stroke, shape or text being made
 };
 

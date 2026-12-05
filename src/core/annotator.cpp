@@ -327,20 +327,29 @@ RectI ink_bounds(const ShotItem& item) { return item_box(item).rect(); }
 
 RectI marks_changed(const MarksSnapshot& before, const MarksSnapshot& after) {
   Box acc;
-  const std::vector<ShotItem>& a = before.items;
-  const std::vector<ShotItem>& b = after.items;
+  const ItemList& a = before.items;
+  const ItemList& b = after.items;
   const ShotItem* a_live = before.live ? &*before.live : nullptr;
   const ShotItem* b_live = after.live ? &*after.live : nullptr;
+  // Items are shared and never change, so the same item is equal at once; only different ones compare values.
+  const auto same_item = [&](size_t i, size_t j) { return a.ptr(i) == b.ptr(j) || a[i] == b[j]; };
+  const auto same_start = [&](size_t n) {
+    if (a.same(b)) return true;
+    for (size_t i = 0; i < n; ++i)
+      if (!same_item(i, i)) return false;
+    return true;
+  };
   // The live item committed: the new last item is what was on show as live.
-  if (a_live && !b_live && b.size() == a.size() + 1 && std::equal(a.begin(), a.end(), b.begin())) {
+  if (a_live && !b_live && b.size() == a.size() + 1 && same_start(a.size())) {
     changed_pair(a_live, &b.back(), acc);
     return acc.rect();
   }
   // The items: the run between their common start and common end changed.
   size_t pre = 0;
-  while (pre < a.size() && pre < b.size() && a[pre] == b[pre]) ++pre;
+  if (a.same(b)) pre = a.size();
+  while (pre < a.size() && pre < b.size() && same_item(pre, pre)) ++pre;
   size_t post = 0;
-  while (post < a.size() - pre && post < b.size() - pre && a[a.size() - 1 - post] == b[b.size() - 1 - post]) ++post;
+  while (post < a.size() - pre && post < b.size() - pre && same_item(a.size() - 1 - post, b.size() - 1 - post)) ++post;
   const size_t na = a.size() - pre - post, nb = b.size() - pre - post;
   if (na == 1 && nb == 1) {
     changed_pair(&a[pre], &b[pre], acc);

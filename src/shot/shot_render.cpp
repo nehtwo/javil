@@ -278,25 +278,24 @@ ComPtr<ID2D1Geometry> everything_but(ID2D1Factory* f, ID2D1Geometry* cleared) {
 
 // Where ink may still show, per erase mark. The last mark (the one an eraser drag is extending) gets an area of its
 // own; every other mark gets "everything minus it and the later marks before the last", kept between paints since
-// only the last mark changes while the eraser moves. One per thread: GIF export draws on a worker.
+// only the last mark changes while the eraser moves. Keyed on the marks themselves (items are shared and never
+// change, so the same pointer is the same mark). One per thread: GIF export draws on a worker.
 struct MaskCache {
-  std::vector<EraseMark> chain;  // the marks but the last, in order
+  ItemList::Ptrs chain;  // the marks but the last, in order
   float dx = 0, dy = 0;
   ComPtr<ID2D1Factory> factory;  // the factory the geometries below were built with (held, so its address stays unique)
   std::vector<ComPtr<ID2D1Geometry>> visible;  // per chain mark
-  EraseMark last;
-  bool has_last = false;
+  ItemList::Ptr last;  // null: no mark
   ComPtr<ID2D1Geometry> last_visible;
 };
 
-const MaskCache& masks_for(ID2D1Factory* f, const std::vector<ShotItem>& items, float dx, float dy) {
+const MaskCache& masks_for(ID2D1Factory* f, const ItemList& items, float dx, float dy) {
   thread_local MaskCache cache;
-  std::vector<EraseMark> chain;
-  for (const ShotItem& item : items)
-    if (const auto* m = std::get_if<EraseMark>(&item)) chain.push_back(*m);
-  const bool has_last = !chain.empty();
-  EraseMark last;
-  if (has_last) {
+  ItemList::Ptrs chain;
+  for (const ItemList::Ptr& p : items.ptrs())
+    if (std::holds_alternative<EraseMark>(*p)) chain.push_back(p);
+  ItemList::Ptr last;
+  if (!chain.empty()) {
     last = std::move(chain.back());
     chain.pop_back();
   }
@@ -307,16 +306,16 @@ const MaskCache& masks_for(ID2D1Factory* f, const std::vector<ShotItem>& items, 
     cache.visible.assign(cache.chain.size(), nullptr);
     ComPtr<ID2D1Geometry> cleared;  // the union of the chain marks from here to its end
     for (size_t i = cache.chain.size(); i-- > 0;) {
-      ComPtr<ID2D1Geometry> area = mark_area(f, cache.chain[i], dx, dy);
+      ComPtr<ID2D1Geometry> area = mark_area(f, std::get<EraseMark>(*cache.chain[i]), dx, dy);
       if (!area) continue;
       cleared = cleared ? combine(f, cleared.Get(), area.Get(), D2D1_COMBINE_MODE_UNION) : area;
       cache.visible[i] = everything_but(f, cleared.Get());
     }
   }
-  if (!same_place || has_last != cache.has_last || !(last == cache.last)) {
-    cache.has_last = has_last;
+  if (!same_place || last != cache.last) {
     cache.last = std::move(last);
-    cache.last_visible = has_last ? everything_but(f, mark_area(f, cache.last, dx, dy).Get()) : nullptr;
+    cache.last_visible =
+        cache.last ? everything_but(f, mark_area(f, std::get<EraseMark>(*cache.last), dx, dy).Get()) : nullptr;
   }
   cache.dx = dx;
   cache.dy = dy;
@@ -334,7 +333,7 @@ bool push_mask(ID2D1RenderTarget* rt, ID2D1Geometry* visible) {
 
 }  // namespace
 
-void draw_items(ID2D1RenderTarget* rt, const std::vector<ShotItem>& items, const ShotItem* live, float dx, float dy) {
+void draw_items(ID2D1RenderTarget* rt, const ItemList& items, const ShotItem* live, float dx, float dy) {
   if (!rt) return;
   ComPtr<ID2D1Factory> factory;
   rt->GetFactory(&factory);

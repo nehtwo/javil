@@ -246,6 +246,8 @@ TEST(annotator_snapshot_items_compare) {  // the recorder re-renders the committ
   CHECK(!(a.snapshot().items == before.items));
   a.undo();
   CHECK(a.snapshot().items == before.items);
+  CHECK(a.snapshot().items.same(before.items));  // the very list: the recorder compares it in O(1)
+  CHECK(a.snapshot().items.same(a.doc().items()));
 }
 
 TEST(annotator_caret_reset) {
@@ -381,7 +383,7 @@ TEST(marks_changed_stroke_committed) {  // the live stroke becoming an item look
   b.items = a.items;
   b.items.push_back(line_stroke(50));
   CHECK(empty_rect(marks_changed(a, b)));
-  b.items.back() = line_stroke(51);  // release added the pointer's last place
+  b.items.replace_back(line_stroke(51));  // release added the pointer's last place
   const RectI r = marks_changed(a, b);
   CHECK(covers(r, 100 + 20 * 50, 100));
   CHECK(!covers(r, 100, 100));

@@ -324,7 +324,7 @@ bool Compositor::draw_marks(const std::shared_ptr<const MarksSnapshot>& m, Relea
   if (m == marks_drawn_) return true;
   // The committed items only when they changed (an item added, undo, clear, an eraser drag); the live item alone
   // goes over a copy of them, so a stroke being drawn costs the same however much is on screen.
-  const bool same_items = committed_drawn_ && committed_drawn_->items == m->items;
+  const bool same_items = committed_drawn_ && committed_drawn_->items.same(m->items);  // O(1): shared lists
   HRESULT hr = S_OK;
   if (!same_items) {
     dc_->SetTarget(committed_bmp_.Get());
@@ -334,7 +334,7 @@ bool Compositor::draw_marks(const std::shared_ptr<const MarksSnapshot>& m, Relea
     hr = dc_->EndDraw();
   }
   if (SUCCEEDED(hr) && m->live) {
-    static const std::vector<ShotItem> kNone;
+    static const ItemList kNone;
     hr = marks_bmp_->CopyFromBitmap(nullptr, committed_bmp_.Get(), nullptr);
     if (SUCCEEDED(hr)) {
       dc_->SetTarget(marks_bmp_.Get());

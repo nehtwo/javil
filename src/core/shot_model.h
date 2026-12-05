@@ -2,8 +2,11 @@
 // The screenshot editor's document and geometry, free of any window or graphics API: annotations (strokes,
 // marker and highlighter, shapes and arrows, text), undo and redo, the eraser, input smoothing, and where the
 // toolbar goes.
+#include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <iterator>
+#include <memory>
 #include <string>
 #include <variant>
 #include <vector>
@@ -116,15 +119,89 @@ struct EraseMark {
 };
 using ShotItem = std::variant<Stroke, Shape, TextItem, EraseMark>;
 
-// The annotations with whole-document undo and redo (documents are small, so each step keeps a copy).
+// A list of items that never changes once made, and whose items never change either: copying one copies a pointer,
+// so undo states, the snapshots a recording draws and the recording's own copies all share the items. Every change
+// (push_back, pop_back, replace_back, remove_if, clear) puts a new list in this object that shares the items it keeps;
+// copies taken before keep the old list.
+class ItemList {
+ public:
+  using Ptr = std::shared_ptr<const ShotItem>;
+  using Ptrs = std::vector<Ptr>;
+
+  class const_iterator {
+   public:
+    using iterator_category = std::forward_iterator_tag;
+    using value_type = ShotItem;
+    using difference_type = std::ptrdiff_t;
+    using pointer = const ShotItem*;
+    using reference = const ShotItem&;
+    const_iterator() = default;
+    explicit const_iterator(Ptrs::const_iterator it) : it_(it) {}
+    reference operator*() const { return **it_; }
+    pointer operator->() const { return it_->get(); }
+    const_iterator& operator++() {
+      ++it_;
+      return *this;
+    }
+    const_iterator operator++(int) {
+      const_iterator was = *this;
+      ++it_;
+      return was;
+    }
+    bool operator==(const const_iterator& o) const { return it_ == o.it_; }
+
+   private:
+    Ptrs::const_iterator it_{};
+  };
+
+  ItemList() = default;
+  ItemList(std::initializer_list<ShotItem> items);
+  explicit ItemList(Ptrs items);  // none of them null
+
+  size_t size() const { return list_ ? list_->size() : 0; }
+  bool empty() const { return size() == 0; }
+  const ShotItem& operator[](size_t i) const { return *(*list_)[i]; }
+  const ShotItem& back() const { return *list_->back(); }
+  const Ptr& ptr(size_t i) const { return (*list_)[i]; }
+  const Ptrs& ptrs() const;
+  const_iterator begin() const { return const_iterator(ptrs().begin()); }
+  const_iterator end() const { return const_iterator(ptrs().end()); }
+
+  // The very same list (not merely equal items), in O(1). Two empty lists are the same.
+  bool same(const ItemList& o) const { return list_ == o.list_ || (empty() && o.empty()); }
+  // Equal items: the same list, else item by item (the same item, else equal values).
+  bool operator==(const ItemList& o) const;
+
+  void push_back(ShotItem item);
+  void pop_back();
+  void replace_back(ShotItem item);
+  // Removes the items `pred` picks. True if any went (else the list stays the same one).
+  template <class Pred>
+  bool remove_if(Pred pred) {
+    Ptrs kept;
+    for (const Ptr& p : ptrs())
+      if (!pred(*p)) kept.push_back(p);
+    if (kept.size() == size()) return false;
+    set(std::move(kept));
+    return true;
+  }
+  void clear() { list_.reset(); }
+
+ private:
+  void set(Ptrs items);
+  std::shared_ptr<const Ptrs> list_;  // null when empty
+};
+
+// The annotations with whole-document undo and redo. Each undo state is an ItemList: the items themselves are
+// shared between the states, never copied.
 class ShotDoc {
  public:
-  const std::vector<ShotItem>& items() const { return items_; }
+  const ItemList& items() const { return items_; }
   void add(ShotItem item);
-  // A change made in several moves (the eraser's drag): begin, mutate items(), end. end() makes it one undo
+  // A change made in several moves (the eraser's drag): begin, change changing(), end. end() makes it one undo
   // step if anything changed, and forgets it otherwise.
   void begin_change();
-  std::vector<ShotItem>& changing() { return items_; }
+  ItemList& changing() { return items_; }
   void end_change();
   // Removes every item as one undo step. False, and no undo step, when there is nothing to remove.
   bool clear();
@@ -134,10 +211,10 @@ class ShotDoc {
   bool can_redo() const { return !redo_.empty(); }
 
  private:
-  std::vector<ShotItem> items_;
-  std::vector<std::vector<ShotItem>> undo_, redo_;
+  ItemList items_;
+  std::vector<ItemList> undo_, redo_;
   bool changing_ = false;
-  std::vector<ShotItem> before_;
+  ItemList before_;
 };
 
 // Pointer smoothing: the next point eased from the last kept point toward the raw pointer. smooth 0 follows the
@@ -175,20 +252,20 @@ float segment_distance(PointF p, PointF a, PointF b);
 // Whether a circle of radius r at c touches the item. Never for an EraseMark: it has no ink of its own.
 bool item_hit(const ShotItem& item, PointF c, float r);
 // The eraser's "whole items" mode at c with radius r: every item it touches goes. True if anything changed.
-bool erase_items_at(std::vector<ShotItem>& items, PointF c, float r);
+bool erase_items_at(ItemList& items, PointF c, float r);
 // The eraser's usual mode, one drag: begin_erase_mark adds a mark at c (`size` across) at the end of the items,
 // extend_erase_mark carries the last mark on to c, and drop_idle_erase_mark removes the last mark again if it touches
 // no ink, so a drag over nothing changes nothing.
-void begin_erase_mark(std::vector<ShotItem>& items, PointF c, float size);
-void extend_erase_mark(std::vector<ShotItem>& items, PointF c);
-void drop_idle_erase_mark(std::vector<ShotItem>& items);
+void begin_erase_mark(ItemList& items, PointF c, float size);
+void extend_erase_mark(ItemList& items, PointF c);
+void drop_idle_erase_mark(ItemList& items);
 // Whether the mark at items[mark] passes over any item before it, anywhere along its path.
-bool erase_mark_touches(const std::vector<ShotItem>& items, size_t mark);
+bool erase_mark_touches(const ItemList& items, size_t mark);
 // For each item, the index of the first EraseMark after it, or -1 if none (and for the marks themselves). Every mark
 // from that one on hides part of the item.
-std::vector<int> first_mark_after(const std::vector<ShotItem>& items);
+std::vector<int> first_mark_after(const ItemList& items);
 // Whether anything but erase marks is there to draw.
-bool has_ink(const std::vector<ShotItem>& items);
+bool has_ink(const ItemList& items);
 
 // Where the toolbar goes for a selection: centred under it if it fits on the selection's screen, else above it,
 // else inside its bottom-right corner (a full-screen shot). `screen` is the monitor's area holding the selection.

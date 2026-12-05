@@ -215,7 +215,7 @@ struct LiveDraw::Impl {
   bool pointer_in = false, tracking = false;
   bool caret_on = true;
   HWND before = nullptr;  // had the keyboard before drawing started
-  std::vector<ShotItem> clipped;  // reused: the items reaching the dirty rectangle
+  ItemList::Ptrs clipped;  // the items reaching the tile being drawn
 
   // Toolbar.
   HWND toolbar = nullptr;
@@ -364,8 +364,8 @@ struct LiveDraw::Impl {
   void render_tile(RectI d, const std::optional<RectI>& car) {
     // Only the items whose ink reaches the tile (erase marks too: one that misses it hides nothing in it).
     clipped.clear();
-    for (const ShotItem& it : marks->items)
-      if (!empty(overlap(ink_bounds(it), d))) clipped.push_back(it);
+    for (const ItemList::Ptr& it : marks->items.ptrs())
+      if (!empty(overlap(ink_bounds(*it), d))) clipped.push_back(it);
     const ShotItem* live = marks->live && !empty(overlap(ink_bounds(*marks->live), d)) ? &*marks->live : nullptr;
     const bool caret_here = car && !empty(overlap(*car, d));
     const bool ring_here = ring_on() && !empty(overlap(ring_rect(), d));
@@ -380,7 +380,11 @@ struct LiveDraw::Impl {
     rt->BeginDraw();
     rt->SetTransform(D2D1::Matrix3x2F::Translation(float(-d.l), float(-d.t)));
     rt->Clear(D2D1::ColorF(0, 0, 0, drawing ? 1.0f / 255.0f : 0.0f));  // alpha 1 takes the clicks while drawing
-    if (!clipped.empty() || live) draw_items(rt.Get(), clipped, live, 0, 0);
+    if (!clipped.empty() || live) {
+      const ItemList items = clipped.size() == marks->items.size() ? marks->items : ItemList(std::move(clipped));
+      clipped.clear();
+      draw_items(rt.Get(), items, live, 0, 0);
+    }
     if (caret_here) {
       const auto* typed = std::get_if<TextItem>(&*marks->live);
       ComPtr<ID2D1SolidColorBrush> b;

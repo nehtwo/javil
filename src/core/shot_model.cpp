@@ -72,6 +72,53 @@ bool is_closed(ShapeKind k) { return k != ShapeKind::Line && k != ShapeKind::Arr
 
 }  // namespace
 
+ItemList::ItemList(std::initializer_list<ShotItem> items) {
+  Ptrs ptrs;
+  ptrs.reserve(items.size());
+  for (const ShotItem& it : items) ptrs.push_back(std::make_shared<const ShotItem>(it));
+  set(std::move(ptrs));
+}
+
+ItemList::ItemList(Ptrs items) { set(std::move(items)); }
+
+const ItemList::Ptrs& ItemList::ptrs() const {
+  static const Ptrs kNone;
+  return list_ ? *list_ : kNone;
+}
+
+void ItemList::set(Ptrs items) {
+  if (items.empty()) list_.reset();
+  else list_ = std::make_shared<const Ptrs>(std::move(items));
+}
+
+bool ItemList::operator==(const ItemList& o) const {
+  if (same(o)) return true;
+  if (size() != o.size()) return false;
+  for (size_t i = 0; i < size(); ++i)
+    if (ptr(i) != o.ptr(i) && !(*ptr(i) == *o.ptr(i))) return false;
+  return true;
+}
+
+void ItemList::push_back(ShotItem item) {
+  Ptrs next;
+  next.reserve(size() + 1);
+  next = ptrs();
+  next.push_back(std::make_shared<const ShotItem>(std::move(item)));
+  set(std::move(next));
+}
+
+void ItemList::pop_back() {
+  if (empty()) return;
+  set(Ptrs(ptrs().begin(), ptrs().end() - 1));
+}
+
+void ItemList::replace_back(ShotItem item) {
+  if (empty()) return;
+  Ptrs next = ptrs();
+  next.back() = std::make_shared<const ShotItem>(std::move(item));
+  set(std::move(next));
+}
+
 void ShotDoc::add(ShotItem item) {
   undo_.push_back(items_);
   redo_.clear();
@@ -87,16 +134,8 @@ void ShotDoc::begin_change() {
 void ShotDoc::end_change() {
   if (!changing_) return;
   changing_ = false;
-  // Variants of floats and strings compare member by member; a cheap size check catches most no-op drags first.
-  bool same = before_.size() == items_.size();
-  if (same) {
-    for (size_t i = 0; i < items_.size() && same; ++i) {
-      if (items_[i].index() != before_[i].index()) same = false;
-      else if (const auto* s = std::get_if<Stroke>(&items_[i]))
-        same = s->pts == std::get<Stroke>(before_[i]).pts;
-    }
-  }
-  if (!same) {
+  // Items are never changed in place, so a drag that changed nothing left the same items (usually the same list).
+  if (!(before_ == items_)) {
     undo_.push_back(std::move(before_));
     redo_.clear();
   }
@@ -239,18 +278,19 @@ bool item_hit(const ShotItem& item, PointF c, float r) {
   return c.x + r >= t.pos.x && c.x - r <= t.pos.x + t.w && c.y + r >= t.pos.y && c.y - r <= t.pos.y + t.h;
 }
 
-bool erase_items_at(std::vector<ShotItem>& items, PointF c, float r) {
-  const size_t before = items.size();
-  std::erase_if(items, [&](const ShotItem& item) { return item_hit(item, c, r); });
-  return items.size() != before;
+bool erase_items_at(ItemList& items, PointF c, float r) {
+  return items.remove_if([&](const ShotItem& item) { return item_hit(item, c, r); });
 }
 
-void begin_erase_mark(std::vector<ShotItem>& items, PointF c, float size) { items.push_back(EraseMark{{c}, size}); }
+void begin_erase_mark(ItemList& items, PointF c, float size) { items.push_back(EraseMark{{c}, size}); }
 
-void extend_erase_mark(std::vector<ShotItem>& items, PointF c) {
+void extend_erase_mark(ItemList& items, PointF c) {
   if (items.empty()) return;
-  auto* m = std::get_if<EraseMark>(&items.back());
-  if (m && !m->pts.empty() && far_enough(m->pts.back(), c, 1.0f)) m->pts.push_back(c);
+  const auto* m = std::get_if<EraseMark>(&items.back());
+  if (!m || m->pts.empty() || !far_enough(m->pts.back(), c, 1.0f)) return;
+  EraseMark grown = *m;  // items never change in place: the longer mark replaces it
+  grown.pts.push_back(c);
+  items.replace_back(std::move(grown));
 }
 
 namespace {
@@ -286,7 +326,7 @@ bool ink_near(const ShotItem& item, PointF c, float r) {
 
 }  // namespace
 
-bool erase_mark_touches(const std::vector<ShotItem>& items, size_t mark) {
+bool erase_mark_touches(const ItemList& items, size_t mark) {
   if (mark >= items.size()) return false;
   const auto* m = std::get_if<EraseMark>(&items[mark]);
   if (!m || m->pts.empty()) return false;
@@ -309,16 +349,16 @@ bool erase_mark_touches(const std::vector<ShotItem>& items, size_t mark) {
   return false;
 }
 
-void drop_idle_erase_mark(std::vector<ShotItem>& items) {
+void drop_idle_erase_mark(ItemList& items) {
   if (!items.empty() && std::holds_alternative<EraseMark>(items.back()) && !erase_mark_touches(items, items.size() - 1))
     items.pop_back();
 }
 
-bool has_ink(const std::vector<ShotItem>& items) {
+bool has_ink(const ItemList& items) {
   return std::any_of(items.begin(), items.end(), [](const ShotItem& i) { return !std::holds_alternative<EraseMark>(i); });
 }
 
-std::vector<int> first_mark_after(const std::vector<ShotItem>& items) {
+std::vector<int> first_mark_after(const ItemList& items) {
   std::vector<int> out(items.size(), -1);
   int next = -1;
   for (size_t i = items.size(); i-- > 0;) {
