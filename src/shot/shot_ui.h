@@ -7,20 +7,11 @@
 #include <vector>
 
 #include "core/shot_model.h"
+#include "core/shot_toolbar.h"  // Btn, tool_of, button_tip, toolbar_size
 #include "core/theme.h"
 #include "ui/gfx.h"
 
 namespace javil {
-
-// Clear is live drawing's only: the editors never show it (its rect stays empty), and live drawing shows Draw to
-// Undo and Clear, without the output buttons.
-enum class Btn { Draw, Marker, Text, Shape, Eraser, Undo, Save, Copy, Print, Google, Share, Close, Clear, Count };
-constexpr int kBtnCount = int(Btn::Count);
-
-ShotTool tool_of(Btn b);  // ShotTool::None for the action buttons
-// "DRAW", "SAVE  CTRL+S", "CLEAR ALL", ...; in the GIF editor the actions say what they do with the GIF
-// ("SAVE GIF  CTRL+S").
-std::wstring button_tip(Btn b, bool gif = false);
 
 // The swatches every colour row offers (a custom colour is a 13th choice).
 constexpr int kSwatchCount = 12;
@@ -92,8 +83,7 @@ int gif_strip_frame(const ShotUi& ui, int count, int x);
 void paint_gif_bar(Gfx& g, const ShotUi& ui, const Palette& pal, const GifBarState& st, GifHit hover);
 std::wstring gif_tip(GifHit h);
 
-// Toolbar size for a scale (the live toolbar is shorter), and laying it out for a selection.
-Size toolbar_size(float scale, bool live = false);
+// Lays the toolbar out for a selection (toolbar_size, toolbar_buttons).
 void layout_toolbar(ShotUi& ui, RectI selection, RectI screen, float scale);
 // Lays out the menu for `tool` under (or above) the toolbar; ShotTool::None closes it.
 void layout_menu(ShotUi& ui, ShotTool tool);

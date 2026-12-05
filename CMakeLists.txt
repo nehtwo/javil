@@ -38,6 +38,7 @@ set(JAVIL_CORE_SOURCES
   src/core/intro_logic.cpp
   src/core/shot_model.cpp
   src/core/annotator.cpp
+  src/core/shot_toolbar.cpp
   src/core/gif_logic.cpp
 )
 
@@ -145,6 +146,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_intro_logic.cpp
   tests/test_shot_model.cpp
   tests/test_annotator.cpp
+  tests/test_shot_toolbar.cpp
   tests/test_gif_logic.cpp
   tests/test_mic_meter.cpp
 )

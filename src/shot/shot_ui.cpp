@@ -15,38 +15,16 @@ using Microsoft::WRL::ComPtr;
 namespace javil {
 namespace {
 
-// The toolbar is one wide scroll kBarH cells tall; each button is a kBtnW-cell slot on it, kSep cells apart with a
-// dithered line in the gap (and kGroupExtra more between the tools and the actions). Icons are drawn in cells.
-constexpr int kBarH = 24, kBtnW = 18, kSep = 3, kGroupExtra = 3;
+// The toolbar's cells (core/shot_toolbar.h). Icons are drawn in cells.
+constexpr int kBarH = kToolbarH, kBtnW = kToolbarBtnW, kSep = kToolbarSep, kGroupExtra = kToolbarGroupExtra;
 constexpr int kIconW = 16, kIconH = 14;
-constexpr int kSlotTop = 3, kSlotBottom = kBarH - 3;  // rows of each button's slot
+constexpr int kSlotTop = kToolbarSlotTop, kSlotBottom = kToolbarSlotBottom;  // rows of each button's slot
 
-// The buttons each toolbar shows, left to right. The editors: Draw to Close; live drawing: the tools, Undo, Clear.
-constexpr Btn kEditorSlots[] = {Btn::Draw, Btn::Marker, Btn::Text,   Btn::Shape, Btn::Eraser, Btn::Undo,
-                                Btn::Save, Btn::Copy,   Btn::Print,  Btn::Google, Btn::Share, Btn::Close};
-constexpr Btn kLiveSlots[] = {Btn::Draw, Btn::Marker, Btn::Text, Btn::Shape, Btn::Eraser, Btn::Undo, Btn::Clear};
-struct Slots {
-  const Btn* b;
-  int n;
-  int group;  // the last slot of the editing group (Undo): a wider gap and a full-height line follow it
-};
-template <size_t N>
-constexpr Slots slots_of(const Btn (&b)[N]) {
-  int g = 0;
-  for (size_t i = 0; i < N; ++i)
-    if (b[i] == Btn::Undo) g = int(i);
-  return {b, int(N), g};
-}
-Slots slots(bool live) { return live ? slots_of(kLiveSlots) : slots_of(kEditorSlots); }
-
+using Slots = ToolbarSlots;
+Slots slots(bool live) { return toolbar_slots(live); }
 int bar_curl() { return scroll_curl_width(kBarH, true); }
-int slot_left(const Slots& sl, int i) {  // cells from the toolbar's left edge to slot i
-  return bar_curl() + 2 + i * (kBtnW + kSep) + (i > sl.group ? kGroupExtra : 0);
-}
-int bar_cells_w(bool live = false) {
-  const Slots sl = slots(live);
-  return slot_left(sl, sl.n - 1) + kBtnW + bar_curl() + 2;
-}
+int slot_left(const Slots& sl, int i) { return toolbar_slot_left(sl, i); }
+int bar_cells_w(bool live = false) { return toolbar_cells_w(live); }
 bool rects_meet(RectI a, RectI b) {
   return a.w() > 0 && a.h() > 0 && b.w() > 0 && b.h() > 0 && a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
 }
@@ -191,46 +169,6 @@ constexpr int kFontRows = 11;
 
 }  // namespace
 
-ShotTool tool_of(Btn b) {
-  switch (b) {
-    case Btn::Draw: return ShotTool::Draw;
-    case Btn::Marker: return ShotTool::Marker;
-    case Btn::Text: return ShotTool::Text;
-    case Btn::Shape: return ShotTool::Shape;
-    case Btn::Eraser: return ShotTool::Eraser;
-    default: return ShotTool::None;
-  }
-}
-
-std::wstring button_tip(Btn b, bool gif) {
-  if (gif) {
-    switch (b) {
-      case Btn::Save: return L"SAVE GIF  CTRL+S";
-      case Btn::Copy: return L"COPY GIF  CTRL+C";
-      case Btn::Print: return L"PRINT THIS FRAME  CTRL+P";
-      case Btn::Google: return L"SEARCH THIS FRAME ON GOOGLE  CTRL+G";
-      case Btn::Share: return L"SHARE GIF";
-      default: break;
-    }
-  }
-  switch (b) {
-    case Btn::Draw: return L"DRAW";
-    case Btn::Marker: return L"MARKER / HIGHLIGHTER";
-    case Btn::Text: return L"TEXT";
-    case Btn::Shape: return L"LINES, ARROWS, SHAPES";
-    case Btn::Eraser: return L"ERASER";
-    case Btn::Undo: return L"UNDO  CTRL+Z";
-    case Btn::Save: return L"SAVE  CTRL+S";
-    case Btn::Copy: return L"COPY  CTRL+C";
-    case Btn::Print: return L"PRINT  CTRL+P";
-    case Btn::Google: return L"SEARCH SIMILAR ON GOOGLE  CTRL+G";
-    case Btn::Share: return L"SHARE";
-    case Btn::Close: return L"CLOSE  ESC";
-    case Btn::Clear: return L"CLEAR ALL";
-    default: return L"";
-  }
-}
-
 Rgb swatch(int i) {
   static constexpr Rgb kSwatches[kSwatchCount] = {
       {0x00, 0x00, 0x00}, {0xFF, 0xFF, 0xFF}, {0x9E, 0x9E, 0x9E}, {0xE5, 0x39, 0x35}, {0xFB, 0x8C, 0x00},
@@ -372,24 +310,13 @@ void set_colour(ShotSettings& s, ShotTool tool, Rgb c) {
   }
 }
 
-Size toolbar_size(float scale, bool live) {
-  const int cell = std::max(2, int(std::lround(2.0f * scale)));
-  return {bar_cells_w(live) * cell, (kBarH + 2) * cell};  // the scroll and its two shadow rows
-}
-
 void layout_toolbar(ShotUi& ui, RectI selection, RectI screen, float scale) {
   ui.scale = scale;
-  ui.cell = std::max(2, int(std::lround(2.0f * scale)));
+  ui.cell = toolbar_cell(scale);
   ui.screen = screen;
   const Size sz = toolbar_size(scale, ui.live);
   ui.bar = place_toolbar(selection, screen, sz.w, sz.h, S(scale, 10));
-  ui.buttons.fill({});
-  const Slots sl = slots(ui.live);
-  for (int i = 0; i < sl.n; ++i) {
-    const int x = ui.bar.l + slot_left(sl, i) * ui.cell;
-    ui.buttons[size_t(sl.b[i])] = {x, ui.bar.t + kSlotTop * ui.cell, x + kBtnW * ui.cell,
-                                   ui.bar.t + kSlotBottom * ui.cell};
-  }
+  ui.buttons = toolbar_buttons(ui.bar, ui.cell, ui.live);
   if (ui.gif) {
     // Cells from the timeline's left edge: the play slot, the strip (whatever is left), the time and two chips.
     const int c = ui.cell, w = bar_cells_w();
@@ -613,12 +540,11 @@ UiHit hit_ui(const ShotUi& ui, const ShotSettings& s, int x, int y) {
     }
     return h;
   }
-  for (int i = 0; i < kBtnCount; ++i)
-    if (in(ui.buttons[size_t(i)])) {
-      h.kind = UiHit::Button;
-      h.index = i;
-      return h;
-    }
+  if (const int b = toolbar_button_at(ui.buttons, x, y); b >= 0) {
+    h.kind = UiHit::Button;
+    h.index = b;
+    return h;
+  }
   (void)s;
   return h;
 }
