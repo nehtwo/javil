@@ -69,6 +69,7 @@ struct Shot {
   // editor at once and is adjusted there.
   RegionSelect area{CaptureMode::Desktop, {}, 4};
   bool pressed = false;  // a press in the picker that is not a drag yet: a click picks the window under it
+  bool off_area = false;  // that press was off a settled area: as a click or a drag too small, it lets the area go
   bool record_pressed = false, record_hover = false;  // the GIF picker's [ RECORD ]
   POINT down{}, cursor{};
   RectI hover_win{};
@@ -867,6 +868,7 @@ void select_down(Shot& s, int x, int y) {
     return;
   }
   s.pressed = true;
+  s.off_area = s.area.rect().has_value();
   s.down = {x, y};
 }
 
@@ -887,8 +889,8 @@ void select_move(Shot& s, int x, int y) {
 }
 
 void select_up(Shot& s, int x, int y) {
-  const bool record = s.record_pressed, click = s.pressed;
-  s.record_pressed = s.pressed = false;
+  const bool record = s.record_pressed, click = s.pressed, off_area = s.off_area;
+  s.record_pressed = s.pressed = s.off_area = false;
   const bool dragged = s.area.active(), new_drag = s.area.new_drag();
   if (dragged) s.area.release({x, y});
   if (GetCapture() == s.hwnd) ReleaseCapture();  // only now: losing the mouse ends a drag where it was last seen
@@ -906,7 +908,7 @@ void select_up(Shot& s, int x, int y) {
   }
   if (!dragged && !click) return;
   // A click, or a drag too small to make an area.
-  if (s.area.rect()) {  // a click off a settled area lets it go
+  if (off_area || s.area.rect()) {  // off a settled area, it lets the area go
     s.area.clear();
     s.hover_win = window_or_monitor_at(s.grab, x, y);
     redraw(s);
@@ -1140,7 +1142,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         redraw(s);
       }
-      s.pressed = s.record_pressed = false;
+      s.pressed = s.record_pressed = s.off_area = false;
       return 0;
     case WM_MOUSEWHEEL:
       if (s.ui.fonts_open) {
