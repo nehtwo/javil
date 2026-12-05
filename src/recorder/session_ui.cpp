@@ -11,7 +11,9 @@
 //    seconds, which fall on those steps.
 //    Closing or destroying the bar from outside stops the recording, so it is never left running without its Stop.
 //  - live drawing (LiveDraw): the overlay over the recorded area and its toolbar, under the bar, which is raised over
-//    them whenever the overlay shows or drawing toggles. Every stop finishes drawing first.
+//    them whenever the overlay shows or drawing toggles. The overlay and the recording's marks layer are made ready
+//    the first time drawing turns on; a marks layer that cannot be made withdraws [ DRAW ]. Every stop finishes
+//    drawing first.
 #include "recorder/session_ui.h"
 
 #include <windows.h>
@@ -82,6 +84,8 @@ struct SessionUi::Impl {
   bool draw_offered = false;
   RectI draw_rect{0, 0, 0, 0};  // bar-local
   bool draw_hover = false, draw_pressed = false;
+  std::function<bool()> enable_marks;  // the first time drawing turns on
+  bool marks_ready = false;
 
   int64_t elapsed_ms() const {
     LARGE_INTEGER now{};
@@ -107,10 +111,31 @@ struct SessionUi::Impl {
     if (on_stop) on_stop();
   }
   void toggle_drawing() {
-    if (!draw_offered || !shown) return;
-    live.set_drawing(!live.drawing());
+    // Not while the colour dialog's modal loop runs: drawing ending under it would leave the overlay to get the
+    // keyboard back when the dialog closes.
+    if (!draw_offered || !shown || live.in_dialog()) return;
+    const bool on = !live.drawing();
+    if (on && !marks_ready) {  // the recording's marks layer, made now rather than for every recording
+      if (enable_marks && !enable_marks()) {
+        withdraw_drawing();  // nothing was drawn into the recording: no warning
+        return;
+      }
+      marks_ready = true;
+    }
+    live.set_drawing(on);
     raise_bar();
     if (bar) InvalidateRect(bar, nullptr, FALSE);
+  }
+  // Drawing is no longer offered: the LiveDraw windows go and the bar is as without drawing.
+  void withdraw_drawing() {
+    live.destroy();
+    draw_offered = false;
+    draw_hover = draw_pressed = false;
+    draw_rect = {0, 0, 0, 0};
+    if (bar) {
+      layout();
+      InvalidateRect(bar, nullptr, FALSE);
+    }
   }
 
   void layout();
@@ -389,6 +414,7 @@ void SessionUi::create(const CaptureTarget& target, ThemeId theme, std::function
   // Drawing while recording: offered only if LiveDraw can be made (else the bar is exactly as without it).
   if (drawing.enabled && s.live.create(target, theme, drawing.ini, std::move(drawing.sink))) {
     s.draw_offered = true;
+    s.enable_marks = std::move(drawing.enable_marks);
     s.live.on_left([&s] {  // Esc or the overlay closing ended drawing: [ DRAW ] is no longer inverted
       s.raise_bar();
       if (s.bar) InvalidateRect(s.bar, nullptr, FALSE);
@@ -404,7 +430,7 @@ void SessionUi::show(int64_t qpc_start) {
   s.qpc_start = qpc_start;
   constexpr UINT kShow = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
   if (s.border) SetWindowPos(s.border, HWND_TOPMOST, 0, 0, 0, 0, kShow);
-  if (s.draw_offered) s.live.show();  // the overlay first: the bar goes over it
+  // Live drawing's overlay shows the first time drawing turns on, and the bar is raised over it then.
   if (s.bar) {
     SetWindowPos(s.bar, HWND_TOPMOST, 0, 0, 0, 0, kShow);
     s.tick();

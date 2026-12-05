@@ -70,4 +70,9 @@ RectI live_toolbar_area(RectI area, RectI monitor) {
   return in.w() > 0 && in.h() > 0 ? in : monitor;
 }
 
+KeyboardTo keyboard_after_drawing(bool ours, bool before_alive) {
+  if (!ours) return KeyboardTo::Stay;
+  return before_alive ? KeyboardTo::Before : KeyboardTo::Next;
+}
+
 }  // namespace javil

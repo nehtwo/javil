@@ -107,9 +107,6 @@ HRESULT GifRecorder::start(const CaptureTarget& target, ThemeId theme, GifClip& 
   clip.reset(s.out);
   const RectI desk = desktop_bounds(monitors);
   if (FAILED(hr = s.compositor.init(s.gpu, canvas, canvas, window, {desk.w(), desk.h()}))) return hr;
-  // The marks layer read_back draws over each frame. If it cannot be made the GIF goes without marks, and drawing is
-  // not offered (it could not be recorded).
-  const bool marks = drawing && SUCCEEDED(s.compositor.enable_marks(s.gpu));
   Impl* p = &s;
   hr = s.capture.start(s.gpu, s.compositor, [p](uint32_t) { p->end(SourceGone); }, 2 * kGifCaptureFps);
   if (FAILED(hr)) {
@@ -117,8 +114,11 @@ HRESULT GifRecorder::start(const CaptureTarget& target, ThemeId theme, GifClip& 
     return hr;
   }
   s.capture.wait_first_frames(1000);
+  // The marks layer read_back draws over each frame is made the first time drawing turns on. If it cannot be made,
+  // drawing is withdrawn (it could not be recorded) and the GIF goes on without marks.
   s.ui.create(target, theme, [p] { p->end(Stopped); },
-              {marks, ini, [p](std::shared_ptr<const MarksSnapshot> m) { p->compositor.set_marks(std::move(m)); }});
+              {drawing, ini, [p](std::shared_ptr<const MarksSnapshot> m) { p->compositor.set_marks(std::move(m)); },
+               [p] { return SUCCEEDED(p->compositor.enable_marks(p->gpu)); }});
   LARGE_INTEGER now{};
   QueryPerformanceCounter(&now);
   s.ui.show(now.QuadPart);

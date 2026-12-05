@@ -36,7 +36,7 @@ class VideoSession {
   // With `camera` (started by the caller, which stops it only after stop()), its newest frame is drawn into every
   // video frame at settings.camera_aspect / camera_size / camera_corner; a camera that fails, now or later, is
   // dropped and the recording goes on without it (CameraBlocked or CameraFailed). One still opening is not a warning.
-  // With settings.drawing, the marks set_marks hands over are drawn into every video frame, over the camera.
+  // Once enable_marks() succeeded, the marks set_marks hands over are drawn into every video frame, over the camera.
   HRESULT start(const CaptureTarget& target, const Settings& settings, const std::wstring& out_path,
                 int64_t qpc_start, Camera* camera = nullptr);
   // Stops the sound capture, the pacing thread and the video capture, writes the rest of the sound (silence up to the
@@ -47,9 +47,13 @@ class VideoSession {
   // The clip's length: the video ticks written (the last one included) at the chosen frame rate. Valid after stop().
   int64_t duration_ms() const;
 
+  // Makes live drawing's marks layer: the first time drawing turns on, on the UI thread (never the pacing thread),
+  // so a recording nobody draws on never pays for it. False before start(), from stop() on, or if it cannot be made:
+  // then drawing is not offered any more, and as nothing was drawn into the recording that is no warning.
+  bool enable_marks();
   // The live drawing marks to draw from now on (content pixels). Any thread; never waits on a frame. Does nothing
   // before start(), from stop() on, or once the marks failed: a marks failure drops them for the rest of the
-  // recording (DrawingFailed) and never stops it. Without settings.drawing the marks are never drawn.
+  // recording (DrawingFailed) and never stops it. Before enable_marks() the marks are never drawn.
   void set_marks(std::shared_ptr<const MarksSnapshot> m);
 
   // Warning bits: StepDown, Hdr, DiskFull, WriteFailed, WindowClosed, MonitorLost, MicBlocked, MicFallback,

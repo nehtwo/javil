@@ -38,5 +38,11 @@ PointI drawing_origin(const CaptureTarget& t, RectI window_bounds);
 // The area the live toolbar is placed against: the part of the recorded `area` on `monitor` (the REC bar's), or the
 // whole monitor when the area is not on it.
 RectI live_toolbar_area(RectI area, RectI monitor);
+// Where the keyboard goes when drawing ends. `ours` is whether the overlay or the toolbar has it now; `before_alive`
+// whether the window that had it before drawing still exists. Stay: the user moved on to another window, leave it
+// there. Before: back to that window. Next: on to another window (never left on the click-through overlay, which
+// would swallow every key).
+enum class KeyboardTo { Stay, Before, Next };
+KeyboardTo keyboard_after_drawing(bool ours, bool before_alive);
 
 }  // namespace javil

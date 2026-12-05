@@ -21,11 +21,14 @@ namespace javil {
 inline constexpr wchar_t kRecBarClass[] = L"javil.session.bar";
 
 // Drawing while recording: offered when `enabled` and LiveDraw can be created. `ini` is settings.ini (the tool
-// options in [shot]); `sink` takes each new marks snapshot for the recording.
+// options in [shot]); `sink` takes each new marks snapshot for the recording. `enable_marks` makes the recording's
+// marks layer, on this thread, the first time drawing turns on (so a recording nobody draws on never pays for it);
+// false withdraws drawing for the rest of the recording: [ DRAW ] goes and the bar is as without drawing.
 struct SessionDrawing {
   bool enabled = false;
   std::wstring ini;
   LiveDraw::Sink sink;
+  std::function<bool()> enable_marks;
 };
 
 class SessionUi {
@@ -47,8 +50,9 @@ class SessionUi {
   // Shows the windows; the bar's clock counts from `qpc_start`. The bar redraws every 500 ms while its dot blinks
   // (1 Hz), every second when animations are off: its only timer.
   void show(int64_t qpc_start);
-  // Drawing on or off, as [ DRAW ] does; the bar is raised over the overlay. No-op when drawing is not offered or
-  // before show().
+  // Drawing on or off, as [ DRAW ] does; the bar is raised over the overlay. No-op when drawing is not offered,
+  // before show(), and while live drawing's colour dialog is open. The first time on, the marks layer is made
+  // (SessionDrawing::enable_marks); if that fails, drawing is withdrawn instead.
   void toggle_drawing();
   // Commits text being typed and hands over the last snapshot (LiveDraw::finish): before the recording stops.
   void finish_drawing();

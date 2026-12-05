@@ -1,6 +1,7 @@
 // Live drawing's windows and input.
 //
-// Overlay: one WS_EX_LAYERED topmost tool window over the recorded area, presented with UpdateLayeredWindowIndirect
+// Overlay: one WS_EX_LAYERED topmost tool window over the recorded area, shown from the first time drawing turns on
+// (never for a recording nobody draws on), presented with UpdateLayeredWindowIndirect
 // from a 32 bpp premultiplied DIB. Each change redraws only the dirty rectangle (marks_changed between the snapshot on
 // show and the new one, plus the caret and eraser ring before and after) with a software Direct2D DC render target
 // bound to that part of the DIB, in 512 px tiles: the background, the items whose ink reaches the tile, the live
@@ -185,6 +186,32 @@ UINT_PTR CALLBACK colour_hook(HWND dlg, UINT msg, WPARAM, LPARAM lp) {
   return 0;
 }
 
+// The top visible window under `p` that can take the keyboard and is not this process's, else the shell's desktop
+// window: where the keyboard goes when drawing ends and the window that had it before is gone.
+HWND next_foreground(POINT p) {
+  struct Find {
+    POINT p;
+    DWORD self;
+    HWND found;
+  } f{p, GetCurrentProcessId(), nullptr};
+  EnumWindows(  // top-level windows, topmost first
+      [](HWND h, LPARAM lp) -> BOOL {
+        auto& f = *reinterpret_cast<Find*>(lp);
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        if (pid == f.self || !IsWindowVisible(h) || IsIconic(h) || !IsWindowEnabled(h)) return TRUE;
+        if (GetWindowLongPtrW(h, GWL_EXSTYLE) & (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)) return TRUE;
+        BOOL cloaked = FALSE;
+        if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && cloaked) return TRUE;
+        RECT r{};
+        if (!GetWindowRect(h, &r) || !PtInRect(&r, f.p)) return TRUE;
+        f.found = h;
+        return FALSE;
+      },
+      reinterpret_cast<LPARAM>(&f));
+  return f.found ? f.found : GetShellWindow();
+}
+
 }  // namespace
 
 struct LiveDraw::Impl {
@@ -255,8 +282,8 @@ struct LiveDraw::Impl {
     SetWindowLongPtrW(overlay, GWL_EXSTYLE, ex);
   }
 
-  // Its place in the z-order, given once by show() (visible or not): on top of the topmost windows, then the REC bar
-  // over it. Showing and hiding keep that place, under the bar and the toolbar.
+  // Its place in the z-order, given once by show_overlay() (visible or not): on top of the topmost windows, then the
+  // REC bar over it. Showing and hiding keep that place, under the bar and the toolbar.
   void place_z() {
     if (!overlay) return;
     own_z = true;
@@ -271,28 +298,40 @@ struct LiveDraw::Impl {
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | (on ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
   }
 
-  // Window mode: follows the recorded window, hides while it is minimised or gone.
+  // Window mode: follows the recorded window, hides while it is minimised or gone. A DIB that could not be made
+  // for a new size leaves `area` as it was (and no DIB), so the next tick tries again.
   void follow() {
     const RectI r = wanted();
     if (empty(r)) {
       set_visible(false);
       return;
     }
-    if (r != area) {
-      const bool resized = r.w() != area.w() || r.h() != area.h();
-      area = r;
-      if (resized) {
-        if (!dib.make(r.w(), r.h())) {
-          set_visible(false);
-          return;
-        }
-        full = true;
-        repaint(true);
-      } else {
-        SetWindowPos(overlay, nullptr, r.l, r.t, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    if (!dib.px || r.w() != dib.w || r.h() != dib.h) {
+      if (!dib.make(r.w(), r.h())) {
+        set_visible(false);
+        return;
       }
+      area = r;
+      full = true;
+      repaint(true);
+    } else if (r != area) {
+      area = r;
+      SetWindowPos(overlay, nullptr, r.l, r.t, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
     set_visible(shown);
+  }
+
+  // The overlay appears, the first time drawing turns on, and stays from then on (click-through while not drawing).
+  void show_overlay() {
+    if (!overlay || shown) return;
+    shown = true;
+    place_z();  // now, even if it shows later (Window mode: the window minimised), so it never lands over the bar
+    if (target.mode == CaptureMode::Window) {
+      SetTimer(overlay, kFollowTimer, kFollowMs, nullptr);
+      follow();  // where the window is now
+    } else {
+      set_visible(true);
+    }
   }
 
   float scale() const { return ui.scale > 0 ? ui.scale : 1.0f; }
@@ -834,8 +873,8 @@ LRESULT LiveDraw::Impl::overlay_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         repaint();
       }
       return 0;
-    case WM_CLOSE:  // e.g. Alt+F4 while drawing: drawing ends, the overlay stays
-      if (drawing) leave();
+    case WM_CLOSE:  // e.g. Alt+F4 while drawing: drawing ends, the overlay stays (not under the colour dialog)
+      if (drawing && !in_dialog) leave();
       return 0;
     case WM_DESTROY: {  // destroyed from outside: forget it (marks drop off the screen; the recording goes on)
       KillTimer(h, kFollowTimer);
@@ -982,6 +1021,7 @@ void LiveDraw::Impl::set_drawing(bool on) {
       loaded = true;
       ann.set_tool(ShotTool::Draw);
     }
+    show_overlay();
     drawing = true;
     set_ex_style();
     flip_background();
@@ -1009,8 +1049,15 @@ void LiveDraw::Impl::set_drawing(bool on) {
     paint_toolbar_window();  // cleared, for the next time it shows
     ShowWindow(toolbar, SW_HIDE);
   }
-  // The keyboard goes back where it was, unless the user has moved on to another window meanwhile.
-  if ((fg == overlay || fg == toolbar) && before && IsWindow(before)) SetForegroundWindow(before);
+  // The keyboard goes back where it was, unless the user has moved on to another window meanwhile; never left on the
+  // click-through overlay (it would swallow every key).
+  switch (keyboard_after_drawing(fg == overlay || fg == toolbar, before && IsWindow(before))) {
+    case KeyboardTo::Before: SetForegroundWindow(before); break;
+    case KeyboardTo::Next:
+      if (const HWND next = next_foreground({area.l + area.w() / 2, area.t + area.h() / 2})) SetForegroundWindow(next);
+      break;
+    case KeyboardTo::Stay: break;
+  }
   before = nullptr;
 }
 
@@ -1086,20 +1133,9 @@ bool LiveDraw::create(const CaptureTarget& t, ThemeId theme, const std::wstring&
   return true;
 }
 
-void LiveDraw::show() {
-  Impl& s = *impl_;
-  if (!s.overlay) return;
-  s.shown = true;
-  s.place_z();  // now, even if it shows later (Window mode: the window minimised), so it never lands over the bar
-  if (s.target.mode == CaptureMode::Window) {
-    SetTimer(s.overlay, kFollowTimer, kFollowMs, nullptr);
-    s.follow();
-  } else {
-    s.set_visible(true);
-  }
-}
-
 bool LiveDraw::drawing() const { return impl_->drawing; }
+
+bool LiveDraw::in_dialog() const { return impl_->in_dialog; }
 
 void LiveDraw::set_drawing(bool on) { impl_->set_drawing(on); }
 

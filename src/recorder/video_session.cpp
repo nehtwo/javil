@@ -58,7 +58,7 @@ struct VideoSession::Impl {
   Camera* camera = nullptr;  // drawn into the video while set; the pacing thread's once started
   CameraFrame camera_frame;  // the pacing thread's scratch
   int64_t video_end_tick = 0;  // the tick after the last one written; the pacing thread's, read after the join
-  std::atomic<bool> running{false};  // start() succeeded: set_marks hands marks to the compositor
+  std::atomic<bool> running{false};  // start() succeeded: enable_marks and set_marks reach the compositor
   bool finalized = false;
   bool saved = false;
   std::wstring folder;
@@ -288,8 +288,6 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
       s.warnings |= CameraFailed;
     }
   }
-  // A marks layer that cannot be made is DrawingFailed (warnings()); the recording goes on without it.
-  if (SUCCEEDED(hr) && settings.drawing) s.compositor.enable_marks(s.gpu);
   if (SUCCEEDED(hr)) hr = s.capture.start(s.gpu, s.compositor, [&s](uint32_t w) { s.end(w); }, s.choice.fps);
   if (FAILED(hr)) {
     s.warnings |= capture_failed();
@@ -307,7 +305,7 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
 
 void VideoSession::stop() {
   Impl& s = *impl_;
-  s.running = false;  // set_marks does nothing from here on
+  s.running = false;  // enable_marks and set_marks do nothing from here on
   s.audio.stop();  // nothing reaches the mixer after this
   SetEvent(s.stop_event);
   if (s.pacer.joinable()) s.pacer.join();
@@ -321,6 +319,10 @@ void VideoSession::stop() {
     s.saved = SUCCEEDED(s.encoder.finalize());
     if (!s.saved && s.disk_low()) s.warnings |= DiskFull;
   }
+}
+
+bool VideoSession::enable_marks() {
+  return impl_->running && SUCCEEDED(impl_->compositor.enable_marks(impl_->gpu));
 }
 
 void VideoSession::set_marks(std::shared_ptr<const MarksSnapshot> m) {

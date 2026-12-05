@@ -265,24 +265,30 @@ HRESULT Compositor::enable_marks(const Gpu& gpu) {
   std::lock_guard lock(mu_);
   if (marks_failed_) return E_FAIL;
   if (marks_) return S_OK;
-  HRESULT hr = ensure_frame(gpu);
+  if (!canvas_) return E_UNEXPECTED;  // before init
+  ComPtr<ID3D11Multithread> mt;
+  HRESULT hr = gpu.context.As(&mt);
+  if (FAILED(hr)) return hr;
+  // The capture and encoder threads may be running: everything below is one batch of device calls, as blit's.
+  mt->Enter();
+  hr = ensure_frame(gpu);
   if (SUCCEEDED(hr)) {
     // Transparent where nothing is drawn (erased ink included), drawn over the content with its own alpha.
     const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
         D2D1_BITMAP_OPTIONS_TARGET, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
         96.0f, 96.0f);
     const D2D1_SIZE_U px = D2D1::SizeU(UINT32(alloc_.w), UINT32(alloc_.h));
-    mt_->Enter();
     hr = dc_->CreateBitmap(px, nullptr, 0, &props, &committed_bmp_);
     if (SUCCEEDED(hr)) hr = dc_->CreateBitmap(px, nullptr, 0, &props, &marks_bmp_);
-    mt_->Leave();
   }
-  if (FAILED(hr)) {
-    fail_marks();
-    return hr;
+  if (FAILED(hr)) {  // nothing was drawn with it: leave nothing behind, and it is not marks_failed()
+    marks_bmp_.Reset();
+    committed_bmp_.Reset();
+    release_frame();
   }
-  marks_ = true;
-  return S_OK;
+  mt->Leave();
+  if (SUCCEEDED(hr)) marks_ = true;
+  return hr;
 }
 
 void Compositor::set_marks(std::shared_ptr<const MarksSnapshot> m) {

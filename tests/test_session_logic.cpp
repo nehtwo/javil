@@ -81,3 +81,11 @@ TEST(live_toolbar_area_is_the_recorded_part_of_the_monitor) {
   CHECK(live_toolbar_area({1500, 900, 2500, 1300}, mon) == (RectI{1500, 900, 1920, 1080}));
   CHECK(live_toolbar_area({2000, 0, 3000, 500}, mon) == mon);             // all on another monitor: this whole one
 }
+TEST(keyboard_after_drawing_never_stays_on_the_overlay) {
+  // javil's overlay or toolbar has the keyboard: back to the window that had it, else on to another one.
+  CHECK(keyboard_after_drawing(true, true) == KeyboardTo::Before);
+  CHECK(keyboard_after_drawing(true, false) == KeyboardTo::Next);
+  // The user moved on to another window meanwhile: left there.
+  CHECK(keyboard_after_drawing(false, true) == KeyboardTo::Stay);
+  CHECK(keyboard_after_drawing(false, false) == KeyboardTo::Stay);
+}

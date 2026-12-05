@@ -59,8 +59,10 @@ class Compositor {
   // Uploads `f` into the camera texture (made again when the frame size changes); blit draws it from then on.
   void update_camera(const CameraFrame& f);
   void drop_camera();  // no camera from now on; releases what enable_camera made (but what the marks still use)
-  // Live drawing: a transparent marks bitmap of the allocated size on the same Direct2D context (and the frame
-  // texture, if the camera has not made it). Idempotent. A failure here counts as marks_failed().
+  // Live drawing: transparent marks bitmaps of the allocated size on the same Direct2D context (and the frame
+  // texture, if the camera has not made it). Any thread after init, while recording (it holds the lock and the
+  // device for as long as it takes); idempotent. A failure leaves nothing made and is not marks_failed(): no marks
+  // were drawn yet.
   HRESULT enable_marks(const Gpu& gpu);
   // The marks to draw from now on, in content pixels from the top-left. Any thread; it only swaps a pointer. The
   // pacing thread renders a snapshot into the marks bitmap once, the first time it sees it.

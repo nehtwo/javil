@@ -184,9 +184,9 @@ int record(CaptureMode initial, TrayLink& link) {
   VideoSession session;
   SessionUi ui;
   ui.create(*target, settings.theme, [] { g_stop.requested = true; },
-            {settings.drawing, settings_path(), [&session](std::shared_ptr<const MarksSnapshot> m) {
-               session.set_marks(std::move(m));
-             }});
+            {settings.drawing, settings_path(),
+             [&session](std::shared_ptr<const MarksSnapshot> m) { session.set_marks(std::move(m)); },
+             [&session] { return session.enable_marks(); }});
   if (!ui.has_bar() && !link.tray) {  // nothing could stop the recording: do not start it
     OutputDebugStringW(L"javil: no control bar and no tray, not recording\n");
     return 3;
