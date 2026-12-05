@@ -1,5 +1,7 @@
 #include "core/hotkey_registry.h"
 
+#include <initializer_list>
+
 namespace javil {
 
 HeldHotkeys rebind_hotkeys(const HeldHotkeys& held, const HeldHotkeys& wanted, bool with_recording_keys, const HotkeyOps& ops) {
@@ -13,6 +15,27 @@ HeldHotkeys rebind_hotkeys(const HeldHotkeys& held, const HeldHotkeys& wanted, b
     if (!wanted[i].empty() && ops.reg(a, wanted[i])) now[i] = wanted[i];
   }
   return now;
+}
+
+HeldHotkeys bind_recording_hotkeys(const HeldHotkeys& held, const HeldHotkeys& wanted, bool on, const HotkeyOps& ops) {
+  HeldHotkeys now = held;
+  for (HotkeyAction a : {HotkeyAction::Stop, HotkeyAction::Draw}) {
+    Hotkey& h = now[size_t(a)];
+    if (!h.empty()) ops.unreg(a);
+    h = {};
+  }
+  if (!on) return now;
+  for (HotkeyAction a : {HotkeyAction::Stop, HotkeyAction::Draw}) {
+    const Hotkey& w = wanted[size_t(a)];
+    if (!w.empty() && ops.reg(a, w)) now[size_t(a)] = w;
+  }
+  return now;
+}
+
+HeldHotkeys wanted_hotkeys(const HeldHotkeys& settings, Hotkey draw) {
+  HeldHotkeys w = settings;
+  w[size_t(HotkeyAction::Draw)] = draw;
+  return w;
 }
 
 LRESULT held_reply(const HeldHotkeys& held) {

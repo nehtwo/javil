@@ -51,7 +51,7 @@ struct Tray {
   HANDLE recorder = nullptr;  // child process handles, waited on by the message loop
   HANDLE settings_proc = nullptr;
   HWND recorder_wnd = nullptr;  // from the recorder's Hello
-  bool draw_this_recording = false;  // Draw was bound when this recording began; a settings reload keeps it
+  Hotkey draw_key{};  // the DRAW key this recording took (empty: none, or drawing off); a settings reload keeps it
   HeldHotkeys held{};  // what is registered under each action id (id = action index + 1)
   std::wstring balloon_path;  // file selected when the last balloon is clicked; empty after a failure
   bool icon_added = false;
@@ -149,17 +149,17 @@ HotkeyOps hotkey_ops(Tray& t) {
           [&t](HotkeyAction a) { UnregisterHotKey(t.msg_wnd, static_cast<int>(a) + 1); }};
 }
 
-// Registers the bindings from settings: the capture keys always; Stop, and Draw if this recording took it, only
-// while a recorder exists. Drawing is read when the recording starts, so a settings change applies from the next one.
+// Registers the bindings from settings: the capture keys always; Stop, and the DRAW key this recording took, only
+// while a recorder exists. Both drawing and its key are read when the recording starts, so a settings change applies
+// from the next one.
 void bind_hotkeys(Tray& t, bool with_recording_keys) {
-  HeldHotkeys wanted = t.settings.hotkeys;
-  if (!t.draw_this_recording) wanted[static_cast<size_t>(HotkeyAction::Draw)] = {};
-  t.held = rebind_hotkeys(t.held, wanted, with_recording_keys, hotkey_ops(t));
+  t.held = rebind_hotkeys(t.held, wanted_hotkeys(t.settings.hotkeys, t.draw_key), with_recording_keys, hotkey_ops(t));
 }
 
+// A recording starts or ends: only Stop and Draw are registered or released; the capture keys stay held.
 void set_recording_hotkeys(Tray& t, bool on) {
-  t.draw_this_recording = on && t.settings.drawing;
-  bind_hotkeys(t, on);
+  t.draw_key = on && t.settings.drawing ? t.settings.hotkeys[static_cast<size_t>(HotkeyAction::Draw)] : Hotkey{};
+  t.held = bind_recording_hotkeys(t.held, wanted_hotkeys(t.settings.hotkeys, t.draw_key), on, hotkey_ops(t));
 }
 
 // Returns the event to feed back once the current batch of actions is done (a child that failed to start).

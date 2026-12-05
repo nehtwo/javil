@@ -1,5 +1,6 @@
 #include <map>
 #include <utility>
+#include <vector>
 
 #include "check.h"
 #include "core/hotkey_registry.h"
@@ -11,14 +12,17 @@ namespace {
 // Behaves like RegisterHotKey: a combination held under any id (or by another app) cannot be taken again.
 struct FakeRegistry {
   std::map<std::pair<UINT, UINT>, int> owner;  // (mods, vk) -> action index; -1 = another app
+  std::vector<std::pair<char, HotkeyAction>> calls;  // 'r' register, 'u' unregister, in order
   HotkeyOps ops() {
     return {[this](HotkeyAction a, Hotkey h) {
+              calls.push_back({'r', a});
               auto key = std::make_pair(h.mods, h.vk);
               if (owner.count(key)) return false;
               owner[key] = static_cast<int>(a);
               return true;
             },
             [this](HotkeyAction a) {
+              calls.push_back({'u', a});
               for (auto it = owner.begin(); it != owner.end();) {
                 it = it->second == static_cast<int>(a) ? owner.erase(it) : std::next(it);
               }
@@ -118,4 +122,37 @@ TEST(hotkey_rebind_draw_follows_recording_keys) {
   HeldHotkeys nodraw = rebind_hotkeys({}, keys(R, D, W, F, S), true, c.ops());  // Draw unbound
   CHECK(nodraw == keys(R, D, W, F, S));
   CHECK_EQ(held_reply(rec), LRESULT(0x8000000F));  // Draw is not a capture action either
+}
+
+TEST(hotkey_recording_start_touches_only_stop_and_draw) {
+  const Hotkey P{AS, 'P'};
+  FakeRegistry reg;
+  const HeldHotkeys wanted = keys(R, D, W, F, S, {}, {}, P);
+  HeldHotkeys held = rebind_hotkeys({}, wanted, false, reg.ops());
+  reg.calls.clear();
+  held = bind_recording_hotkeys(held, wanted, true, reg.ops());
+  CHECK(held == keys(R, D, W, F, S, {}, {}, P));
+  CHECK((reg.calls == std::vector<std::pair<char, HotkeyAction>>{{'r', HotkeyAction::Stop}, {'r', HotkeyAction::Draw}}));
+  reg.calls.clear();
+  held = bind_recording_hotkeys(held, wanted, false, reg.ops());  // the recording ends
+  CHECK(held == keys(R, D, W, F, {}));
+  CHECK((reg.calls ==
+         std::vector<std::pair<char, HotkeyAction>>{{'u', HotkeyAction::Stop}, {'u', HotkeyAction::Draw}}));
+  CHECK_EQ(reg.owner.size(), (size_t)4);  // the capture keys stayed registered throughout
+  reg.calls.clear();
+  held = bind_recording_hotkeys(held, keys(R, D, W, F, S), true, reg.ops());  // no DRAW key this time
+  CHECK(held == keys(R, D, W, F, S));
+  CHECK((reg.calls == std::vector<std::pair<char, HotkeyAction>>{{'r', HotkeyAction::Stop}}));
+}
+
+TEST(hotkey_draw_key_is_the_recordings) {
+  const Hotkey P{AS, 'P'}, Q{AS, 'Q'};
+  const HeldHotkeys settings = keys(R, D, W, F, S, {}, {}, Q);  // Settings changed DRAW to Q mid-recording
+  CHECK(wanted_hotkeys(settings, P) == keys(R, D, W, F, S, {}, {}, P));  // the recording keeps the key it took
+  CHECK(wanted_hotkeys(settings, {}) == keys(R, D, W, F, S));  // no recording, or one with drawing off: no Draw
+  // A reload that gives a capture action the recording's DRAW key: the capture key takes it, and the DRAW key is
+  // gone for the rest of that recording ([ DRAW ] on the bar still works).
+  FakeRegistry reg;
+  const HeldHotkeys held = rebind_hotkeys({}, wanted_hotkeys(keys(P, D, W, F, S, {}, {}, Q), P), true, reg.ops());
+  CHECK(held == keys(P, D, W, F, S));
 }

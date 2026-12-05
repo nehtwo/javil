@@ -20,6 +20,14 @@ struct HotkeyOps {
 // moves between actions, or two actions that swap keys, never collide with the old binding. Returns what is held.
 HeldHotkeys rebind_hotkeys(const HeldHotkeys& held, const HeldHotkeys& wanted, bool with_recording_keys, const HotkeyOps& ops);
 
+// A recording starts (`on`) or ends: releases what is held under Stop and Draw, then, on, registers wanted's Stop and
+// Draw. The capture keys are never released, so no other app can take one meanwhile. Returns what is held.
+HeldHotkeys bind_recording_hotkeys(const HeldHotkeys& held, const HeldHotkeys& wanted, bool on, const HotkeyOps& ops);
+
+// What the tray wants held: the settings' keys, but Draw is `draw`, the DRAW key the running recording started with
+// (empty while none runs, or when it started with drawing off). A change in Settings applies from the next recording.
+HeldHotkeys wanted_hotkeys(const HeldHotkeys& settings, Hotkey draw);
+
 // Answer to WM_JAVIL_QUERY_HELD: kQueryHeldValid plus bit i for each capture action i held (Stop is never listed).
 LRESULT held_reply(const HeldHotkeys& held);
 
