@@ -1,0 +1,540 @@
+// The instant replay process (javil.exe --replay <pid>, or --replay-test for checks): the game's window ->
+// VideoSession (fragmented MP4, GPU encoder) -> RingStream pieces in the buffer folder. A save runs on a worker thread
+// (snapshot -> join -> clip) while encoding carries on. One STA thread owns the message window, pumps the capture
+// items' Closed events and runs the loop below; it re-acquires the game's window when it closes.
+#include "replay/replay_main.h"
+
+#include <windows.h>
+#include <dwmapi.h>
+#include <mfapi.h>
+#include <mferror.h>
+#include <mmsystem.h>
+#include <objbase.h>
+#include <shlobj.h>
+
+#include <cwchar>
+#include <iterator>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "core/chime.h"
+#include "core/format.h"
+#include "core/ipc.h"
+#include "core/picker_logic.h"
+#include "core/replay_logic.h"
+#include "core/resolution.h"
+#include "core/selection.h"
+#include "core/session_logic.h"
+#include "core/settings.h"
+#include "recorder/recorder_main.h"  // media_foundation_present
+#include "recorder/video_session.h"
+#include "replay/joiner.h"
+#include "replay/ring_stream.h"
+
+namespace javil {
+
+namespace {
+
+using Microsoft::WRL::ComPtr;
+using replay::RingStream;
+
+constexpr double kPieceSeconds = 10.0;
+constexpr double kSlackSeconds = 10.0;        // one piece beyond LENGTH, so a save always covers it
+constexpr ULONGLONG kFirstFrameMs = 5000;     // no frame by then: the game cannot be captured
+constexpr ULONGLONG kWindowSearchMs = 10000;  // a closed window: look this long for the process's next one
+constexpr DWORD kPollMs = 250;
+constexpr UINT kSendTimeoutMs = 2000;
+
+bool file_exists(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+// --- The buffer folder -------------------------------------------------------------------------------------------
+
+// The ring's own files: header.bin, piece-<n>.bin, and the joiner's cut.mp4. Nothing else is ever deleted.
+bool is_ring_file(const wchar_t* name) {
+  if (_wcsicmp(name, L"header.bin") == 0 || _wcsicmp(name, L"cut.mp4") == 0) return true;
+  const size_t n = std::wcslen(name);
+  return n > 10 && _wcsnicmp(name, L"piece-", 6) == 0 && _wcsicmp(name + n - 4, L".bin") == 0;
+}
+
+void empty_buffer(const std::wstring& dir) {
+  WIN32_FIND_DATAW fd;
+  const HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+  if (h == INVALID_HANDLE_VALUE) return;
+  do {
+    if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && is_ring_file(fd.cFileName))
+      DeleteFileW((dir + L"\\" + fd.cFileName).c_str());
+  } while (FindNextFileW(h, &fd));
+  FindClose(h);
+}
+
+// %LOCALAPPDATA%\javil\replay
+std::wstring default_buffer_dir() {
+  PWSTR raw = nullptr;
+  std::wstring out;
+  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &raw)) && raw) out = raw;
+  CoTaskMemFree(raw);
+  return out.empty() ? out : out + L"\\javil\\replay";
+}
+
+std::wstring folder_of(const std::wstring& path) {
+  const size_t slash = path.find_last_of(L"\\/");
+  return slash == std::wstring::npos ? std::wstring() : path.substr(0, slash);
+}
+
+// --- The game's window -------------------------------------------------------------------------------------------
+
+RECT frame_bounds(HWND h) {
+  RECT r{};
+  if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof r))) GetWindowRect(h, &r);
+  return r;
+}
+
+struct Largest {
+  DWORD pid;
+  HWND best;
+  int64_t area;
+};
+
+BOOL CALLBACK consider_window(HWND h, LPARAM lp) {
+  Largest& l = *reinterpret_cast<Largest*>(lp);
+  DWORD pid = 0;
+  GetWindowThreadProcessId(h, &pid);
+  if (pid != l.pid || !IsWindowVisible(h) || IsIconic(h)) return TRUE;
+  if (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) return TRUE;
+  DWORD cloaked = 0;
+  if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && cloaked) return TRUE;
+  const RECT r = frame_bounds(h);
+  const int64_t w = r.right - r.left, ht = r.bottom - r.top;
+  if (w >= 2 && ht >= 2 && w * ht > l.area) {
+    l.best = h;
+    l.area = w * ht;
+  }
+  return TRUE;
+}
+
+// The process's largest visible top-level window (not minimised, cloaked or a tool window); nullptr if none.
+HWND largest_window(uint32_t pid) {
+  Largest l{pid, nullptr, 0};
+  EnumWindows(consider_window, reinterpret_cast<LPARAM>(&l));
+  return l.best;
+}
+
+// --- The tray ----------------------------------------------------------------------------------------------------
+
+// The tray's message window while it answers; every send that fails drops it. Absent in --replay-test.
+struct TrayLink {
+  HWND tray = nullptr;
+  HWND self = nullptr;
+
+  bool send(ULONG_PTR kind, const void* data, DWORD size) {
+    if (!tray || !self) return false;
+    COPYDATASTRUCT cd{kind, size, const_cast<void*>(data)};
+    DWORD_PTR reply = 0;
+    if (!SendMessageTimeoutW(tray, WM_COPYDATA, reinterpret_cast<WPARAM>(self), reinterpret_cast<LPARAM>(&cd),
+                             SMTO_ABORTIFHUNG, kSendTimeoutMs, &reply)) {
+      tray = nullptr;
+      return false;
+    }
+    return reply != 0;
+  }
+  void state(uint32_t s) {
+    const ReplayStateMsg m{s};
+    send(kCopyReplayState, &m, sizeof m);
+  }
+};
+
+// What the message window was asked; the loop reads and clears them.
+struct Requests {
+  bool stop = false;
+  bool save = false;
+};
+Requests g_requests;
+
+LRESULT CALLBACK replay_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  if (msg == WM_JAVIL_STOP) {
+    g_requests.stop = true;
+    return 0;
+  }
+  if (msg == WM_JAVIL_SAVE_REPLAY) {
+    g_requests.save = true;
+    return 0;
+  }
+  return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+HWND create_ipc_window() {
+  WNDCLASSEXW wc{};
+  wc.cbSize = sizeof wc;
+  wc.lpfnWndProc = replay_proc;
+  wc.hInstance = GetModuleHandleW(nullptr);
+  wc.lpszClassName = kReplayClass;
+  if (!RegisterClassExW(&wc)) return nullptr;
+  return CreateWindowExW(0, kReplayClass, L"javil", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
+}
+
+// --- Saving ------------------------------------------------------------------------------------------------------
+
+struct SaveJob {
+  RingStream* ring = nullptr;
+  std::wstring buffer_dir;
+  std::wstring out;       // empty: a new replay clip name in the Settings save folder
+  std::wstring save_dir;  // Settings' save folder (empty: the default one)
+  int minutes = 0;
+  int gop_frames = 0;  // the encoder's keyframe interval, in frames
+  EncodeChoice choice{{0, 0}, 0};
+};
+
+struct SaveOutcome {
+  RecordResultMsg msg{};
+  HRESULT hr = E_FAIL;
+};
+
+// The last `minutes` (plus one GOP, since the clip starts at the first keyframe in the cut) into a playable MP4.
+SaveOutcome save_clip(const SaveJob& job) {
+  SaveOutcome o;
+  uint32_t warnings = 0;
+  std::wstring path = job.out;
+  if (path.empty()) {
+    const SaveDirChoice dir = choose_save_dir(job.save_dir, default_save_dir(), ensure_dir);
+    if (!dir.usable) {
+      o.msg = failed_result(SaveFailed, L"");
+      o.hr = HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED);
+      return o;
+    }
+    if (dir.fell_back) warnings |= SaveDirFallback;
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    path = unique_replay_clip_path(dir.dir, now, file_exists);
+  } else if (!ensure_dir(folder_of(path))) {
+    o.msg = failed_result(SaveFailed, L"");
+    o.hr = HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+    return o;
+  }
+  const replay::Snapshot snap = job.ring->begin_save();
+  const uint64_t vts = snap.ring.video_timescale();
+  const uint64_t fps = uint64_t(job.choice.fps > 0 ? job.choice.fps : 1);
+  const uint64_t want = uint64_t(job.minutes) * 60 * vts + uint64_t(job.gop_frames) * vts / fps;
+  const replay::JoinResult r = replay::join(snap, want, job.buffer_dir, path);
+  job.ring->end_save();
+  o.hr = r.hr;
+  if (SUCCEEDED(r.hr))
+    o.msg = saved_result(path, warnings, r.duration_ms, r.bytes, job.choice);
+  else
+    o.msg = failed_result(warnings | (r.hr == HRESULT_FROM_WIN32(ERROR_DISK_FULL) ? DiskFull : WriteFailed), L"");
+  return o;
+}
+
+// One save at a time on its own thread; done() is signalled when it has finished.
+class Saver {
+ public:
+  Saver() = default;
+  ~Saver() {
+    join();
+    if (done_) CloseHandle(done_);
+  }
+  Saver(const Saver&) = delete;
+  Saver& operator=(const Saver&) = delete;
+
+  bool busy() const { return busy_; }
+  HANDLE done() const { return done_; }
+  void start(SaveJob job) {
+    join();
+    ResetEvent(done_);
+    busy_ = true;
+    thread_ = std::thread([this, job = std::move(job)] {
+      const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+      outcome_ = save_clip(job);
+      if (SUCCEEDED(co)) CoUninitialize();
+      SetEvent(done_);
+    });
+  }
+  // Waits for the running save, if any, and returns its outcome.
+  SaveOutcome finish() {
+    join();
+    busy_ = false;
+    ResetEvent(done_);
+    return outcome_;
+  }
+
+ private:
+  void join() {
+    if (thread_.joinable()) thread_.join();
+  }
+  HANDLE done_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  std::thread thread_;
+  bool busy_ = false;     // the loop's thread only
+  SaveOutcome outcome_;  // written by the worker before done_ is set
+};
+
+// --- The run -----------------------------------------------------------------------------------------------------
+
+struct RunArgs {
+  uint32_t pid = 0;
+  int minutes = 0;          // 0: Settings' replay_minutes
+  std::wstring buffer;      // the buffer folder
+  std::wstring out;         // test: the clip's path; empty: the save folder
+  double save_after = -1;   // test: save after this many seconds, then stop (< 0: only on WM_JAVIL_SAVE_REPLAY)
+  TrayLink* link = nullptr;  // null in test mode
+};
+
+struct RunResult {
+  uint32_t state = 0;  // a kReplay* failure, 0 when the replay ran until it was stopped or the game exited
+  HRESULT hr = S_OK;
+  bool saved = false;  // test: a save finished (`save` holds it)
+  SaveOutcome save;
+};
+
+uint32_t start_failure_state(HRESULT hr, uint32_t warnings) {
+  if (hr == MF_E_TOPO_CODEC_NOT_FOUND) return kReplayNoGpu;
+  if (warnings & (WindowClosed | GpuFailed)) return kReplayCantCapture;
+  return kReplayFailed;
+}
+
+// Capture, encode and keep the ring until a stop; the buffer folder exists and is empty. Saves on request. Returns
+// with the session stopped, the save joined and reported, the writer abandoned and the ring's files deleted.
+void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const CaptureTarget& target, int minutes,
+                 uint64_t estimate, RunResult& res) {
+  ComPtr<RingStream> ring;
+  res.hr = replay::create_ring_stream(a.buffer, double(minutes) * 60.0 + kSlackSeconds, kPieceSeconds, 2 * estimate,
+                                      ring);
+  if (FAILED(res.hr)) {
+    res.state = kReplayFailed;
+    return;
+  }
+  Saver saver;
+  std::vector<uint8_t> chime;  // the WAV PlaySound plays asynchronously; kept until it has stopped
+  {
+    VideoSession session;
+    LARGE_INTEGER qpc{};
+    QueryPerformanceCounter(&qpc);
+    res.hr = session.start_replay(target, settings, ring.Get(), qpc.QuadPart, a.buffer);
+    if (FAILED(res.hr)) {
+      res.state = start_failure_state(res.hr, session.warnings());
+      session.abandon();
+      ring->delete_all();
+      return;
+    }
+    if (a.link) a.link->state(kReplayRunning);
+
+    const auto report = [&](const SaveOutcome& o) {
+      if (a.link) {
+        a.link->send(kCopyReplaySaved, &o.msg, sizeof o.msg);
+        if (o.msg.ok && settings.chime && settings.chime_volume > 0) {
+          if (!chime.empty()) PlaySoundW(nullptr, nullptr, 0);  // the last chime stops before its WAV goes
+          chime = make_wav(synth_chime(48000, float(settings.chime_volume) / 100.0f), 48000);
+          PlaySoundW(reinterpret_cast<LPCWSTR>(chime.data()), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+        }
+      } else {
+        res.saved = true;
+        res.save = o;
+      }
+    };
+    const SaveJob job_base{ring.Get(), a.buffer, a.out, settings.save_dir, minutes, settings.fps, session.choice()};
+
+    const HANDLE waits[] = {game, session.ended_event(), session.window_lost_event(), saver.done()};
+    const ULONGLONG started = GetTickCount64();
+    bool framed = false, save_asked = false;
+    ULONGLONG lost_deadline = 0, last_search = 0;  // lost_deadline != 0: looking for the game's next window
+    for (;;) {
+      if (g_requests.stop) break;
+      if (g_requests.save) {
+        g_requests.save = false;
+        if (!saver.busy()) saver.start(job_base);  // pressed again while saving: ignored
+      }
+      const DWORD r = MsgWaitForMultipleObjectsEx(DWORD(std::size(waits)), waits, kPollMs, QS_ALLINPUT,
+                                                  MWMO_INPUTAVAILABLE);
+      if (r == WAIT_OBJECT_0) {  // the game exited
+        if (!a.link && !res.saved) {
+          res.state = kReplayFailed;
+          res.hr = E_ABORT;
+        }
+        break;
+      }
+      if (r == WAIT_OBJECT_0 + 1) {  // a frame or sound write failed, or the disk ran low
+        res.state = (session.warnings() & DiskFull) ? kReplayDiskFull : kReplayFailed;
+        res.hr = E_FAIL;
+        break;
+      }
+      if (r == WAIT_OBJECT_0 + 2) {  // the window closed: frames keep repeating while the next one is found
+        ResetEvent(session.window_lost_event());
+        if (!lost_deadline) lost_deadline = GetTickCount64() + kWindowSearchMs;
+      }
+      if (r == WAIT_OBJECT_0 + 3) {
+        report(saver.finish());
+        if (!a.link) break;  // test: one save, then stop
+      }
+      if (r == WAIT_OBJECT_0 + DWORD(std::size(waits))) {
+        MSG msg;
+        bool quit = false;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+          if (msg.message == WM_QUIT) quit = true;
+          TranslateMessage(&msg);
+          DispatchMessageW(&msg);
+        }
+        if (quit) break;
+      }
+      if (r == WAIT_FAILED) {
+        res.state = kReplayFailed;
+        res.hr = HRESULT_FROM_WIN32(GetLastError());
+        break;
+      }
+
+      const ULONGLONG now = GetTickCount64();
+      if (ring->failed()) {  // the sink's writes into the ring failed: nothing more can be kept
+        res.hr = ring->error();
+        const bool full =
+            res.hr == HRESULT_FROM_WIN32(ERROR_DISK_FULL) || res.hr == HRESULT_FROM_WIN32(ERROR_HANDLE_DISK_FULL);
+        res.state = full ? kReplayDiskFull : kReplayFailed;
+        break;
+      }
+      if (!framed) {
+        framed = session.got_frame();
+        if (!framed && now - started >= kFirstFrameMs) {
+          res.state = kReplayCantCapture;
+          res.hr = E_FAIL;
+          break;
+        }
+      }
+      if (lost_deadline && now - last_search >= kPollMs) {
+        last_search = now;
+        const HWND next = largest_window(a.pid);
+        if (next && SUCCEEDED(session.retarget(next))) {
+          lost_deadline = 0;
+        } else if (now >= lost_deadline) {  // no window came back: stop for this game
+          res.state = kReplayCantCapture;
+          res.hr = E_FAIL;
+          break;
+        }
+      }
+      if (a.save_after >= 0 && !save_asked && double(now - started) >= a.save_after * 1000.0) {
+        save_asked = true;
+        g_requests.save = true;
+      }
+      if (a.link && a.link->tray && !IsWindow(a.link->tray)) break;  // the tray went away
+    }
+
+    // Stop capture and encoding; a running save finishes (and is reported) before the writer and the ring go.
+    session.stop();
+    if (saver.busy()) report(saver.finish());
+    session.abandon();
+  }
+  ring->delete_all();
+  if (!chime.empty()) PlaySoundW(nullptr, nullptr, 0);
+}
+
+// Everything but COM and the tray link: settings, the game, the window, the buffer, the run, and the buffer gone.
+RunResult run(const RunArgs& a) {
+  RunResult res;
+  const Settings settings = load_settings(settings_path());  // read only
+  const int minutes = clamp_replay_minutes(a.minutes > 0 ? a.minutes : settings.replay_minutes);
+  if (!media_foundation_present()) {
+    res.state = kReplayFailed;
+    res.hr = HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND);
+    return res;
+  }
+  // Anti-cheat safety: waiting on the process and nothing more.
+  const HANDLE game = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, a.pid);
+  if (!game) {
+    res.state = kReplayFailed;
+    res.hr = HRESULT_FROM_WIN32(GetLastError());
+    return res;
+  }
+  const HWND hwnd = largest_window(a.pid);
+  if (!hwnd) {
+    CloseHandle(game);
+    res.state = kReplayCantCapture;
+    res.hr = E_FAIL;
+    return res;
+  }
+  const RECT wr = frame_bounds(hwnd);
+  const CaptureTarget target{CaptureMode::Window, {wr.left, wr.top, wr.right, wr.bottom},
+                             uint64_t(reinterpret_cast<uintptr_t>(hwnd)), a.pid, {}};
+  // The size the encoder is asked for (it only ever steps down from it), so the estimate is never short.
+  const RectI even = even_rect(target.rect);
+  const Size out = output_size({even.w(), even.h()}, settings.resolution);
+  const uint64_t estimate = replay_estimate_bytes(out, settings.fps, settings.quality, minutes);
+
+  if (a.buffer.empty() || !ensure_dir(a.buffer)) {
+    CloseHandle(game);
+    res.state = kReplayFailed;
+    res.hr = HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+    return res;
+  }
+  empty_buffer(a.buffer);
+  ULARGE_INTEGER free{};
+  if (!GetDiskFreeSpaceExW(a.buffer.c_str(), &free, nullptr, nullptr) ||
+      !replay_start_space_ok(free.QuadPart, estimate)) {
+    res.state = kReplayDiskFull;
+    res.hr = HRESULT_FROM_WIN32(ERROR_DISK_FULL);
+  } else if (FAILED(res.hr = MFStartup(MF_VERSION, MFSTARTUP_LITE))) {
+    res.state = kReplayFailed;
+  } else {
+    // Media Foundation stays up until the ring and the joiner's objects are released.
+    keep_replay(a, settings, game, target, minutes, estimate, res);
+    MFShutdown();
+  }
+  empty_buffer(a.buffer);  // crash-proofing aside, the ring has deleted its files already
+  RemoveDirectoryW(a.buffer.c_str());
+  CloseHandle(game);
+  return res;
+}
+
+wchar_t* hex(HRESULT hr, wchar_t (&buf)[16]) {
+  swprintf_s(buf, L"0x%08lX", static_cast<unsigned long>(hr));
+  return buf;
+}
+
+}  // namespace
+
+int run_replay(uint32_t pid) {
+  if (pid == 0) return 1;
+  if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
+  int rc = 0;
+  {
+    TrayLink link;
+    link.self = create_ipc_window();
+    link.tray = FindWindowExW(HWND_MESSAGE, nullptr, kTrayClass, nullptr);
+    const uint64_t hello = reinterpret_cast<uintptr_t>(link.self);
+    if (!link.send(kCopyReplayHello, &hello, sizeof hello)) {
+      rc = 2;  // no tray started us: nobody could save or stop this buffer
+    } else {
+      RunArgs a;
+      a.pid = pid;
+      a.buffer = default_buffer_dir();
+      a.link = &link;
+      const RunResult res = run(a);
+      if (res.state != 0) {
+        link.state(res.state);
+        rc = 4;
+      }
+    }
+    if (link.self) DestroyWindow(link.self);
+  }
+  CoUninitialize();
+  return rc;
+}
+
+std::wstring run_replay_test(const ReplayTestArgs& args, int& rc) {
+  rc = 3;
+  wchar_t buf[16];
+  if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)))
+    return std::wstring(L"failed state=5 hr=") + hex(E_UNEXPECTED, buf);
+  RunArgs a;
+  a.pid = args.pid;
+  a.minutes = args.minutes;
+  a.buffer = args.buffer;
+  a.out = args.out;
+  a.save_after = args.save_after;
+  const RunResult res = run(a);
+  CoUninitialize();
+  if (res.saved && SUCCEEDED(res.save.hr)) {
+    rc = 0;
+    return L"saved=" + std::wstring(res.save.msg.path) + L" ms=" + std::to_wstring(res.save.msg.duration_ms) +
+           L" bytes=" + std::to_wstring(res.save.msg.bytes);
+  }
+  if (res.saved) return std::wstring(L"failed state=0 hr=") + hex(res.save.hr, buf);
+  return L"failed state=" + std::to_wstring(res.state) + L" hr=" + hex(res.hr, buf);
+}
+
+}  // namespace javil

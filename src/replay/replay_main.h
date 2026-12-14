@@ -1,0 +1,28 @@
+#pragma once
+// The instant replay process (javil.exe --replay <pid>): captures a game's window into the replay ring until the game
+// exits or the tray stops it, and saves the last minutes on WM_JAVIL_SAVE_REPLAY. Child process only (d3d11, mfplat
+// and the WinRT DLLs are delay-loaded and never touched by the tray).
+#include <cstdint>
+#include <string>
+
+namespace javil {
+
+// The tray's child. Opens the game with SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION only, captures its largest
+// visible top-level window, keeps the buffer in %LOCALAPPDATA%\javil\replay\ and reports to the tray (kCopyReplay*).
+// The buffer is deleted on every way out. Initialises COM (STA) itself; returns the exit code (0: ran and stopped).
+int run_replay(uint32_t pid);
+
+// Headless check: the same capture and save, without a tray. The buffer goes in `buffer` (only the ring's own files
+// in it are ever deleted), and after `save_after` seconds the last `minutes` are saved to `out`, then it stops.
+struct ReplayTestArgs {
+  uint32_t pid = 0;
+  int minutes = 0;  // 1-60
+  std::wstring buffer;
+  double save_after = 0;  // seconds
+  std::wstring out;
+};
+// Returns `saved=<path> ms=<n> bytes=<n>` (rc 0) or `failed state=<n> hr=<hex>` (rc 3): state is a kReplay* value,
+// or 0 when the replay ran and the save itself failed.
+std::wstring run_replay_test(const ReplayTestArgs& args, int& rc);
+
+}  // namespace javil

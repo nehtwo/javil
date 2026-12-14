@@ -109,6 +109,7 @@ add_executable(javil WIN32
   src/recorder/audio_capture.cpp
   src/replay/ring_stream.cpp
   src/replay/joiner.cpp
+  src/replay/replay_main.cpp
   src/media/audio_devices.cpp
   src/media/camera.cpp
   res/javil.manifest

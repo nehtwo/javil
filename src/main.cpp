@@ -15,6 +15,7 @@
 #include "core/video_logic.h"
 #include "recorder/recorder_main.h"
 #include "recorder/video_session.h"
+#include "replay/replay_main.h"
 #include "settings_app/intro_window.h"
 #include "settings_app/settings_window.h"
 #include "shot/shot_window.h"
@@ -301,6 +302,39 @@ int run_record_headless(int argc, wchar_t** argv) {
   return rc;
 }
 
+// The full path of `arg` (relative to the current folder), or empty.
+std::wstring full_path(const wchar_t* arg) {
+  wchar_t full[MAX_PATH * 4];
+  const DWORD n = GetFullPathNameW(arg, DWORD(std::size(full)), full, nullptr);
+  return n == 0 || n >= std::size(full) ? std::wstring() : std::wstring(full, n);
+}
+
+// Headless instant replay (testing): --replay-test --pid <pid> --minutes <n> --buffer <dir> --save-after <s>
+// --out <file>. Captures the process's window into a buffer in <dir> (never the tray's), saves the last <n> minutes to
+// <file> after <s> seconds and stops. Settings come from settings.ini (never written). Prints `saved=<path> ms=<n>
+// bytes=<n>` and exits 0, or `failed state=<n> hr=<hex>` and exits 3.
+int run_replay_headless(int argc, wchar_t** argv) {
+  const wchar_t* pid_arg = arg_value(argc, argv, L"--pid");
+  const wchar_t* minutes_arg = arg_value(argc, argv, L"--minutes");
+  const wchar_t* buffer_arg = arg_value(argc, argv, L"--buffer");
+  const wchar_t* save_arg = arg_value(argc, argv, L"--save-after");
+  const wchar_t* out_arg = arg_value(argc, argv, L"--out");
+  if (!pid_arg || !minutes_arg || !buffer_arg || !save_arg || !out_arg) return 1;
+  ReplayTestArgs a;
+  a.pid = uint32_t(std::wcstoul(pid_arg, nullptr, 10));
+  a.minutes = int(std::wcstol(minutes_arg, nullptr, 10));
+  a.save_after = std::wcstod(save_arg, nullptr);
+  a.buffer = full_path(buffer_arg);
+  a.out = full_path(out_arg);
+  if (a.pid == 0 || a.minutes < 1 || a.minutes > 60 || !(a.save_after >= 0 && a.save_after <= 4 * 3600) ||
+      a.buffer.empty() || a.out.empty())
+    return 1;
+  int rc = 3;
+  const std::wstring line = run_replay_test(a, rc);
+  write_line(nullptr, line + L"\r\n");
+  return rc;
+}
+
 bool read_os_version(unsigned& major, unsigned& build) {
   using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
   HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
@@ -338,6 +372,14 @@ int run(int argc, wchar_t** argv) {
   if (std::wcscmp(argv[1], L"--settings") == 0) return run_settings(has_arg(argc, argv, L"--intro"));
   if (std::wcscmp(argv[1], L"--autostart") == 0) return run_tray(true);
   if (std::wcscmp(argv[1], L"--pick") == 0) return run_pick(argc, argv);
+  if (std::wcscmp(argv[1], L"--replay-test") == 0) return run_replay_headless(argc, argv);
+  if (std::wcscmp(argv[1], L"--replay") == 0) {
+    if (argc < 3) return 1;
+    wchar_t* end = nullptr;
+    const unsigned long pid = std::wcstoul(argv[2], &end, 10);
+    if (!end || *end != 0 || pid == 0) return 1;
+    return run_replay(uint32_t(pid));
+  }
   if (std::wcscmp(argv[1], L"--record") == 0) {
     // A bare --record or an unknown mode never falls through to the tray. With --target it records headless;
     // without it, it is the recorder the tray starts: picker, recording, result.

@@ -14,6 +14,8 @@
 #include "core/resolution.h"    // EncodeChoice
 #include "core/settings.h"
 
+struct IMFByteStream;
+
 namespace javil {
 
 class Camera;
@@ -42,6 +44,26 @@ class VideoSession {
   // Stops the sound capture, the pacing thread and the video capture, writes the rest of the sound (silence up to the
   // video's end), then finalizes the MP4. Safe to call twice.
   void stop();
+  // Instant replay (the --replay process): captures `window` (Window mode) into a fragmented MP4 written to `ring`,
+  // which the caller keeps alive until abandon(). The GPU encoder only, through the usual step-down choices
+  // (MF_E_TOPO_CODEC_NOT_FOUND when no hardware encoder opens), one keyframe a second. Sound: the game's own
+  // (process loopback of window.pid) always, the microphone only with settings.replay_mic, never system sound; no
+  // camera, no marks. A closed window does not end it: window_lost_event() is signalled, and the pacing thread keeps
+  // writing the last frame until retarget(). `buffer_dir` is the drive the low-disk check watches. stop() never
+  // finalizes; abandon() then releases the writer. Same threading rules as start().
+  HRESULT start_replay(const CaptureTarget& window, const Settings& settings, IMFByteStream* ring, int64_t qpc_start,
+                       const std::wstring& buffer_dir);
+  // Replay only, on the thread that called start_replay: stops the window capture and starts a new one on `hwnd` into
+  // the same compositor (the canvas keeps its size; the new window's content is letterboxed into it). On failure the
+  // old capture stays stopped and the last frame keeps repeating.
+  HRESULT retarget(HWND hwnd);
+  // Replay only: signalled (manual reset) when the captured window closes; retarget() resets it.
+  HANDLE window_lost_event() const;
+  // The current capture has delivered a frame.
+  bool got_frame() const;
+  // Releases the encoder without finalizing (replay, after stop()). Safe to call twice.
+  void abandon();
+
   // stop() finalized a playable MP4.
   bool saved() const;
   // The clip's length: the video ticks written (the last one included) at the chosen frame rate. Valid after stop().

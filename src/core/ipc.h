@@ -3,7 +3,7 @@
 
 #include <cstdint>
 
-// Messages between the tray process and its children (javil.exe --record / --settings).
+// Messages between the tray process and its children (javil.exe --record / --settings / --replay).
 namespace javil {
 
 inline constexpr wchar_t kTrayClass[] = L"javil.tray";  // message-only window
@@ -12,6 +12,7 @@ inline constexpr wchar_t kSettingsClass[] = L"javil.settings";
 inline constexpr wchar_t kShotClass[] = L"javil.shot";    // the screenshot editor (--shot)
 inline constexpr wchar_t kGifClass[] = L"javil.gif";      // the GIF recorder and editor (--gif)
 inline constexpr wchar_t kIntroClass[] = L"javil.intro";  // the start-up intro, before Settings opens
+inline constexpr wchar_t kReplayClass[] = L"javil.replay";  // the instant replay process (--replay)
 inline constexpr wchar_t kMutexName[] = L"Local\\javil.single-instance";
 
 inline constexpr UINT WM_JAVIL_STOP = WM_APP + 1;           // tray -> recorder; a second --gif -> the GIF window
@@ -21,6 +22,7 @@ inline constexpr UINT WM_JAVIL_OPEN_SETTINGS = WM_APP + 3;  // second instance -
 // whose hotkey the tray holds, and kQueryHeldValid always, so a failed send (0) never reads as "holds nothing".
 inline constexpr UINT WM_JAVIL_QUERY_HELD = WM_APP + 4;
 inline constexpr UINT WM_JAVIL_DRAW = WM_APP + 5;  // tray -> recorder: toggle drawing on the screen
+inline constexpr UINT WM_JAVIL_SAVE_REPLAY = WM_APP + 6;  // tray -> replay: save the last minutes (ignored if saving)
 inline constexpr LRESULT kQueryHeldValid = LRESULT(0x80000000u);
 
 // WM_COPYDATA dwData values (child -> tray).
@@ -28,6 +30,11 @@ inline constexpr ULONG_PTR kCopyRecorderHello = 1;     // payload: the recorder'
 inline constexpr ULONG_PTR kCopyRecordingStarted = 2;  // no payload
 inline constexpr ULONG_PTR kCopyResult = 3;            // payload: RecordResultMsg
 inline constexpr ULONG_PTR kCopyTryHotkey = 4;         // payload: TryHotkeyMsg; reply is a kTryHotkey* value
+inline constexpr ULONG_PTR kCopyReplayHello = 5;       // payload: the replay process's HWND as uint64_t
+// payload: RecordResultMsg. ok=0 on a failed save, with DiskFull in warnings when the save drive lacked room
+// (NOT ENOUGH DISK SPACE), else WriteFailed or SaveFailed; RecorderFailed is set either way.
+inline constexpr ULONG_PTR kCopyReplaySaved = 6;
+inline constexpr ULONG_PTR kCopyReplayState = 7;  // payload: ReplayStateMsg
 
 struct RecordResultMsg {
   uint32_t ok;
@@ -37,6 +44,17 @@ struct RecordResultMsg {
   int32_t out_w, out_h, fps;
   wchar_t path[MAX_PATH];
   bool operator==(const RecordResultMsg&) const = default;
+};
+
+// What the replay process is doing. Running once capture and encoding started; the others are sent just before it
+// exits without a buffer.
+inline constexpr uint32_t kReplayRunning = 1;
+inline constexpr uint32_t kReplayNoGpu = 2;        // no hardware encoder accepted any step-down choice
+inline constexpr uint32_t kReplayDiskFull = 3;     // too little free space to start, or the disk filled up
+inline constexpr uint32_t kReplayCantCapture = 4;  // no frame within 5 s, or the game's window was lost for good
+inline constexpr uint32_t kReplayFailed = 5;       // any other failure (encoder, ring or capture)
+struct ReplayStateMsg {
+  uint32_t state;
 };
 
 struct TryHotkeyMsg {

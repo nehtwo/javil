@@ -50,7 +50,7 @@ struct VideoSession::Impl {
   } mf;
   video::Gpu gpu;
   video::Compositor compositor;
-  video::Capture capture;
+  std::unique_ptr<video::Capture> capture = std::make_unique<video::Capture>();  // a new one per retarget
   video::Encoder encoder;
   AudioCapture audio;
   bool has_audio = false;  // the file has an audio stream
@@ -71,11 +71,25 @@ struct VideoSession::Impl {
   HANDLE ended_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   HANDLE stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   std::thread pacer;
+  // Replay: no finalize, and a closed window only signals window_lost (the pacing thread goes on).
+  bool replay = false;
+  uint32_t replay_pid = 0;
+  HANDLE window_lost = CreateEventW(nullptr, TRUE, FALSE, nullptr);
 
   ~Impl() {
     CloseHandle(ended_event);
     CloseHandle(stop_event);
+    CloseHandle(window_lost);
   }
+
+  // What the capture calls when its window closes or a monitor goes away (under its mutex: no waiting here).
+  std::function<void(uint32_t)> closed_handler() {
+    if (replay) return [this](uint32_t) { SetEvent(window_lost); };
+    return [this](uint32_t w) { end(w); };
+  }
+
+  HRESULT begin(const CaptureTarget& target, const Settings& settings, const video::EncoderTarget& file,
+                const video::EncoderOptions& opt, int64_t start, Camera* cam);
 
   void end(uint32_t warning) {
     warnings |= warning;
@@ -84,6 +98,7 @@ struct VideoSession::Impl {
   }
 
   bool disk_low() const {
+    if (folder.empty()) return false;
     ULARGE_INTEGER free{};
     return GetDiskFreeSpaceExW(folder.c_str(), &free, nullptr, nullptr) && free.QuadPart < kMinFreeBytes;
   }
@@ -199,16 +214,46 @@ VideoSession::VideoSession() : impl_(std::make_unique<Impl>()) {}
 
 VideoSession::~VideoSession() {
   stop();
-  impl_->capture.stop();
+  impl_->capture->stop();
   impl_->encoder.abandon();
   // MFShutdown runs when impl_ is destroyed, after every other member (Impl::mf).
 }
 
 HRESULT VideoSession::start(const CaptureTarget& target, const Settings& settings, const std::wstring& out_path,
                             int64_t qpc_start, Camera* camera) {
+  impl_->folder = folder_of(out_path);
+  video::EncoderOptions opt;
+  opt.allow_hardware = settings.encoder == VideoEncoder::Gpu;
+  const HRESULT hr = impl_->begin(target, settings, video::EncoderTarget{out_path}, opt, qpc_start, camera);
+  if (FAILED(hr)) DeleteFileW(out_path.c_str());
+  return hr;
+}
+
+HRESULT VideoSession::start_replay(const CaptureTarget& window, const Settings& settings, IMFByteStream* ring,
+                                   int64_t qpc_start, const std::wstring& buffer_dir) {
   Impl& s = *impl_;
-  s.folder = folder_of(out_path);
-  s.qpc_start = qpc_start;
+  if (window.mode != CaptureMode::Window || !ring) return E_INVALIDARG;
+  s.replay = true;
+  s.replay_pid = window.pid;
+  s.folder = buffer_dir;
+  Settings sound = settings;
+  sound.app_sound = true;  // the game's own sound, by its pid
+  sound.app_exe = L"";
+  sound.system_sound = false;
+  sound.mic = settings.replay_mic;
+  video::EncoderTarget target;
+  target.fragmented = ring;
+  video::EncoderOptions opt;
+  opt.allow_software = false;
+  opt.gop_frames = settings.fps;  // one keyframe a second (the chosen rate only ever steps down from this)
+  return s.begin(window, sound, target, opt, qpc_start, nullptr);
+}
+
+HRESULT VideoSession::Impl::begin(const CaptureTarget& target, const Settings& settings,
+                                  const video::EncoderTarget& file, const video::EncoderOptions& opt,
+                                  int64_t start, Camera* cam) {
+  Impl& s = *this;
+  s.qpc_start = start;
   LARGE_INTEGER f{};
   QueryPerformanceFrequency(&f);
   s.qpc_freq = f.QuadPart;
@@ -222,7 +267,7 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
   // Sound first, so the timeline from qpc_start is real sound. The sources open while the GPU, capture and Media
   // Foundation are set up below; only the encoder waits for them (it needs to know whether there is sound), so a
   // slow or hung audio device never delays those steps. Stopped again if anything below fails.
-  s.audio.open(settings, target, qpc_start);
+  s.audio.open(settings, target, start);
   bool started = false;
   struct StopAudioUnlessStarted {
     AudioCapture& audio;
@@ -245,14 +290,14 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
     s.warnings |= GpuFailed;
     return hr;
   }
-  if (FAILED(hr = s.capture.open(target, monitors))) {
+  if (FAILED(hr = s.capture->open(target, monitors))) {
     s.warnings |= capture_failed();
     return hr;
   }
   const RectI rect = even_rect(target.rect);
   Size canvas{rect.w(), rect.h()};
   if (window) {
-    const Size ws = s.capture.window_size();
+    const Size ws = s.capture->window_size();
     canvas = {ws.w & ~1, ws.h & ~1};
   }
   if (canvas.w < 2 || canvas.h < 2) {  // an item with no size: capture refused this window, or it is gone
@@ -265,9 +310,6 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
   s.has_audio = s.audio.wait_open() == S_OK;
   bool stepped = false;
   const EncodeChoice want{output_size(canvas, settings.resolution), settings.fps, settings.quality};
-  video::EncoderOptions opt;
-  opt.allow_hardware = settings.encoder == VideoEncoder::Gpu;
-  const video::EncoderTarget file{out_path};
   if (FAILED(hr = s.encoder.open(s.gpu, file, canvas, want, s.has_audio, opt, stepped))) return hr;
   if (stepped) s.warnings |= StepDown;
   if (s.encoder.audio_refused()) {  // recorded without sound
@@ -281,24 +323,23 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
   // A window may grow while recording: room for the whole desktop, so its content is scaled rather than cropped.
   const RectI desk = desktop_bounds(monitors);
   hr = s.compositor.init(s.gpu, canvas, s.choice.out, window, {desk.w(), desk.h()});
-  if (SUCCEEDED(hr) && camera) {
+  if (SUCCEEDED(hr) && cam) {
     if (SUCCEEDED(s.compositor.enable_camera(s.gpu, settings.camera_aspect, settings.camera_size,
                                              settings.camera_corner))) {
-      s.camera = camera;
+      s.camera = cam;
     } else {  // e.g. no Direct2D on this device: the recording goes on without the camera
       s.compositor.drop_camera();
       s.warnings |= CameraFailed;
     }
   }
-  if (SUCCEEDED(hr)) hr = s.capture.start(s.gpu, s.compositor, [&s](uint32_t w) { s.end(w); }, s.choice.fps);
+  if (SUCCEEDED(hr)) hr = s.capture->start(s.gpu, s.compositor, s.closed_handler(), s.choice.fps);
   if (FAILED(hr)) {
     s.warnings |= capture_failed();
-    s.capture.stop();
+    s.capture->stop();
     s.encoder.abandon();
-    DeleteFileW(out_path.c_str());
     return hr;
   }
-  s.capture.wait_first_frames(1000);  // a covered or minimised window may send nothing; record black then
+  s.capture->wait_first_frames(1000);  // a covered or minimised window may send nothing; record black then
   s.pacer = std::thread([&s] { s.pace(); });
   started = true;
   s.running = true;
@@ -311,8 +352,8 @@ void VideoSession::stop() {
   s.audio.stop();  // nothing reaches the mixer after this
   SetEvent(s.stop_event);
   if (s.pacer.joinable()) s.pacer.join();
-  s.capture.stop();
-  if (!s.finalized && s.encoder.writer()) {
+  s.capture->stop();
+  if (!s.finalized && !s.replay && s.encoder.writer()) {
     s.finalized = true;
     if (s.has_audio && s.choice.fps > 0) {  // the rest of the sound, padded with silence to the video's end
       const HRESULT hr = s.write_audio_until(s.video_end_tick * kMixRate / s.choice.fps);
@@ -321,6 +362,36 @@ void VideoSession::stop() {
     s.saved = SUCCEEDED(s.encoder.finalize());
     if (!s.saved && s.disk_low()) s.warnings |= DiskFull;
   }
+}
+
+HRESULT VideoSession::retarget(HWND hwnd) {
+  Impl& s = *impl_;
+  if (!s.replay || !s.running) return E_UNEXPECTED;
+  s.capture->stop();
+  ResetEvent(s.window_lost);
+  auto next = std::make_unique<video::Capture>();
+  const uint64_t id = reinterpret_cast<uintptr_t>(hwnd);
+  const CaptureTarget t{CaptureMode::Window, {0, 0, 0, 0}, id, s.replay_pid, {}};
+  HRESULT hr = next->open(t, {});
+  if (SUCCEEDED(hr)) {
+    const Size ws = next->window_size();
+    if (ws.w < 2 || ws.h < 2) hr = E_INVALIDARG;  // capture refused this window, or it is gone
+  }
+  if (SUCCEEDED(hr)) hr = next->start(s.gpu, s.compositor, s.closed_handler(), s.choice.fps);
+  if (FAILED(hr)) {
+    next->stop();
+    return hr;
+  }
+  s.capture = std::move(next);  // the old one is stopped: none of its callbacks reach the compositor any more
+  return S_OK;
+}
+
+HANDLE VideoSession::window_lost_event() const { return impl_->window_lost; }
+bool VideoSession::got_frame() const { return impl_->capture->wait_first_frames(0); }
+
+void VideoSession::abandon() {
+  impl_->capture->stop();
+  impl_->encoder.abandon();
 }
 
 bool VideoSession::enable_marks() {

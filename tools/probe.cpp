@@ -2,6 +2,8 @@
 // javil_probe <file> --frame <ms> <png>: also saves the decoded frame at <ms> as a PNG (for checking a recording).
 // javil_probe <file> --audio-rms [bucket_ms]: also decodes the sound and prints `audio_first_ms=.. audio_end_ms=..
 // video_end_ms=.. audio_frames=..`, then `rms <start_ms> <value>` per bucket (default 1000 ms).
+// javil_probe <file> --keyframes: also reads the video samples (not decoded) and prints `keyframes=<n>
+// first_key_ms=<t> max_key_gap_ms=<g> frames=<n>` from their clean-point flags.
 #include <windows.h>
 
 #include <mfapi.h>
@@ -163,6 +165,43 @@ HRESULT video_end(const wchar_t* file, LONGLONG& end) {
   }
 }
 
+// Counts the video samples flagged as clean points (keyframes), when the first one is, and the longest stretch between
+// two (or from the last one to the end).
+HRESULT keyframes(const wchar_t* file) {
+  ComPtr<IMFSourceReader> reader;
+  HRESULT hr = MFCreateSourceReaderFromURL(file, nullptr, &reader);
+  if (FAILED(hr)) return hr;
+  const DWORD vs = DWORD(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
+  reader->SetStreamSelection(DWORD(MF_SOURCE_READER_ALL_STREAMS), FALSE);
+  reader->SetStreamSelection(vs, TRUE);
+  ComPtr<IMFMediaType> native;
+  if (FAILED(hr = reader->GetNativeMediaType(vs, 0, &native))) return hr;
+  if (FAILED(hr = reader->SetCurrentMediaType(vs, nullptr, native.Get()))) return hr;
+  LONGLONG first = -1, last = -1, gap = 0, end = 0, count = 0, frames = 0;
+  for (;;) {
+    DWORD flags = 0;
+    LONGLONG t = 0;
+    ComPtr<IMFSample> sample;
+    if (FAILED(hr = reader->ReadSample(vs, 0, nullptr, &flags, &t, &sample))) return hr;
+    if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
+    if (!sample) continue;
+    ++frames;
+    LONGLONG d = 0;
+    sample->GetSampleDuration(&d);
+    if (t + d > end) end = t + d;
+    if (MFGetAttributeUINT32(sample.Get(), MFSampleExtension_CleanPoint, 0)) {
+      ++count;
+      if (first < 0) first = t;
+      if (last >= 0 && t - last > gap) gap = t - last;
+      last = t;
+    }
+  }
+  if (last >= 0 && end - last > gap) gap = end - last;
+  std::printf("keyframes=%lld first_key_ms=%.1f max_key_gap_ms=%.1f frames=%lld\n", count,
+              double(first < 0 ? -1 : first) / 10'000, double(gap) / 10'000, frames);
+  return S_OK;
+}
+
 // Decodes the first audio stream to float PCM and prints its first and end time, the video's end, and the RMS of
 // each `bucket_ms` of sound (both channels, linear, 0..1) as `rms <start_ms> <value>`.
 HRESULT audio_rms(const wchar_t* file, LONGLONG bucket_ms) {
@@ -228,9 +267,10 @@ HRESULT audio_rms(const wchar_t* file, LONGLONG bucket_ms) {
 int run(int argc, wchar_t** argv) {
   const bool frame = argc == 5 && std::wcscmp(argv[2], L"--frame") == 0;
   const bool rms = (argc == 3 || argc == 4) && std::wcscmp(argv[2], L"--audio-rms") == 0;
+  const bool keys = argc == 3 && std::wcscmp(argv[2], L"--keyframes") == 0;
   const LONGLONG bucket_ms = argc == 4 ? _wtoi64(argv[3]) : 1000;
-  if (!(argc == 2 || frame || (rms && bucket_ms > 0))) {
-    std::fwprintf(stderr, L"usage: javil_probe <file> [--frame <ms> <png> | --audio-rms [bucket_ms]]\n");
+  if (!(argc == 2 || frame || keys || (rms && bucket_ms > 0))) {
+    std::fwprintf(stderr, L"usage: javil_probe <file> [--frame <ms> <png> | --audio-rms [bucket_ms] | --keyframes]\n");
     return 2;
   }
   ComPtr<IMFSourceReader> reader;
@@ -254,6 +294,13 @@ int run(int argc, wchar_t** argv) {
     const HRESULT hr = audio_rms(argv[1], bucket_ms);
     if (FAILED(hr)) {
       std::fwprintf(stderr, L"audio: error 0x%08lx\n", (unsigned long)hr);
+      return 1;
+    }
+  }
+  if (keys) {
+    const HRESULT hr = keyframes(argv[1]);
+    if (FAILED(hr)) {
+      std::fwprintf(stderr, L"keyframes: error 0x%08lx\n", (unsigned long)hr);
       return 1;
     }
   }
