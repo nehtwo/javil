@@ -94,6 +94,9 @@ struct ReplaySettingChanged {  // the replay switch changed
   bool on = false;
   bool operator==(const ReplaySettingChanged&) const = default;
 };
+struct TrackedGameDropped {  // a reload made the tracked game's exe no longer a game (excluded, or no longer added)
+  bool operator==(const TrackedGameDropped&) const = default;
+};
 struct ReplaySettingsReloaded {  // settings.ini was reloaded: the replay process reads it at start, so it restarts
   bool operator==(const ReplaySettingsReloaded&) const = default;
 };
@@ -102,7 +105,7 @@ using TrayEvent = std::variant<CaptureHotkey, StopHotkey, DrawHotkey, TrayLeftCl
                                OpenSettingsRequest, StartupIntro, RecorderHello, RecordingStarted, RecorderResult,
                                RecorderExited, SettingsExited, GameFront, GameExited, GameLeftFront, SaveReplayHotkey, ReplayHello, ReplayState,
                                ReplaySaved, ReplayExited, ReplayStopTimeout, GifExited, ReplaySettingChanged,
-                               ReplaySettingsReloaded>;
+                               ReplaySettingsReloaded, TrackedGameDropped>;
 
 // Actions the tray process carries out.
 struct SpawnRecorder {
@@ -203,6 +206,7 @@ class TrayController {
   bool recorder_running() const { return recorder_running_; }
   bool recording() const { return recording_; }
   bool replay_child() const { return child_; }  // a replay process exists (also while it stops)
+  bool save_in_flight() const { return save_in_flight_; }
 
  private:
   std::vector<TrayAction> capture(HotkeyAction a);
@@ -258,6 +262,8 @@ class TrayController {
   bool nogpu_blocked_ = false;
   bool disk_blocked_ = false;
   uint32_t disk_pid_ = 0;
+  bool dropped_blocked_ = false;  // the tracked game stopped counting as a game: no replay until it exits
+  uint32_t dropped_pid_ = 0;
   uint32_t failed_count_ = 0;  // failures in this game focus; one respawn is allowed
   uint32_t focus_pid_ = 0;
 };

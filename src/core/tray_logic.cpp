@@ -125,6 +125,12 @@ std::vector<TrayAction> TrayController::on(const TrayEvent& e) {
     nogpu_blocked_ = false;
     return try_start();  // with a child still on its way out, ReplayExited starts again
   }
+  if (std::holds_alternative<TrackedGameDropped>(e)) {  // the game handle stays: GameExited still ends it
+    if (!game_known_) return {};
+    dropped_blocked_ = true;
+    dropped_pid_ = game_pid_;
+    return stop_child();
+  }
   if (std::holds_alternative<ReplaySettingsReloaded>(e)) {
     nogpu_blocked_ = false;
     if (!replay_on_) return {};
@@ -180,6 +186,7 @@ std::vector<TrayAction> TrayController::try_start() {
   if (nogpu_blocked_ || failed_count_ >= 2) return {};
   if (cant_blocked_ && cant_pid_ == game_pid_) return {};
   if (disk_blocked_ && disk_pid_ == game_pid_) return {};
+  if (dropped_blocked_ && dropped_pid_ == game_pid_) return {};
   child_ = true;
   child_pid_ = game_pid_;
   child_name_ = game_name_;
@@ -204,7 +211,7 @@ std::vector<TrayAction> TrayController::game_front(const GameFront& g) {
 
 std::vector<TrayAction> TrayController::game_exited() {
   game_known_ = focus_lost_ = false;
-  cant_blocked_ = disk_blocked_ = false;
+  cant_blocked_ = disk_blocked_ = dropped_blocked_ = false;
   failed_count_ = 0;
   std::vector<TrayAction> out = stop_child();  // the child also exits on its own; a second Stop is harmless
   set_tooltip(out, {});

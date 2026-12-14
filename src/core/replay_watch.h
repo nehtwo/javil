@@ -46,6 +46,11 @@ struct FrontEdge {
 inline constexpr uint64_t kRulesRebuildMs = 60000;
 bool rules_rebuild_due(uint64_t now_ms, uint64_t built_ms);
 
+// How long Quit waits for the children: 10 s, or with a replay save in flight 1.5 s per minute of the replay's
+// length + 10 s (minutes clamped to 1-60), so a long save is not thrown away.
+inline constexpr uint64_t kQuitWaitMs = 10000;
+uint64_t quit_wait_ms(bool save_in_flight, int replay_minutes);
+
 std::wstring replay_saved_title();  // REPLAY SAVED
 std::wstring no_replay_title();     // NO REPLAY RUNNING
 std::wstring no_replay_body(bool replay_on);

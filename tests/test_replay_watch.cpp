@@ -63,10 +63,18 @@ TEST(replay_watch_rules_throttle) {
   CHECK(rules_rebuild_due(500, 1000));  // a clock going back never blocks a rebuild
 }
 
+TEST(replay_watch_quit_wait) {
+  CHECK_EQ(quit_wait_ms(false, 20), uint64_t(10000));
+  CHECK_EQ(quit_wait_ms(true, 10), uint64_t(25000));
+  CHECK_EQ(quit_wait_ms(true, 60), uint64_t(100000));
+  CHECK_EQ(quit_wait_ms(true, 0), uint64_t(11500));    // clamped to 1 minute
+  CHECK_EQ(quit_wait_ms(true, 500), uint64_t(100000));  // clamped to 60
+}
+
 TEST(replay_watch_notification_copy) {
   CHECK(replay_saved_title() == L"REPLAY SAVED");
   CHECK(no_replay_title() == L"NO REPLAY RUNNING");
-  CHECK(!no_replay_body(true).empty());
+  CHECK(no_replay_body(true) == L"No game is being recorded right now.");
   CHECK(!no_replay_body(false).empty());
   CHECK(no_replay_body(true) != no_replay_body(false));
   CHECK(replay_failed_title(RecorderFailed | DiskFull) == L"NOT ENOUGH DISK SPACE");

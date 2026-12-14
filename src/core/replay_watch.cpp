@@ -105,12 +105,18 @@ bool rules_rebuild_due(uint64_t now_ms, uint64_t built_ms) {
   return now_ms < built_ms || now_ms - built_ms >= kRulesRebuildMs;
 }
 
+uint64_t quit_wait_ms(bool save_in_flight, int replay_minutes) {
+  if (!save_in_flight) return kQuitWaitMs;
+  const int m = replay_minutes < 1 ? 1 : replay_minutes > 60 ? 60 : replay_minutes;
+  return uint64_t(m) * 1500 + kQuitWaitMs;
+}
+
 std::wstring replay_saved_title() { return L"REPLAY SAVED"; }
 
 std::wstring no_replay_title() { return L"NO REPLAY RUNNING"; }
 
 std::wstring no_replay_body(bool replay_on) {
-  return replay_on ? L"Instant replay starts when a game is in front." : L"Instant replay is off. Turn it on in Settings.";
+  return replay_on ? L"No game is being recorded right now." : L"Instant replay is off. Turn it on in Settings.";
 }
 
 std::wstring replay_failed_title(uint32_t warnings) {

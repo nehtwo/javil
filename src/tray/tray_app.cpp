@@ -73,9 +73,11 @@ struct Tray {
   HANDLE replay = nullptr;            // the --replay child; one at a time
   HWND replay_wnd = nullptr;          // from its Hello (message-only)
   bool replay_stop_pending = false;   // SendReplayStop came before Hello
+  int replay_minutes = 10;            // the running child's LENGTH (the quit wait during a save)
   HANDLE gif = nullptr;               // the --gif child the controller waits for (GifExited)
   HANDLE game = nullptr;              // the tracked game, opened with SYNCHRONIZE only
   uint32_t game_pid = 0;
+  std::wstring game_path;             // its exe, checked against the rules on reload
   bool polling = false;               // the poll timer is set
   FrontEdge front;
   GameRules rules;
@@ -85,8 +87,6 @@ struct Tray {
   SeenGames seen;
   bool seen_loaded = false;
 };
-
-constexpr ULONGLONG kQuitWaitMs = 10000;
 
 Tray* g_tray = nullptr;
 
@@ -115,6 +115,19 @@ HANDLE start_process(const std::wstring& exe, const std::wstring& args) {
     CloseHandle(pi.hProcess);
     return nullptr;
   }
+  return pi.hProcess;
+}
+
+// A child that never takes the foreground (the replay, started from the game poll): no app-starting cursor, no
+// foreground right passed on, not suspended. Returns the process handle (thread handle closed), or nullptr.
+HANDLE start_background_process(const std::wstring& exe, const std::wstring& args) {
+  std::wstring cmd = quoted(exe) + L" " + args;
+  STARTUPINFOW si{};
+  si.cb = sizeof si;
+  si.dwFlags = STARTF_FORCEOFFFEEDBACK;
+  PROCESS_INFORMATION pi{};
+  if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return nullptr;
+  CloseHandle(pi.hThread);
   return pi.hProcess;
 }
 
@@ -233,7 +246,8 @@ std::optional<TrayEvent> apply(Tray& t, const TrayAction& a) {
           if (t.replay) return std::nullopt;  // one child at a time (the controller waits for ReplayExited)
           t.replay_wnd = nullptr;
           t.replay_stop_pending = false;
-          t.replay = start_process(own_exe_path(), L"--replay " + std::to_wstring(x.pid));
+          t.replay_minutes = t.settings.replay_minutes;  // what the child reads at its start
+          t.replay = start_background_process(own_exe_path(), L"--replay " + std::to_wstring(x.pid));
           if (!t.replay) return ReplayExited{};
         } else if constexpr (std::is_same_v<T, SendReplayStop>) {
           if (t.replay_wnd) {
@@ -321,6 +335,7 @@ void poll_game(Tray& t) {
       if (HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, g->pid)) {
         t.game = h;
         t.game_pid = g->pid;
+        t.game_path = g->path;
       }
     }
     if (t.game) front = g->pid;  // no handle: not tracked, so the controller is not told yet
@@ -354,7 +369,9 @@ void reload(Tray& t) {
   sync_autostart(t.settings.start_with_windows);
   t.rules_built = false;  // added and excluded games, and installs, may have changed
   if (t.quitting) return;  // the replay is on its way out
-  if (t.settings.replay) rebuild_rules(t);
+  rebuild_rules(t);
+  // The tracked game was excluded (or no longer added): stop its replay. Its handle stays, so its exit is seen.
+  if (t.game && !classify_game(t.rules, t.game_path)) feed(t, TrackedGameDropped{});
   if (t.settings.replay != was_on) {
     feed(t, ReplaySettingChanged{t.settings.replay});
   } else {
@@ -363,7 +380,7 @@ void reload(Tray& t) {
   set_polling(t, t.settings.replay);
 }
 
-// Quit: a recorder finalizes its clip and a replay finishes a running save, within kQuitWaitMs.
+// Quit: a recorder finalizes its clip and a replay finishes a running save, within quit_wait_ms.
 void begin_quit(Tray& t) {
   if (t.quitting) return;
   set_polling(t, false);
@@ -374,7 +391,7 @@ void begin_quit(Tray& t) {
   // Stop (through the controller, so a recorder that has not said hello yet gets it too), then wait for the
   // recorder to finalize the clip and exit, so its notification is shown. message_loop quits after that.
   t.quitting = true;
-  t.quit_deadline = GetTickCount64() + kQuitWaitMs;
+  t.quit_deadline = GetTickCount64() + quit_wait_ms(t.replay && t.ctl.save_in_flight(), t.replay_minutes);
   feed(t, MenuStop{});                      // also drops a recording or GIF waiting for the replay to let go
   feed(t, ReplaySettingChanged{false});    // Stop to the replay (killed after 3 s unless saving); no restart
 }
@@ -636,6 +653,7 @@ int message_loop(Tray& t) {
         case Waited::Game:
           t.game = nullptr;
           t.game_pid = 0;
+          t.game_path.clear();
           t.front.game_in_front = false;
           feed(t, GameExited{});
           break;

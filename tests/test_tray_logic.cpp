@@ -460,3 +460,35 @@ TEST(tray_game_left_front_never_stops_the_replay) {
   CHECK(c.replay_child());
   CHECK(c.on(SaveReplayHotkey{}) == std::vector<TrayAction>{SendSaveReplay{}});
 }
+TEST(tray_dropped_game_stops_the_replay_until_it_exits) {
+  auto c = replay_running();
+  auto out = c.on(TrackedGameDropped{});
+  CHECK(has(out, SendReplayStop{}));
+  CHECK(has(out, StartReplayStopTimer{}));
+  CHECK(!has(c.on(ReplayExited{}), SpawnReplay{100}));  // no respawn for that process
+  CHECK(c.on(GameFront{100, L"Game"}).empty());
+  c.on(GameLeftFront{});
+  CHECK(c.on(GameFront{100, L"Game"}).empty());           // nor after it comes back to the front
+  CHECK(c.on(ReplaySettingsReloaded{}).empty());          // nor on a later reload
+  c.on(GameExited{});
+  CHECK(has(c.on(GameFront{100, L"Game"}), SpawnReplay{100}));  // a new process (a reused pid) starts again
+}
+TEST(tray_dropped_game_while_saving_waits_for_the_save) {
+  auto c = replay_running();
+  c.on(SaveReplayHotkey{});
+  CHECK(c.save_in_flight());
+  auto out = c.on(TrackedGameDropped{});
+  CHECK(has(out, SendReplayStop{}));
+  CHECK(!has(out, StartReplayStopTimer{}));  // no kill while a save is in flight
+  CHECK(has(c.on(ReplaySaved{saved_ok()}), StartReplayStopTimer{}));
+  CHECK(!c.save_in_flight());
+}
+TEST(tray_dropped_without_a_game_or_child) {
+  TrayController c;
+  CHECK(c.on(TrackedGameDropped{}).empty());  // nothing tracked
+  c.on(GameFront{100, L"Game"});               // replay off: tracked, no child
+  CHECK(c.on(TrackedGameDropped{}).empty());
+  CHECK(c.on(ReplaySettingChanged{true}).empty());  // switching on does not start it for that game
+  c.on(GameExited{});
+  CHECK(has(c.on(GameFront{200, L"Other"}), SpawnReplay{200}));
+}
