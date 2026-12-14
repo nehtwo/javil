@@ -1,7 +1,8 @@
 // javil_replay_probe: feeds 60 s of synthetic 720p30 frames and silence through the fragmented MP4 sink into a
 // RingStream (keep 20 s, pieces of 10 s) and checks what it keeps; then a short run with a 1-byte cap. Synthetic
 // frames only, never the screen. Works in %TEMP%\javil-tests\replay-probe\ and deletes it at the end.
-// Prints `pieces=<n> kept>=20.0s ok` (n is 3 or 4) and `cap pieces=1 ok`; exit code 0 when every check passes.
+// Prints `pieces=<n> kept>=20.0s ok` (n is 3 or 4), `cap pieces=1 ok` and a line for raw-write checks; exit code 0
+// when every check passes.
 #include <windows.h>
 
 #include <codecapi.h>
@@ -117,9 +118,12 @@ void check_snapshot(const Snapshot& s, bool final) {
   }
 }
 
-double kept_seconds(const Snapshot& s) {
+// Video time in the kept pieces, with or without the live (last) one.
+double kept_seconds(const Snapshot& s, bool with_live) {
+  const auto& pieces = s.ring.pieces();
   uint64_t v = 0;
-  for (const auto& p : s.ring.pieces()) v += p.video_total();
+  for (size_t i = 0; i < pieces.size(); ++i)
+    if (with_live || i + 1 < pieces.size()) v += pieces[i].video_total();
   return s.ring.video_timescale() ? double(v) / s.ring.video_timescale() : 0;
 }
 
@@ -271,8 +275,74 @@ std::wstring probe_dir() {
   return dir + L"\\replay-probe";
 }
 
+// Leftovers of an earlier run that stopped half way.
+void empty_dir(const std::wstring& dir) {
+  WIN32_FIND_DATAW fd;
+  HANDLE h = FindFirstFileW((dir + L"\\*.bin").c_str(), &fd);
+  if (h == INVALID_HANDLE_VALUE) return;
+  do {
+    DeleteFileW((dir + L"\\" + fd.cFileName).c_str());
+  } while (FindNextFileW(h, &fd));
+  FindClose(h);
+}
+
+constexpr uint32_t fcc(const char (&t)[5]) {
+  return uint32_t(uint8_t(t[0])) << 24 | uint32_t(uint8_t(t[1])) << 16 | uint32_t(uint8_t(t[2])) << 8 | uint8_t(t[3]);
+}
+void be32(std::vector<uint8_t>& b, uint32_t v) {
+  for (int i = 3; i >= 0; --i) b.push_back(uint8_t(v >> (8 * i)));
+}
+std::vector<uint8_t> box(const char (&type)[5], const std::vector<uint8_t>& payload) {
+  std::vector<uint8_t> b;
+  be32(b, uint32_t(payload.size() + 8));
+  be32(b, fcc(type));
+  b.insert(b.end(), payload.begin(), payload.end());
+  return b;
+}
+std::vector<uint8_t> cat(std::vector<uint8_t> a, const std::vector<uint8_t>& b) {
+  a.insert(a.end(), b.begin(), b.end());
+  return a;
+}
+
+// Raw writes without an encoder: seeks away from the end are refused, a box other than mdat after a moof fails the
+// stream, and the failure sticks.
+HRESULT check_raw(const std::wstring& dir) {
+  ComPtr<RingStream> ring;
+  HR(javil::replay::create_ring_stream(dir, 20.0, 10.0, 0, ring));
+  std::vector<uint8_t> tkhd, mdhd, hdlr;
+  for (uint32_t v : {0u, 0u, 0u, 1u, 0u, 0u}) be32(tkhd, v);  // version/flags, times, track id 1
+  for (uint32_t v : {0u, 0u, 0u, 30000u, 0u, 0u}) be32(mdhd, v);
+  for (uint32_t v : {0u, 0u, fcc("vide"), 0u, 0u, 0u}) be32(hdlr, v);
+  hdlr.push_back(0);
+  const auto trak = box("trak", cat(box("tkhd", tkhd), box("mdia", cat(box("mdhd", mdhd), box("hdlr", hdlr)))));
+  const auto header = cat(box("ftyp", std::vector<uint8_t>(8, 0)), box("moov", trak));
+  ULONG done = 0;
+  HR(ring->Write(header.data(), ULONG(header.size()), &done));
+  QWORD pos = 0;
+  check(SUCCEEDED(ring->Seek(msoCurrent, 0, 0, &pos)) && pos == header.size(), "raw: seek to the end");
+  check(SUCCEEDED(ring->SetCurrentPosition(header.size())), "raw: set position to the end");
+  check(ring->Seek(msoBegin, 0, 0, &pos) == E_NOTIMPL, "raw: seek back refused");
+  check(ring->SetCurrentPosition(4) == E_NOTIMPL, "raw: set position back refused");
+  BYTE buf[4];
+  check(ring->Read(buf, 4, &done) == E_NOTIMPL, "raw: read refused");
+  const auto stray = cat(box("moof", {}), box("free", {}));
+  check(ring->Write(stray.data(), ULONG(stray.size()), &done) == E_UNEXPECTED, "raw: free after moof fails");
+  check(ring->failed() && ring->error() == E_UNEXPECTED, "raw: failed");
+  check(ring->Write(stray.data(), 1, &done) == E_UNEXPECTED && done == 0, "raw: write after failure");
+  check(ring->BeginWrite(stray.data(), 1, nullptr, nullptr) == E_POINTER, "raw: begin write needs a callback");
+  const Snapshot s = ring->begin_save();
+  check(s.video_track_id == 1 && s.ring.video_timescale() == 30000 && s.ring.pieces().empty(), "raw: header parsed");
+  ring->end_save();
+  ring->delete_all();
+  check(count_files(dir) == 0, "raw: directory empty after delete_all");
+  std::printf("raw seeks, stray box, sticky failure %s\n", g_ok ? "ok" : "FAIL");
+  return S_OK;
+}
+
 HRESULT probe() {
   const std::wstring dir = probe_dir();
+  CreateDirectoryW(dir.c_str(), nullptr);
+  empty_dir(dir);
   Encoder e;
   HR(make_encoder(e));
 
@@ -290,15 +360,16 @@ HRESULT probe() {
     for (const auto& p : pieces) total += p.bytes;
     check(!pieces.empty() && len >= pieces.back().start + pieces.back().bytes, "length covers the pieces");
     check(s.ring.evicted_video() > 0, "something was evicted");
-    const double kept = kept_seconds(s);
+    const double kept = kept_seconds(s, false), kept_all = kept_seconds(s, true);
     ring->end_save();
     ring->delete_all();
     ring.Reset();
     check(count_files(dir) == 0, "directory empty after delete_all");
     const bool ok = g_ok && kept >= 20.0 && pieces.size() >= 3 && pieces.size() <= 4;
-    std::printf("total=%llu bytes evicted=%.1fs\n", static_cast<unsigned long long>(total),
-                double(s.ring.evicted_video()) / s.ring.video_timescale());
-    std::printf("pieces=%zu kept>=20.0s %s (kept %.1fs)\n", pieces.size(), ok ? "ok" : "FAIL", kept);
+    std::printf("total=%llu bytes evicted=%.1fs kept=%.1fs (%.1fs before the live piece)\n",
+                static_cast<unsigned long long>(total), double(s.ring.evicted_video()) / s.ring.video_timescale(),
+                kept_all, kept);
+    std::printf("pieces=%zu kept>=20.0s %s\n", pieces.size(), ok ? "ok" : "FAIL");
     if (!ok) g_ok = false;
   }
   {  // 1-byte cap: everything but the live piece goes.
@@ -316,6 +387,7 @@ HRESULT probe() {
     std::printf("cap pieces=%zu %s\n", n, g_ok && n == 1 ? "ok" : "FAIL");
     if (n != 1) g_ok = false;
   }
+  HR(check_raw(dir));
   RemoveDirectoryW(dir.c_str());
   check(!exists(dir), "probe directory removed");
   return S_OK;
