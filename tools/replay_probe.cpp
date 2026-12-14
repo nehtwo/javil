@@ -8,6 +8,8 @@
 // With --save: joins clips out of the ring instead (see save_probe) and prints
 // `clip=<ms> frames=<n> first_idr_at=<ms> audio_delta_ms=<n>` and `keyframes_match=<n> ok` per run, and
 // `failed_save_clean ok`.
+// With --big: a stream past 4.3 GB joined whole (see big_run, about 13 GB of disk for a while, all deleted); prints
+// `big: ... ok`.
 #include <windows.h>
 
 #include <d3d11_4.h>
@@ -431,6 +433,55 @@ HRESULT check_write_failure(const std::wstring& dir) {
 }
 
 // An oversized choice, hardware only, into a fresh stream: opens (stepped or not) or is refused; only reported.
+// NV12 frames of any size, uploaded once and cycled: `noise` makes each one incompressible (a high bitrate), otherwise
+// a cheap moving pattern.
+HRESULT make_pool(Source& e, javil::Size size, size_t n, bool noise, std::vector<ComPtr<ID3D11Texture2D>>& pool) {
+  D3D11_TEXTURE2D_DESC td{};
+  td.Width = UINT(size.w);
+  td.Height = UINT(size.h);
+  td.MipLevels = 1;
+  td.ArraySize = 1;
+  td.Format = DXGI_FORMAT_NV12;
+  td.SampleDesc.Count = 1;
+  td.Usage = D3D11_USAGE_DEFAULT;
+  td.BindFlags = D3D11_BIND_RENDER_TARGET;
+  std::vector<uint8_t> nv12(size_t(size.w) * size.h * 3 / 2);
+  pool.resize(n);
+  for (size_t k = 0; k < n; ++k) {
+    uint32_t rng = 0x9e3779b9u ^ uint32_t(k * 7919 + 1);
+    for (size_t i = 0; i < nv12.size(); ++i) {
+      rng ^= rng << 13;
+      rng ^= rng >> 17;
+      rng ^= rng << 5;
+      nv12[i] = noise ? uint8_t(16 + rng % 224) : uint8_t(((i % size_t(size.w)) + k * 9) & 255);
+    }
+    HR(e.gpu.device->CreateTexture2D(&td, nullptr, &pool[k]));
+    e.gpu.context->UpdateSubresource(pool[k].Get(), 0, nullptr, nv12.data(), UINT(size.w), 0);
+  }
+  return S_OK;
+}
+
+// Frame `f` (pool[f % n]) and its share of silence, at `fps`, through the fragmented writer.
+HRESULT write_pooled(javil::video::Encoder& enc, const std::vector<ComPtr<ID3D11Texture2D>>& pool, int fps,
+                     uint64_t f) {
+  ComPtr<IMFMediaBuffer> buf;
+  HR(MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D), pool[size_t(f % pool.size())].Get(), 0, FALSE, &buf));
+  ComPtr<IMF2DBuffer> b2;
+  DWORD len = 0;
+  if (SUCCEEDED(buf.As(&b2))) b2->GetContiguousLength(&len);
+  buf->SetCurrentLength(len);
+  ComPtr<IMFSample> s;
+  HR(MFCreateSample(&s));
+  s->AddBuffer(buf.Get());
+  s->SetSampleTime(LONGLONG(f * 10'000'000 / uint64_t(fps)));
+  s->SetSampleDuration(10'000'000 / fps);
+  HR(enc.writer()->WriteSample(0, s.Get()));
+  const uint32_t per_frame = kRate / uint32_t(fps);
+  static const std::vector<float> silence(size_t(kRate) * 2, 0.0f);
+  const std::vector<float> part(silence.begin(), silence.begin() + ptrdiff_t(per_frame) * 2);
+  return enc.write_audio(int64_t(f) * per_frame, part);
+}
+
 HRESULT check_stepdown(const std::wstring& dir, Source& e) {
   const std::wstring sub = dir + L"\\stepdown";
   CreateDirectoryW(sub.c_str(), nullptr);
@@ -450,6 +501,31 @@ HRESULT check_stepdown(const std::wstring& dir, Source& e) {
       std::printf("stepdown stepped=%d choice=%dx%d ok\n", stepped ? 1 : 0, enc.choice().out.w, enc.choice().out.h);
     else
       std::printf("stepdown refused 0x%08lx\n", static_cast<unsigned long>(hr));
+    if (SUCCEEDED(hr)) {
+      // The refused attempts shut their sinks down over the same stream: the one that opened must still write into it.
+      std::vector<ComPtr<ID3D11Texture2D>> pool;
+      HR(make_pool(e, enc.choice().out, 4, false, pool));
+      const int fps = enc.choice().fps;
+      HRESULT w = S_OK;
+      for (uint64_t f = 0; f < uint64_t(3 * fps) && SUCCEEDED(w); ++f) w = write_pooled(enc, pool, fps, f);
+      // A 4K hardware encoder lags well behind the writes: wait (up to 10 s) for its fragments.
+      Snapshot s;
+      uint64_t bytes = 0;
+      for (int waited = 0; waited < 100; ++waited) {
+        s = ring->begin_save();
+        ring->end_save();
+        bytes = 0;
+        for (const auto& p : s.ring.pieces()) bytes += p.bytes;
+        if (bytes > 0 || ring->failed()) break;
+        Sleep(100);
+      }
+      const bool ok = SUCCEEDED(w) && !ring->failed() && s.header_bytes > 0 && !s.ring.pieces().empty() && bytes > 0;
+      check(ok, "stepped writer writes into the ring");
+      std::printf("stepdown write hr=0x%08lx failed=%d header=%llu pieces=%zu bytes=%llu %s\n",
+                  static_cast<unsigned long>(w), ring->failed() ? 1 : 0,
+                  static_cast<unsigned long long>(s.header_bytes), s.ring.pieces().size(),
+                  static_cast<unsigned long long>(bytes), ok ? "ok" : "FAIL");
+    }
     enc.abandon();
   }
   ring->delete_all();
@@ -694,7 +770,8 @@ HRESULT save_probe() {
   HR(make_source(e));
   {
     const auto res = javil::replay::join(Snapshot{}, 1, 1, dir, dir + L"\\none.mp4");
-    check(res.hr == E_FAIL && res.bytes == 0 && count_files(dir) == 0, "empty snapshot refused, nothing written");
+    check(res.hr == HRESULT_FROM_WIN32(ERROR_NO_DATA) && res.bytes == 0 && count_files(dir) == 0,
+          "empty snapshot refused, nothing written");
     std::printf("empty snapshot refused %s\n", g_ok ? "ok" : "FAIL");
   }
   HR(save_run(e, dir, 60, 10.0, 20, 19966, 21100, true, "last 20s of 60s"));
@@ -706,13 +783,119 @@ HRESULT save_probe() {
   return S_OK;
 }
 
+// --big, in its own folder: incompressible 1080p frames (a pool of noise frames, cycled) at 60 fps into a ring capped
+// at 4.75 GB, until the stream is at 6.3 GB: the oldest ~1.6 GB is evicted, so the cut keeps more than 4.3 GB and every
+// fragment's tfhd base_data_offset moves down by ~1.6 GB, from above 2^32 to above and below it. The whole ring is
+// joined into one clip, which is read through to its last frame (a wrong shift breaks the decode).
+HRESULT big_run(Source& e, const std::wstring& dir) {
+  constexpr uint64_t kPast = 4'300'000'000ull, kRun = 6'300'000'000ull, kCap = 4'750'000'000ull;
+  ComPtr<RingStream> ring;
+  HR(javil::replay::create_ring_stream(dir, 1e7, 10.0, kCap, ring));
+  javil::video::Encoder enc;
+  javil::video::EncoderTarget target;
+  target.fragmented = ring.Get();
+  javil::video::EncoderOptions opt;
+  opt.allow_software = false;
+  opt.gop_seconds = 1;
+  const javil::EncodeChoice want{{1920, 1080}, 60, javil::Quality::Max};
+  bool stepped = false;
+  HR(enc.open(e.gpu, target, want.out, want, true, opt, stepped));
+  const int fps = enc.choice().fps;
+  std::vector<ComPtr<ID3D11Texture2D>> pool;
+  HR(make_pool(e, enc.choice().out, 24, true, pool));
+  const ULONGLONG t0 = GetTickCount64();
+  QWORD pos = 0;
+  uint64_t f = 0;
+  for (; pos <= kRun; ++f) {
+    HR(write_pooled(enc, pool, fps, f));
+    if (ring->failed()) return ring->error();
+    // The writer does not throttle (recordings are paced in real time): keep the encoder's queue short.
+    for (;;) {
+      MF_SINK_WRITER_STATISTICS st{sizeof st};
+      if (FAILED(enc.writer()->GetStatistics(0, &st)) || st.qwNumSamplesReceived < st.qwNumSamplesProcessed + 8) break;
+      Sleep(1);
+    }
+    if (f % uint64_t(fps) == 0) {
+      ring->GetCurrentPosition(&pos);
+      if (f % (uint64_t(fps) * 60) == 0)
+        std::printf("big: %llu frames, stream %.2f GB, %llu s\n", static_cast<unsigned long long>(f),
+                    double(pos) / 1e9, static_cast<unsigned long long>((GetTickCount64() - t0) / 1000));
+    }
+  }
+  const Snapshot s = ring->begin_save();
+  uint64_t units = 0, kept_bytes = 0;
+  for (const auto& p : s.ring.pieces()) units += p.video_total(), kept_bytes += p.bytes;
+  const uint64_t vts = s.ring.video_timescale();
+  const int64_t span_ms = vts ? int64_t(units * 1000 / vts) : 0;
+  const long long frames_kept = vts ? static_cast<long long>(units * uint64_t(fps) / vts) : 0;
+  const uint64_t first_start = s.ring.pieces().empty() ? 0 : s.ring.pieces().front().start;
+  std::printf("big: wrote %llu frames, stream %.3f GB, kept %.3f GB in %zu pieces from offset %.3f GB "
+              "(shift -%.3f GB), span %lld ms (%lld frames)\n",
+              static_cast<unsigned long long>(f), double(pos) / 1e9, double(kept_bytes) / 1e9, s.ring.pieces().size(),
+              double(first_start) / 1e9, double(first_start - s.header_bytes) / 1e9, static_cast<long long>(span_ms),
+              frames_kept);
+  const std::wstring out = dir + L"\\big.mp4";
+  const ULONGLONG j0 = GetTickCount64();
+  const auto res = javil::replay::join(s, ~uint64_t(0), ~uint64_t(0), dir, out);
+  ring->end_save();
+  enc.abandon();
+  std::printf("big: join hr=0x%08lx bytes=%llu duration_ms=%lld in %llu s\n", static_cast<unsigned long>(res.hr),
+              static_cast<unsigned long long>(res.bytes), static_cast<long long>(res.duration_ms),
+              static_cast<unsigned long long>((GetTickCount64() - j0) / 1000));
+  ClipInfo c;
+  if (SUCCEEDED(res.hr)) HR(inspect_clip(out, c));
+  // The clip starts at the first keyframe of the kept pieces: up to one GOP (1 s) after their start.
+  const int64_t frame_ms = (1000 + fps - 1) / fps;
+  const bool ok = SUCCEEDED(res.hr) && res.bytes > kPast && kept_bytes > kPast && first_start > (1ull << 30) &&
+                  pos > (1ull << 32) + first_start && c.first_frame_ms == 0 && c.audio && c.audio_delta_ms <= 50 &&
+                  c.audio_delta_ms >= -50 && c.clip_ms >= span_ms - 1000 - frame_ms &&
+                  c.clip_ms <= span_ms + frame_ms && c.frames >= frames_kept - fps && c.frames <= frames_kept &&
+                  c.video_samples == c.frames && c.mismatched == 0;
+  std::printf("big: clip=%lld frames=%lld (kept %lld) first_idr_at=%lld audio_delta_ms=%lld keyframes=%lld "
+              "mismatched=%lld %s\n",
+              static_cast<long long>(c.clip_ms), c.frames, frames_kept, static_cast<long long>(c.first_frame_ms),
+              static_cast<long long>(c.audio_delta_ms), c.keyframes, c.mismatched, ok ? "ok" : "FAIL");
+  if (!ok) g_ok = false;
+  ring->delete_all();
+  return S_OK;
+}
+
+// Every file directly in `dir` (the --big folder is the probe's own).
+void delete_files(const std::wstring& dir) {
+  WIN32_FIND_DATAW fd;
+  HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+  if (h == INVALID_HANDLE_VALUE) return;
+  do {
+    if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) DeleteFileW((dir + L"\\" + fd.cFileName).c_str());
+  } while (FindNextFileW(h, &fd));
+  FindClose(h);
+}
+
+HRESULT big_probe() {
+  const std::wstring dir = probe_dir() + L"-big";
+  CreateDirectoryW(dir.c_str(), nullptr);
+  delete_files(dir);
+  HRESULT hr;
+  {
+    Source e;
+    hr = make_source(e);
+    if (SUCCEEDED(hr)) hr = big_run(e, dir);
+  }
+  delete_files(dir);  // also after a failure part way
+  RemoveDirectoryW(dir.c_str());
+  check(!exists(dir), "big: directory removed");
+  if (FAILED(hr)) std::printf("big: FAIL hr=0x%08lx\n", static_cast<unsigned long>(hr));
+  return hr;
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
   const bool save = argc > 1 && std::wstring(argv[1]) == L"--save";
+  const bool big = argc > 1 && std::wstring(argv[1]) == L"--big";
   if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 1;
   if (FAILED(MFStartup(MF_VERSION))) return 1;
-  const HRESULT hr = save ? save_probe() : probe();
+  const HRESULT hr = big ? big_probe() : save ? save_probe() : probe();
   MFShutdown();
   CoUninitialize();
   if (FAILED(hr)) return 1;
