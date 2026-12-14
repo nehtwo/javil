@@ -16,9 +16,11 @@ struct HotkeyOps {
   std::function<void(HotkeyAction)> unreg;
 };
 
-// Releases every id in `held` first, then registers `wanted` (Stop and Draw only if `with_recording_keys`), so a combination that
+// Releases every id in `held` first, then registers `wanted` (Stop and Draw only if `with_recording_keys`, SaveReplay only if
+// `with_replay_key`, i.e. while instant replay is on), so a combination that
 // moves between actions, or two actions that swap keys, never collide with the old binding. Returns what is held.
-HeldHotkeys rebind_hotkeys(const HeldHotkeys& held, const HeldHotkeys& wanted, bool with_recording_keys, const HotkeyOps& ops);
+HeldHotkeys rebind_hotkeys(const HeldHotkeys& held, const HeldHotkeys& wanted, bool with_recording_keys,
+                          bool with_replay_key, const HotkeyOps& ops);
 
 // A recording starts (`on`) or ends: releases what is held under Stop and Draw, then, on, registers wanted's Stop and
 // Draw. The capture keys are never released, so no other app can take one meanwhile. Returns what is held.

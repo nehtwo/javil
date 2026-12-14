@@ -153,7 +153,8 @@ HotkeyOps hotkey_ops(Tray& t) {
 // while a recorder exists. Both drawing and its key are read when the recording starts, so a settings change applies
 // from the next one.
 void bind_hotkeys(Tray& t, bool with_recording_keys) {
-  t.held = rebind_hotkeys(t.held, wanted_hotkeys(t.settings.hotkeys, t.draw_key), with_recording_keys, hotkey_ops(t));
+  t.held = rebind_hotkeys(t.held, wanted_hotkeys(t.settings.hotkeys, t.draw_key), with_recording_keys,
+                      t.settings.replay, hotkey_ops(t));
 }
 
 // A recording starts or ends: only Stop and Draw are registered or released; the capture keys stay held.
@@ -512,7 +513,7 @@ int run_tray(bool autostart) {
 
     NOTIFYICONDATAW nid = icon_data(t);
     Shell_NotifyIconW(NIM_DELETE, &nid);
-    t.held = rebind_hotkeys(t.held, {}, false, hotkey_ops(t));  // release everything
+    t.held = rebind_hotkeys(t.held, {}, false, false, hotkey_ops(t));  // release everything
   }
   if (t.recorder) CloseHandle(t.recorder);
   if (t.settings_proc) CloseHandle(t.settings_proc);

@@ -183,7 +183,7 @@ uint32_t query_keys_not_held(const Settings& s) {
   if (!tray) return 0;
   DWORD_PTR reply = 0;
   if (!SendMessageTimeoutW(tray, WM_JAVIL_QUERY_HELD, 0, 0, SMTO_ABORTIFHUNG, 2000, &reply)) return 0;
-  return keys_not_held(s.hotkeys, LRESULT(reply));
+  return keys_not_held(s.hotkeys, LRESULT(reply), s.replay);
 }
 
 // kCopyTryHotkey to the tray: nullopt when javil isn't running, 0 when the send failed or timed out.

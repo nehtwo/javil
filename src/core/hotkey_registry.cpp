@@ -4,7 +4,8 @@
 
 namespace javil {
 
-HeldHotkeys rebind_hotkeys(const HeldHotkeys& held, const HeldHotkeys& wanted, bool with_recording_keys, const HotkeyOps& ops) {
+HeldHotkeys rebind_hotkeys(const HeldHotkeys& held, const HeldHotkeys& wanted, bool with_recording_keys,
+                          bool with_replay_key, const HotkeyOps& ops) {
   for (int i = 0; i < kHotkeyActionCount; ++i) {
     if (!held[i].empty()) ops.unreg(static_cast<HotkeyAction>(i));
   }
@@ -12,6 +13,7 @@ HeldHotkeys rebind_hotkeys(const HeldHotkeys& held, const HeldHotkeys& wanted, b
   for (int i = 0; i < kHotkeyActionCount; ++i) {
     auto a = static_cast<HotkeyAction>(i);
     if ((a == HotkeyAction::Stop || a == HotkeyAction::Draw) && !with_recording_keys) continue;
+    if (a == HotkeyAction::SaveReplay && !with_replay_key) continue;
     if (!wanted[i].empty() && ops.reg(a, wanted[i])) now[i] = wanted[i];
   }
   return now;

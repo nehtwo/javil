@@ -23,11 +23,13 @@ RebindVerdict decide_rebind(const std::array<Hotkey, kHotkeyActionCount>& keys, 
   return {false, L"JAVIL DID NOT ANSWER. KEY NOT SAVED. TRY AGAIN."};
 }
 
-uint32_t keys_not_held(const std::array<Hotkey, kHotkeyActionCount>& keys, LRESULT reply) {
+uint32_t keys_not_held(const std::array<Hotkey, kHotkeyActionCount>& keys, LRESULT reply, bool replay_on) {
   if (!(reply & kQueryHeldValid)) return 0;
   uint32_t out = 0;
-  for (int i = 0; i < static_cast<int>(HotkeyAction::Stop); ++i)
+  for (int i = 0; i < static_cast<int>(HotkeyAction::Stop); ++i) {
+    if (i == static_cast<int>(HotkeyAction::SaveReplay) && !replay_on) continue;
     if (!keys[size_t(i)].empty() && !(reply & (LRESULT(1) << i))) out |= 1u << i;
+  }
   return out;
 }
 

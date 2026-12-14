@@ -48,7 +48,7 @@ struct Settings {
   bool replay = false;           // instant replay: keep the last minutes of a recognised game
   int replay_minutes = 10;       // 1-60
   bool replay_mic = false;
-  std::vector<std::wstring> replay_games, replay_excluded;  // folders added by hand; folders never recorded
+  std::vector<std::wstring> replay_games, replay_excluded;  // full exe paths added by hand; full exe paths never recorded
 };
 
 Settings default_settings();
