@@ -7,7 +7,8 @@
 # clip, and the buffer folder gone.
 # Pass 2 closes the stand-in's window at 20 s and opens a new one in the same process; the replay must follow it
 # (otherwise the last frame would repeat to the end and the late frames would match). Prints `pass 1 ok` / `pass 2 ok`
-# (or FAIL lines) and exits 1 on any failure.
+# (or FAIL lines) and exits 1 on any failure. Pass 1 also starts a second replay on the same process while the first
+# runs: it must give up after 5 s (one replay at a time) without making its buffer.
 # Only the processes it starts are stopped (by pid), nothing is sent to any window, settings.ini is only read, and
 # everything is written under %TEMP%\javil-tests\ and deleted at the end.
 param([string]$Exe = 'build\javil.exe', [string]$Probe = 'build\javil_probe.exe')
@@ -88,6 +89,21 @@ function Invoke-Pass([int]$n, [int]$recreate) {
             '--replay-test', '--pid', "$($game.Id)", '--minutes', '1', '--buffer', "`"$buffer`"", '--save-after', '70',
             '--out', "`"$clip`"")
         $null = $javil.Handle  # keeps ExitCode readable after it exits
+        if ($n -eq 1) {
+            # A second replay process while one runs: it waits 5 s for the first, then gives up without a buffer.
+            Start-Sleep -Seconds 2
+            $buffer2 = Join-Path $dir 'buffer2'; $out2 = Join-Path $dir 'out2.txt'
+            $second = Start-Process -FilePath $Exe -PassThru -NoNewWindow -RedirectStandardOutput $out2 -ArgumentList @(
+                '--replay-test', '--pid', "$($game.Id)", '--minutes', '1', '--buffer', "`"$buffer2`"", '--save-after',
+                '1', '--out', "`"$(Join-Path $dir 'clip2.mp4')`"")
+            $null = $second.Handle
+            if (-not $second.WaitForExit(20000)) { Stop-Process -Id $second.Id -Force; $fail += 'second replay hung' }
+            $line2 = if (Test-Path $out2) { (Get-Content $out2 -Raw).Trim() } else { '' }
+            Write-Host "pass ${n}: second replay: exit=$($second.ExitCode) $line2"
+            if ($second.ExitCode -ne 3 -or $line2 -notmatch '^failed state=5 ' -or (Test-Path $buffer2)) {
+                $fail += 'a second replay process was not turned away'
+            }
+        }
         if (-not $javil.WaitForExit(180000)) { $fail += 'javil did not exit within 180 s' }
         $line = if (Test-Path $out) { (Get-Content $out -Raw).Trim() } else { '' }
         Write-Host "pass ${n}: exit=$($javil.ExitCode) $line"

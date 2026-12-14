@@ -23,8 +23,9 @@ struct JoinResult {
 // that IDR; remux with a Source Reader (no decoding) into an MP4 Sink Writer (no encoding), times rebased so that IDR
 // is 0 and audio keeps its offset to it. Writes `out_path + L".part"` and renames it to `out_path` after Finalize.
 // cut.mp4 is always deleted, the .part on failure. Fails with HRESULT_FROM_WIN32(ERROR_DISK_FULL) and writes nothing
-// when the save drive lacks room for the cut (replay_save_space_ok). The caller creates out_path's folder first. Video
-// samples are marked as keyframes only where they hold an IDR.
+// when the buffer and save drives lack room for the cut and the clip (replay_save_space_ok). The caller creates
+// out_path's folder first. Video samples are marked as keyframes only where they hold an IDR.
+// An empty snapshot (nothing buffered yet) fails with HRESULT_FROM_WIN32(ERROR_NO_DATA), a failed one with its error.
 JoinResult join(const Snapshot& snap, uint64_t want_video_units, uint64_t target_video_units,
                 const std::wstring& temp_dir, const std::wstring& out_path);
 

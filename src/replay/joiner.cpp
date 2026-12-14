@@ -297,7 +297,8 @@ HRESULT remux(const std::wstring& cut_path, const std::wstring& part_path, LONGL
 
 JoinResult join(const Snapshot& snap, uint64_t want_video_units, uint64_t target_video_units,
                 const std::wstring& temp_dir, const std::wstring& out_path) {
-  const HRESULT refused = FAILED(snap.error) ? snap.error : E_FAIL;
+  // Nothing buffered yet (no header, no complete fragment) is ERROR_NO_DATA, unless the stream had failed.
+  const HRESULT refused = FAILED(snap.error) ? snap.error : HRESULT_FROM_WIN32(ERROR_NO_DATA);
   const auto& pieces = snap.ring.pieces();
   if (snap.video_track_id == 0 || pieces.empty() || snap.piece_paths.size() != pieces.size() ||
       snap.header_bytes == 0)
@@ -308,15 +309,24 @@ JoinResult join(const Snapshot& snap, uint64_t want_video_units, uint64_t target
   const auto ats = snap.timescales.find(snap.audio_track_id);
   const bool audio = snap.audio_track_id != 0;
   if (vts == snap.timescales.end() || vts->second == 0 || (audio && (ats == snap.timescales.end() || ats->second == 0)))
-    return {refused, 0, 0};
+    return {FAILED(snap.error) ? snap.error : E_FAIL, 0, 0};
 
-  // The save drive must hold the clip, about the size of the cut.
+  // The cut goes beside the buffer and the clip (about the cut's size) to the save folder, both at once: room on both
+  // drives, or on the one drive for both, so a short drive fails only this save and the buffer carries on.
   const uint64_t cut_bytes = snap.header_bytes + (cut.end_offset - cut.start_offset);
   const size_t slash = out_path.find_last_of(L"\\/");
   const std::wstring out_dir = slash == std::wstring::npos ? L"." : out_path.substr(0, slash + 1);
-  ULARGE_INTEGER free_bytes{};
-  if (!GetDiskFreeSpaceExW(out_dir.c_str(), &free_bytes, nullptr, nullptr)) return {last_error(), 0, 0};
-  if (!replay_save_space_ok(free_bytes.QuadPart, cut_bytes)) return {HRESULT_FROM_WIN32(ERROR_DISK_FULL), 0, 0};
+  const std::wstring temp_root = temp_dir + L"\\";
+  ULARGE_INTEGER save_free{}, buffer_free{};
+  if (!GetDiskFreeSpaceExW(out_dir.c_str(), &save_free, nullptr, nullptr)) return {last_error(), 0, 0};
+  if (!GetDiskFreeSpaceExW(temp_root.c_str(), &buffer_free, nullptr, nullptr)) return {last_error(), 0, 0};
+  wchar_t save_volume[MAX_PATH] = {}, buffer_volume[MAX_PATH] = {};
+  const bool same_volume = GetVolumePathNameW(out_dir.c_str(), save_volume, MAX_PATH) &&
+                           GetVolumePathNameW(temp_root.c_str(), buffer_volume, MAX_PATH)
+                               ? _wcsicmp(save_volume, buffer_volume) == 0
+                               : true;  // unknown: assume one drive (the stricter check)
+  if (!replay_save_space_ok(buffer_free.QuadPart, save_free.QuadPart, same_volume, cut_bytes))
+    return {HRESULT_FROM_WIN32(ERROR_DISK_FULL), 0, 0};
 
   const std::wstring cut_path = temp_dir + L"\\cut.mp4", part_path = out_path + L".part";
   int64_t video_end = 0;

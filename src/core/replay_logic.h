@@ -23,6 +23,10 @@ Size replay_estimate_size(ResolutionCap cap, Size primary);
 
 bool replay_start_space_ok(uint64_t free_bytes, uint64_t estimate);  // free >= 2 * estimate + 1 GB
 bool replay_save_space_ok(uint64_t free_bytes, uint64_t cut_bytes);  // free >= cut + 256 MiB
+// A save writes the cut beside the buffer (which keeps growing, and the pacer stops at 200 MiB free) while the clip
+// goes to the save folder: the buffer drive needs cut + 200 MiB + 256 MiB, the save drive cut + 256 MiB, and one
+// drive holding both needs the sum (`save_free` is then ignored).
+bool replay_save_space_ok(uint64_t buffer_free, uint64_t save_free, bool same_volume, uint64_t cut_bytes);
 
 // "REPLAY ON — <game>", cut with "..." so it fits the tray tooltip (127 characters).
 std::wstring replay_tooltip_on(std::wstring_view game);

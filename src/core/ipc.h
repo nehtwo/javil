@@ -14,6 +14,8 @@ inline constexpr wchar_t kGifClass[] = L"javil.gif";      // the GIF recorder an
 inline constexpr wchar_t kIntroClass[] = L"javil.intro";  // the start-up intro, before Settings opens
 inline constexpr wchar_t kReplayClass[] = L"javil.replay";  // the instant replay process (--replay)
 inline constexpr wchar_t kMutexName[] = L"Local\\javil.single-instance";
+// Held by a replay process (--replay, --replay-test) for its whole run: one buffer user at a time.
+inline constexpr wchar_t kReplayMutexName[] = L"Local\\javil.replay";
 
 inline constexpr UINT WM_JAVIL_STOP = WM_APP + 1;           // tray -> recorder; a second --gif -> the GIF window
 inline constexpr UINT WM_JAVIL_RELOAD = WM_APP + 2;         // settings -> tray
@@ -31,8 +33,9 @@ inline constexpr ULONG_PTR kCopyRecordingStarted = 2;  // no payload
 inline constexpr ULONG_PTR kCopyResult = 3;            // payload: RecordResultMsg
 inline constexpr ULONG_PTR kCopyTryHotkey = 4;         // payload: TryHotkeyMsg; reply is a kTryHotkey* value
 inline constexpr ULONG_PTR kCopyReplayHello = 5;       // payload: the replay process's HWND as uint64_t
-// payload: RecordResultMsg. ok=0 on a failed save, with DiskFull in warnings when the save drive lacked room
-// (NOT ENOUGH DISK SPACE), else WriteFailed or SaveFailed; RecorderFailed is set either way.
+// payload: RecordResultMsg. ok=0 on a failed save, with DiskFull in warnings when the drives lacked room
+// (NOT ENOUGH DISK SPACE), NothingBuffered when nothing was buffered yet (NO REPLAY RUNNING), else WriteFailed or
+// SaveFailed; RecorderFailed is set either way.
 inline constexpr ULONG_PTR kCopyReplaySaved = 6;
 inline constexpr ULONG_PTR kCopyReplayState = 7;  // payload: ReplayStateMsg
 
@@ -53,6 +56,9 @@ inline constexpr uint32_t kReplayNoGpu = 2;        // no hardware encoder accept
 inline constexpr uint32_t kReplayDiskFull = 3;     // too little free space to start, or the disk filled up
 inline constexpr uint32_t kReplayCantCapture = 4;  // no frame within 5 s, or the game's window was lost for good
 inline constexpr uint32_t kReplayFailed = 5;       // any other failure (encoder, ring or capture)
+// After a Stop: capture and encoding have stopped (a recording can start now); a running save still finishes and
+// sends kCopyReplaySaved before the process exits.
+inline constexpr uint32_t kReplayReleased = 6;
 struct ReplayStateMsg {
   uint32_t state;
 };

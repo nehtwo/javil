@@ -50,6 +50,17 @@ TEST(replay_space_checks) {
   CHECK(!replay_save_space_ok(cut + pad - 1, cut));
 }
 
+TEST(replay_save_space_both_drives) {
+  const uint64_t cut = 500000000ull, pad = 256ull * 1024 * 1024, floor = 200ull * 1024 * 1024;
+  const uint64_t buffer_need = cut + floor + pad, save_need = cut + pad;
+  CHECK(replay_save_space_ok(buffer_need, save_need, false, cut));
+  CHECK(!replay_save_space_ok(buffer_need - 1, save_need, false, cut));  // the cut would not fit beside the buffer
+  CHECK(!replay_save_space_ok(buffer_need, save_need - 1, false, cut));  // the clip would not fit
+  CHECK(replay_save_space_ok(buffer_need + save_need, 0, true, cut));    // one drive: both at once
+  CHECK(!replay_save_space_ok(buffer_need + save_need - 1, ~0ull, true, cut));
+  CHECK(!replay_save_space_ok(2 * cut, 2 * cut, true, cut));
+}
+
 TEST(replay_tooltip_cut) {
   CHECK(replay_tooltip_on(L"Game") == L"REPLAY ON \u2014 Game");
   const std::wstring longname(300, L'x');

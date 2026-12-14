@@ -10,7 +10,6 @@
 #include <mferror.h>
 #include <mmsystem.h>
 #include <objbase.h>
-#include <shlobj.h>
 
 #include <cwchar>
 #include <iterator>
@@ -22,6 +21,7 @@
 #include "core/format.h"
 #include "core/ipc.h"
 #include "core/picker_logic.h"
+#include "core/replay_buffer.h"
 #include "core/replay_logic.h"
 #include "core/resolution.h"
 #include "core/selection.h"
@@ -45,38 +45,10 @@ constexpr int kCutExtraSeconds = 5;           // the cut asks for this much more
 constexpr ULONGLONG kFirstFrameMs = 5000;     // no frame by then: the game cannot be captured
 constexpr ULONGLONG kWindowSearchMs = 10000;  // a closed window: look this long for the process's next one
 constexpr DWORD kPollMs = 250;
+constexpr DWORD kOtherReplayMs = 5000;  // how long to wait for another replay process to let go of the buffer
 constexpr UINT kSendTimeoutMs = 2000;
 
 bool file_exists(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
-
-// --- The buffer folder -------------------------------------------------------------------------------------------
-
-// The ring's own files: header.bin, piece-<n>.bin, and the joiner's cut.mp4. Nothing else is ever deleted.
-bool is_ring_file(const wchar_t* name) {
-  if (_wcsicmp(name, L"header.bin") == 0 || _wcsicmp(name, L"cut.mp4") == 0) return true;
-  const size_t n = std::wcslen(name);
-  return n > 10 && _wcsnicmp(name, L"piece-", 6) == 0 && _wcsicmp(name + n - 4, L".bin") == 0;
-}
-
-void empty_buffer(const std::wstring& dir) {
-  WIN32_FIND_DATAW fd;
-  const HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
-  if (h == INVALID_HANDLE_VALUE) return;
-  do {
-    if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && is_ring_file(fd.cFileName))
-      DeleteFileW((dir + L"\\" + fd.cFileName).c_str());
-  } while (FindNextFileW(h, &fd));
-  FindClose(h);
-}
-
-// %LOCALAPPDATA%\javil\replay
-std::wstring default_buffer_dir() {
-  PWSTR raw = nullptr;
-  std::wstring out;
-  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &raw)) && raw) out = raw;
-  CoTaskMemFree(raw);
-  return out.empty() ? out : out + L"\\javil\\replay";
-}
 
 std::wstring folder_of(const std::wstring& path) {
   const size_t slash = path.find_last_of(L"\\/");
@@ -221,8 +193,12 @@ SaveOutcome save_clip(const SaveJob& job) {
   o.hr = r.hr;
   if (SUCCEEDED(r.hr))
     o.msg = saved_result(path, warnings, r.duration_ms, r.bytes, job.choice);
+  else if (r.hr == HRESULT_FROM_WIN32(ERROR_DISK_FULL))
+    o.msg = failed_result(warnings | DiskFull, L"");
+  else if (r.hr == HRESULT_FROM_WIN32(ERROR_NO_DATA))
+    o.msg = failed_result(warnings | NothingBuffered, L"");
   else
-    o.msg = failed_result(warnings | (r.hr == HRESULT_FROM_WIN32(ERROR_DISK_FULL) ? DiskFull : WriteFailed), L"");
+    o.msg = failed_result(warnings | WriteFailed, L"");
   return o;
 }
 
@@ -233,13 +209,15 @@ void play_chime(int volume) {
   PlaySoundW(reinterpret_cast<LPCWSTR>(wav.data()), nullptr, SND_MEMORY | SND_SYNC | SND_NODEFAULT);
 }
 
-// One save at a time on its own thread; done() is signalled when its outcome is ready. A chime then plays on the same
-// thread, so the thread is joined (by the next start, by join() or the destructor) only once the chime has finished.
+// One save at a time on its own thread; done() is signalled when its outcome is ready, and the thread ends right after.
+// The chime of a good save plays on a thread of its own (take() starts it), so it never holds up the next save; the
+// destructor waits for every chime, so the process never exits mid-chime.
 class Saver {
  public:
   Saver() = default;
   ~Saver() {
-    join();
+    wait();
+    for (std::thread& t : chimes_) t.join();
     if (done_) CloseHandle(done_);
   }
   Saver(const Saver&) = delete;
@@ -247,35 +225,39 @@ class Saver {
 
   bool busy() const { return busy_; }
   HANDLE done() const { return done_; }
+  // Not while busy(): the previous save has been taken, so its thread has finished or is just returning.
   void start(SaveJob job) {
-    join();
+    wait();
     ResetEvent(done_);
     busy_ = true;
+    chime_volume_ = job.chime_volume;
     thread_ = std::thread([this, job = std::move(job)] {
       const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
       outcome_ = save_clip(job);
-      const bool chime = outcome_.msg.ok && job.chime_volume > 0;
-      SetEvent(done_);  // outcome_ is not touched again
-      if (chime) play_chime(job.chime_volume);
       if (SUCCEEDED(co)) CoUninitialize();
+      SetEvent(done_);  // outcome_ is not touched again
     });
   }
-  // After done() is signalled: the outcome (the thread may still be playing the chime).
+  // After done() is signalled (or wait()): the outcome. A good save's chime starts here.
   SaveOutcome take() {
+    wait();
     busy_ = false;
     ResetEvent(done_);
+    if (outcome_.msg.ok && chime_volume_ > 0) chimes_.emplace_back([v = chime_volume_] { play_chime(v); });
     return outcome_;
   }
-  // Waits for the save and its chime to finish.
-  void join() {
+  // Waits for a running save to finish.
+  void wait() {
     if (thread_.joinable()) thread_.join();
   }
 
  private:
   HANDLE done_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   std::thread thread_;
+  std::vector<std::thread> chimes_;  // joined by the destructor
   bool busy_ = false;     // the loop's thread only
-  SaveOutcome outcome_;  // written by the worker before done_ is set
+  int chime_volume_ = 0;  // of the running save
+  SaveOutcome outcome_;   // written by the worker before done_ is set
 };
 
 // --- The run -----------------------------------------------------------------------------------------------------
@@ -424,9 +406,21 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
       if (a.link && a.link->tray_gone()) break;  // the tray went away (a crash): stop, the buffer goes too
     }
 
-    // Stop capture and encoding; a running save finishes (and is reported) before the writer and the ring go.
+    // A Save posted together with the Stop (or just before the game exited) is still in the queue: read it.
+    MSG msg;
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+      TranslateMessage(&msg);
+      DispatchMessageW(&msg);
+    }
+    // Stop capture and encoding. On a Stop the tray hears at once that it may record; a running save finishes (and is
+    // reported) before the writer and the ring go.
     session.stop();
-    saver.join();  // a save still running, and any chime, finish first
+    if (a.link && g_requests.stop) a.link->state(kReplayReleased);
+    if (g_requests.save && res.state == 0 && !saver.busy() && !ring->failed()) {  // what was buffered until now
+      g_requests.save = false;
+      saver.start(job_base);
+    }
+    saver.wait();
     if (saver.busy()) report(saver.take());
     session.abandon();
   }
@@ -443,6 +437,23 @@ RunResult run(const RunArgs& a) {
     res.hr = HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND);
     return res;
   }
+  // One replay process at a time: another one (a stop still finishing its save) gets 5 s to exit before this one
+  // touches the buffer; if it is still there, this one gives up and leaves the buffer alone.
+  const HANDLE one = CreateMutexW(nullptr, FALSE, kReplayMutexName);
+  const DWORD got = one ? WaitForSingleObject(one, kOtherReplayMs) : WAIT_FAILED;
+  if (got != WAIT_OBJECT_0 && got != WAIT_ABANDONED) {
+    if (one) CloseHandle(one);
+    res.state = kReplayFailed;
+    res.hr = HRESULT_FROM_WIN32(ERROR_BUSY);
+    return res;
+  }
+  struct ReleaseOne {
+    HANDLE h;
+    ~ReleaseOne() {
+      ReleaseMutex(h);
+      CloseHandle(h);
+    }
+  } release_one{one};
   // Anti-cheat safety: waiting on the process and nothing more.
   const HANDLE game = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, a.pid);
   if (!game) {

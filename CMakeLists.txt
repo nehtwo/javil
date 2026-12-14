@@ -22,6 +22,7 @@ set(JAVIL_CORE_SOURCES
   src/core/fmp4.cpp
   src/core/replay_ring.cpp
   src/core/replay_logic.cpp
+  src/core/replay_buffer.cpp
   src/core/game_detect.cpp
   src/core/format.cpp
   src/core/pixelart.cpp
@@ -142,6 +143,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_fmp4.cpp
   tests/test_replay_ring.cpp
   tests/test_replay_logic.cpp
+  tests/test_replay_buffer.cpp
   tests/test_game_detect.cpp
   tests/test_format.cpp
   tests/test_pixelart.cpp

@@ -39,6 +39,7 @@ enum Warning : uint32_t {
   CameraFailed = 32768,   // no camera, or it could not start: recorded without the overlay
   MicFallback = 65536,    // the chosen microphone was not found: the default one was used
   DrawingFailed = 131072,  // the marks layer failed: recorded without the drawing from then on
+  NothingBuffered = 262144,  // instant replay: a save before anything was buffered (the tray says NO REPLAY RUNNING)
 };
 
 struct SavedInfo {
