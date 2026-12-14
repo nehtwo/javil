@@ -52,6 +52,10 @@ target_include_directories(javil_core PUBLIC src)
 add_executable(javil_probe tools/probe.cpp)
 target_link_libraries(javil_probe PRIVATE mfplat mfreadwrite mfuuid ole32 windowscodecs)
 
+# Manual check of the replay ring byte stream (synthetic frames only); not shipped.
+add_executable(javil_replay_probe tools/replay_probe.cpp src/replay/ring_stream.cpp)
+target_link_libraries(javil_replay_probe PRIVATE javil_core d3d11 mf mfplat mfreadwrite mfuuid ole32)
+
 add_executable(javil_icongen tools/icongen.cpp)
 target_link_libraries(javil_icongen PRIVATE javil_core)
 
@@ -102,6 +106,7 @@ add_executable(javil WIN32
   src/recorder/encoder.cpp
   src/recorder/video_session.cpp
   src/recorder/audio_capture.cpp
+  src/replay/ring_stream.cpp
   src/media/audio_devices.cpp
   src/media/camera.cpp
   res/javil.manifest

@@ -81,7 +81,16 @@ static Bytes mdhd(uint32_t track_dummy, bool v1, uint32_t scale) {
   be32(p, 0);  // language + quality
   return put_box("mdhd", p);
 }
-static Bytes trak(uint32_t id, bool v1, uint32_t scale) {
+static Bytes hdlr(const char (&type)[5]) {
+  Bytes p;
+  be32(p, 0);  // version/flags
+  be32(p, 0);  // pre_defined
+  be32(p, fcc(type));
+  for (int i = 0; i < 3; ++i) be32(p, 0);
+  p.push_back(0);  // empty name
+  return put_box("hdlr", p);
+}
+static Bytes trak(uint32_t id, bool v1, uint32_t scale, const char (&handler)[5] = "vide") {
   Bytes th;
   be32(th, 3);
   be32(th, 0);
@@ -90,7 +99,9 @@ static Bytes trak(uint32_t id, bool v1, uint32_t scale) {
   be32(th, 0);
   be32(th, 0);
   Bytes tkhd = put_box("tkhd", th);
-  Bytes mdia = put_box("mdia", mdhd(id, v1, scale));
+  Bytes md = mdhd(id, v1, scale);
+  cat(md, hdlr(handler));
+  Bytes mdia = put_box("mdia", md);
   Bytes p;
   cat(p, tkhd);
   cat(p, mdia);
@@ -228,6 +239,20 @@ TEST(fmp4_timescales) {
   CHECK_EQ(m[2], 48000u);
   Bytes none = put_box("ftyp", Bytes(16, 0));
   CHECK(track_timescales(none.data(), none.size()).empty());
+}
+TEST(fmp4_handlers) {
+  Bytes mv;
+  cat(mv, trak(1, false, 60000, "vide"));
+  cat(mv, trak(2, true, 48000, "soun"));
+  Bytes d = put_box("ftyp", Bytes(16, 0));
+  cat(d, put_box("moov", mv));
+  auto m = track_handlers(d.data(), d.size());
+  CHECK_EQ(m.size(), size_t(2));
+  CHECK_EQ(m[1], fcc("vide"));
+  CHECK_EQ(m[2], fcc("soun"));
+  CHECK_EQ(track_timescales(d.data(), d.size())[2], 48000u);
+  Bytes none = put_box("ftyp", Bytes(16, 0));
+  CHECK(track_handlers(none.data(), none.size()).empty());
 }
 TEST(fmp4_idr) {
   const uint8_t a[] = {0, 0, 1, 0x65, 9, 9};

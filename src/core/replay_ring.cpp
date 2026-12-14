@@ -52,6 +52,15 @@ std::vector<ReplayPiece> ReplayRing::evict() {
   return out;
 }
 
+std::optional<ReplayPiece> ReplayRing::evict_oldest() {
+  if (held_ || pieces_.size() < 2) return std::nullopt;
+  ReplayPiece oldest = std::move(pieces_.front());
+  pieces_.pop_front();
+  evicted_video_ += oldest.video_total();
+  evicted_audio_ += oldest.audio_total();
+  return oldest;
+}
+
 void ReplayRing::hold(bool on) { held_ = on; }
 
 ReplayCut plan_cut(const ReplayRing& ring, uint64_t want_video_units, uint64_t stream_video_before_first_piece,

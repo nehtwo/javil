@@ -177,3 +177,24 @@ TEST(ring_offsets_stay_64_bit) {
   CHECK_EQ(c.end_offset, base + (6ull << 30));
   CHECK_EQ(r.pieces()[0].bytes, 6ull << 30);
 }
+
+TEST(ring_evict_oldest_ignores_keep) {
+  ReplayRing r(60000, 20 * kSec, 10 * kSec);
+  add_n(r, 0, 34 * 2 + 1);  // two full pieces and a live one
+  CHECK_EQ(r.pieces().size(), (size_t)3);
+  CHECK(r.evict().empty());  // the rest covers less than keep
+  r.hold(true);
+  CHECK(!r.evict_oldest().has_value());
+  r.hold(false);
+  auto gone = r.evict_oldest();
+  CHECK(gone.has_value());
+  if (!gone) return;
+  CHECK_EQ(gone->start, (uint64_t)0);
+  CHECK_EQ(r.pieces().size(), (size_t)2);
+  CHECK_EQ(r.evicted_video(), 34 * kFrag);
+  CHECK_EQ(r.evicted_audio(), 34 * kAud);
+  CHECK(r.evict_oldest().has_value());
+  CHECK(!r.evict_oldest().has_value());  // only the live piece is left
+  CHECK_EQ(r.pieces().size(), (size_t)1);
+  CHECK_EQ(r.pieces()[0].start, 68 * kBytes);
+}

@@ -214,6 +214,42 @@ std::map<uint32_t, uint32_t> track_timescales(const uint8_t* header, size_t n) {
   return out;
 }
 
+std::map<uint32_t, uint32_t> track_handlers(const uint8_t* header, size_t n) {
+  std::map<uint32_t, uint32_t> out;
+  each_child(header, 0, n, [&](const Box& moov) {
+    if (moov.type != fcc("moov")) return true;
+    each_child(header, moov.offset + moov.header, moov.offset + moov.size, [&](const Box& trak) {
+      if (trak.type != fcc("trak")) return true;
+      uint32_t id = 0, handler = 0;
+      bool have_id = false, have_handler = false;
+      each_child(header, trak.offset + trak.header, trak.offset + trak.size, [&](const Box& c) {
+        if (c.type == fcc("tkhd")) {
+          uint64_t p = c.offset + c.header, end = c.offset + c.size;
+          if (end - p < 4) return true;
+          uint64_t skip = (header[p] == 1) ? 4 + 16 : 4 + 8;
+          if (end - p < skip + 4) return true;
+          id = rd32(header + p + skip);
+          have_id = true;
+        } else if (c.type == fcc("mdia")) {
+          each_child(header, c.offset + c.header, c.offset + c.size, [&](const Box& m) {
+            if (m.type != fcc("hdlr")) return true;
+            uint64_t p = m.offset + m.header, end = m.offset + m.size;
+            if (end - p < 12) return false;  // version/flags, pre_defined, handler_type
+            handler = rd32(header + p + 8);
+            have_handler = true;
+            return false;
+          });
+        }
+        return true;
+      });
+      if (have_id && have_handler) out[id] = handler;
+      return true;
+    });
+    return true;
+  });
+  return out;
+}
+
 bool sample_has_idr(const uint8_t* s, size_t n) {
   for (size_t i = 0; i + 3 < n; ++i)
     if (s[i] == 0 && s[i + 1] == 0 && s[i + 2] == 1) {

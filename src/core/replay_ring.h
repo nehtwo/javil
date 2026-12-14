@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <optional>
 #include <vector>
 
 namespace javil {
@@ -25,6 +26,9 @@ class ReplayRing {
   // Pieces to delete now: the oldest ones while the rest (excluding the live piece) still cover keep_video_units.
   // Returns nothing while held. Returned pieces are removed from the ring.
   std::vector<ReplayPiece> evict();
+  // Removes and returns the oldest piece regardless of keep (for a byte cap). Nothing while held or when only the
+  // live piece is left.
+  std::optional<ReplayPiece> evict_oldest();
   void hold(bool on);  // while a save copies pieces
   const std::deque<ReplayPiece>& pieces() const { return pieces_; }
   uint64_t evicted_video() const { return evicted_video_; }

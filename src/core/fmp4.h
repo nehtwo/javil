@@ -40,6 +40,9 @@ bool shift_offsets(uint8_t* moof, size_t n, int64_t delta);
 // Timescale per track id from the header's moov (mdhd). Empty if not found.
 std::map<uint32_t, uint32_t> track_timescales(const uint8_t* header, size_t n);
 
+// Handler fourcc ('vide', 'soun', ...) per track id from the header's moov (hdlr). Empty if not found.
+std::map<uint32_t, uint32_t> track_handlers(const uint8_t* header, size_t n);
+
 // First IDR in an Annex-B sample: a 00 00 01 start code followed by a NAL whose (byte & 0x1f) == 5.
 bool sample_has_idr(const uint8_t* sample, size_t n);
 
