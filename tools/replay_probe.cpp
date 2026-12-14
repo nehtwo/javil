@@ -235,6 +235,9 @@ HRESULT run(Source& e, RingStream* ring, uint32_t seconds, uint32_t hold_at) {
   bool stepped = false;
   const javil::EncodeChoice want{{int(kW), int(kH)}, int(kFps), javil::Quality::Standard};
   HR(enc.open(e.gpu, target, want.out, want, true, opt, stepped));
+  QWORD pos = ~QWORD(0);
+  check(SUCCEEDED(ring->GetCurrentPosition(&pos)) && pos == 0, "stream still at 0 after open");
+  if (pos == 0) std::printf("pos_after_open=0 ok\n");
   check(!stepped && enc.hardware() && enc.audio_stream() != DWORD(-1) && !enc.audio_refused(),
         "encoder: hardware, no step down, audio kept");
   constexpr UINT32 kAudioPerFrame = kRate / kFps;
@@ -423,6 +426,35 @@ HRESULT check_write_failure(const std::wstring& dir) {
   return S_OK;
 }
 
+// An oversized choice, hardware only, into a fresh stream: opens (stepped or not) or is refused; only reported.
+HRESULT check_stepdown(const std::wstring& dir, Source& e) {
+  const std::wstring sub = dir + L"\\stepdown";
+  CreateDirectoryW(sub.c_str(), nullptr);
+  ComPtr<RingStream> ring;
+  HR(javil::replay::create_ring_stream(sub, 20.0, 10.0, 0, ring));
+  {
+    javil::video::Encoder enc;
+    javil::video::EncoderTarget target;
+    target.fragmented = ring.Get();
+    javil::video::EncoderOptions opt;
+    opt.allow_software = false;
+    opt.gop_frames = int(kFps);
+    const javil::EncodeChoice want{{8192, 4320}, int(kFps), javil::Quality::Standard};
+    bool stepped = false;
+    const HRESULT hr = enc.open(e.gpu, target, want.out, want, true, opt, stepped);
+    if (SUCCEEDED(hr))
+      std::printf("stepdown stepped=%d choice=%dx%d ok\n", stepped ? 1 : 0, enc.choice().out.w, enc.choice().out.h);
+    else
+      std::printf("stepdown refused 0x%08lx\n", static_cast<unsigned long>(hr));
+    enc.abandon();
+  }
+  ring->delete_all();
+  ring.Reset();
+  empty_dir(sub);
+  RemoveDirectoryW(sub.c_str());
+  return S_OK;
+}
+
 HRESULT probe() {
   const std::wstring dir = probe_dir();
   CreateDirectoryW(dir.c_str(), nullptr);
@@ -483,6 +515,7 @@ HRESULT probe() {
     std::printf("cap pieces=%zu %s\n", n, g_ok && n == 1 ? "ok" : "FAIL");
     if (n != 1) g_ok = false;
   }
+  HR(check_stepdown(dir, e));
   HR(check_raw(dir));
   HR(check_bad_size(dir));
   HR(check_write_failure(dir));

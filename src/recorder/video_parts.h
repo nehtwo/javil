@@ -195,7 +195,7 @@ class Encoder {
   // same choice is opened again without it and audio stays off (audio_refused()). The first time BeginWriting fails
   // with audio on, the same choice is also tried once without audio: if that works, audio was the cause
   // (audio_refused()); if not, stepping down goes on with audio. A fragmented stream cannot be rewound: once a
-  // refused writer has put bytes into it, the choices that follow are not tried and the refusal is returned.
+  // refused writer has put bytes into it, the choices that follow fail with MF_E_INVALIDREQUEST.
   HRESULT open(const Gpu& gpu, const EncoderTarget& target, Size src, EncodeChoice want, bool audio,
                const EncoderOptions& opt, bool& stepped);
   EncodeChoice choice() const { return choice_; }
@@ -229,6 +229,7 @@ class Encoder {
   ComPtr<IMFDXGIDeviceManager> manager_;
   UINT reset_token_ = 0;
   ComPtr<IMFSinkWriter> writer_;
+  ComPtr<IMFMediaSink> sink_;  // fragmented target only; shut down by abandon()
   DWORD stream_ = 0;
   DWORD audio_stream_ = DWORD(-1);
   bool audio_refused_ = false;

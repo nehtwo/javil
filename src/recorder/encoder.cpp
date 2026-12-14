@@ -116,6 +116,10 @@ Encoder::~Encoder() { abandon(); }
 
 void Encoder::abandon() {
   writer_.Reset();
+  if (sink_) {  // the writer does not shut down a sink it was made from
+    sink_->Shutdown();
+    sink_.Reset();
+  }
   // The writer is gone, so every sample comes back to its slot; wait briefly so the frames are freed now.
   std::lock_guard lock(mu_);
   for (int waited = 0; waited < 500; ++waited) {
@@ -131,6 +135,19 @@ HRESULT Encoder::try_open(const EncoderTarget& target, int gop_frames, EncodeCho
                           Refused& refused) {
   refused = Refused::Video;
   writer_.Reset();
+  // A fragmented stream that already holds bytes cannot be rewound for another writer.
+  if (target.fragmented) {
+    QWORD used = 0;
+    if (SUCCEEDED(target.fragmented->GetCurrentPosition(&used)) && used != 0) return MF_E_INVALIDREQUEST;
+  }
+  // Shuts the sink down unless the attempt succeeded; declared before the writer, so the writer goes first.
+  struct SinkGuard {
+    ComPtr<IMFMediaSink> sink;
+    bool keep = false;
+    ~SinkGuard() {
+      if (sink && !keep) sink->Shutdown();
+    }
+  } guard;
   ComPtr<IMFAttributes> attrs;
   HRESULT hr = MFCreateAttributes(&attrs, 4);
   if (FAILED(hr)) return hr;
@@ -153,7 +170,7 @@ HRESULT Encoder::try_open(const EncoderTarget& target, int gop_frames, EncodeCho
         return hr;
       if (FAILED(hr = audio_out->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24000))) return hr;
     }
-    ComPtr<IMFMediaSink> sink;
+    ComPtr<IMFMediaSink>& sink = guard.sink;
     if (FAILED(hr = MFCreateFMPEG4MediaSink(target.fragmented, out.Get(), audio_out.Get(), &sink))) {
       // Video or audio refused the sink: told apart like a BeginWriting failure, by one try without audio.
       if (audio) refused = Refused::BeginWriting;
@@ -201,6 +218,8 @@ HRESULT Encoder::try_open(const EncoderTarget& target, int gop_frames, EncodeCho
     return hr;
   }
   refused = Refused::Nothing;
+  guard.keep = true;
+  sink_ = std::move(guard.sink);
   writer_ = std::move(w);
   stream_ = stream;
   audio_stream_ = audio_stream;
@@ -216,15 +235,11 @@ HRESULT Encoder::open(const Gpu& gpu, const EncoderTarget& target, Size src, Enc
   stepped = false;
   audio_refused_ = false;
   bool begin_retried = false;
-  HRESULT last = MF_E_TOPO_CODEC_NOT_FOUND;  // the newest refusal
   const auto clean = [&] {  // a refused writer can leave an empty file behind
     if (!target.fragmented) DeleteFileW(target.path.c_str());
   };
   // One writer for `c`, telling an audio refusal from a video one. Leaves no file behind on failure.
   const auto attempt = [&](EncodeChoice c, bool hardware) {
-    // A stream that already holds bytes cannot be rewound for another writer.
-    QWORD used = 0;
-    if (target.fragmented && SUCCEEDED(target.fragmented->GetCurrentPosition(&used)) && used != 0) return last;
     Refused refused = Refused::Nothing;
     HRESULT r = try_open(target, opt.gop_frames, c, hardware, audio, refused);
     if (refused == Refused::AudioStream) {  // the audio stream, not the video: the same writer without it, no audio
@@ -243,7 +258,6 @@ HRESULT Encoder::open(const Gpu& gpu, const EncoderTarget& target, Size src, Enc
       }
     }
     if (FAILED(r)) clean();
-    last = r;
     return r;
   };
   // Hardware: a choice the encoder refuses for what it is (is_encoder_capability_error) is first retried at a size
