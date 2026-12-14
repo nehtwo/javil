@@ -4,7 +4,8 @@
 # a moving box) and loops a sine tone, runs `javil.exe --replay-test` on that process with a 1 minute buffer and a
 # save after 70 s, then checks the clip with javil_probe: 59.9 s up to a minute plus one keyframe gap (never short of
 # the minute), starting with a keyframe, a sound track that is not silent, a picture that still moves late in the
-# clip, and the buffer folder gone.
+# clip, and the buffer folder gone. If the Windows volume mixer has the stand-in's app muted or near 0 (read from its
+# audio session, never changed), it says so and skips the sound check.
 # Pass 2 closes the stand-in's window at 20 s and opens a new one in the same process; the replay must follow it
 # (otherwise the last frame would repeat to the end and the late frames would match). Prints `pass 1 ok` / `pass 2 ok`
 # (or FAIL lines) and exits 1 on any failure. Pass 1 also starts a second replay on the same process while the first
@@ -69,6 +70,85 @@ while ($sw.Elapsed.TotalSeconds -lt $Seconds) {
 $player.Stop(); $form.Close()
 '@
 
+# Reads (never changes) the volume and mute of the audio session that belongs to a process on the default speakers.
+try {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class SessionVolume {
+    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumerator { }
+    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMMDeviceEnumerator {
+        [PreserveSig] int EnumAudioEndpoints(int flow, int mask, out IntPtr devices);
+        [PreserveSig] int GetDefaultAudioEndpoint(int flow, int role, out IMMDevice device);
+    }
+    [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMMDevice {
+        [PreserveSig] int Activate(ref Guid iid, int ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o);
+    }
+    [ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioSessionManager2 {
+        [PreserveSig] int GetAudioSessionControl(IntPtr g, int f, out IntPtr c);
+        [PreserveSig] int GetSimpleAudioVolume(IntPtr g, int f, out IntPtr v);
+        [PreserveSig] int GetSessionEnumerator(out IAudioSessionEnumerator e);
+    }
+    [ComImport, Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioSessionEnumerator {
+        [PreserveSig] int GetCount(out int count);
+        [PreserveSig] int GetSession(int index, out IAudioSessionControl2 session);
+    }
+    [ComImport, Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioSessionControl2 {
+        [PreserveSig] int GetState(out int state);
+        [PreserveSig] int GetDisplayName(out IntPtr n);
+        [PreserveSig] int SetDisplayName(IntPtr n, IntPtr c);
+        [PreserveSig] int GetIconPath(out IntPtr p);
+        [PreserveSig] int SetIconPath(IntPtr p, IntPtr c);
+        [PreserveSig] int GetGroupingParam(out Guid g);
+        [PreserveSig] int SetGroupingParam(IntPtr g, IntPtr c);
+        [PreserveSig] int RegisterAudioSessionNotification(IntPtr n);
+        [PreserveSig] int UnregisterAudioSessionNotification(IntPtr n);
+        [PreserveSig] int GetSessionIdentifier(out IntPtr id);
+        [PreserveSig] int GetSessionInstanceIdentifier(out IntPtr id);
+        [PreserveSig] int GetProcessId(out int pid);
+    }
+    [ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface ISimpleAudioVolume {
+        [PreserveSig] int SetMasterVolume(float level, IntPtr c);
+        [PreserveSig] int GetMasterVolume(out float level);
+        [PreserveSig] int SetMute(bool mute, IntPtr c);
+        [PreserveSig] int GetMute(out bool mute);
+    }
+    // True when the process has an audio session; volume is 0..1.
+    public static bool Read(int pid, out float volume, out bool muted) {
+        volume = 1; muted = false;
+        IMMDeviceEnumerator en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+        IMMDevice dev; if (en.GetDefaultAudioEndpoint(0, 0, out dev) != 0) return false;
+        Guid iid = typeof(IAudioSessionManager2).GUID; object o;
+        if (dev.Activate(ref iid, 23, IntPtr.Zero, out o) != 0) return false;
+        IAudioSessionEnumerator list; if (((IAudioSessionManager2)o).GetSessionEnumerator(out list) != 0) return false;
+        int count; list.GetCount(out count);
+        for (int i = 0; i < count; i++) {
+            IAudioSessionControl2 c; if (list.GetSession(i, out c) != 0) continue;
+            int p; if (c.GetProcessId(out p) != 0 || p != pid) continue;
+            ISimpleAudioVolume v = (ISimpleAudioVolume)c;
+            if (v.GetMasterVolume(out volume) != 0 || v.GetMute(out muted) != 0) return false;
+            return true;
+        }
+        return false;
+    }
+}
+'@
+} catch { }
+
+function Test-StandInMuted([int]$processId) {
+    try {
+        $vol = [single]1; $mute = $false
+        if (-not [SessionVolume]::Read($processId, [ref]$vol, [ref]$mute)) { return $false }
+        return ($mute -or $vol -lt 0.05)
+    } catch { return $false }
+}
+
 function Invoke-Pass([int]$n, [int]$recreate) {
     $dir = Join-Path $root "pass$n"
     New-Item -ItemType Directory -Force $dir | Out-Null
@@ -84,7 +164,11 @@ function Invoke-Pass([int]$n, [int]$recreate) {
         $deadline = (Get-Date).AddSeconds(30)
         while (-not (Test-Path $ready) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
         if (-not (Test-Path $ready)) { throw 'the stand-in did not start' }
-        Start-Sleep -Seconds 1
+        Start-Sleep -Seconds 2
+        $muted = Test-StandInMuted $game.Id
+        if ($muted) {
+            Write-Host "pass ${n}: the stand-in's sound is muted in the Windows volume mixer (Windows PowerShell); unmute it to check sound"
+        }
         $javil = Start-Process -FilePath $Exe -PassThru -NoNewWindow -RedirectStandardOutput $out -ArgumentList @(
             '--replay-test', '--pid', "$($game.Id)", '--minutes', '1', '--buffer', "`"$buffer`"", '--save-after', '70',
             '--out', "`"$clip`"")
@@ -128,7 +212,7 @@ function Invoke-Pass([int]$n, [int]$recreate) {
                      ForEach-Object { [double]($_ -split ' ')[2] })
             $loud = @($rms | Where-Object { $_ -gt 0.01 }).Count
             Write-Host "pass ${n}: $loud of $($rms.Count) seconds of sound above 0.01 rms"
-            if ($loud -lt [Math]::Max(1, $rms.Count / 2)) { $fail += 'the sound is mostly silent' }
+            if (-not $muted -and $loud -lt [Math]::Max(1, $rms.Count / 2)) { $fail += 'the sound is mostly silent' }
             # Late in the clip (in pass 2, well after the new window came) the box still moves: frames differ.
             $hashes = @(foreach ($t in 40000, 40500, 41300) {
                 $png = Join-Path $dir "frame-$t.png"
