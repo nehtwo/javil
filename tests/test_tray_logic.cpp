@@ -162,7 +162,7 @@ TEST(tray_save_replay_key_routes_to_the_replay) {
   CHECK(!c.on(CaptureHotkey{HotkeyAction::Region}).empty());
   TrayController r;
   r.on(ReplaySettingChanged{true}); r.on(GameFront{100, L"Game"}); r.on(ReplayState{kReplayRunning});
-  CHECK(r.on(CaptureHotkey{HotkeyAction::SaveReplay}) == std::vector<TrayAction>{SendSaveReplay{}});
+  CHECK(r.on(CaptureHotkey{HotkeyAction::SaveReplay}) == std::vector<TrayAction>{SendSaveReplay{}, StartReplaySaveTimer{}});
 }
 // ---- instant replay ----
 
@@ -267,10 +267,10 @@ TEST(tray_no_resume_when_game_gone) {
 }
 TEST(tray_save_replay_sends) {
   auto c = replay_running();
-  CHECK(c.on(SaveReplayHotkey{}) == std::vector<TrayAction>{SendSaveReplay{}});
+  CHECK(c.on(SaveReplayHotkey{}) == std::vector<TrayAction>{SendSaveReplay{}, StartReplaySaveTimer{}});
   CHECK(c.on(SaveReplayHotkey{}).empty());  // a save is in flight: ignored
   c.on(ReplaySaved{saved_ok()});
-  CHECK(c.on(SaveReplayHotkey{}) == std::vector<TrayAction>{SendSaveReplay{}});
+  CHECK(c.on(SaveReplayHotkey{}) == std::vector<TrayAction>{SendSaveReplay{}, StartReplaySaveTimer{}});
 }
 TEST(tray_save_replay_none_running) {
   TrayController c;
@@ -282,7 +282,7 @@ TEST(tray_save_replay_before_running) {
   c.on(ReplayHello{});
   CHECK(c.on(SaveReplayHotkey{}) == std::vector<TrayAction>{NotifyNoReplay{}});
   c.on(ReplayState{kReplayRunning});
-  CHECK(c.on(SaveReplayHotkey{}) == std::vector<TrayAction>{SendSaveReplay{}});
+  CHECK(c.on(SaveReplayHotkey{}) == std::vector<TrayAction>{SendSaveReplay{}, StartReplaySaveTimer{}});
 }
 TEST(tray_save_replay_while_paused) {
   auto c = replay_running();
@@ -320,7 +320,7 @@ TEST(tray_replay_saved_notifies) {
   CHECK(c.on(ReplaySaved{r}) == std::vector<TrayAction>{NotifyReplaySaved{to_saved_info(r)}});
   RecordResultMsg none{}; none.warnings = RecorderFailed | NothingBuffered;
   c.on(SaveReplayHotkey{});
-  CHECK(c.on(ReplaySaved{none}) == std::vector<TrayAction>{NotifyNoReplay{}});
+  CHECK(c.on(ReplaySaved{none}) == std::vector<TrayAction>{NotifyNoReplay{true}});
   RecordResultMsg full{}; full.warnings = RecorderFailed | DiskFull;
   c.on(SaveReplayHotkey{});
   CHECK(c.on(ReplaySaved{full}) == std::vector<TrayAction>{NotifyReplayFailed{RecorderFailed | DiskFull}});
@@ -458,37 +458,50 @@ TEST(tray_game_left_front_never_stops_the_replay) {
   auto c = replay_running();
   CHECK(c.on(GameLeftFront{}).empty());
   CHECK(c.replay_child());
-  CHECK(c.on(SaveReplayHotkey{}) == std::vector<TrayAction>{SendSaveReplay{}});
+  CHECK(c.on(SaveReplayHotkey{}) == std::vector<TrayAction>{SendSaveReplay{}, StartReplaySaveTimer{}});
 }
-TEST(tray_dropped_game_stops_the_replay_until_it_exits) {
+TEST(tray_excluded_game_frees_the_slot) {  // the tray feeds GameExited when a reload drops the tracked game
   auto c = replay_running();
-  auto out = c.on(TrackedGameDropped{});
+  auto out = c.on(GameExited{});
   CHECK(has(out, SendReplayStop{}));
-  CHECK(has(out, StartReplayStopTimer{}));
-  CHECK(!has(c.on(ReplayExited{}), SpawnReplay{100}));  // no respawn for that process
-  CHECK(c.on(GameFront{100, L"Game"}).empty());
-  c.on(GameLeftFront{});
-  CHECK(c.on(GameFront{100, L"Game"}).empty());           // nor after it comes back to the front
-  CHECK(c.on(ReplaySettingsReloaded{}).empty());          // nor on a later reload
-  c.on(GameExited{});
-  CHECK(has(c.on(GameFront{100, L"Game"}), SpawnReplay{100}));  // a new process (a reused pid) starts again
+  CHECK(c.on(GameFront{200, L"Other"}).empty());  // the old child is still on its way out
+  CHECK(has(c.on(ReplayExited{}), SpawnReplay{200}));
+  auto d = replay_running();
+  d.on(GameExited{});
+  d.on(ReplayExited{});
+  CHECK(has(d.on(GameFront{200, L"Other"}), SpawnReplay{200}));
 }
-TEST(tray_dropped_game_while_saving_waits_for_the_save) {
+TEST(tray_save_timeout_fails_the_save) {
   auto c = replay_running();
   c.on(SaveReplayHotkey{});
-  CHECK(c.save_in_flight());
-  auto out = c.on(TrackedGameDropped{});
-  CHECK(has(out, SendReplayStop{}));
-  CHECK(!has(out, StartReplayStopTimer{}));  // no kill while a save is in flight
-  CHECK(has(c.on(ReplaySaved{saved_ok()}), StartReplayStopTimer{}));
+  CHECK(c.on(ReplaySaveTimeout{}) == std::vector<TrayAction>{NotifyReplayFailed{RecorderFailed}});
   CHECK(!c.save_in_flight());
+  CHECK(c.on(ReplaySaveTimeout{}).empty());  // stale
+  CHECK((c.on(SaveReplayHotkey{}) == std::vector<TrayAction>{SendSaveReplay{}, StartReplaySaveTimer{}}));  // a new save
 }
-TEST(tray_dropped_without_a_game_or_child) {
-  TrayController c;
-  CHECK(c.on(TrackedGameDropped{}).empty());  // nothing tracked
-  c.on(GameFront{100, L"Game"});               // replay off: tracked, no child
-  CHECK(c.on(TrackedGameDropped{}).empty());
-  CHECK(c.on(ReplaySettingChanged{true}).empty());  // switching on does not start it for that game
-  c.on(GameExited{});
-  CHECK(has(c.on(GameFront{200, L"Other"}), SpawnReplay{200}));
+TEST(tray_save_timeout_while_stopping_kills) {
+  auto c = replay_running();
+  c.on(SaveReplayHotkey{});
+  c.on(CaptureHotkey{HotkeyAction::Region});  // Stop, no kill timer while saving
+  auto out = c.on(ReplaySaveTimeout{});
+  CHECK(has(out, NotifyReplayFailed{RecorderFailed}));
+  CHECK(has(out, KillReplay{}));
+  CHECK(has(out, SpawnRecorder{"region"}));
+  auto e = c.on(ReplayExited{});
+  CHECK(!has(e, SpawnRecorder{"region"}) && !has(e, SpawnReplay{100}));  // the recording already started
+}
+TEST(tray_save_timeout_after_saved_is_stale) {
+  auto c = replay_running();
+  c.on(SaveReplayHotkey{});
+  c.on(ReplaySaved{saved_ok()});
+  CHECK(c.on(ReplaySaveTimeout{}).empty());
+}
+TEST(tray_exit_during_a_save_notifies_failed) {
+  auto c = replay_running();
+  c.on(SaveReplayHotkey{});
+  CHECK(has(c.on(ReplayExited{}), NotifyReplayFailed{RecorderFailed}));
+  auto d = replay_running();
+  d.on(SaveReplayHotkey{});
+  d.on(ReplaySaved{saved_ok()});
+  CHECK(!has(d.on(ReplayExited{}), NotifyReplayFailed{RecorderFailed}));
 }

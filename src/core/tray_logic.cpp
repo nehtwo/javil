@@ -125,12 +125,7 @@ std::vector<TrayAction> TrayController::on(const TrayEvent& e) {
     nogpu_blocked_ = false;
     return try_start();  // with a child still on its way out, ReplayExited starts again
   }
-  if (std::holds_alternative<TrackedGameDropped>(e)) {  // the game handle stays: GameExited still ends it
-    if (!game_known_) return {};
-    dropped_blocked_ = true;
-    dropped_pid_ = game_pid_;
-    return stop_child();
-  }
+  if (std::holds_alternative<ReplaySaveTimeout>(e)) return save_timeout();
   if (std::holds_alternative<ReplaySettingsReloaded>(e)) {
     nogpu_blocked_ = false;
     if (!replay_on_) return {};
@@ -186,7 +181,6 @@ std::vector<TrayAction> TrayController::try_start() {
   if (nogpu_blocked_ || failed_count_ >= 2) return {};
   if (cant_blocked_ && cant_pid_ == game_pid_) return {};
   if (disk_blocked_ && disk_pid_ == game_pid_) return {};
-  if (dropped_blocked_ && dropped_pid_ == game_pid_) return {};
   child_ = true;
   child_pid_ = game_pid_;
   child_name_ = game_name_;
@@ -211,7 +205,7 @@ std::vector<TrayAction> TrayController::game_front(const GameFront& g) {
 
 std::vector<TrayAction> TrayController::game_exited() {
   game_known_ = focus_lost_ = false;
-  cant_blocked_ = disk_blocked_ = dropped_blocked_ = false;
+  cant_blocked_ = disk_blocked_ = false;
   failed_count_ = 0;
   std::vector<TrayAction> out = stop_child();  // the child also exits on its own; a second Stop is harmless
   set_tooltip(out, {});
@@ -259,7 +253,7 @@ std::vector<TrayAction> TrayController::replay_saved(const RecordResultMsg& m) {
   if (m.ok) {
     out.push_back(NotifyReplaySaved{to_saved_info(m)});
   } else if (m.warnings & NothingBuffered) {
-    out.push_back(NotifyNoReplay{});
+    out.push_back(NotifyNoReplay{true});
   } else {
     out.push_back(NotifyReplayFailed{m.warnings});
   }
@@ -277,9 +271,20 @@ std::vector<TrayAction> TrayController::replay_timeout() {
   return out;
 }
 
+std::vector<TrayAction> TrayController::save_timeout() {
+  if (!save_in_flight_) return {};  // stale: the save ended
+  save_in_flight_ = false;
+  std::vector<TrayAction> out{NotifyReplayFailed{RecorderFailed}};
+  if (child_ && stopping_) {  // it was only waiting for this save to exit
+    for (auto& a : replay_timeout()) out.push_back(std::move(a));
+  }
+  return out;
+}
+
 std::vector<TrayAction> TrayController::replay_exited() {
   if (!child_) return {};
   std::vector<TrayAction> out;
+  if (save_in_flight_) out.push_back(NotifyReplayFailed{RecorderFailed});  // it ended without a word on the save
   uint32_t state = last_state_;
   if (!state && !stopping_) state = kReplayFailed;  // an unexpected exit with no word
   if (state == kReplayCantCapture) {
@@ -309,7 +314,7 @@ std::vector<TrayAction> TrayController::save_replay() {
   if (save_in_flight_) return {};
   if (!child_ || !child_running_ || stopping_) return {NotifyNoReplay{}};
   save_in_flight_ = true;
-  return {SendSaveReplay{}};
+  return {SendSaveReplay{}, StartReplaySaveTimer{}};
 }
 
 std::vector<TrayAction> TrayController::capture(HotkeyAction a) {

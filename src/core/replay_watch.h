@@ -7,6 +7,8 @@
 #include <string_view>
 #include <vector>
 
+#include "core/settings.h"
+
 namespace javil {
 
 // replay_seen.txt is UTF-8, one path per line, CRLF; a UTF-16LE file with a BOM also reads.
@@ -42,6 +44,22 @@ struct FrontEdge {
   PollStep step(uint32_t tracked_pid, uint32_t front_pid);
 };
 
+// After a settings reload: the tracked game no longer counts. Decided from the lists only (never a new folder scan):
+// it is now excluded, or it was a game only by being added and is no longer added. `in_library`: the exe lay under a
+// library folder (and was no redistributable) when it was tracked. Added wins over excluded, as in classify_game.
+bool tracked_game_dropped(const std::vector<std::wstring>& added, const std::vector<std::wstring>& excluded,
+                          std::wstring_view exe, bool in_library);
+
+// The replay process reads these at its start (length, mic, fps, quality, resolution cap, mic device, save folder,
+// chime and its volume): a reload restarts it only when one of them changed.
+bool replay_settings_differ(const Settings& a, const Settings& b);
+
+// A replay save's temporary file, left when the process was killed mid-save:
+// "javil_YYYY-MM-DD_HH-MM-SS replay.mp4.part" or "... replay_<n>.mp4.part" (any case). Nothing else matches.
+bool is_replay_part_name(std::wstring_view name);
+// Deletes the matching files directly in `dir` (not in subfolders).
+void delete_replay_parts(const std::wstring& dir);
+
 // Library folders are rebuilt at most once a minute while polls find no game.
 inline constexpr uint64_t kRulesRebuildMs = 60000;
 bool rules_rebuild_due(uint64_t now_ms, uint64_t built_ms);
@@ -53,7 +71,7 @@ uint64_t quit_wait_ms(bool save_in_flight, int replay_minutes);
 
 std::wstring replay_saved_title();  // REPLAY SAVED
 std::wstring no_replay_title();     // NO REPLAY RUNNING
-std::wstring no_replay_body(bool replay_on);
+std::wstring no_replay_body(bool replay_on, bool nothing_buffered = false);
 // A failed save: DiskFull -> NOT ENOUGH DISK SPACE, else REPLAY NOT SAVED.
 std::wstring replay_failed_title(uint32_t warnings);
 std::wstring replay_failed_body(uint32_t warnings);

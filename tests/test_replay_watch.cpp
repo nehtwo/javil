@@ -77,10 +77,86 @@ TEST(replay_watch_notification_copy) {
   CHECK(no_replay_body(true) == L"No game is being recorded right now.");
   CHECK(!no_replay_body(false).empty());
   CHECK(no_replay_body(true) != no_replay_body(false));
+  CHECK(no_replay_body(true, true) == L"Nothing is buffered yet.");
   CHECK(replay_failed_title(RecorderFailed | DiskFull) == L"NOT ENOUGH DISK SPACE");
   CHECK(replay_failed_title(RecorderFailed | WriteFailed) == L"REPLAY NOT SAVED");
   CHECK(replay_failed_title(RecorderFailed | SaveFailed) == L"REPLAY NOT SAVED");
   CHECK(!replay_failed_body(RecorderFailed | DiskFull).empty());
   CHECK(replay_failed_body(RecorderFailed | SaveFailed) != replay_failed_body(RecorderFailed | WriteFailed));
   CHECK(!replay_failed_body(0).empty());
+}
+
+TEST(replay_watch_tracked_game_dropped_from_the_lists) {
+  const std::wstring exe = L"D:\\Lib\\common\\Game\\game.exe";
+  CHECK(!tracked_game_dropped({}, {}, exe, true));                          // a library game, nothing changed
+  CHECK(tracked_game_dropped({}, {L"d:/lib/common/game/GAME.exe"}, exe, true));  // now excluded
+  CHECK(tracked_game_dropped({}, {}, exe, false));                          // was only added, no longer is
+  CHECK(!tracked_game_dropped({L"D:\\LIB\\common\\game\\game.exe"}, {}, exe, false));  // still added
+  CHECK(!tracked_game_dropped({exe}, {exe}, exe, true));                    // added wins over excluded
+  CHECK(!tracked_game_dropped({}, {L"D:\\Lib\\common\\Game\\other.exe"}, exe, true));
+}
+
+TEST(replay_watch_settings_the_replay_reads) {
+  const Settings base = default_settings();
+  CHECK(!replay_settings_differ(base, base));
+  auto changed = [&](auto edit) {
+    Settings s = base;
+    edit(s);
+    return replay_settings_differ(base, s);
+  };
+  CHECK(changed([](Settings& s) { s.replay_minutes = 20; }));
+  CHECK(changed([](Settings& s) { s.replay_mic = !s.replay_mic; }));
+  CHECK(changed([](Settings& s) { s.fps = 30; }));
+  CHECK(changed([](Settings& s) { s.quality = Quality::Max; }));
+  CHECK(changed([](Settings& s) { s.resolution = ResolutionCap::P720; }));
+  CHECK(changed([](Settings& s) { s.mic_device = L"device"; }));
+  CHECK(changed([](Settings& s) { s.save_dir = L"X:\\clips"; }));
+  CHECK(changed([](Settings& s) { s.chime = !s.chime; }));
+  CHECK(changed([](Settings& s) { s.chime_volume = 5; }));
+  // Read by recordings only, or by the tray: no restart.
+  CHECK(!changed([](Settings& s) { s.replay = !s.replay; }));
+  CHECK(!changed([](Settings& s) { s.mic = !s.mic; }));
+  CHECK(!changed([](Settings& s) { s.encoder = VideoEncoder::Cpu; }));
+  CHECK(!changed([](Settings& s) { s.camera = !s.camera; }));
+  CHECK(!changed([](Settings& s) { s.theme = ThemeId(1); }));
+  CHECK(!changed([](Settings& s) { s.replay_games = {L"C:\\a.exe"}; }));
+  CHECK(!changed([](Settings& s) { s.replay_excluded = {L"C:\\a.exe"}; }));
+}
+
+TEST(replay_watch_part_names) {
+  CHECK(is_replay_part_name(L"javil_2026-12-14_18-05-09 replay.mp4.part"));
+  CHECK(is_replay_part_name(L"javil_2026-12-14_18-05-09 replay_2.mp4.part"));
+  CHECK(is_replay_part_name(L"javil_2026-12-14_18-05-09 replay_12.mp4.part"));
+  CHECK(is_replay_part_name(L"JAVIL_2026-12-14_18-05-09 REPLAY.MP4.PART"));
+  CHECK(!is_replay_part_name(L"javil_2026-12-14_18-05-09.mp4.part"));         // a recording's
+  CHECK(!is_replay_part_name(L"javil_2026-12-14_18-05-09 replay.mp4"));       // the finished clip
+  CHECK(!is_replay_part_name(L"javil_2026-12-14_18-05-09 replay_.mp4.part"));
+  CHECK(!is_replay_part_name(L"javil_2026-12-14_18-05-09 replay_2x.mp4.part"));
+  CHECK(!is_replay_part_name(L"javil_2026-12-1X_18-05-09 replay.mp4.part"));
+  CHECK(!is_replay_part_name(L"other_2026-12-14_18-05-09 replay.mp4.part"));
+  CHECK(!is_replay_part_name(L"javil_2026-12-14_18-05-09 replays.mp4.part"));
+  CHECK(!is_replay_part_name(L"x javil_2026-12-14_18-05-09 replay.mp4.part"));
+  CHECK(!is_replay_part_name(L""));
+}
+
+TEST(replay_watch_delete_parts_leaves_other_files) {
+  const std::wstring dir = javil_test::tmp_path(L"parts");
+  CHECK(CreateDirectoryW(dir.c_str(), nullptr));
+  const auto touch = [&](const wchar_t* name) {
+    const HANDLE h = CreateFileW((dir + L"\\" + name).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+  };
+  const auto exists = [&](const wchar_t* name) {
+    return GetFileAttributesW((dir + L"\\" + name).c_str()) != INVALID_FILE_ATTRIBUTES;
+  };
+  const wchar_t* gone[] = {L"javil_2026-12-14_18-05-09 replay.mp4.part", L"javil_2026-12-14_18-05-09 replay_3.mp4.part"};
+  const wchar_t* kept[] = {L"javil_2026-12-14_18-05-09.mp4.part", L"javil_2026-12-14_18-05-09 replay.mp4",
+                           L"notes.part", L"clip.mp4"};
+  for (auto n : gone) touch(n);
+  for (auto n : kept) touch(n);
+  delete_replay_parts(dir);
+  for (auto n : gone) CHECK(!exists(n));
+  for (auto n : kept) CHECK(exists(n));
+  for (auto n : kept) DeleteFileW((dir + L"\\" + n).c_str());
+  RemoveDirectoryW(dir.c_str());
 }

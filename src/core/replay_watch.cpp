@@ -3,6 +3,8 @@
 #include <windows.h>
 #include <shlobj.h>
 
+#include <cwctype>
+
 #include "core/format.h"
 #include "core/game_detect.h"
 
@@ -89,6 +91,56 @@ std::wstring replay_seen_path() {
   return out.empty() ? out : out + L"\\javil\\replay_seen.txt";
 }
 
+bool tracked_game_dropped(const std::vector<std::wstring>& added, const std::vector<std::wstring>& excluded,
+                          std::wstring_view exe, bool in_library) {
+  const std::wstring e = normalize_exe(exe);
+  for (const std::wstring& a : added)
+    if (normalize_exe(a) == e) return false;
+  for (const std::wstring& x : excluded)
+    if (normalize_exe(x) == e) return true;
+  return !in_library;
+}
+
+bool replay_settings_differ(const Settings& a, const Settings& b) {
+  return a.replay_minutes != b.replay_minutes || a.replay_mic != b.replay_mic || a.fps != b.fps ||
+         a.quality != b.quality || a.resolution != b.resolution || a.mic_device != b.mic_device ||
+         a.save_dir != b.save_dir || a.chime != b.chime || a.chime_volume != b.chime_volume;
+}
+
+bool is_replay_part_name(std::wstring_view n) {
+  // javil_YYYY-MM-DD_HH-MM-SS  (25 characters), then " replay", an optional "_<digits>", ".mp4.part".
+  constexpr std::wstring_view kShape = L"javil_0000-00-00_00-00-00";
+  if (n.size() < kShape.size()) return false;
+  for (size_t i = 0; i < kShape.size(); ++i) {
+    const wchar_t c = n[i], k = kShape[i];
+    if (k == L'0' ? !(c >= L'0' && c <= L'9') : towlower(c) != k) return false;
+  }
+  std::wstring rest(n.substr(kShape.size()));
+  for (auto& c : rest) c = wchar_t(towlower(c));
+  constexpr std::wstring_view kTag = L" replay", kExt = L".mp4.part";
+  if (rest.size() < kTag.size() + kExt.size() || rest.compare(0, kTag.size(), kTag) != 0 ||
+      rest.compare(rest.size() - kExt.size(), kExt.size(), kExt) != 0)
+    return false;
+  const std::wstring_view bump = std::wstring_view(rest).substr(kTag.size(), rest.size() - kTag.size() - kExt.size());
+  if (bump.empty()) return true;
+  if (bump.size() < 2 || bump[0] != L'_') return false;
+  for (size_t i = 1; i < bump.size(); ++i)
+    if (bump[i] < L'0' || bump[i] > L'9') return false;
+  return true;
+}
+
+void delete_replay_parts(const std::wstring& dir) {
+  if (dir.empty()) return;
+  WIN32_FIND_DATAW fd;
+  const HANDLE h = FindFirstFileW((dir + L"\\*.part").c_str(), &fd);
+  if (h == INVALID_HANDLE_VALUE) return;
+  do {
+    if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && is_replay_part_name(fd.cFileName))
+      DeleteFileW((dir + L"\\" + fd.cFileName).c_str());
+  } while (FindNextFileW(h, &fd));
+  FindClose(h);
+}
+
 PollStep FrontEdge::step(uint32_t tracked_pid, uint32_t front_pid) {
   if (front_pid != 0 && (tracked_pid == 0 || tracked_pid == front_pid)) {
     game_in_front = true;
@@ -115,7 +167,8 @@ std::wstring replay_saved_title() { return L"REPLAY SAVED"; }
 
 std::wstring no_replay_title() { return L"NO REPLAY RUNNING"; }
 
-std::wstring no_replay_body(bool replay_on) {
+std::wstring no_replay_body(bool replay_on, bool nothing_buffered) {
+  if (nothing_buffered) return L"Nothing is buffered yet.";
   return replay_on ? L"No game is being recorded right now." : L"Instant replay is off. Turn it on in Settings.";
 }
 

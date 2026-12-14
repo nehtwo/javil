@@ -94,8 +94,8 @@ struct ReplaySettingChanged {  // the replay switch changed
   bool on = false;
   bool operator==(const ReplaySettingChanged&) const = default;
 };
-struct TrackedGameDropped {  // a reload made the tracked game's exe no longer a game (excluded, or no longer added)
-  bool operator==(const TrackedGameDropped&) const = default;
+struct ReplaySaveTimeout {  // a save outlived quit_wait_ms(true, LENGTH)
+  bool operator==(const ReplaySaveTimeout&) const = default;
 };
 struct ReplaySettingsReloaded {  // settings.ini was reloaded: the replay process reads it at start, so it restarts
   bool operator==(const ReplaySettingsReloaded&) const = default;
@@ -105,7 +105,7 @@ using TrayEvent = std::variant<CaptureHotkey, StopHotkey, DrawHotkey, TrayLeftCl
                                OpenSettingsRequest, StartupIntro, RecorderHello, RecordingStarted, RecorderResult,
                                RecorderExited, SettingsExited, GameFront, GameExited, GameLeftFront, SaveReplayHotkey, ReplayHello, ReplayState,
                                ReplaySaved, ReplayExited, ReplayStopTimeout, GifExited, ReplaySettingChanged,
-                               ReplaySettingsReloaded, TrackedGameDropped>;
+                               ReplaySettingsReloaded, ReplaySaveTimeout>;
 
 // Actions the tray process carries out.
 struct SpawnRecorder {
@@ -161,6 +161,10 @@ struct SendReplayStop {
 struct SendSaveReplay {
   bool operator==(const SendSaveReplay&) const = default;
 };
+struct StartReplaySaveTimer {  // quit_wait_ms(true, LENGTH), then ReplaySaveTimeout; the tray cancels it when the
+                              // save ends (ReplaySaved) or the child exits
+  bool operator==(const StartReplaySaveTimer&) const = default;
+};
 struct KillReplay {
   bool operator==(const KillReplay&) const = default;
 };
@@ -176,6 +180,7 @@ struct NotifyReplaySaved {
   bool operator==(const NotifyReplaySaved& o) const;
 };
 struct NotifyNoReplay {
+  bool nothing_buffered = false;  // the child runs but has nothing buffered yet
   bool operator==(const NotifyNoReplay&) const = default;
 };
 struct NotifyReplayFailed {
@@ -185,7 +190,7 @@ struct NotifyReplayFailed {
 
 using TrayAction = std::variant<SpawnRecorder, SendStop, SendDraw, SpawnSettings, FocusSettings, SpawnShot, SpawnGif,
                                 RegisterStop, UnregisterStop, IconRecording, IconIdle, NotifySaved, NotifyFailed,
-                                SpawnReplay, SendReplayStop, SendSaveReplay, KillReplay, StartReplayStopTimer,
+                                SpawnReplay, SendReplayStop, SendSaveReplay, StartReplaySaveTimer, KillReplay, StartReplayStopTimer,
                                 SetTooltip, NotifyReplaySaved, NotifyNoReplay, NotifyReplayFailed>;
 
 // Recorder argument for a capture action; empty for Stop.
@@ -230,6 +235,7 @@ class TrayController {
   std::vector<TrayAction> replay_saved(const RecordResultMsg& m);
   std::vector<TrayAction> replay_exited();
   std::vector<TrayAction> replay_timeout();
+  std::vector<TrayAction> save_timeout();
   std::vector<TrayAction> save_replay();
   std::vector<TrayAction> stop_child();      // SendReplayStop (+ the kill timer unless a save is in flight)
   std::vector<TrayAction> pause_replay();    // stop the child, or start the capture if it already let go
@@ -262,8 +268,6 @@ class TrayController {
   bool nogpu_blocked_ = false;
   bool disk_blocked_ = false;
   uint32_t disk_pid_ = 0;
-  bool dropped_blocked_ = false;  // the tracked game stopped counting as a game: no replay until it exits
-  uint32_t dropped_pid_ = 0;
   uint32_t failed_count_ = 0;  // failures in this game focus; one respawn is allowed
   uint32_t focus_pid_ = 0;
 };
