@@ -4,6 +4,7 @@
 #include <cwctype>
 
 #include "core/ipc.h"
+#include "core/replay_logic.h"
 
 namespace javil {
 
@@ -144,6 +145,78 @@ std::wstring_view quality_label(Quality q) {
     case Quality::Max: return L"MAX";
     default: return L"STANDARD";
   }
+}
+
+std::vector<ReplayGameRow> replay_game_rows(const GameRules& rules, const std::vector<std::wstring>& seen,
+                                            const std::vector<std::wstring>& added,
+                                            const std::vector<std::wstring>& excluded) {
+  GameRules lib;  // library folders only: whether a path is recognised on its own
+  lib.folders = rules.folders;
+  lib.excluded = excluded;
+  GameRules all = lib;
+  all.added = added;
+  std::vector<ReplayGameRow> rows;
+  auto find = [&](const std::wstring& path) -> ReplayGameRow* {
+    const std::wstring key = normalize_exe(path);
+    for (ReplayGameRow& r : rows)
+      if (normalize_exe(r.path) == key) return &r;
+    return nullptr;
+  };
+  for (const std::wstring& a : added) {
+    if (a.empty() || find(a)) continue;
+    ReplayGameRow r;
+    r.path = a;
+    r.added = true;
+    r.name = game_display_name(all, a);
+    rows.push_back(std::move(r));
+  }
+  for (const std::wstring& p : seen) {
+    const std::optional<GameSource> src = classify_game(lib, p);
+    if (!src) continue;
+    if (ReplayGameRow* r = find(p)) {
+      r->detected = true;
+      continue;
+    }
+    ReplayGameRow r;
+    r.path = p;
+    r.detected = true;
+    r.source = *src;
+    r.name = game_display_name(lib, p);
+    rows.push_back(std::move(r));
+  }
+  auto lower = [](std::wstring s) {
+    for (wchar_t& c : s) c = wchar_t(std::towlower(c));
+    return s;
+  };
+  std::sort(rows.begin(), rows.end(), [&](const ReplayGameRow& a, const ReplayGameRow& b) {
+    const std::wstring an = lower(a.name), bn = lower(b.name);
+    return an != bn ? an < bn : normalize_exe(a.path) < normalize_exe(b.path);
+  });
+  return rows;
+}
+
+void remove_replay_game(Settings& s, const ReplayGameRow& row) {
+  const std::wstring key = normalize_exe(row.path);
+  auto same = [&](const std::wstring& p) { return normalize_exe(p) == key; };
+  if (row.added)
+    s.replay_games.erase(std::remove_if(s.replay_games.begin(), s.replay_games.end(), same), s.replay_games.end());
+  if (row.detected && std::none_of(s.replay_excluded.begin(), s.replay_excluded.end(), same))
+    s.replay_excluded.push_back(row.path);
+}
+
+void add_replay_game(Settings& s, const std::wstring& path) {
+  const std::wstring key = normalize_exe(path);
+  auto same = [&](const std::wstring& p) { return normalize_exe(p) == key; };
+  s.replay_excluded.erase(std::remove_if(s.replay_excluded.begin(), s.replay_excluded.end(), same),
+                          s.replay_excluded.end());
+  if (std::none_of(s.replay_games.begin(), s.replay_games.end(), same)) s.replay_games.push_back(path);
+}
+
+int replay_step(int minutes, int delta) { return std::clamp(minutes + delta, kReplayMinMinutes, kReplayMaxMinutes); }
+
+int replay_custom_start(int minutes) {
+  const int m = clamp_replay_minutes(minutes);
+  return is_replay_preset(m) ? m + 1 : m;
 }
 
 }  // namespace javil

@@ -1,6 +1,7 @@
 #include "check.h"
 #include "core/ipc.h"
 #include "core/settings.h"
+#include "core/replay_logic.h"
 #include "core/settings_model.h"
 
 using namespace javil;
@@ -186,4 +187,101 @@ TEST(device_label_cuts) {
   CHECK_EQ(device_label(L"abcdef", 3), std::wstring(L"..."));
   CHECK_EQ(device_label(L"", 10), std::wstring(L""));
   CHECK(kMicDeviceChars == 38 && kCameraDeviceChars == 29);
+}
+
+namespace {
+
+GameRules replay_rules() {
+  GameRules r;
+  r.folders.push_back({L"c:\\steam\\steamapps\\common\\", GameSource::Steam, false});
+  r.folders.push_back({L"d:\\epic\\zeta game\\", GameSource::Epic, true});
+  return r;
+}
+
+}  // namespace
+
+TEST(replay_rows_sorted_and_tagged) {
+  const GameRules r = replay_rules();
+  const std::vector<std::wstring> seen = {L"C:\\Steam\\steamapps\\common\\Bravo\\b.exe",
+                                          L"D:\\Epic\\Zeta Game\\z.exe",
+                                          L"C:\\Steam\\steamapps\\common\\Alpha\\a.exe",
+                                          L"E:\\nothing\\tool.exe",  // not a game
+                                          L"C:\\Steam\\steamapps\\common\\Gone\\g.exe"};
+  const std::vector<std::wstring> added = {L"e:\\mine\\Charlie.exe"};
+  const std::vector<std::wstring> excluded = {L"c:\\steam\\steamapps\\common\\gone\\g.exe"};
+  const auto rows = replay_game_rows(r, seen, added, excluded);
+  CHECK_EQ(rows.size(), size_t(4));
+  CHECK_EQ(rows[0].name, std::wstring(L"Alpha"));
+  CHECK(rows[0].source == GameSource::Steam && rows[0].detected && !rows[0].added);
+  CHECK_EQ(rows[1].name, std::wstring(L"Bravo"));
+  CHECK_EQ(rows[2].name, std::wstring(L"Charlie"));
+  CHECK(rows[2].source == GameSource::Added && rows[2].added && !rows[2].detected);
+  CHECK_EQ(rows[2].path, std::wstring(L"e:\\mine\\Charlie.exe"));
+  CHECK_EQ(rows[3].name, std::wstring(L"Zeta Game"));
+  CHECK(rows[3].source == GameSource::Epic);
+  CHECK(replay_game_rows(r, {}, {}, {}).empty());
+}
+
+TEST(replay_rows_added_and_detected_is_one_row) {
+  const GameRules r = replay_rules();
+  const auto rows = replay_game_rows(r, {L"C:\\Steam\\steamapps\\common\\Alpha\\a.exe"},
+                                     {L"c:\\steam\\steamapps\\common\\alpha\\A.EXE"}, {});
+  CHECK_EQ(rows.size(), size_t(1));
+  CHECK(rows[0].added && rows[0].detected);
+}
+
+TEST(replay_remove_detected_excludes) {
+  Settings s;
+  ReplayGameRow row;
+  row.path = L"C:\\Steam\\steamapps\\common\\Alpha\\a.exe";
+  row.detected = true;
+  remove_replay_game(s, row);
+  CHECK_EQ(s.replay_excluded.size(), size_t(1));
+  CHECK_EQ(s.replay_excluded[0], row.path);
+  remove_replay_game(s, row);  // no duplicate
+  CHECK_EQ(s.replay_excluded.size(), size_t(1));
+}
+
+TEST(replay_remove_added_drops) {
+  Settings s;
+  s.replay_games = {L"e:\\mine\\a.exe", L"e:\\mine\\b.exe"};
+  ReplayGameRow row;
+  row.path = L"E:\\Mine\\A.exe";
+  row.added = true;
+  remove_replay_game(s, row);
+  CHECK_EQ(s.replay_games.size(), size_t(1));
+  CHECK_EQ(s.replay_games[0], std::wstring(L"e:\\mine\\b.exe"));
+  CHECK(s.replay_excluded.empty());
+  // Both added and detected: erased from the added list and excluded.
+  s.replay_games = {L"c:\\steam\\steamapps\\common\\alpha\\a.exe"};
+  row.path = L"c:\\steam\\steamapps\\common\\alpha\\a.exe";
+  row.detected = true;
+  remove_replay_game(s, row);
+  CHECK(s.replay_games.empty());
+  CHECK_EQ(s.replay_excluded.size(), size_t(1));
+}
+
+TEST(replay_add_game_clears_exclusion) {
+  Settings s;
+  s.replay_excluded = {L"E:\\Mine\\A.exe", L"e:\\other.exe"};
+  add_replay_game(s, L"e:\\mine\\a.exe");
+  CHECK_EQ(s.replay_games.size(), size_t(1));
+  CHECK_EQ(s.replay_excluded.size(), size_t(1));
+  add_replay_game(s, L"E:\\MINE\\A.EXE");  // already there
+  CHECK_EQ(s.replay_games.size(), size_t(1));
+}
+
+TEST(replay_step_clamps) {
+  CHECK_EQ(replay_step(15, 1), 16);
+  CHECK_EQ(replay_step(15, -1), 14);
+  CHECK_EQ(replay_step(60, 1), 60);
+  CHECK_EQ(replay_step(1, -1), 1);
+  CHECK_EQ(replay_step(59, 5), 60);
+  CHECK_EQ(replay_step(3, -9), 1);
+  CHECK_EQ(replay_custom_start(15), 15);
+  for (int p : {5, 10, 20}) {  // a preset is not CUSTOM, so the stepper starts one off it
+    CHECK(!is_replay_preset(replay_custom_start(p)));
+    CHECK(replay_custom_start(p) >= 1 && replay_custom_start(p) <= 60);
+  }
+  CHECK(!is_replay_preset(replay_custom_start(0)));
 }

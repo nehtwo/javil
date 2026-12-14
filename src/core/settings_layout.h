@@ -12,7 +12,7 @@
 
 namespace javil {
 
-inline constexpr int kSettingsW = 444, kSettingsH = 965;
+inline constexpr int kSettingsW = 444, kSettingsH = 1179;
 inline constexpr int kSettingsBorder = 2, kSettingsTitleBottom = 26;  // title strip is y 2..26
 inline constexpr int kFocusMargin = 4;                               // the focus outline paints 4 px outside a rect
 inline constexpr size_t kPickerLabelChars = 38;                      // longest app picker label
@@ -27,10 +27,16 @@ struct SettingsCard {
   std::wstring_view title;
 };
 
+// The game list shows this many rows; more scroll.
+inline constexpr int kReplayListRows = 4;
+struct ReplayRowRects {
+  RectI row, name, source, remove;  // the row, its game name, its SOURCE column and [ X ]
+};
+
 struct SettingsLayout {
   RectI title, close;
   RectI header;  // the Javil wordmark: Jacquard 24 at one design px per font pixel (78 x 31)
-  std::array<SettingsCard, 5> cards{};  // RECORDING, AUDIO, CAMERA, KEYBINDS, GENERAL
+  std::array<SettingsCard, 6> cards{};  // RECORDING, AUDIO, CAMERA, INSTANT REPLAY, KEYBINDS, GENERAL
   RectI res_label, fps_label;
   std::array<RectI, kResolutionCount> res{};
   std::vector<RectI> fps;
@@ -51,6 +57,14 @@ struct SettingsLayout {
   RectI save_label, save_path, change;
   size_t save_path_chars = 0;  // characters that fit in save_path after its 4 px inset
   RectI autostart, chime, volume_label, volume;
+  // INSTANT REPLAY: checkbox; MINUTES and the 5/10/20/CUSTOM radios; the CUSTOM stepper (shown only for CUSTOM) and
+  // the disk estimate (always); MIC IN REPLAYS; GAMES, [ ADD GAME ] and a 4 row list (replay_list_body is the list
+  // without its [ X ] column).
+  RectI replay, replay_minutes_label, replay_step_minus, replay_step_value, replay_step_plus, replay_estimate;
+  std::array<RectI, 4> replay_minutes{};
+  RectI replay_mic, replay_games_label, replay_add, replay_list, replay_list_body;
+  std::array<ReplayRowRects, kReplayListRows> replay_rows{};
+  size_t replay_name_chars = 0;  // characters that fit in a game name after its 4 px inset
   RectI saved;
   // Under the cards, left of [ SAVED ]: [ ADVANCED ], which once pressed gives way to ENCODER and its drop-down.
   RectI advanced, encoder_label, encoder;

@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "core/game_detect.h"
 #include "core/hotkey.h"
 #include "core/settings.h"
 
@@ -75,5 +76,28 @@ std::wstring_view quality_label(Quality q);
 inline constexpr int kEncoderCount = 2;
 inline constexpr size_t kEncoderLabelChars = 14;  // the longest row
 std::wstring_view encoder_label(VideoEncoder e);
+// One line of the INSTANT REPLAY game list.
+struct ReplayGameRow {
+  std::wstring path;  // full exe path, as stored
+  std::wstring name;
+  GameSource source = GameSource::Added;  // Added when the user added it, else the launcher found it in
+  bool added = false;                     // in replay_games
+  bool detected = false;                  // seen and recognised from a library folder
+};
+// The list, sorted by name (then path): every added path, and every seen path the library folders in `rules`
+// recognise that `excluded` doesn't drop. A path both added and detected is one row (source Added). `rules.added`
+// and `rules.excluded` are ignored; the lists passed in are used.
+std::vector<ReplayGameRow> replay_game_rows(const GameRules& rules, const std::vector<std::wstring>& seen,
+                                            const std::vector<std::wstring>& added,
+                                            const std::vector<std::wstring>& excluded);
+// [ X ]: an added row leaves replay_games, a detected row goes to replay_excluded (both for a row that is both).
+void remove_replay_game(Settings& s, const ReplayGameRow& row);
+// [ ADD GAME ]: adds the path to replay_games and takes it off replay_excluded.
+void add_replay_game(Settings& s, const std::wstring& path);
+
+// The CUSTOM stepper: minutes + delta, kept in 1-60.
+int replay_step(int minutes, int delta);
+// Where the stepper starts when CUSTOM is picked: the current length, moved one off a preset so CUSTOM stays selected.
+int replay_custom_start(int minutes);
 
 }  // namespace javil

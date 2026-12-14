@@ -1,3 +1,5 @@
+#include <algorithm>
+
 #include "check.h"
 #include "core/settings_layout.h"
 
@@ -48,9 +50,9 @@ TEST(settings_layout_fits_the_window) {
   CHECK(l.cards[0].legend.t > l.header.b);
   CHECK_EQ(l.header.w(), 78);
   CHECK_EQ(l.header.h(), 31);
-  CHECK(l.saved.t >= l.cards[4].frame.b + 4);
+  CHECK(l.saved.t >= l.cards[5].frame.b + 4);
   CHECK(inside(grow(l.saved, 12), {0, 0, kSettingsW, kSettingsH - kSettingsBorder}));
-  CHECK(inside(l.key_message, inner(l.cards[3].frame)));
+  CHECK(inside(l.key_message, inner(l.cards[4].frame)));
   CHECK(l.key_message.w() >= small_text_w(kKeyMessageChars));
   CHECK(l.key_message.t >= l.key_box[kHotkeyActionCount - 1].b + kFocusMargin);
 }
@@ -90,7 +92,7 @@ TEST(settings_layout_advanced_row) {
     CHECK_EQ(r.t, l.saved.t);  // the [ SAVED ] line
     CHECK_EQ(r.b, l.saved.b);
     CHECK(inside(grow(r, kFocusMargin), body));
-    CHECK(r.t - kFocusMargin >= l.cards[4].frame.b);
+    CHECK(r.t - kFocusMargin >= l.cards[5].frame.b);
   }
   CHECK(l.advanced.r + kFocusMargin < l.saved.l);
   CHECK(l.encoder.r + kFocusMargin < l.saved.l);
@@ -107,7 +109,7 @@ TEST(settings_encoder_popup_opens_upward) {
   CHECK_EQ(p.rect.b, l.encoder.t - 4);
   CHECK_EQ(p.rect.h(), kEncoderCount * 24 + 4);
   CHECK(p.rect.w() >= l.encoder.w());
-  CHECK(p.rect.l >= l.cards[4].frame.l && p.rect.r <= l.cards[4].frame.r);
+  CHECK(p.rect.l >= l.cards[5].frame.l && p.rect.r <= l.cards[5].frame.r);
   const PopupPlacement many = encoder_popup(l, 100, kEncoderLabelChars);  // cut to what fits under the title
   CHECK(many.rows < 100);
   CHECK(many.rect.t >= kSettingsTitleBottom);
@@ -239,13 +241,91 @@ TEST(settings_layout_drawing_tick_box) {
 
 TEST(settings_layout_all_inside_for_the_new_height) {
   const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
-  CHECK_EQ(kSettingsH, 965);
+  CHECK_EQ(kSettingsH, 1179);
   const RectI win{kSettingsBorder, kSettingsTitleBottom, kSettingsW - kSettingsBorder, kSettingsH - kSettingsBorder};
   for (RectI r : settings_controls(l)) CHECK(inside(grow(r, kFocusMargin), win));
-  CHECK(inside(l.cards[4].frame, win));
+  CHECK(inside(l.cards[5].frame, win));
   CHECK(inside(grow(l.saved, 12), {0, 0, kSettingsW, kSettingsH - kSettingsBorder}));
   // The last key row (DRAW ON SCREEN) sits inside the KEYBINDS card.
   CHECK_EQ(kHotkeyActionCount, 9);
-  CHECK(inside(grow(l.key_box[8], kFocusMargin), inner(l.cards[3].frame)));
-  CHECK(inside(l.key_label[8], inner(l.cards[3].frame)));
+  CHECK(inside(grow(l.key_box[8], kFocusMargin), inner(l.cards[4].frame)));
+  CHECK(inside(l.key_label[8], inner(l.cards[4].frame)));
+}
+
+TEST(settings_layout_replay_card_order) {
+  const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
+  CHECK_EQ(l.cards.size(), size_t(6));
+  CHECK(std::wstring_view(l.cards[2].title) == L"CAMERA");
+  CHECK(std::wstring_view(l.cards[3].title) == L"INSTANT REPLAY");
+  CHECK(std::wstring_view(l.cards[4].title) == L"KEYBINDS");
+  CHECK(std::wstring_view(l.cards[5].title) == L"GENERAL");
+  CHECK_EQ(l.cards[3].frame.t, l.cards[2].frame.b + 9);
+  CHECK_EQ(l.cards[4].frame.t, l.cards[3].frame.b + 9);
+  const RectI in = inner(l.cards[3].frame);
+  CHECK(inside(grow(l.replay, kFocusMargin), in));
+  CHECK(inside(grow(l.replay_mic, kFocusMargin), in));
+  CHECK(inside(grow(l.replay_add, kFocusMargin), in));
+  CHECK(inside(l.replay_list, in));
+  CHECK(l.replay.t < l.replay_minutes_label.t && l.replay_minutes_label.t < l.replay_step_minus.t);
+  CHECK(l.replay_step_minus.t < l.replay_mic.t && l.replay_mic.t < l.replay_games_label.t);
+  CHECK(l.replay_games_label.t < l.replay_list.t);
+  CHECK_EQ(l.replay_games_label.t, l.replay_add.t);
+  CHECK_EQ(l.replay_list.h(), 4 * 20);
+  CHECK_EQ(l.replay_add.r, 420);
+  for (int i = 0; i < kReplayListRows; ++i) {
+    const ReplayRowRects& r = l.replay_rows[size_t(i)];
+    CHECK_EQ(r.row.t, l.replay_list.t + i * 20);
+    CHECK(inside(r.row, l.replay_list));
+    CHECK(inside(r.name, r.row) && inside(r.source, r.row) && inside(r.remove, r.row));
+    CHECK(r.name.r <= r.source.l && r.source.r <= r.remove.l);
+    CHECK_EQ(r.remove.r, 420);
+    CHECK(l.replay_name_chars > 10);
+  }
+}
+
+TEST(settings_layout_minutes_radios_fit) {
+  const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
+  const RectI in = inner(l.cards[3].frame);
+  CHECK_EQ(l.replay_minutes[0].w(), 50);
+  CHECK_EQ(l.replay_minutes[1].w(), 59);
+  CHECK_EQ(l.replay_minutes[2].w(), 59);
+  CHECK_EQ(l.replay_minutes[3].w(), 92);
+  CHECK_EQ(l.replay_minutes[0].l, l.camera_res.l);  // from the same column as the other cards
+  for (size_t i = 0; i < 4; ++i) {
+    CHECK(inside(grow(l.replay_minutes[i], kFocusMargin), in));
+    CHECK(l.replay_minutes[i].r <= 420);
+    CHECK_EQ(l.replay_minutes[i].t, l.replay_minutes_label.t);
+    if (i) CHECK_EQ(l.replay_minutes[i].l, l.replay_minutes[i - 1].r + 8);
+  }
+  CHECK_EQ(l.replay_minutes[3].r, 412);
+  CHECK_EQ(l.replay_step_minus.l, l.replay_minutes[0].l);
+  CHECK_EQ(l.replay_step_minus.w(), 50);
+  CHECK_EQ(l.replay_step_plus.w(), 50);
+  CHECK_EQ(l.replay_step_value.w(), body_text_w(2));
+  CHECK(l.replay_step_minus.r < l.replay_step_value.l && l.replay_step_value.r < l.replay_step_plus.l);
+  CHECK(l.replay_step_plus.r + 4 <= l.replay_estimate.l);  // the estimate keeps clear of the stepper
+  CHECK_EQ(l.replay_estimate.r, 420);
+  CHECK_EQ(l.replay_estimate.t, l.replay_step_minus.t);
+}
+
+TEST(settings_layout_replay_controls_do_not_overlap) {
+  const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
+  const auto controls = settings_controls(l);
+  const auto has = [&](RectI r) { return std::find(controls.begin(), controls.end(), r) != controls.end(); };
+  CHECK(has(l.replay) && has(l.replay_mic) && has(l.replay_add));
+  for (RectI r : l.replay_minutes) CHECK(has(r));
+  CHECK(has(l.replay_step_minus) && has(l.replay_step_plus) && has(l.replay_list_body));
+  for (const ReplayRowRects& r : l.replay_rows) CHECK(has(r.remove));
+  for (size_t i = 0; i < controls.size(); ++i)
+    for (size_t j = i + 1; j < controls.size(); ++j) CHECK(!overlap(controls[i], controls[j]));
+  CHECK(!overlap(l.replay_estimate, l.replay_step_plus) && !overlap(l.replay_estimate, l.replay_step_value));
+}
+
+TEST(settings_layout_replay_fits_window) {
+  const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
+  const RectI win{kSettingsBorder, kSettingsTitleBottom, kSettingsW - kSettingsBorder, kSettingsH - kSettingsBorder};
+  for (RectI r : settings_controls(l)) CHECK(inside(grow(r, kFocusMargin), win));
+  for (const SettingsCard& c : l.cards) CHECK(inside(c.frame, win));
+  CHECK(l.saved.b + 12 <= kSettingsH - kSettingsBorder);
+  CHECK(l.cards[3].frame.h() >= 24 + 9 * 20);
 }

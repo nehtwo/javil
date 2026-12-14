@@ -101,8 +101,39 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   l.camera_pos = at(opts, y + 4 * kRow, mark_w(12));  // "BOTTOM RIGHT"
   l.camera_on_screen = at(kCheckL, y + 5 * kRow, mark_w(33));  // SHOW ME ON SCREEN WHILE RECORDING
 
+  // INSTANT REPLAY.
+  y = card(l.cards[3], L"INSTANT REPLAY", l.cards[2].frame.b, 9 * kRow);
+  l.replay = at(kCheckL, y, mark_w(14));  // INSTANT REPLAY
+  l.replay_minutes_label = at(kContentL, y + kRow, body_text_w(7));
+  const size_t minutes_chars[4] = {1, 2, 2, 6};  // 5 10 20 CUSTOM
+  x = opts;
+  for (size_t i = 0; i < 4; ++i) {
+    l.replay_minutes[i] = at(x, y + kRow, mark_w(minutes_chars[i]));
+    x = l.replay_minutes[i].r + 8;
+  }
+  l.replay_step_minus = at(opts, y + 2 * kRow, mark_w(1));  // "[ - ]"
+  l.replay_step_value = at(l.replay_step_minus.r + 8, y + 2 * kRow, body_text_w(2));
+  l.replay_step_plus = at(l.replay_step_value.r + 8, y + 2 * kRow, mark_w(1));  // "[ + ]"
+  l.replay_estimate = at(kContentR - small_text_w(21), y + 2 * kRow, small_text_w(21));  // ABOUT 12.3 GB ON DISK
+  l.replay_mic = at(kCheckL, y + 3 * kRow, mark_w(14));                                    // MIC IN REPLAYS
+  l.replay_games_label = at(kContentL, y + 4 * kRow, body_text_w(5));
+  l.replay_add = {kContentR - mark_w(8), y + 4 * kRow, kContentR, y + 5 * kRow};  // "[ ADD GAME ]"
+  l.replay_list = {kContentL, y + 5 * kRow, kContentR, y + (5 + kReplayListRows) * kRow};
+  const int rm_l = kContentR - mark_w(1);  // [ X ]
+  const int src_w = body_text_w(10);       // BATTLE.NET
+  for (int i = 0; i < kReplayListRows; ++i) {
+    const int ry = l.replay_list.t + i * kRow;
+    ReplayRowRects& r = l.replay_rows[size_t(i)];
+    r.row = {kContentL, ry, kContentR, ry + kRow};
+    r.remove = {rm_l, ry, kContentR, ry + kRow};
+    r.source = {rm_l - 8 - src_w, ry, rm_l - 8, ry + kRow};
+    r.name = {kContentL, ry, r.source.l - 8, ry + kRow};
+  }
+  l.replay_list_body = {kContentL, l.replay_list.t, rm_l - 4, l.replay_list.b};
+  l.replay_name_chars = size_t((l.replay_rows[0].name.w() - 4) * 5 / 42);
+
   // KEYBINDS: label, dotted leader, key box; then one 12 px message line across the card.
-  y = card(l.cards[3], L"KEYBINDS", l.cards[2].frame.b, (kHotkeyActionCount - 1) * kKeyPitch + kRow + 4 + 16);
+  y = card(l.cards[4], L"KEYBINDS", l.cards[3].frame.b, (kHotkeyActionCount - 1) * kKeyPitch + kRow + 4 + 16);
   const int box_l = kContentL + body_text_w(kKeyLeaderChars + 1) + 2;
   for (int a = 0; a < kHotkeyActionCount; ++a) {
     const size_t n = action_label(HotkeyAction(a)).size();
@@ -115,7 +146,7 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   l.key_message = {kContentL, msg_y, kContentR, msg_y + 16};
 
   // GENERAL: theme radios in two columns, save folder, start with Windows, chime and volume.
-  y = card(l.cards[4], L"GENERAL", l.cards[3].frame.b, 6 * kRow);
+  y = card(l.cards[5], L"GENERAL", l.cards[4].frame.b, 6 * kRow);
   const int th = kContentL + body_text_w(8) + 5;  // after "SAVE TO "
   l.theme_label = at(kContentL, y, body_text_w(5));
   int tw[2] = {0, 0};
@@ -135,7 +166,7 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
 
   // [ SAVED ] at the bottom right, 12 px bold.
   const int sw = small_text_w(9) + 8;
-  l.saved = {kCardR - sw, l.cards[4].frame.b + 8, kCardR, l.cards[4].frame.b + 8 + kRow};
+  l.saved = {kCardR - sw, l.cards[5].frame.b + 8, kCardR, l.cards[5].frame.b + 8 + kRow};
 
   // The advanced row on the same line, from the cards' left edge; ENCODER's "E" sits under the button's "[".
   l.advanced = at(kCardL, l.saved.t, mark_w(8));  // "[ ADVANCED ]"
@@ -150,6 +181,10 @@ std::vector<RectI> settings_controls(const SettingsLayout& l) {
   v.insert(v.end(), l.quality.begin(), l.quality.end());
   v.push_back(l.drawing);
   for (RectI r : {l.mic, l.mic_test, l.mic_device, l.app_sound, l.picker, l.sys_sound}) v.push_back(r);
+  for (RectI r : {l.replay, l.replay_mic, l.replay_add, l.replay_step_minus, l.replay_step_plus, l.replay_list_body})
+    v.push_back(r);
+  v.insert(v.end(), l.replay_minutes.begin(), l.replay_minutes.end());
+  for (const ReplayRowRects& r : l.replay_rows) v.push_back(r.remove);
   for (RectI r : {l.camera, l.camera_device, l.camera_res, l.camera_test, l.camera_pos, l.camera_on_screen})
     v.push_back(r);
   v.insert(v.end(), l.camera_aspect.begin(), l.camera_aspect.end());
