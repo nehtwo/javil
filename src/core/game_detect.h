@@ -1,0 +1,37 @@
+#pragma once
+// Pure string logic for recognising games from their exe path. No registry, file or process calls.
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace javil {
+
+enum class GameSource { Steam, Epic, Gog, Xbox, BattleNet, Added };
+std::wstring_view game_source_label(GameSource s);  // STEAM EPIC GOG XBOX BATTLE.NET ADDED
+
+struct LibraryFolder {
+  std::wstring path;  // normalised: lower case, '\\', trailing '\\'
+  GameSource source;
+};
+
+// Steam libraryfolders.vdf text: each "path" value + "\steamapps\common\", normalised.
+std::vector<std::wstring> steam_library_paths(std::wstring_view vdf);
+// Epic .item manifest JSON text: its "InstallLocation" (unescaped, normalised), or empty.
+std::wstring epic_install_location(std::wstring_view item_json);
+std::wstring normalize_dir(std::wstring_view path);  // lower case, '/'->'\\', trailing '\\'
+std::wstring normalize_exe(std::wstring_view path);  // lower case, '/'->'\\'
+
+struct GameRules {
+  std::vector<LibraryFolder> folders;           // normalised dirs
+  std::vector<std::wstring> added, excluded;    // full exe paths, any case
+};
+// Launchers, javil.exe and redistributables never count; then excluded loses, added wins, then library folders.
+std::optional<GameSource> classify_game(const GameRules& r, std::wstring_view exe_path);
+// The folder under the library root ("...\common\Some Game\bin\game.exe" -> "Some Game"); for Added, the file
+// name without ".exe".
+std::wstring game_display_name(const GameRules& r, std::wstring_view exe_path);
+// replay_seen.txt: one path per line, blank lines and case-insensitive duplicates dropped.
+std::vector<std::wstring> parse_seen(std::wstring_view text);
+
+}  // namespace javil

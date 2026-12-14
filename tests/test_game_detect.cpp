@@ -1,0 +1,132 @@
+#include "check.h"
+#include "core/game_detect.h"
+
+using namespace javil;
+
+static GameRules rules() {
+  GameRules r;
+  r.folders.push_back({L"c:\\program files (x86)\\steam\\steamapps\\common\\", GameSource::Steam});
+  r.folders.push_back({L"d:\\games\\", GameSource::Gog});
+  r.folders.push_back({L"d:\\xboxgames\\", GameSource::Xbox});
+  return r;
+}
+
+TEST(steam_vdf_paths) {
+  const wchar_t* vdf =
+      L"\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"C:\\\\Program Files (x86)\\\\Steam\"\n"
+      L"\t\t\"label\"\t\t\"\"\n\t}\n\t\"1\"\n\t{\n\t\t\"path\"\t\t\"D:/Lib\"\n\t}\n}\n";
+  auto p = steam_library_paths(vdf);
+  CHECK_EQ(p.size(), (size_t)2);
+  CHECK(p[0] == L"c:\\program files (x86)\\steam\\steamapps\\common\\");
+  CHECK(p[1] == L"d:\\lib\\steamapps\\common\\");
+}
+
+TEST(steam_vdf_garbage_is_empty) {
+  CHECK(steam_library_paths(L"").empty());
+  CHECK(steam_library_paths(L"not a vdf { } \"x\" \"y\"").empty());
+  CHECK(steam_library_paths(L"\"path\"").empty());
+  CHECK(steam_library_paths(L"\"path\" \"unterminated").empty());
+}
+
+TEST(epic_manifest_install_location) {
+  const wchar_t* j = L"{\n \"FormatVersion\": 0,\n \"InstallLocation\": \"D:\\\\Epic\\\\Some Game\",\n \"X\": 1}";
+  CHECK(epic_install_location(j) == L"d:\\epic\\some game\\");
+  CHECK(epic_install_location(L"{\"InstallLocation\":\"D:\\/Epic\\/G\"}") == L"d:\\epic\\g\\");
+}
+
+TEST(epic_manifest_missing_key) {
+  CHECK(epic_install_location(L"{\"AppName\": \"x\"}").empty());
+  CHECK(epic_install_location(L"").empty());
+}
+
+TEST(classify_under_library) {
+  auto r = rules();
+  auto s = classify_game(r, L"C:\\Program Files (x86)\\Steam\\steamapps\\common\\Some Game\\bin\\game.exe");
+  CHECK(s.has_value());
+  CHECK(*s == GameSource::Steam);
+  auto g = classify_game(r, L"d:\\games\\other\\o.exe");
+  CHECK(g.has_value());
+  CHECK(*g == GameSource::Gog);
+}
+
+TEST(classify_case_and_slashes) {
+  auto r = rules();
+  auto s = classify_game(r, L"D:/GAMES/Other/O.EXE");
+  CHECK(s.has_value());
+  CHECK(*s == GameSource::Gog);
+}
+
+TEST(classify_excluded_loses) {
+  auto r = rules();
+  r.excluded.push_back(L"D:/Games/Other/O.exe");
+  CHECK(!classify_game(r, L"d:\\games\\other\\o.exe").has_value());
+  CHECK(classify_game(r, L"d:\\games\\other\\p.exe").has_value());
+}
+
+TEST(classify_added_wins_anywhere) {
+  auto r = rules();
+  r.added.push_back(L"E:\\Stuff\\Tool.exe");
+  auto s = classify_game(r, L"e:\\stuff\\tool.exe");
+  CHECK(s.has_value());
+  CHECK(*s == GameSource::Added);
+  CHECK(!classify_game(r, L"e:\\stuff\\other.exe").has_value());
+}
+
+TEST(classify_launcher_never) {
+  auto r = rules();
+  const wchar_t* names[] = {
+      L"c:\\program files (x86)\\steam\\steamapps\\common\\steam.exe", L"d:\\games\\steamwebhelper.exe",
+      L"d:\\games\\EpicGamesLauncher.exe", L"d:\\games\\epicwebhelper.exe", L"d:\\games\\battle.net.exe",
+      L"d:\\games\\battle.net\\agent.exe", L"d:\\games\\galaxyclient.exe", L"d:\\games\\GalaxyClient Helper.exe",
+      L"d:\\xboxgames\\xboxpcapp.exe", L"d:\\xboxgames\\xboxapp.exe", L"d:\\games\\GamingServicesNet.exe",
+      L"d:\\games\\javil.exe"};
+  for (auto n : names) CHECK(!classify_game(r, n).has_value());
+  // a launcher never records even when added
+  r.added.push_back(L"d:\\games\\steam.exe");
+  CHECK(!classify_game(r, L"d:\\games\\steam.exe").has_value());
+  // agent.exe elsewhere is a normal exe
+  CHECK(classify_game(r, L"d:\\games\\some game\\agent.exe").has_value());
+}
+
+TEST(classify_redist_never) {
+  auto r = rules();
+  CHECK(!classify_game(r, L"d:\\games\\g\\_CommonRedist\\vc\\vcredist_x64.exe").has_value());
+  CHECK(!classify_game(r, L"d:\\games\\g\\redist\\setup.exe").has_value());
+  CHECK(!classify_game(r, L"d:\\games\\g\\DirectX\\dxsetup.exe").has_value());
+  CHECK(!classify_game(r, L"d:\\games\\g\\vcredist\\x.exe").has_value());
+  CHECK(classify_game(r, L"d:\\games\\redistributable\\x.exe").has_value());
+}
+
+TEST(classify_outside_is_nullopt) {
+  auto r = rules();
+  CHECK(!classify_game(r, L"c:\\windows\\notepad.exe").has_value());
+  CHECK(!classify_game(r, L"").has_value());
+}
+
+TEST(classify_prefix_not_folder) {
+  auto r = rules();
+  CHECK(!classify_game(r, L"d:\\gamesx\\a.exe").has_value());
+  CHECK(!classify_game(r, L"d:\\games").has_value());
+}
+
+TEST(display_name_library_folder) {
+  auto r = rules();
+  CHECK(game_display_name(r, L"C:\\Program Files (x86)\\Steam\\steamapps\\common\\Some Game\\bin\\game.exe") ==
+        L"Some Game");
+  CHECK(game_display_name(r, L"D:\\XboxGames\\Some Game\\Content\\game.exe") == L"Some Game");
+}
+
+TEST(display_name_added) {
+  auto r = rules();
+  r.added.push_back(L"e:\\stuff\\Tool.exe");
+  CHECK(game_display_name(r, L"e:\\stuff\\Tool.exe") == L"Tool");
+  CHECK(game_display_name(r, L"e:/stuff/Other.EXE") == L"Other");
+}
+
+TEST(seen_parse_dedupes) {
+  auto v = parse_seen(L"D:\\A\\a.exe\r\n\r\n  \nd:\\a\\A.EXE\nE:\\b.exe  \r\nD:\\A\\a.exe");
+  CHECK_EQ(v.size(), (size_t)2);
+  CHECK(v[0] == L"D:\\A\\a.exe");
+  CHECK(v[1] == L"E:\\b.exe");
+  CHECK(parse_seen(L"").empty());
+}
