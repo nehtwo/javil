@@ -154,14 +154,16 @@ TEST(tray_startup_intro_spawns_settings_with_the_intro_once) {
   CHECK(has(c.on(MenuSettings{}), SpawnSettings{false}));  // the menu never replays the intro
 }
 
-TEST(tray_save_replay_key_does_nothing_yet) {
+TEST(tray_save_replay_key_routes_to_the_replay) {
   TrayController c;
-  CHECK(c.on(CaptureHotkey{HotkeyAction::SaveReplay}).empty());
+  CHECK(c.on(CaptureHotkey{HotkeyAction::SaveReplay}) == std::vector<TrayAction>{NotifyNoReplay{}});
   CHECK(recorder_mode(HotkeyAction::SaveReplay).empty());
   // No recorder was spawned, so a real capture key still works.
   CHECK(!c.on(CaptureHotkey{HotkeyAction::Region}).empty());
+  TrayController r;
+  r.on(ReplaySettingChanged{true}); r.on(GameFront{100, L"Game"}); r.on(ReplayState{kReplayRunning});
+  CHECK(r.on(CaptureHotkey{HotkeyAction::SaveReplay}) == std::vector<TrayAction>{SendSaveReplay{}});
 }
-
 // ---- instant replay ----
 
 namespace {
@@ -298,6 +300,7 @@ TEST(tray_replay_stop_waits_for_save) {
   CHECK(has(b, SpawnRecorder{"region"}));
   auto n = c.on(ReplaySaved{saved_ok()});
   CHECK(count_of<NotifyReplaySaved>(n) == 1 && count_of<SpawnRecorder>(n) == 0);
+  CHECK(has(n, StartReplayStopTimer{}));  // the child still has to exit
   CHECK(c.on(ReplayExited{}).empty());
 }
 TEST(tray_replay_stop_timer_starts_at_saved) {
@@ -336,27 +339,39 @@ TEST(tray_replay_state_tooltips) {
 }
 TEST(tray_unexpected_exit_counts_as_failed) {
   auto c = replay_running();
-  CHECK(has(c.on(ReplayExited{}), SetTooltip{L"REPLAY OFF"}));
-  CHECK(has(c.on(GameFront{100, L"Game"}), SpawnReplay{100}));  // one respawn
+  auto a = c.on(ReplayExited{});
+  CHECK(has(a, SetTooltip{L"REPLAY OFF"}) && has(a, SpawnReplay{100}));  // one respawn
+  c.on(ReplayHello{});
   CHECK(has(c.on(ReplayExited{}), SetTooltip{L"REPLAY OFF"}));
   CHECK(c.on(GameFront{100, L"Game"}).empty());                 // not a second
   c.on(GameExited{});
-  CHECK(has(c.on(GameFront{100, L"Game"}), SpawnReplay{100}));  // a new focus
+  CHECK(has(c.on(GameFront{100, L"Game"}), SpawnReplay{100}));  // a new game process
 }
-TEST(tray_cant_capture_waits_for_the_game_to_return) {
+TEST(tray_failed_respawns_once_per_focus) {
+  auto c = replay_running();
+  c.on(ReplayExited{}); c.on(ReplayExited{});  // failed twice in this focus
+  CHECK(c.on(GameFront{100, L"Game"}).empty());
+  c.on(GameLeftFront{});
+  CHECK(has(c.on(GameFront{100, L"Game"}), SpawnReplay{100}));  // back in front: a new focus
+}TEST(tray_cant_capture_waits_for_the_game_to_return) {
   auto c = replay_ready(); c.on(ReplayState{kReplayCantCapture}); c.on(ReplayExited{});
   CHECK(c.on(GameFront{100, L"Game"}).empty());
   CHECK(c.on(GameFront{100, L"Game"}).empty());
-  CHECK(has(c.on(GameFront{200, L"Other"}), SpawnReplay{200}));  // another game in front releases the block
-}
-TEST(tray_cant_capture_respawns_after_another_game_or_exit) {
-  auto c = replay_ready(); c.on(ReplayState{kReplayCantCapture}); c.on(ReplayExited{});
-  CHECK(has(c.on(GameFront{200, L"Other"}), SpawnReplay{200}));
+  c.on(GameLeftFront{});
+  CHECK(has(c.on(GameFront{100, L"Game"}), SpawnReplay{100}));  // left the front and came back
+}TEST(tray_cant_capture_respawns_after_the_game_exits) {
   auto d = replay_ready(); d.on(ReplayState{kReplayCantCapture}); d.on(ReplayExited{});
   d.on(GameExited{});
   CHECK(has(d.on(GameFront{100, L"Game"}), SpawnReplay{100}));
 }
-TEST(tray_no_gpu_waits_for_a_setting_change) {
+TEST(tray_other_game_in_front_is_ignored_while_one_is_tracked) {
+  auto c = replay_running();
+  c.on(CaptureHotkey{HotkeyAction::Region});
+  CHECK(c.on(GameFront{200, L"Other"}).empty());  // no change of game
+  c.on(ReplayExited{});
+  CHECK(c.on(GameFront{200, L"Other"}).empty());
+  CHECK(has(c.on(RecorderExited{}), SpawnReplay{100}));  // the first game resumes
+}TEST(tray_no_gpu_waits_for_a_setting_change) {
   auto c = replay_ready(); c.on(ReplayState{kReplayNoGpu}); c.on(ReplayExited{});
   CHECK(c.on(GameFront{100, L"Game"}).empty());
   c.on(GameExited{});
@@ -365,12 +380,15 @@ TEST(tray_no_gpu_waits_for_a_setting_change) {
   auto d = replay_ready(); d.on(ReplayState{kReplayNoGpu}); d.on(ReplayExited{});
   CHECK(has(d.on(ReplaySettingsReloaded{}), SpawnReplay{100}));
 }
-TEST(tray_disk_full_waits_for_another_game) {
+TEST(tray_disk_full_waits_for_the_next_game) {
   auto c = replay_ready(); c.on(ReplayState{kReplayDiskFull}); c.on(ReplayExited{});
   CHECK(c.on(GameFront{100, L"Game"}).empty());
+  c.on(GameLeftFront{});
+  CHECK(c.on(GameFront{100, L"Game"}).empty());  // leaving the front does not lift it
+  CHECK(c.on(GameFront{200, L"Other"}).empty());  // nor does another game while this one is tracked
+  c.on(GameExited{});
   CHECK(has(c.on(GameFront{200, L"Other"}), SpawnReplay{200}));
-}
-TEST(tray_recorder_resume_respects_blocks) {
+}TEST(tray_recorder_resume_respects_blocks) {
   auto c = replay_ready(); c.on(ReplayState{kReplayCantCapture}); c.on(ReplayExited{});
   c.on(CaptureHotkey{HotkeyAction::Region});
   CHECK(!has(c.on(RecorderExited{}), SpawnReplay{100}));
@@ -408,4 +426,37 @@ TEST(tray_hello_without_child_is_ignored) {
   TrayController c;
   CHECK(c.on(ReplayState{kReplayRunning}).empty());
   CHECK(c.on(ReplayExited{}).empty());
+}
+
+TEST(tray_replay_resumes_on_exit_after_a_recording_that_ended_first) {
+  auto c = replay_running();
+  c.on(SaveReplayHotkey{}); c.on(CaptureHotkey{HotkeyAction::Region});
+  c.on(ReplayState{kReplayReleased});  // the recording starts here
+  CHECK(count_of<SpawnReplay>(c.on(RecorderExited{})) == 0);  // the child is still up
+  CHECK(has(c.on(ReplayExited{}), SpawnReplay{100}));
+  CHECK(c.replay_child());
+}
+TEST(tray_capture_after_release_starts_at_once) {
+  auto c = replay_running();
+  c.on(ReplaySettingChanged{false});  // stopping
+  c.on(ReplayState{kReplayReleased});
+  CHECK(has(c.on(CaptureHotkey{HotkeyAction::Region}), SpawnRecorder{"region"}));
+  CHECK(c.recorder_running());
+  auto d = replay_running();
+  d.on(ReplaySettingChanged{false}); d.on(ReplayState{kReplayReleased});
+  CHECK(has(d.on(CaptureHotkey{HotkeyAction::Gif}), SpawnGif{}));
+}
+TEST(tray_stop_during_a_pause_cancels_the_capture) {
+  auto c = replay_running();
+  c.on(CaptureHotkey{HotkeyAction::Region});
+  CHECK(c.on(StopHotkey{}).empty());
+  auto a = c.on(ReplayExited{});
+  CHECK(count_of<SpawnRecorder>(a) == 0 && has(a, SpawnReplay{100}));
+  CHECK(!c.recorder_running());
+}
+TEST(tray_game_left_front_never_stops_the_replay) {
+  auto c = replay_running();
+  CHECK(c.on(GameLeftFront{}).empty());
+  CHECK(c.replay_child());
+  CHECK(c.on(SaveReplayHotkey{}) == std::vector<TrayAction>{SendSaveReplay{}});
 }

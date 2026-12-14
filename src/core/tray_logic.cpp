@@ -52,14 +52,21 @@ std::wstring first_run_body(Hotkey region) {
 
 std::vector<TrayAction> TrayController::on(const TrayEvent& e) {
   if (auto* p = std::get_if<CaptureHotkey>(&e)) {
-    if (p->action == HotkeyAction::SaveReplay) return {};  // not wired yet
+    if (p->action == HotkeyAction::SaveReplay) return save_replay();
     return capture(p->action);
   }
   if (auto* p = std::get_if<MenuCapture>(&e)) return capture(p->action);
   if (std::holds_alternative<TrayLeftClick>(e)) {
     return recorder_running_ ? stop() : capture(HotkeyAction::Region);
   }
-  if (std::holds_alternative<StopHotkey>(e) || std::holds_alternative<MenuStop>(e)) return stop();
+  if (std::holds_alternative<StopHotkey>(e) || std::holds_alternative<MenuStop>(e)) {
+    if (pending_ != Pending::None) {  // Stop during a pause, before the capture spawned: cancel it
+      pending_ = Pending::None;
+      pending_mode_.clear();
+      return {};
+    }
+    return stop();
+  }
   if (std::holds_alternative<DrawHotkey>(e)) return recorder_running_ ? std::vector<TrayAction>{SendDraw{}} : std::vector<TrayAction>{};
   if (std::holds_alternative<MenuSettings>(e) || std::holds_alternative<OpenSettingsRequest>(e)) {
     return open_settings();
@@ -93,6 +100,10 @@ std::vector<TrayAction> TrayController::on(const TrayEvent& e) {
   }
   if (auto* p = std::get_if<GameFront>(&e)) return game_front(*p);
   if (std::holds_alternative<GameExited>(e)) return game_exited();
+  if (std::holds_alternative<GameLeftFront>(e)) {  // never stops a child
+    if (game_known_) focus_lost_ = true;
+    return {};
+  }
   if (std::holds_alternative<SaveReplayHotkey>(e)) return save_replay();
   if (std::holds_alternative<ReplayHello>(e)) return {};  // the tray stores the window; the tooltip waits for Running
   if (auto* p = std::get_if<ReplayState>(&e)) return replay_state(p->state);
@@ -107,24 +118,18 @@ std::vector<TrayAction> TrayController::on(const TrayEvent& e) {
     replay_on_ = p->on;
     std::vector<TrayAction> out;
     if (!p->on) {
-      restart_ = false;
       out = stop_child();
       if (!child_ && !tooltip_.empty()) set_tooltip(out, {});
       return out;
     }
     nogpu_blocked_ = false;
-    if (child_ && stopping_) {
-      restart_ = true;  // it is on its way out: start again once it is gone
-      return {};
-    }
-    return try_start();
+    return try_start();  // with a child still on its way out, ReplayExited starts again
   }
   if (std::holds_alternative<ReplaySettingsReloaded>(e)) {
     nogpu_blocked_ = false;
     if (!replay_on_) return {};
     if (!child_) return try_start();
-    restart_ = true;
-    return stop_child();
+    return stop_child();  // ReplayExited starts it again
   }
   return {};
 }
@@ -145,6 +150,11 @@ std::vector<TrayAction> TrayController::stop_child() {
     out.push_back(StartReplayStopTimer{});
   }
   return out;
+}
+
+std::vector<TrayAction> TrayController::pause_replay() {
+  if (stopping_ && released_) return take_pending();  // it already let go of the capture
+  return stop_child();
 }
 
 std::vector<TrayAction> TrayController::take_pending() {
@@ -173,15 +183,19 @@ std::vector<TrayAction> TrayController::try_start() {
   child_ = true;
   child_pid_ = game_pid_;
   child_name_ = game_name_;
-  child_running_ = stopping_ = released_ = timer_started_ = save_in_flight_ = restart_ = false;
+  child_running_ = stopping_ = released_ = timer_started_ = save_in_flight_ = false;
   last_state_ = 0;
   return {SpawnReplay{game_pid_}};
 }
 
 std::vector<TrayAction> TrayController::game_front(const GameFront& g) {
-  if (!game_known_ || g.pid != focus_pid_) failed_count_ = 0;  // a new focus
-  if (cant_blocked_ && g.pid != cant_pid_) cant_blocked_ = false;
-  if (disk_blocked_ && g.pid != disk_pid_) disk_blocked_ = false;
+  if (game_known_ && g.pid != focus_pid_) return {};  // one game is tracked until its process ends
+  if (!game_known_) failed_count_ = 0;
+  if (focus_lost_) {  // it left the front and came back: a new focus
+    focus_lost_ = false;
+    failed_count_ = 0;
+    if (cant_blocked_ && cant_pid_ == g.pid) cant_blocked_ = false;
+  }
   game_known_ = true;
   game_pid_ = focus_pid_ = g.pid;
   game_name_ = g.name;
@@ -189,10 +203,9 @@ std::vector<TrayAction> TrayController::game_front(const GameFront& g) {
 }
 
 std::vector<TrayAction> TrayController::game_exited() {
-  game_known_ = false;
+  game_known_ = focus_lost_ = false;
   cant_blocked_ = disk_blocked_ = false;
   failed_count_ = 0;
-  restart_ = false;
   std::vector<TrayAction> out = stop_child();  // the child also exits on its own; a second Stop is harmless
   set_tooltip(out, {});
   return out;
@@ -243,7 +256,7 @@ std::vector<TrayAction> TrayController::replay_saved(const RecordResultMsg& m) {
   } else {
     out.push_back(NotifyReplayFailed{m.warnings});
   }
-  if (child_ && stopping_ && !released_ && !timer_started_) {
+  if (child_ && stopping_ && !timer_started_) {
     timer_started_ = true;
     out.push_back(StartReplayStopTimer{});
   }
@@ -281,13 +294,7 @@ std::vector<TrayAction> TrayController::replay_exited() {
   }
   child_ = child_running_ = stopping_ = released_ = timer_started_ = save_in_flight_ = false;
   last_state_ = 0;
-  bool restart = restart_;
-  restart_ = false;
-  if (pending_ != Pending::None) {
-    for (auto& a : take_pending()) out.push_back(std::move(a));
-  } else if (restart) {
-    for (auto& a : try_start()) out.push_back(std::move(a));
-  }
+  for (auto& a : pending_ != Pending::None ? take_pending() : try_start()) out.push_back(std::move(a));
   return out;
 }
 
@@ -305,7 +312,7 @@ std::vector<TrayAction> TrayController::capture(HotkeyAction a) {
     if (pending_ != Pending::None) return {};
     if (child_) {  // the replay stops first; the GIF starts when it lets go
       pending_ = Pending::Gif;
-      return stop_child();
+      return pause_replay();
     }
     gif_running_ = true;
     return {SpawnGif{}};
@@ -315,7 +322,7 @@ std::vector<TrayAction> TrayController::capture(HotkeyAction a) {
   if (child_) {
     pending_ = Pending::Recorder;
     pending_mode_ = std::move(mode);
-    return stop_child();
+    return pause_replay();
   }
   recorder_running_ = true;
   hello_ = stop_pending_ = recording_ = have_result_ = false;

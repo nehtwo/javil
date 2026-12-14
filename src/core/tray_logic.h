@@ -61,8 +61,11 @@ struct GameFront {  // a recognised game is in front (sent on every poll while i
   std::wstring name;
   bool operator==(const GameFront&) const = default;
 };
-struct GameExited {  // the game left the front for good, or ended
+struct GameExited {  // the tracked game's process ended
   bool operator==(const GameExited&) const = default;
+};
+struct GameLeftFront {  // a poll found a non-game in front after the game; never stops the replay
+  bool operator==(const GameLeftFront&) const = default;
 };
 struct SaveReplayHotkey {
   bool operator==(const SaveReplayHotkey&) const = default;
@@ -97,7 +100,7 @@ struct ReplaySettingsReloaded {  // settings.ini was reloaded: the replay proces
 
 using TrayEvent = std::variant<CaptureHotkey, StopHotkey, DrawHotkey, TrayLeftClick, MenuCapture, MenuStop, MenuSettings,
                                OpenSettingsRequest, StartupIntro, RecorderHello, RecordingStarted, RecorderResult,
-                               RecorderExited, SettingsExited, GameFront, GameExited, SaveReplayHotkey, ReplayHello, ReplayState,
+                               RecorderExited, SettingsExited, GameFront, GameExited, GameLeftFront, SaveReplayHotkey, ReplayHello, ReplayState,
                                ReplaySaved, ReplayExited, ReplayStopTimeout, GifExited, ReplaySettingChanged,
                                ReplaySettingsReloaded>;
 
@@ -225,6 +228,7 @@ class TrayController {
   std::vector<TrayAction> replay_timeout();
   std::vector<TrayAction> save_replay();
   std::vector<TrayAction> stop_child();      // SendReplayStop (+ the kill timer unless a save is in flight)
+  std::vector<TrayAction> pause_replay();    // stop the child, or start the capture if it already let go
   std::vector<TrayAction> take_pending();    // starts the paused recording or GIF, once
   std::vector<TrayAction> try_start();       // SpawnReplay when every condition holds
   void set_tooltip(std::vector<TrayAction>& out, std::wstring text);
@@ -241,7 +245,7 @@ class TrayController {
   bool released_ = false;       // Released received
   bool timer_started_ = false;
   bool save_in_flight_ = false;
-  bool restart_ = false;        // start again once the child is gone
+  bool focus_lost_ = false;     // the game left the front; its next GameFront is a new focus
   uint32_t last_state_ = 0;
   Pending pending_ = Pending::None;
   std::string pending_mode_;
