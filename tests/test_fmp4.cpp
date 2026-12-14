@@ -175,6 +175,23 @@ TEST(fmp4_parse_moof_default_duration) {
   CHECK_EQ(f->tracks[0].duration, uint64_t(1000));
   CHECK(f->tracks[0].sample_sizes == (std::vector<uint32_t>{4, 6}));
 }
+TEST(fmp4_parse_moof_rejects_huge_sample_count) {
+  Bytes th;
+  be32(th, 0x000001);
+  be32(th, 1);
+  be64(th, 0);
+  Bytes tr;
+  be32(tr, 0x000000);  // no per-sample fields
+  be32(tr, 0xFFFFFFFFu);
+  Bytes tf;
+  cat(tf, put_box("tfhd", th));
+  cat(tf, put_box("trun", tr));
+  Bytes p;
+  cat(p, mfhd());
+  cat(p, put_box("traf", tf));
+  Bytes moof = put_box("moof", p);
+  CHECK(!parse_moof(moof.data(), moof.size(), 0).has_value());
+}
 TEST(fmp4_shift_offsets) {
   Bytes d = two_track_moof();
   CHECK(shift_offsets(d.data(), d.size(), -4000));

@@ -90,6 +90,7 @@ bool parse_trun(const uint8_t* d, const Box& b, const Tfhd& th, TrackRun& run) {
   }
   const uint32_t per = 4 * (((flags & 0x100) != 0) + ((flags & 0x200) != 0) + ((flags & 0x400) != 0) +
                             ((flags & 0x800) != 0));
+  if (count > (1u << 20)) return false;  // no real fragment has a million samples; stops a runaway loop when per == 0
   if (per && (end - p) / per < count) return false;
   for (uint32_t i = 0; i < count; ++i) {
     uint32_t dur = th.default_duration, size = 0;
