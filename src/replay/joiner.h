@@ -23,6 +23,7 @@ struct JoinResult {
 // the first IDR is 0 and audio keeps its offset to it. Writes `out_path + L".part"` and renames it to `out_path` after
 // Finalize. cut.mp4 is always deleted, the .part on failure. Fails with HRESULT_FROM_WIN32(ERROR_DISK_FULL) and
 // writes nothing when the save drive lacks room for the cut (replay_save_space_ok).
+// The caller creates out_path's folder first. Video samples are marked as keyframes only where they hold an IDR.
 JoinResult join(const Snapshot& snap, uint64_t want_video_units, const std::wstring& temp_dir,
                 const std::wstring& out_path);
 

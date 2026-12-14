@@ -6,7 +6,8 @@
 // Prints `pieces=<n> kept>=20.0s ok` (n is 3 or 4), `idr_every=<n> frames`, `bytes_per_min=<n> estimate=<n>` (for
 // information), `cap pieces=1 ok` and one line per raw-write check; exit code 0 when every check passes.
 // With --save: joins clips out of the ring instead (see save_probe) and prints
-// `clip=<ms> frames=<n> first_frame_at=<ms> audio_delta_ms=<n>` per run.
+// `clip=<ms> frames=<n> first_idr_at=<ms> audio_delta_ms=<n>` and `keyframes_match=<n> ok` per run, and
+// `failed_save_clean ok`.
 #include <windows.h>
 
 #include <d3d11_4.h>
@@ -529,7 +530,7 @@ HRESULT probe() {
 
 struct ClipInfo {
   int64_t clip_ms = 0, first_frame_ms = -1, audio_delta_ms = 0;
-  long long frames = 0;
+  long long frames = 0, video_samples = 0, keyframes = 0, mismatched = 0;
   bool audio = false;
 };
 
@@ -561,6 +562,19 @@ HRESULT inspect_clip(const std::wstring& path, ClipInfo& c) {
       if (!s || si >= video.size()) continue;
       LONGLONG& first = video[si] ? first_v : first_a;
       if (first < 0) first = ts;
+      if (!video[si]) continue;
+      // The clip's keyframe marks (stss) must be exactly the samples that hold an IDR.
+      const bool clean = MFGetAttributeUINT32(s.Get(), MFSampleExtension_CleanPoint, FALSE) != FALSE;
+      ComPtr<IMFMediaBuffer> buf;
+      HR(s->ConvertToContiguousBuffer(&buf));
+      BYTE* p = nullptr;
+      DWORD n = 0;
+      HR(buf->Lock(&p, nullptr, &n));
+      const bool idr = javil::fmp4::sample_has_idr(p, n);
+      buf->Unlock();
+      ++c.video_samples;
+      if (idr) ++c.keyframes;
+      if (clean != idr) ++c.mismatched;
     }
     c.audio = first_a >= 0;
     if (c.audio && first_v >= 0) c.audio_delta_ms = (first_a - first_v) / 10'000;
@@ -626,7 +640,11 @@ HRESULT save_run(Source& e, const std::wstring& dir, uint32_t seconds, double pi
   }
   const bool ok = SUCCEEDED(res.hr) && c.clip_ms >= lo_ms && c.clip_ms <= hi_ms && c.first_frame_ms == 0 && c.audio &&
                   c.audio_delta_ms <= 50 && c.audio_delta_ms >= -50;
-  std::printf("clip=%lld frames=%lld first_frame_at=%lld audio_delta_ms=%lld (want clip %lld-%lld) %s\n",
+  const bool keys_ok = SUCCEEDED(res.hr) && c.video_samples > 0 && c.mismatched == 0 && c.keyframes > 0;
+  std::printf("keyframes_match=%lld (%lld keyframes, %lld mismatched) %s\n", c.video_samples - c.mismatched,
+              c.keyframes, c.mismatched, keys_ok ? "ok" : "FAIL");
+  if (!keys_ok) g_ok = false;
+  std::printf("clip=%lld frames=%lld first_idr_at=%lld audio_delta_ms=%lld (want clip %lld-%lld) %s\n",
               static_cast<long long>(c.clip_ms), c.frames, static_cast<long long>(c.first_frame_ms),
               static_cast<long long>(c.audio_delta_ms), static_cast<long long>(lo_ms), static_cast<long long>(hi_ms),
               ok ? "ok" : "FAIL");
@@ -635,6 +653,25 @@ HRESULT save_run(Source& e, const std::wstring& dir, uint32_t seconds, double pi
   ring->delete_all();
   ring.Reset();
   check(count_files(dir) == 0, "save: directory empty afterwards");
+  return S_OK;
+}
+
+// A save whose piece file has gone fails and leaves neither the cut nor the .part behind.
+HRESULT failed_save(Source& e, const std::wstring& dir) {
+  ComPtr<RingStream> ring;
+  HR(javil::replay::create_ring_stream(dir, 20.0, 10.0, ~uint64_t(0), ring));
+  HR(run(e, ring.Get(), 25, 0));
+  const Snapshot s = ring->begin_save();
+  check(!s.piece_paths.empty() && DeleteFileW(s.piece_paths.front().c_str()), "piece file deleted");
+  const std::wstring out = dir + L"\\clip.mp4";
+  const auto res = javil::replay::join(s, ~uint64_t(0), dir, out);
+  const bool ok = FAILED(res.hr) && !exists(out + L".part") && !exists(dir + L"\\cut.mp4") && !exists(out);
+  check(ok, "failed save leaves nothing behind");
+  ring->end_save();
+  ring->delete_all();
+  ring.Reset();
+  check(count_files(dir) == 0, "failed save: directory empty afterwards");
+  std::printf("failed_save_clean hr=0x%08lx %s\n", static_cast<unsigned long>(res.hr), ok ? "ok" : "FAIL");
   return S_OK;
 }
 
@@ -655,6 +692,7 @@ HRESULT save_probe() {
   HR(save_run(e, dir, 60, 10.0, 20, 19000, 22000, true, "last 20s of 60s"));
   HR(save_run(e, dir, 25, 10.0, 0, 23500, 25500, false, "all kept after 25s"));
   HR(save_run(e, dir, 31, 10.0, 0, 19000, 22000, true, "all kept after 31s"));
+  HR(failed_save(e, dir));
   RemoveDirectoryW(dir.c_str());
   check(!exists(dir), "probe directory removed");
   return S_OK;

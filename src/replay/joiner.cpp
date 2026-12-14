@@ -201,8 +201,10 @@ HRESULT remux(const std::wstring& cut_path, const std::wstring& part_path, LONGL
   LONGLONG base = 0;
   video_end = 0;
   std::deque<Pending> pending;  // audio read before the first IDR, in time order
-  auto write = [&](Track& t, IMFSample* s, LONGLONG time) {
+  // `idr` sets the video sample's CleanPoint: the trun flags it copies from mark every fragment's first sample.
+  auto write = [&](Track& t, IMFSample* s, LONGLONG time, bool idr) {
     s->SetSampleTime(time - base);
+    if (t.video) s->SetUINT32(MFSampleExtension_CleanPoint, idr ? TRUE : FALSE);
     UINT64 dts = 0;
     if (SUCCEEDED(s->GetUINT64(MFSampleExtension_DecodeTimestamp, &dts)))
       s->SetUINT64(MFSampleExtension_DecodeTimestamp, UINT64(LONGLONG(dts) + t.skip - base));
@@ -231,25 +233,26 @@ HRESULT remux(const std::wstring& cut_path, const std::wstring& part_path, LONGL
     }
     if (!s) continue;
     const LONGLONG time = ts + t->skip;
+    // Sync flags in the trun are not reliable: the sample data says whether this is a keyframe.
+    const bool idr = t->video && has_idr(s.Get());
     if (started) {
-      if (time >= base && FAILED(hr = write(*t, s.Get(), time))) return hr;
+      if (time >= base && FAILED(hr = write(*t, s.Get(), time, idr))) return hr;
       continue;
     }
     if (!t->video) {
       pending.push_back({t, s, time});
       continue;
     }
-    // Sync flags in the trun are not reliable: the sample data says whether this is a keyframe.
-    if (!has_idr(s.Get())) {
+    if (!idr) {
       while (!pending.empty() && pending.front().time < time) pending.pop_front();  // before any later IDR
       continue;
     }
     started = true;
     base = time;
     for (auto& p : pending)
-      if (p.time >= base && FAILED(hr = write(*p.track, p.sample.Get(), p.time))) return hr;
+      if (p.time >= base && FAILED(hr = write(*p.track, p.sample.Get(), p.time, false))) return hr;
     pending.clear();
-    if (FAILED(hr = write(*t, s.Get(), time))) return hr;
+    if (FAILED(hr = write(*t, s.Get(), time, true))) return hr;
   }
   if (!started) return kBadData;  // no keyframe in the cut
   return writer->Finalize();
@@ -287,15 +290,19 @@ JoinResult join(const Snapshot& snap, uint64_t want_video_units, const std::wstr
     hr = remux(cut_path, part_path, to_hns(cut.skipped_video, vts->second),
                audio ? to_hns(cut.skipped_audio, ats->second) : 0, audio, video_end);
   DeleteFileW(cut_path.c_str());
+  uint64_t bytes = 0;
+  if (SUCCEEDED(hr)) {
+    WIN32_FILE_ATTRIBUTE_DATA a{};
+    if (GetFileAttributesExW(part_path.c_str(), GetFileExInfoStandard, &a))
+      bytes = uint64_t(a.nFileSizeHigh) << 32 | a.nFileSizeLow;
+    else
+      hr = last_error();
+  }
   if (SUCCEEDED(hr) && !MoveFileExW(part_path.c_str(), out_path.c_str(), MOVEFILE_WRITE_THROUGH)) hr = last_error();
   if (FAILED(hr)) {
     DeleteFileW(part_path.c_str());
     return {hr, 0, 0};
   }
-  WIN32_FILE_ATTRIBUTE_DATA a{};
-  const uint64_t bytes =
-      GetFileAttributesExW(out_path.c_str(), GetFileExInfoStandard, &a) ? uint64_t(a.nFileSizeHigh) << 32 | a.nFileSizeLow
-                                                                        : 0;
   return {S_OK, video_end / 10'000, bytes};
 }
 
