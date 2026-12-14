@@ -1,0 +1,46 @@
+#pragma once
+// Pure byte parsing of fragmented MP4 (ISO BMFF) boxes. No Media Foundation, no D3D.
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <vector>
+
+namespace javil::fmp4 {
+
+struct Box {
+  uint32_t type;  // fourcc, big-endian packed: 'moof' == 0x6d6f6f66
+  uint64_t offset, size;
+  uint32_t header;  // 8, or 16 with a 64-bit size
+};
+
+// Top-level boxes fully contained in data[0..n); a trailing partial box is not returned. Handles 64-bit largesize.
+std::vector<Box> top_level_boxes(const uint8_t* data, size_t n);
+
+struct TrackRun {
+  uint32_t track_id;
+  uint64_t base_data_offset;
+  uint64_t duration;  // summed sample durations
+  std::vector<uint32_t> sample_sizes, sample_durations;
+};
+struct Fragment {
+  uint64_t moof_offset, moof_size, mdat_size;
+  std::vector<TrackRun> tracks;
+};
+
+// Parses one moof (data points at its first byte). tfhd flag 0x000001 (base_data_offset) and the trun flags the sink
+// writes (0x000f01) are supported. A sample without its own duration or size takes the tfhd default; the trex
+// defaults live in the moov and are not available here, so such a sample counts as 0.
+// mdat_size is the size of the box right after the moof when its header is inside data[0..n), else 0.
+std::optional<Fragment> parse_moof(const uint8_t* data, size_t n, uint64_t moof_offset);
+
+// Adds `delta` (may be negative) to every tfhd base_data_offset in the moof, in place. False if malformed.
+bool shift_offsets(uint8_t* moof, size_t n, int64_t delta);
+
+// Timescale per track id from the header's moov (mdhd). Empty if not found.
+std::map<uint32_t, uint32_t> track_timescales(const uint8_t* header, size_t n);
+
+// First IDR in an Annex-B sample: a 00 00 01 start code followed by a NAL whose (byte & 0x1f) == 5.
+bool sample_has_idr(const uint8_t* sample, size_t n);
+
+}  // namespace javil::fmp4
