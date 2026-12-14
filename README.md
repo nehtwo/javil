@@ -186,6 +186,7 @@ the next recording.
 | Record GIF | Alt+Shift+G |
 | Stop recording | Alt+Shift+S |
 | Draw on screen | Alt+Shift+P |
+| Save replay | Alt+Shift+F10 |
 
 The Stop and Draw on screen hotkeys are only held while a video recording runs (Draw on screen only while
 **DRAWING WHILE RECORDING** is on), so idle javil does not take Alt+Shift+S or Alt+Shift+P from other apps.
@@ -373,6 +374,25 @@ Quitting javil from the tray menu while recording stops the recording and waits 
 If a recording fails, the **RECORDING FAILED** notification says why when javil knows: for example the save folder
 cannot be written, graphics capture is not available, or the Media Feature Pack is missing. Windows N editions do not
 include it; install it from Settings > Apps > Optional features.
+
+## Instant replay
+
+While a game is in front, javil keeps the last 5, 10 or 20 minutes on disk, or a custom 1 to 60 minutes. Press
+**SAVE REPLAY** (**Alt+Shift+F10** by default) and the kept part is saved as an MP4 in your save folder.
+
+Games are recognised from their Steam, Epic, GOG, Xbox and Battle.net installs. Games can be added or removed in
+Settings, under INSTANT REPLAY. It is off by default.
+
+Sound is the game's own sound, plus the microphone if **MIC IN REPLAYS** is on. Replay needs a hardware (GPU) video
+encoder.
+
+The buffer lives in `%LOCALAPPDATA%\javil\replay\` and is deleted when replay stops. Settings shows the disk use (for
+example about 3.8 GB for 20 minutes at High). Replay won't start without enough free disk space.
+
+Anti-cheat: javil only reads which program is in front and waits for it to close. It never injects into, hooks or
+reads the memory of a game. Capture uses the same Windows screen capture as normal recordings.
+
+Recordings and GIFs pause replay while they run, and replay resumes afterwards.
 
 ## Resource use
 
