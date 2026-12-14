@@ -130,3 +130,31 @@ TEST(seen_parse_dedupes) {
   CHECK(v[1] == L"E:\\b.exe");
   CHECK(parse_seen(L"").empty());
 }
+
+TEST(display_name_per_game_folder) {
+  GameRules r;
+  r.folders.push_back({L"d:\\games\\some game\\", GameSource::Gog, true});
+  CHECK(game_display_name(r, L"D:\\Games\\Some Game\\Binaries\\Win64\\game.exe") == L"Some Game");
+  CHECK(game_display_name(r, L"D:\\Games\\Some Game\\game.exe") == L"Some Game");
+}
+
+TEST(classify_longest_folder_wins) {
+  GameRules r;
+  r.folders.push_back({L"d:\\lib\\steamapps\\common\\", GameSource::Steam});
+  r.folders.push_back({L"d:\\lib\\steamapps\\common\\gog game\\", GameSource::Gog, true});
+  const wchar_t* p = L"D:\\Lib\\steamapps\\common\\GOG Game\\bin\\g.exe";
+  auto s = classify_game(r, p);
+  CHECK(s.has_value());
+  CHECK(*s == GameSource::Gog);
+  CHECK(game_display_name(r, p) == L"GOG Game");
+  CHECK(game_display_name(r, L"d:\\lib\\steamapps\\common\\Other\\o.exe") == L"Other");
+}
+
+TEST(classify_redist_only_below_library) {
+  GameRules r;
+  r.folders.push_back({L"d:\\redist\\games\\", GameSource::Steam});
+  auto s = classify_game(r, L"d:\\redist\\games\\some game\\game.exe");
+  CHECK(s.has_value());
+  CHECK(*s == GameSource::Steam);
+  CHECK(!classify_game(r, L"d:\\redist\\games\\some game\\_commonredist\\x.exe").has_value());
+}

@@ -13,6 +13,7 @@ std::wstring_view game_source_label(GameSource s);  // STEAM EPIC GOG XBOX BATTL
 struct LibraryFolder {
   std::wstring path;  // normalised: lower case, '\\', trailing '\\'
   GameSource source;
+  bool per_game = false;  // one game's install folder (Epic, GOG, Battle.net), not a library root
 };
 
 // Steam libraryfolders.vdf text: each "path" value + "\steamapps\common\", normalised.

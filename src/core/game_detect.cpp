@@ -128,17 +128,30 @@ std::wstring epic_install_location(std::wstring_view item_json) {
   return p.empty() ? p : normalize_dir(p);
 }
 
+namespace {
+// The longest library folder that contains the normalised exe path, or null.
+const LibraryFolder* match_folder(const GameRules& r, const std::wstring& e) {
+  const LibraryFolder* best = nullptr;
+  for (auto& f : r.folders)
+    if (!f.path.empty() && e.size() > f.path.size() && starts_with(e, f.path) &&
+        (!best || f.path.size() > best->path.size()))
+      best = &f;
+  return best;
+}
+}  // namespace
+
 std::optional<GameSource> classify_game(const GameRules& r, std::wstring_view exe_path) {
   std::wstring e = normalize_exe(exe_path);
   if (e.empty()) return std::nullopt;
-  if (is_launcher_name(file_name(e), e) || has_redist_segment(e)) return std::nullopt;
+  if (is_launcher_name(file_name(e), e)) return std::nullopt;
   for (auto& x : r.excluded)
     if (normalize_exe(x) == e) return std::nullopt;
   for (auto& a : r.added)
-    if (normalize_exe(a) == e) return GameSource::Added;
-  for (auto& f : r.folders)
-    if (!f.path.empty() && e.size() > f.path.size() && starts_with(e, f.path)) return f.source;
-  return std::nullopt;
+    if (normalize_exe(a) == e) return has_redist_segment(e) ? std::nullopt : std::optional<GameSource>(GameSource::Added);
+  const LibraryFolder* f = match_folder(r, e);
+  if (!f) return std::nullopt;
+  if (has_redist_segment(std::wstring_view(e).substr(f->path.size()))) return std::nullopt;
+  return f->source;
 }
 
 std::wstring game_display_name(const GameRules& r, std::wstring_view exe_path) {
@@ -155,11 +168,17 @@ std::wstring game_display_name(const GameRules& r, std::wstring_view exe_path) {
   for (auto& a : r.added)
     if (normalize_exe(a) == e) added = true;
   if (!added) {
-    for (auto& f : r.folders) {
-      if (f.path.empty() || e.size() <= f.path.size() || !starts_with(e, f.path)) continue;
-      size_t j = orig.find(L'\\', f.path.size());
-      if (j == std::wstring::npos) break;  // exe sits directly in the library root
-      return orig.substr(f.path.size(), j - f.path.size());
+    if (const LibraryFolder* f = match_folder(r, e)) {
+      size_t n = f->path.size();
+      if (f->per_game) {
+        size_t end = n - 1;  // the folder's trailing backslash
+        size_t beg = orig.rfind(L'\\', end - 1);
+        beg = beg == std::wstring::npos ? 0 : beg + 1;
+        if (end > beg) return orig.substr(beg, end - beg);
+      } else {
+        size_t j = orig.find(L'\\', n);
+        if (j != std::wstring::npos) return orig.substr(n, j - n);
+      }
     }
   }
   return stem();
