@@ -377,24 +377,19 @@ std::wstring replay_estimate_text(const SettingsView& v) {
 
 void rebuild_replay_rows(SettingsView& v) {
   v.replay_rows = replay_game_rows(v.replay_rules, v.replay_seen, v.s.replay_games, v.s.replay_excluded);
-  const int n = int(v.replay_rows.size());
-  v.replay_sel = std::clamp(v.replay_sel, 0, std::max(0, n - 1));
-  v.replay_top = std::clamp(v.replay_top, 0, std::max(0, n - kReplayListRows));
   replay_select(v, 0);
 }
 
 void replay_select(SettingsView& v, int delta) {
-  const int n = int(v.replay_rows.size());
-  v.replay_sel = std::clamp(v.replay_sel + delta, 0, std::max(0, n - 1));
-  if (v.replay_sel < v.replay_top) v.replay_top = v.replay_sel;
-  if (v.replay_sel >= v.replay_top + kReplayListRows) v.replay_top = v.replay_sel - kReplayListRows + 1;
+  const ReplayListPos p = replay_list_select({v.replay_sel, v.replay_top}, int(v.replay_rows.size()), kReplayListRows, delta);
+  v.replay_sel = p.sel;
+  v.replay_top = p.top;
 }
 
 void replay_scroll(SettingsView& v, int delta) {
-  const int n = int(v.replay_rows.size());
-  v.replay_top = std::clamp(v.replay_top + delta, 0, std::max(0, n - kReplayListRows));
-  v.replay_sel = std::clamp(v.replay_sel, v.replay_top, v.replay_top + kReplayListRows - 1);
-  v.replay_sel = std::clamp(v.replay_sel, 0, std::max(0, n - 1));
+  const ReplayListPos p = replay_list_scroll({v.replay_sel, v.replay_top}, int(v.replay_rows.size()), kReplayListRows, delta);
+  v.replay_sel = p.sel;
+  v.replay_top = p.top;
 }
 
 PopupPlacement settings_popup(const SettingsView& v) {

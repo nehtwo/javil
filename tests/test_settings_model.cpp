@@ -311,3 +311,23 @@ TEST(settings_replay_card_ini_round_trip) {
   CHECK(r.replay_excluded.empty());
   DeleteFileW(tmp.c_str());
 }
+
+TEST(replay_list_select_and_scroll_bounds) {
+  ReplayListPos p{0, 0};
+  p = replay_list_select(p, 6, 4, 1);  // down within the window
+  CHECK(p.sel == 1 && p.top == 0);
+  p = replay_list_select(p, 6, 4, 9);  // past the end: last row, window scrolled to it
+  CHECK(p.sel == 5 && p.top == 2);
+  p = replay_list_select(p, 6, 4, -9);
+  CHECK(p.sel == 0 && p.top == 0);
+  p = replay_list_scroll({0, 0}, 6, 4, 1);  // the selection stays visible
+  CHECK(p.sel == 1 && p.top == 1);
+  p = replay_list_scroll(p, 6, 4, 9);
+  CHECK(p.top == 2 && p.sel == 2);
+  p = replay_list_scroll(p, 6, 4, -9);
+  CHECK(p.top == 0 && p.sel == 2);
+  p = replay_list_select({3, 2}, 0, 4, 1);  // empty list
+  CHECK(p.sel == 0 && p.top == 0);
+  p = replay_list_scroll({3, 2}, 2, 4, 1);  // fewer rows than fit
+  CHECK(p.sel == 1 && p.top == 0);
+}

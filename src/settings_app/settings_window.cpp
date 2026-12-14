@@ -40,6 +40,7 @@ constexpr UINT_PTR kBlinkTimer = 1;  // 500 ms repaint while a key box listens (
 constexpr UINT_PTR kSavedTimer = 2;  // one-shot: hides [ SAVED ] after 1.5 s
 constexpr UINT_PTR kMeterTimer = 3;  // 33 ms while the microphone test runs: moves its level bar
 constexpr UINT_PTR kCameraTimer = 4;  // 33 ms while TEST or the POSITION popup is open: takes the newest frame
+constexpr UINT_PTR kStepTimer = 5;   // one-shot: saves the replay length 500 ms after its last change
 constexpr int kScrollStep = 20;      // design px per wheel line
 // Posted by the listening hook: wParam the virtual key, lParam the MOD_* bits held with it.
 constexpr UINT kMsgListenKey = WM_APP + 20;
@@ -60,6 +61,7 @@ struct App {
   bool dragging = false;  // the volume slider has the mouse
   int drag_start_volume = 0;
   bool tracking_leave = false;
+  bool length_pending = false;  // replay_minutes changed and is not saved yet (kStepTimer)
   int wheel_rest = 0;
   MicTest mic;
   LPARAM mic_tag = 0;      // the running test's number; messages from an earlier one are ignored
@@ -125,6 +127,8 @@ void scroll_to_focus(App& a) { scroll_into_view(a, focus_rect(a.v, a.v.focus)); 
 
 // save_settings, then the tray reloads, then [ SAVED ] for 1.5 s.
 void commit(App& a) {
+  a.length_pending = false;  // the save below holds the pending length too
+  KillTimer(a.hwnd, kStepTimer);
   if (save_settings(a.ini, a.v.s)) {
     if (HWND tray = find_tray()) PostMessageW(tray, WM_JAVIL_RELOAD, 0, 0);
     a.v.saved_visible = true;
@@ -546,10 +550,13 @@ void add_game(App& a) {
 }
 
 // The stepper or a radio set the length; the estimate follows when painting.
+// The tray restarts the replay when the length changes, so a run of steps is saved once, 500 ms after the last.
 void set_replay_minutes(App& a, int minutes) {
   if (minutes == a.v.s.replay_minutes) return;
   a.v.s.replay_minutes = minutes;
-  commit(a);
+  a.length_pending = true;
+  SetTimer(a.hwnd, kStepTimer, 500, nullptr);
+  redraw(a);
 }
 
 void remove_game(App& a, int visible_row) {
@@ -682,7 +689,7 @@ void activate(App& a, CtlRef t, int x) {
       if (x >= 0) {  // a click: pick the row
         a.v.replay_sel = std::clamp(a.v.replay_top + t.sub, 0, std::max(0, int(a.v.replay_rows.size()) - 1));
         redraw(a);
-      } else {  // Space or Enter: [ X ] on the selected row
+      } else {  // Delete: [ X ] on the selected row
         remove_game(a, a.v.replay_sel - a.v.replay_top);
       }
       return;
@@ -808,7 +815,7 @@ void on_keydown(App& a, UINT vk) {
     case VK_RETURN:
       if (a.v.focus != kCtlRes && a.v.focus != kCtlFps && a.v.focus != kCtlQuality && a.v.focus != kCtlTheme &&
           a.v.focus != kCtlCameraAspect && a.v.focus != kCtlCameraSize && a.v.focus != kCtlVolume &&
-          a.v.focus != kCtlReplayMinutes)
+          a.v.focus != kCtlReplayMinutes && a.v.focus != kCtlReplayList)
         activate(a, {a.v.focus, 0}, -1);
       break;
     case VK_DELETE:
@@ -840,7 +847,12 @@ void on_lbuttondown(App& a, int x, int y) {
   if (a.v.listening >= 0 && t.ctl != kCtlKey0 + a.v.listening) stop_listening(a);
   if (t.ctl < 0) return;
   if (t.ctl != kCtlClose) {
-    set_focus(a, t.ctl);
+    if (t.ctl == kCtlReplayRemove) {  // [ X ] is no focus stop: the list takes focus, on that row
+      a.v.replay_sel = a.v.replay_top + t.sub;
+      set_focus(a, kCtlReplayList);
+    } else {
+      set_focus(a, t.ctl);
+    }
     redraw(a);
   }
   activate(a, t, x);
@@ -986,8 +998,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         redraw(a);
       }
       return 0;
-    case WM_MOUSEWHEEL:
-    {
+    case WM_MOUSEWHEEL: {
       POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
       ScreenToClient(hwnd, &pt);
       on_wheel(a, GET_WHEEL_DELTA_WPARAM(wp), pt.x, pt.y);
@@ -1007,6 +1018,9 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         meter_tick(a);
       } else if (wp == kCameraTimer) {
         camera_tick(a);
+      } else if (wp == kStepTimer) {
+        KillTimer(hwnd, kStepTimer);
+        if (a.length_pending) commit(a);
       } else if (wp == kSavedTimer) {
         KillTimer(hwnd, kSavedTimer);
         a.v.saved_visible = false;
@@ -1042,6 +1056,12 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     }
     case WM_DESTROY:
+      if (a.length_pending) {  // flush the last length step; commit() would repaint a dying window
+        a.length_pending = false;
+        if (save_settings(a.ini, a.v.s))
+          if (HWND tray = find_tray()) PostMessageW(tray, WM_JAVIL_RELOAD, 0, 0);
+      }
+      KillTimer(hwnd, kStepTimer);
       stop_listening(a);
       a.mic.stop();
       a.cam.stop();

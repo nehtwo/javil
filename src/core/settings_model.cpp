@@ -212,6 +212,21 @@ void add_replay_game(Settings& s, const std::wstring& path) {
   if (std::none_of(s.replay_games.begin(), s.replay_games.end(), same)) s.replay_games.push_back(path);
 }
 
+ReplayListPos replay_list_select(ReplayListPos p, int count, int rows, int delta) {
+  p.sel = std::clamp(p.sel + delta, 0, std::max(0, count - 1));
+  p.top = std::clamp(p.top, 0, std::max(0, count - rows));
+  if (p.sel < p.top) p.top = p.sel;
+  if (p.sel >= p.top + rows) p.top = p.sel - rows + 1;
+  return p;
+}
+
+ReplayListPos replay_list_scroll(ReplayListPos p, int count, int rows, int delta) {
+  p.top = std::clamp(p.top + delta, 0, std::max(0, count - rows));
+  p.sel = std::clamp(p.sel, p.top, p.top + rows - 1);
+  p.sel = std::clamp(p.sel, 0, std::max(0, count - 1));
+  return p;
+}
+
 int replay_step(int minutes, int delta) { return std::clamp(minutes + delta, kReplayMinMinutes, kReplayMaxMinutes); }
 
 int replay_custom_start(int minutes) { return clamp_replay_minutes(minutes); }

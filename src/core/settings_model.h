@@ -95,6 +95,13 @@ void remove_replay_game(Settings& s, const ReplayGameRow& row);
 // [ ADD GAME ]: adds the path to replay_games and takes it off replay_excluded.
 void add_replay_game(Settings& s, const std::wstring& path);
 
+// The list's selected row and first visible row, kept in range for `count` rows with `rows` visible at a time.
+struct ReplayListPos {
+  int sel = 0, top = 0;
+};
+ReplayListPos replay_list_select(ReplayListPos p, int count, int rows, int delta);  // moves the selection, scrolls to it
+ReplayListPos replay_list_scroll(ReplayListPos p, int count, int rows, int delta);  // scrolls; the selection stays visible
+
 // The CUSTOM stepper: minutes + delta, kept in 1-60.
 int replay_step(int minutes, int delta);
 // Where the stepper starts when CUSTOM is picked: the current length (1-60; out of range gives 10).
