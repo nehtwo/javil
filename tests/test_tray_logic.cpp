@@ -471,13 +471,30 @@ TEST(tray_excluded_game_frees_the_slot) {  // the tray feeds GameExited when a r
   d.on(ReplayExited{});
   CHECK(has(d.on(GameFront{200, L"Other"}), SpawnReplay{200}));
 }
-TEST(tray_save_timeout_fails_the_save) {
+TEST(tray_save_timeout_alone_shows_no_failure) {
   auto c = replay_running();
   c.on(SaveReplayHotkey{});
-  CHECK(c.on(ReplaySaveTimeout{}) == std::vector<TrayAction>{NotifyReplayFailed{RecorderFailed}});
+  CHECK(c.on(ReplaySaveTimeout{}).empty());  // a slow save is not a failed one
+  CHECK(c.save_in_flight());                 // still running: a second press is not posted to the busy child
+  CHECK(c.on(SaveReplayHotkey{}).empty());
+  auto out = c.on(ReplaySaved{saved_ok()});  // the late result is the only message
+  CHECK(has(out, NotifyReplaySaved{to_saved_info(saved_ok())}));
+  CHECK(!has(out, NotifyReplayFailed{RecorderFailed}));
   CHECK(!c.save_in_flight());
   CHECK(c.on(ReplaySaveTimeout{}).empty());  // stale
   CHECK((c.on(SaveReplayHotkey{}) == std::vector<TrayAction>{SendSaveReplay{}, StartReplaySaveTimer{}}));  // a new save
+}
+TEST(tray_stop_after_a_save_timeout_rearms_the_limit) {
+  auto c = replay_running();
+  c.on(SaveReplayHotkey{});
+  c.on(ReplaySaveTimeout{});
+  auto out = c.on(GameExited{});
+  CHECK(has(out, SendReplayStop{}));
+  CHECK(has(out, StartReplaySaveTimer{}));  // the first limit is spent; the wait stays bounded
+  CHECK(!has(out, StartReplayStopTimer{}));
+  auto k = c.on(ReplaySaveTimeout{});
+  CHECK(has(k, KillReplay{}));
+  CHECK(has(k, NotifyReplayFailed{RecorderFailed}));
 }
 TEST(tray_save_timeout_while_stopping_kills) {
   auto c = replay_running();

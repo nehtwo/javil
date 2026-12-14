@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <shlobj.h>
 
+#include <algorithm>
 #include <cwctype>
 
 #include "core/format.h"
@@ -161,6 +162,13 @@ uint64_t quit_wait_ms(bool save_in_flight, int replay_minutes) {
   if (!save_in_flight) return kQuitWaitMs;
   const int m = replay_minutes < 1 ? 1 : replay_minutes > 60 ? 60 : replay_minutes;
   return uint64_t(m) * 1500 + kQuitWaitMs;
+}
+
+uint64_t replay_save_limit_ms(int replay_minutes, uint64_t estimate_bytes) {
+  const int m = replay_minutes < 1 ? 1 : replay_minutes > 60 ? 60 : replay_minutes;
+  const uint64_t floor_ms = uint64_t(m) * 6000 + 30000;
+  const uint64_t slow_drive_ms = estimate_bytes / 40000 * 3;  // 3 x bytes at 40 MB/s, in ms
+  return std::min(std::max(floor_ms, slow_drive_ms), kSaveLimitMaxMs);
 }
 
 std::wstring replay_saved_title() { return L"REPLAY SAVED"; }

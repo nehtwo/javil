@@ -2,6 +2,8 @@
 
 #include <cwchar>
 
+#include "core/replay_logic.h"
+
 namespace javil {
 
 bool NotifySaved::operator==(const NotifySaved& o) const {
@@ -149,6 +151,8 @@ std::vector<TrayAction> TrayController::stop_child() {
   if (!save_in_flight_) {  // with a save in flight the timer starts at ReplaySaved
     timer_started_ = true;
     out.push_back(StartReplayStopTimer{});
+  } else if (save_timed_out_) {
+    out.push_back(StartReplaySaveTimer{});  // its first limit already passed; bound the wait again
   }
   return out;
 }
@@ -184,7 +188,7 @@ std::vector<TrayAction> TrayController::try_start() {
   child_ = true;
   child_pid_ = game_pid_;
   child_name_ = game_name_;
-  child_running_ = stopping_ = released_ = timer_started_ = save_in_flight_ = false;
+  child_running_ = stopping_ = released_ = timer_started_ = save_in_flight_ = save_timed_out_ = false;
   last_state_ = 0;
   return {SpawnReplay{game_pid_}};
 }
@@ -219,7 +223,7 @@ std::vector<TrayAction> TrayController::replay_state(uint32_t state) {
     case kReplayRunning:
       if (stopping_ || released_) return {};
       child_running_ = true;
-      set_tooltip(out, L"REPLAY ON \u2014 " + child_name_);
+      set_tooltip(out, replay_tooltip_on(child_name_));
       break;
     case kReplayNoGpu:
     case kReplayDiskFull:
@@ -229,7 +233,7 @@ std::vector<TrayAction> TrayController::replay_state(uint32_t state) {
       child_running_ = false;
       std::wstring t = state == kReplayNoGpu       ? L"REPLAY OFF \u2014 NO GPU ENCODER"
                        : state == kReplayDiskFull  ? L"REPLAY OFF \u2014 DISK FULL"
-                       : state == kReplayCantCapture ? L"REPLAY CAN'T CAPTURE " + child_name_
+                       : state == kReplayCantCapture ? replay_tooltip_cant_capture(child_name_)
                                                      : L"REPLAY OFF";
       set_tooltip(out, std::move(t));
       tooltip_failure_ = true;
@@ -248,7 +252,7 @@ std::vector<TrayAction> TrayController::replay_state(uint32_t state) {
 }
 
 std::vector<TrayAction> TrayController::replay_saved(const RecordResultMsg& m) {
-  save_in_flight_ = false;
+  save_in_flight_ = save_timed_out_ = false;
   std::vector<TrayAction> out;
   if (m.ok) {
     out.push_back(NotifyReplaySaved{to_saved_info(m)});
@@ -273,11 +277,15 @@ std::vector<TrayAction> TrayController::replay_timeout() {
 
 std::vector<TrayAction> TrayController::save_timeout() {
   if (!save_in_flight_) return {};  // stale: the save ended
-  save_in_flight_ = false;
-  std::vector<TrayAction> out{NotifyReplayFailed{RecorderFailed}};
-  if (child_ && stopping_) {  // it was only waiting for this save to exit
-    for (auto& a : replay_timeout()) out.push_back(std::move(a));
+  // Not stopping: the save is only slow. No balloon; its own result (or the child's exit) is the one message.
+  if (!child_ || !stopping_) {
+    save_timed_out_ = true;
+    return {};
   }
+  save_in_flight_ = save_timed_out_ = false;
+  // It was only waiting for this save to exit, and the limit is up: the clip is lost.
+  std::vector<TrayAction> out{NotifyReplayFailed{RecorderFailed}};
+  for (auto& a : replay_timeout()) out.push_back(std::move(a));
   return out;
 }
 
@@ -304,7 +312,7 @@ std::vector<TrayAction> TrayController::replay_exited() {
   } else if (!tooltip_failure_ && !tooltip_.empty()) {
     set_tooltip(out, {});
   }
-  child_ = child_running_ = stopping_ = released_ = timer_started_ = save_in_flight_ = false;
+  child_ = child_running_ = stopping_ = released_ = timer_started_ = save_in_flight_ = save_timed_out_ = false;
   last_state_ = 0;
   for (auto& a : pending_ != Pending::None ? take_pending() : try_start()) out.push_back(std::move(a));
   return out;

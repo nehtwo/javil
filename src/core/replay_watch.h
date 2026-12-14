@@ -69,6 +69,12 @@ bool rules_rebuild_due(uint64_t now_ms, uint64_t built_ms);
 inline constexpr uint64_t kQuitWaitMs = 10000;
 uint64_t quit_wait_ms(bool save_in_flight, int replay_minutes);
 
+// How long one replay save may run before it is given up on (and, with a stop pending, the child is killed):
+// the larger of 6 s per minute of replay + 30 s and 3x the estimated clip size at 40 MB/s (a slow drive), at most
+// 15 minutes. Minutes are clamped to 1-60.
+inline constexpr uint64_t kSaveLimitMaxMs = 15ull * 60 * 1000;
+uint64_t replay_save_limit_ms(int replay_minutes, uint64_t estimate_bytes);
+
 std::wstring replay_saved_title();  // REPLAY SAVED
 std::wstring no_replay_title();     // NO REPLAY RUNNING
 std::wstring no_replay_body(bool replay_on, bool nothing_buffered = false);

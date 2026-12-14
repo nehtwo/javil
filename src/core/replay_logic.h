@@ -16,13 +16,12 @@ bool is_replay_preset(int m);     // 5, 10 or 20
 
 // Bytes on disk for `minutes` at this size, fps and quality: (video bitrate + 192 kbps of audio) / 8 per second.
 uint64_t replay_estimate_bytes(Size out, int fps, Quality q, int minutes);
-// "ABOUT 3.8 GB ON DISK" (GB = 1e9, one decimal); under 1 GB "ABOUT 850 MB ON DISK" (MB = 1e6).
+// "ABOUT 3.8 GB ON DISK" (GB = 1e9, one decimal); under 1 GB (as rounded to MB) "ABOUT 850 MB ON DISK" (MB = 1e6).
 std::wstring replay_estimate_label(uint64_t bytes);
 // The size Settings estimates with: the resolution cap applied to the primary screen (Original is the screen).
 Size replay_estimate_size(ResolutionCap cap, Size primary);
 
 bool replay_start_space_ok(uint64_t free_bytes, uint64_t estimate);  // free >= 2 * estimate + 1 GB
-bool replay_save_space_ok(uint64_t free_bytes, uint64_t cut_bytes);  // free >= cut + 256 MiB
 // A save writes the cut beside the buffer (which keeps growing, and the pacer stops at 200 MiB free) while the clip
 // goes to the save folder: the buffer drive needs cut + 200 MiB + 256 MiB, the save drive cut + 256 MiB, and one
 // drive holding both needs the sum (`save_free` is then ignored).
@@ -30,5 +29,7 @@ bool replay_save_space_ok(uint64_t buffer_free, uint64_t save_free, bool same_vo
 
 // "REPLAY ON — <game>", cut with "..." so it fits the tray tooltip (127 characters).
 std::wstring replay_tooltip_on(std::wstring_view game);
+// "REPLAY CAN'T CAPTURE <game>", cut the same way (never in the middle of a surrogate pair).
+std::wstring replay_tooltip_cant_capture(std::wstring_view game);
 
 }  // namespace javil

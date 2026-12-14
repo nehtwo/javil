@@ -22,12 +22,13 @@ uint64_t replay_estimate_bytes(Size out, int fps, Quality q, int minutes) {
 
 std::wstring replay_estimate_label(uint64_t bytes) {
   wchar_t buf[48];
-  if (bytes >= 1000000000ull) {
+  const uint64_t mb = (bytes + 500000ull) / 1000000ull;  // round to MB first, so 999.6 MB is not shown as 1000 MB
+  if (mb >= 1000) {
     const uint64_t tenths = (bytes + 50000000ull) / 100000000ull;  // half up
     std::swprintf(buf, 48, L"ABOUT %llu.%llu GB ON DISK", (unsigned long long)(tenths / 10),
                   (unsigned long long)(tenths % 10));
   } else {
-    std::swprintf(buf, 48, L"ABOUT %llu MB ON DISK", (unsigned long long)((bytes + 500000ull) / 1000000ull));
+    std::swprintf(buf, 48, L"ABOUT %llu MB ON DISK", (unsigned long long)mb);
   }
   return buf;
 }
@@ -36,10 +37,6 @@ Size replay_estimate_size(ResolutionCap cap, Size primary) { return output_size(
 
 bool replay_start_space_ok(uint64_t free_bytes, uint64_t estimate) { return free_bytes >= 2 * estimate + 1000000000ull; }
 
-bool replay_save_space_ok(uint64_t free_bytes, uint64_t cut_bytes) {
-  return free_bytes >= cut_bytes + 256ull * 1024 * 1024;
-}
-
 bool replay_save_space_ok(uint64_t buffer_free, uint64_t save_free, bool same_volume, uint64_t cut_bytes) {
   constexpr uint64_t kMargin = 256ull * 1024 * 1024, kPacerFloor = 200ull * 1024 * 1024;
   const uint64_t buffer_need = cut_bytes + kPacerFloor + kMargin, save_need = cut_bytes + kMargin;
@@ -47,13 +44,21 @@ bool replay_save_space_ok(uint64_t buffer_free, uint64_t save_free, bool same_vo
   return buffer_free >= buffer_need && save_free >= save_need;
 }
 
-std::wstring replay_tooltip_on(std::wstring_view game) {
-  const std::wstring prefix = L"REPLAY ON \u2014 ";
+namespace {
+// prefix + game, cut with "..." to fit the tray tooltip without splitting a surrogate pair.
+std::wstring fit_tip(const std::wstring& prefix, std::wstring_view game) {
   std::wstring s = prefix;
   s += game;
   if (s.size() <= kTipChars) return s;
-  s.resize(kTipChars - 3);
+  size_t n = kTipChars - 3;
+  if (n > 0 && s[n - 1] >= 0xD800 && s[n - 1] <= 0xDBFF) --n;  // a lead surrogate with its trail cut off
+  s.resize(n);
   return s + L"...";
 }
+}  // namespace
+
+std::wstring replay_tooltip_on(std::wstring_view game) { return fit_tip(L"REPLAY ON \u2014 ", game); }
+
+std::wstring replay_tooltip_cant_capture(std::wstring_view game) { return fit_tip(L"REPLAY CAN'T CAPTURE ", game); }
 
 }  // namespace javil

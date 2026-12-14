@@ -94,7 +94,7 @@ struct ReplaySettingChanged {  // the replay switch changed
   bool on = false;
   bool operator==(const ReplaySettingChanged&) const = default;
 };
-struct ReplaySaveTimeout {  // a save outlived quit_wait_ms(true, LENGTH)
+struct ReplaySaveTimeout {  // a save outlived replay_save_limit_ms
   bool operator==(const ReplaySaveTimeout&) const = default;
 };
 struct ReplaySettingsReloaded {  // settings.ini was reloaded: the replay process reads it at start, so it restarts
@@ -161,7 +161,7 @@ struct SendReplayStop {
 struct SendSaveReplay {
   bool operator==(const SendSaveReplay&) const = default;
 };
-struct StartReplaySaveTimer {  // quit_wait_ms(true, LENGTH), then ReplaySaveTimeout; the tray cancels it when the
+struct StartReplaySaveTimer {  // replay_save_limit_ms, then ReplaySaveTimeout; the tray cancels it when the
                               // save ends (ReplaySaved) or the child exits
   bool operator==(const StartReplaySaveTimer&) const = default;
 };
@@ -255,6 +255,7 @@ class TrayController {
   bool released_ = false;       // Released received
   bool timer_started_ = false;
   bool save_in_flight_ = false;
+  bool save_timed_out_ = false;  // the save passed its time limit but is still running
   bool focus_lost_ = false;     // the game left the front; its next GameFront is a new focus
   uint32_t last_state_ = 0;
   Pending pending_ = Pending::None;

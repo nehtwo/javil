@@ -31,6 +31,8 @@ TEST(replay_estimate_label_formats) {
   CHECK(replay_estimate_label(1000000000ull) == L"ABOUT 1.0 GB ON DISK");
   CHECK(replay_estimate_label(850000000ull) == L"ABOUT 850 MB ON DISK");
   CHECK(replay_estimate_label(999400000ull) == L"ABOUT 999 MB ON DISK");
+  CHECK(replay_estimate_label(999600000ull) == L"ABOUT 1.0 GB ON DISK");  // not "1000 MB"
+  CHECK(replay_estimate_label(999499999ull) == L"ABOUT 999 MB ON DISK");
   CHECK(replay_estimate_label(0) == L"ABOUT 0 MB ON DISK");
 }
 
@@ -46,8 +48,8 @@ TEST(replay_space_checks) {
   CHECK(replay_start_space_ok(2 * est + 1000000000ull, est));
   CHECK(!replay_start_space_ok(2 * est + 1000000000ull - 1, est));
   const uint64_t cut = 500000000ull, pad = 256ull * 1024 * 1024;
-  CHECK(replay_save_space_ok(cut + pad, cut));
-  CHECK(!replay_save_space_ok(cut + pad - 1, cut));
+  CHECK(replay_save_space_ok(cut + pad + 200ull * 1024 * 1024 + cut + pad, 0, true, cut));
+  CHECK(!replay_save_space_ok(cut + pad, cut + pad, false, cut));  // the buffer drive also needs its pacer floor
 }
 
 TEST(replay_save_space_both_drives) {
@@ -70,4 +72,24 @@ TEST(replay_tooltip_cut) {
   CHECK(t.substr(t.size() - 3) == L"...");
   const std::wstring exact(127 - 12, L'y');  // fits exactly: untouched
   CHECK(replay_tooltip_on(exact) == L"REPLAY ON \u2014 " + exact);
+}
+
+TEST(replay_tooltip_never_splits_a_surrogate_pair) {
+  // 12 chars of prefix + 111 x + a pair straddling the cut at 124.
+  std::wstring name(111, L'x');
+  name += L"\U0001F3AE\U0001F3AE\U0001F3AE";
+  const std::wstring t = replay_tooltip_on(name);
+  CHECK(t.size() <= 127);
+  CHECK(t.substr(t.size() - 3) == L"...");
+  const wchar_t last = t[t.size() - 4];
+  CHECK(!(last >= 0xD800 && last <= 0xDBFF));
+  const std::wstring c = replay_tooltip_cant_capture(std::wstring(300, L'z'));
+  CHECK_EQ(c.size(), (size_t)127);
+  CHECK(replay_tooltip_cant_capture(L"Game") == L"REPLAY CAN'T CAPTURE Game");
+  std::wstring pair(100, L'x');
+  pair += L"\U0001F3AE\U0001F3AE\U0001F3AE\U0001F3AE";
+  const std::wstring p = replay_tooltip_cant_capture(pair);
+  CHECK(p.size() <= 127);
+  const wchar_t pl = p[p.size() - 4];
+  CHECK(!(pl >= 0xD800 && pl <= 0xDBFF));
 }

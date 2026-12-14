@@ -230,6 +230,20 @@ TEST(replay_rows_added_and_detected_is_one_row) {
   CHECK(rows[0].added && rows[0].detected);
 }
 
+TEST(replay_rows_added_inside_a_library_counts_as_detected) {
+  const GameRules r = replay_rules();
+  const std::vector<std::wstring> added = {L"c:\\steam\\steamapps\\common\\Alpha\\a.exe", L"e:\\mine\\Charlie.exe"};
+  const auto rows = replay_game_rows(r, {}, added, {});  // never seen running: only the folders say it is a game
+  CHECK_EQ(rows.size(), size_t(2));
+  CHECK(rows[0].added && rows[0].detected);   // Alpha
+  CHECK(rows[1].added && !rows[1].detected);  // Charlie is outside every library
+  Settings s;
+  s.replay_games = added;
+  remove_replay_game(s, rows[0]);
+  CHECK(s.replay_games.size() == 1);
+  CHECK_EQ(s.replay_excluded.size(), size_t(1));  // excluded too, so the library does not bring it back
+}
+
 TEST(replay_remove_detected_excludes) {
   Settings s;
   ReplayGameRow row;

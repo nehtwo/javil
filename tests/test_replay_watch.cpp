@@ -70,6 +70,21 @@ TEST(replay_watch_quit_wait) {
   CHECK_EQ(quit_wait_ms(true, 0), uint64_t(11500));    // clamped to 1 minute
   CHECK_EQ(quit_wait_ms(true, 500), uint64_t(100000));  // clamped to 60
 }
+TEST(replay_save_limit_scales_with_length_and_size) {
+  CHECK_EQ(replay_save_limit_ms(10, 0), uint64_t(90000));          // 6 s/min + 30 s
+  CHECK_EQ(replay_save_limit_ms(20, 1000000000ull), uint64_t(150000));  // 1 GB: the length floor still wins
+  CHECK_EQ(replay_save_limit_ms(0, 0), uint64_t(36000));            // clamped to 1 minute
+  CHECK_EQ(replay_save_limit_ms(500, 0), uint64_t(390000));         // clamped to 60
+}
+TEST(replay_save_limit_throughput_floor_dominates_large_clips) {
+  // 3.75 GB (20 min, High): 3 x 3.75 GB at 40 MB/s = 281.25 s, well past the 150 s length floor.
+  CHECK_EQ(replay_save_limit_ms(20, 3750000000ull), uint64_t(281250));
+  CHECK(replay_save_limit_ms(20, 3750000000ull) > quit_wait_ms(true, 20));
+}
+TEST(replay_save_limit_is_capped) {
+  CHECK_EQ(replay_save_limit_ms(60, 1000000000000ull), uint64_t(900000));
+  CHECK_EQ(replay_save_limit_ms(1, ~0ull), uint64_t(900000));
+}
 
 TEST(replay_watch_notification_copy) {
   CHECK(replay_saved_title() == L"REPLAY SAVED");

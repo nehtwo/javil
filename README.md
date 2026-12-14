@@ -189,7 +189,8 @@ the next recording.
 | Save replay | Alt+Shift+F10 |
 
 The Stop and Draw on screen hotkeys are only held while a video recording runs (Draw on screen only while
-**DRAWING WHILE RECORDING** is on), so idle javil does not take Alt+Shift+S or Alt+Shift+P from other apps.
+**DRAWING WHILE RECORDING** is on), so idle javil does not take Alt+Shift+S or Alt+Shift+P from other apps. Save replay is only registered while
+**INSTANT REPLAY** is on.
 
 If another app already owns a combination when javil starts, that one key does nothing and the others still work.
 Settings shows it: the key box is shaded and a line such as `RECORD WINDOW: IN USE BY ANOTHER APP. PICK ANOTHER.`

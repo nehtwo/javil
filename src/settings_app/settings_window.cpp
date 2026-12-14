@@ -208,6 +208,20 @@ std::optional<LRESULT> ask_tray(const App& a, int key, Hotkey h) {
   return LRESULT(result);
 }
 
+// SAVE REPLAY is only registered while INSTANT REPLAY is on, so turning it on is when another app's hold on the key
+// can first show: the same probe a rebind does, its answer going to the KEYBINDS note.
+void probe_save_replay_key(App& a, const Settings& s) {
+  const int key = static_cast<int>(HotkeyAction::SaveReplay);
+  const Hotkey h = s.hotkeys[size_t(key)];
+  if (!h.vk) return;  // cleared: nothing to register
+  const std::optional<LRESULT> r = ask_tray(a, key, h);
+  if (r && *r == kTryHotkeyInUse) {
+    a.v.keys_in_use |= 1u << key;
+  } else {
+    a.v.keys_in_use &= ~(1u << key);
+  }
+}
+
 UINT current_mods() {
   UINT m = 0;
   if (GetKeyState(VK_CONTROL) < 0) m |= MOD_CONTROL;
@@ -667,7 +681,10 @@ void activate(App& a, CtlRef t, int x) {
       s.camera_size = CameraSize(t.sub);
       break;
     case kCtlDrawing: s.drawing = !s.drawing; break;
-    case kCtlReplay: s.replay = !s.replay; break;
+    case kCtlReplay:
+      s.replay = !s.replay;
+      if (s.replay) probe_save_replay_key(a, s);
+      break;
     case kCtlReplayMic: s.replay_mic = !s.replay_mic; break;
     case kCtlReplayMinutes:
       if (t.sub < 3) {

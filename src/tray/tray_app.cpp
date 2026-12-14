@@ -16,6 +16,7 @@
 #include "core/hotkey_registry.h"
 #include "core/ipc.h"
 #include "core/replay_buffer.h"
+#include "core/replay_logic.h"
 #include "core/replay_watch.h"
 #include "core/settings.h"
 #include "core/tray_logic.h"
@@ -74,6 +75,7 @@ struct Tray {
   // Instant replay.
   HANDLE replay = nullptr;            // the --replay child; one at a time
   HWND replay_wnd = nullptr;          // from its Hello (message-only)
+  bool replay_killed = false;         // we terminated it: its save may have left a .part behind
   bool replay_stop_pending = false;   // SendReplayStop came before Hello
   Settings spawn_settings;            // what the last replay child read at its start (LENGTH, a restart on reload)
   HANDLE gif = nullptr;               // the --gif child the controller waits for (GifExited)
@@ -90,6 +92,25 @@ struct Tray {
   SeenGames seen;
   bool seen_loaded = false;
 };
+
+// How long a replay save may run: from the clip's estimated size at the settings the child started with.
+uint64_t save_limit_ms(const Tray& t) {
+  const Settings& s = t.spawn_settings;
+  const Size primary{GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+  const uint64_t estimate = replay_estimate_bytes(replay_estimate_size(s.resolution, primary), s.fps, s.quality,
+                                                  clamp_replay_minutes(s.replay_minutes));
+  return replay_save_limit_ms(s.replay_minutes, estimate);
+}
+
+// A killed child leaves its save's .part behind: remove it from the folder it was spawned with (and the default one,
+// where the child falls back when that folder is unusable).
+void delete_killed_parts(Tray& t) {
+  t.replay_killed = false;
+  const std::wstring def = default_save_dir();
+  const std::wstring& dir = t.spawn_settings.save_dir;
+  delete_replay_parts(dir.empty() ? def : dir);
+  if (!dir.empty() && dir != def) delete_replay_parts(def);
+}
 
 Tray* g_tray = nullptr;
 
@@ -249,6 +270,7 @@ std::optional<TrayEvent> apply(Tray& t, const TrayAction& a) {
           if (t.replay) return std::nullopt;  // one child at a time (the controller waits for ReplayExited)
           t.replay_wnd = nullptr;
           t.replay_stop_pending = false;
+          t.replay_killed = false;
           t.spawn_settings = t.settings;  // what the child reads at its start
           t.replay = start_background_process(own_exe_path(), L"--replay " + std::to_wstring(x.pid));
           if (!t.replay) return ReplayExited{};
@@ -262,9 +284,12 @@ std::optional<TrayEvent> apply(Tray& t, const TrayAction& a) {
           if (t.replay_wnd) PostMessageW(t.replay_wnd, WM_JAVIL_SAVE_REPLAY, 0, 0);
         } else if constexpr (std::is_same_v<T, KillReplay>) {
           KillTimer(t.msg_wnd, kReplayStopTimerId);
-          if (t.replay) TerminateProcess(t.replay, 1);  // our own child only; ReplayExited once its handle signals
+          if (t.replay) {
+            t.replay_killed = true;
+            TerminateProcess(t.replay, 1);  // our own child only; ReplayExited once its handle signals
+          }
         } else if constexpr (std::is_same_v<T, StartReplaySaveTimer>) {
-          SetTimer(t.msg_wnd, kReplaySaveTimerId, UINT(quit_wait_ms(true, t.spawn_settings.replay_minutes)), nullptr);
+          SetTimer(t.msg_wnd, kReplaySaveTimerId, UINT(save_limit_ms(t)), nullptr);
         } else if constexpr (std::is_same_v<T, StartReplayStopTimer>) {
           SetTimer(t.msg_wnd, kReplayStopTimerId, kReplayStopMs, nullptr);
         } else if constexpr (std::is_same_v<T, SetTooltip>) {
@@ -415,7 +440,7 @@ void begin_quit(Tray& t) {
   // recorder to finalize the clip and exit, so its notification is shown. message_loop quits after that.
   t.quitting = true;
   t.quit_deadline =
-      GetTickCount64() + quit_wait_ms(t.replay && t.ctl.save_in_flight(), t.spawn_settings.replay_minutes);
+      GetTickCount64() + (t.replay && t.ctl.save_in_flight() ? save_limit_ms(t) : kQuitWaitMs);
   feed(t, MenuStop{});                      // also drops a recording or GIF waiting for the replay to let go
   feed(t, ReplaySettingChanged{false});    // Stop to the replay (killed after 3 s unless saving); no restart
 }
@@ -688,6 +713,7 @@ int message_loop(Tray& t) {
           t.replay_stop_pending = false;
           KillTimer(t.msg_wnd, kReplayStopTimerId);
           KillTimer(t.msg_wnd, kReplaySaveTimerId);
+          if (t.replay_killed) delete_killed_parts(t);
           empty_buffer(default_buffer_dir());  // ring files only; the child no longer holds them
           feed(t, ReplayExited{});
           break;
@@ -788,6 +814,7 @@ int run_tray(bool autostart) {
   if (t.replay) {  // past the quit deadline (a long save) or a failed wait: our own child only
     TerminateProcess(t.replay, 1);
     WaitForSingleObject(t.replay, 2000);  // it holds the ring files until it is gone
+    delete_killed_parts(t);
     CloseHandle(t.replay);
     t.replay = nullptr;
   }

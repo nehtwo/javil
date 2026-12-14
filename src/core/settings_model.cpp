@@ -167,6 +167,7 @@ std::vector<ReplayGameRow> replay_game_rows(const GameRules& rules, const std::v
     ReplayGameRow r;
     r.path = a;
     r.added = true;
+    r.detected = classify_game(lib, a).has_value();  // a library also finds it: [ X ] has to exclude it
     r.name = game_display_name(all, a);
     rows.push_back(std::move(r));
   }
