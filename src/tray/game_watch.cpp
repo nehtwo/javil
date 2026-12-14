@@ -1,0 +1,165 @@
+#include "tray/game_watch.h"
+
+#include <windows.h>
+
+#include <string_view>
+#include <vector>
+
+namespace javil {
+namespace {
+
+// A small UTF-8 text file (libraryfolders.vdf, an Epic .item manifest); empty when missing or too big.
+std::wstring read_utf8(const std::wstring& path) {
+  const HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return {};
+  std::string bytes;
+  LARGE_INTEGER size{};
+  constexpr LONGLONG kMaxBytes = 1 << 20;
+  if (GetFileSizeEx(h, &size) && size.QuadPart > 0 && size.QuadPart <= kMaxBytes) {
+    bytes.resize(size_t(size.QuadPart));
+    DWORD got = 0;
+    if (!ReadFile(h, bytes.data(), DWORD(bytes.size()), &got, nullptr)) got = 0;
+    bytes.resize(got);
+  }
+  CloseHandle(h);
+  std::string_view v = bytes;
+  if (v.size() >= 3 && v.substr(0, 3) == "\xEF\xBB\xBF") v.remove_prefix(3);
+  if (v.empty()) return {};
+  const int n = MultiByteToWideChar(CP_UTF8, 0, v.data(), int(v.size()), nullptr, 0);
+  if (n <= 0) return {};
+  std::wstring w(size_t(n), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, v.data(), int(v.size()), w.data(), n);
+  return w;
+}
+
+// A REG_SZ / REG_EXPAND_SZ value, or empty.
+std::wstring reg_string(HKEY root, const std::wstring& sub, const wchar_t* name) {
+  DWORD bytes = 0;
+  constexpr DWORD kFlags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ;
+  if (RegGetValueW(root, sub.c_str(), name, kFlags, nullptr, nullptr, &bytes) != ERROR_SUCCESS || bytes < 2 ||
+      bytes > 64 * 1024)
+    return {};
+  std::wstring s(bytes / sizeof(wchar_t), L'\0');
+  if (RegGetValueW(root, sub.c_str(), name, kFlags, nullptr, s.data(), &bytes) != ERROR_SUCCESS) return {};
+  s.resize(wcsnlen(s.c_str(), s.size()));
+  return s;
+}
+
+// The names of the subkeys of root\sub.
+std::vector<std::wstring> reg_subkeys(HKEY root, const wchar_t* sub) {
+  std::vector<std::wstring> out;
+  HKEY k = nullptr;
+  if (RegOpenKeyExW(root, sub, 0, KEY_READ, &k) != ERROR_SUCCESS) return out;
+  for (DWORD i = 0;; ++i) {
+    wchar_t name[256];
+    DWORD len = 256;
+    const LSTATUS r = RegEnumKeyExW(k, i, name, &len, nullptr, nullptr, nullptr, nullptr);
+    if (r == ERROR_MORE_DATA) continue;  // a key name over 255 characters: not one of ours
+    if (r != ERROR_SUCCESS) break;
+    out.emplace_back(name, len);
+  }
+  RegCloseKey(k);
+  return out;
+}
+
+// A per-game install folder; a drive root or a missing value would make everything below it a game.
+void add_game_folder(GameRules& r, std::wstring_view path, GameSource src) {
+  std::wstring d = normalize_dir(path);
+  if (d.size() <= 3 || d.find(L'\\') == d.size() - 1) return;  // "", "c:\" or a bare name
+  r.folders.push_back({std::move(d), src, true});
+}
+
+void add_steam(GameRules& r) {
+  const std::wstring steam = reg_string(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath");
+  if (steam.empty()) return;
+  const std::wstring root = normalize_dir(steam);
+  r.folders.push_back({root + L"steamapps\\common\\", GameSource::Steam, false});
+  for (std::wstring& p : steam_library_paths(read_utf8(root + L"steamapps\\libraryfolders.vdf")))
+    if (p != root + L"steamapps\\common\\") r.folders.push_back({std::move(p), GameSource::Steam, false});
+}
+
+void add_epic(GameRules& r) {
+  wchar_t data[MAX_PATH];
+  const DWORD n = GetEnvironmentVariableW(L"ProgramData", data, MAX_PATH);
+  if (n == 0 || n >= MAX_PATH) return;
+  const std::wstring dir = std::wstring(data, n) + L"\\Epic\\EpicGamesLauncher\\Data\\Manifests\\";
+  WIN32_FIND_DATAW fd;
+  const HANDLE f = FindFirstFileW((dir + L"*.item").c_str(), &fd);
+  if (f == INVALID_HANDLE_VALUE) return;
+  do {
+    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+    add_game_folder(r, epic_install_location(read_utf8(dir + fd.cFileName)), GameSource::Epic);
+  } while (FindNextFileW(f, &fd));
+  FindClose(f);
+}
+
+void add_gog(GameRules& r) {
+  constexpr wchar_t kGames[] = L"SOFTWARE\\WOW6432Node\\GOG.com\\Games";
+  for (const std::wstring& id : reg_subkeys(HKEY_LOCAL_MACHINE, kGames))
+    add_game_folder(r, reg_string(HKEY_LOCAL_MACHINE, std::wstring(kGames) + L"\\" + id, L"path"), GameSource::Gog);
+}
+
+void add_xbox(GameRules& r) {
+  const DWORD drives = GetLogicalDrives();
+  for (int i = 0; i < 26; ++i) {
+    if (!(drives & (1u << i))) continue;
+    const std::wstring root = std::wstring(1, wchar_t(L'A' + i)) + L":\\";
+    if (GetDriveTypeW(root.c_str()) != DRIVE_FIXED) continue;
+    const DWORD a = GetFileAttributesW((root + L"XboxGames").c_str());
+    if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY))
+      r.folders.push_back({normalize_dir(root + L"XboxGames"), GameSource::Xbox, false});
+  }
+}
+
+void add_battle_net(GameRules& r) {
+  for (const wchar_t* base : {L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+                              L"SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"}) {
+    for (const std::wstring& id : reg_subkeys(HKEY_LOCAL_MACHINE, base)) {
+      const std::wstring key = std::wstring(base) + L"\\" + id;
+      if (reg_string(HKEY_LOCAL_MACHINE, key, L"Publisher") != L"Blizzard Entertainment") continue;
+      if (_wcsicmp(reg_string(HKEY_LOCAL_MACHINE, key, L"DisplayName").c_str(), L"Battle.net") == 0)
+        continue;  // the launcher's own folder holds no games
+      add_game_folder(r, reg_string(HKEY_LOCAL_MACHINE, key, L"InstallLocation"), GameSource::BattleNet);
+    }
+  }
+}
+
+}  // namespace
+
+GameRules build_game_rules(const Settings& s) {
+  GameRules r;
+  add_steam(r);
+  add_epic(r);
+  add_gog(r);
+  add_xbox(r);
+  add_battle_net(r);
+  r.added = s.replay_games;
+  r.excluded = s.replay_excluded;
+  return r;
+}
+
+std::optional<FrontGame> poll_front(const GameRules& rules) {
+  const HWND w = GetForegroundWindow();
+  if (!w) return std::nullopt;
+  DWORD pid = 0;
+  GetWindowThreadProcessId(w, &pid);
+  if (pid == 0 || pid == GetCurrentProcessId()) return std::nullopt;
+  // Only the image path, nothing more: no wider rights on a game's process (anti-cheat).
+  const HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!h) return std::nullopt;
+  std::wstring path(32768, L'\0');
+  DWORD len = DWORD(path.size());
+  const bool ok = QueryFullProcessImageNameW(h, 0, path.data(), &len) != FALSE;
+  CloseHandle(h);
+  if (!ok || len == 0) return std::nullopt;
+  path.resize(len);
+  if (!classify_game(rules, path)) return std::nullopt;
+  FrontGame g;
+  g.pid = pid;
+  g.name = game_display_name(rules, path);
+  g.path = std::move(path);
+  return g;
+}
+
+}  // namespace javil

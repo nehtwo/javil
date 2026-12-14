@@ -15,8 +15,11 @@
 #include "core/hotkey.h"
 #include "core/hotkey_registry.h"
 #include "core/ipc.h"
+#include "core/replay_buffer.h"
+#include "core/replay_watch.h"
 #include "core/settings.h"
 #include "core/tray_logic.h"
+#include "tray/game_watch.h"
 
 namespace javil {
 
@@ -27,7 +30,13 @@ constexpr UINT kIconId = 1;
 // Hotkey ids are the HotkeyAction index + 1; the scratch id is only held inside a kCopyTryHotkey request.
 constexpr int kStopHotkeyId = 1 + static_cast<int>(HotkeyAction::Stop);
 constexpr int kDrawHotkeyId = 1 + static_cast<int>(HotkeyAction::Draw);
+constexpr int kSaveReplayHotkeyId = 1 + static_cast<int>(HotkeyAction::SaveReplay);
 constexpr int kScratchHotkeyId = 0x100;
+// Timers on the message window: the game poll (only while replay is on) and the replay child's stop deadline.
+constexpr UINT_PTR kPollTimerId = 1;
+constexpr UINT_PTR kReplayStopTimerId = 2;
+constexpr UINT kPollMs = 3000;
+constexpr UINT kReplayStopMs = 3000;
 // The kTrayClass window is message-only, and message-only windows never get broadcasts such as TaskbarCreated,
 // so a never-shown top-level window owns the notify icon and the menu.
 constexpr wchar_t kShellClass[] = L"javil.tray.shell";
@@ -55,9 +64,26 @@ struct Tray {
   HeldHotkeys held{};  // what is registered under each action id (id = action index + 1)
   std::wstring balloon_path;  // file selected when the last balloon is clicked; empty after a failure
   bool icon_added = false;
-  // Quit while a recorder runs: Stop was sent; the loop quits once the recorder exits or at quit_deadline.
+  std::wstring tip = idle_tooltip();  // kept for add_icon after an Explorer restart
+  // Quit while a recorder or a replay runs: Stop was sent; the loop quits once both exited or at quit_deadline.
   bool quitting = false;
   ULONGLONG quit_deadline = 0;
+
+  // Instant replay.
+  HANDLE replay = nullptr;            // the --replay child; one at a time
+  HWND replay_wnd = nullptr;          // from its Hello (message-only)
+  bool replay_stop_pending = false;   // SendReplayStop came before Hello
+  HANDLE gif = nullptr;               // the --gif child the controller waits for (GifExited)
+  HANDLE game = nullptr;              // the tracked game, opened with SYNCHRONIZE only
+  uint32_t game_pid = 0;
+  bool polling = false;               // the poll timer is set
+  FrontEdge front;
+  GameRules rules;
+  bool rules_built = false;
+  ULONGLONG rules_tick = 0;
+  std::wstring seen_file;             // replay_seen.txt
+  SeenGames seen;
+  bool seen_loaded = false;
 };
 
 constexpr ULONGLONG kQuitWaitMs = 10000;
@@ -114,7 +140,7 @@ void add_icon(Tray& t) {
   nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
   nid.uCallbackMessage = WM_TRAY_CALLBACK;
   nid.hIcon = t.icon;
-  wcscpy_s(nid.szTip, L"javil");
+  wcsncpy_s(nid.szTip, t.tip.c_str(), _TRUNCATE);
   t.icon_added = Shell_NotifyIconW(NIM_ADD, &nid) || Shell_NotifyIconW(NIM_ADD, &nid);
   if (!t.icon_added) return;
   nid.uVersion = NOTIFYICON_VERSION_4;
@@ -130,6 +156,14 @@ void set_icon(Tray& t, bool recording) {
   Shell_NotifyIconW(NIM_MODIFY, &nid);
   if (t.icon) DestroyIcon(t.icon);
   t.icon = next;
+}
+
+void set_tooltip(Tray& t, const std::wstring& text) {
+  t.tip = text;
+  NOTIFYICONDATAW nid = icon_data(t);
+  nid.uFlags = NIF_TIP | NIF_SHOWTIP;
+  wcsncpy_s(nid.szTip, t.tip.c_str(), _TRUNCATE);
+  Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
 void show_balloon(Tray& t, const std::wstring& title, const std::wstring& body, const std::wstring& path) {
@@ -187,7 +221,41 @@ std::optional<TrayEvent> apply(Tray& t, const TrayAction& a) {
         } else if constexpr (std::is_same_v<T, SpawnShot>) {
           if (HANDLE h = start_process(own_exe_path(), L"--shot")) CloseHandle(h);  // it ends on its own
         } else if constexpr (std::is_same_v<T, SpawnGif>) {
-          if (HANDLE h = start_process(own_exe_path(), L"--gif")) CloseHandle(h);
+          HANDLE h = start_process(own_exe_path(), L"--gif");
+          if (!h) {
+            if (!t.gif) return GifExited{};  // a failed second --gif leaves the running one tracked
+          } else if (!t.gif) {
+            t.gif = h;
+          } else {
+            CloseHandle(h);  // a second --gif only tells the first to stop, then exits
+          }
+        } else if constexpr (std::is_same_v<T, SpawnReplay>) {
+          if (t.replay) return std::nullopt;  // one child at a time (the controller waits for ReplayExited)
+          t.replay_wnd = nullptr;
+          t.replay_stop_pending = false;
+          t.replay = start_process(own_exe_path(), L"--replay " + std::to_wstring(x.pid));
+          if (!t.replay) return ReplayExited{};
+        } else if constexpr (std::is_same_v<T, SendReplayStop>) {
+          if (t.replay_wnd) {
+            PostMessageW(t.replay_wnd, WM_JAVIL_STOP, 0, 0);  // never SendMessage
+          } else if (t.replay) {
+            t.replay_stop_pending = true;  // posted on its Hello
+          }
+        } else if constexpr (std::is_same_v<T, SendSaveReplay>) {
+          if (t.replay_wnd) PostMessageW(t.replay_wnd, WM_JAVIL_SAVE_REPLAY, 0, 0);
+        } else if constexpr (std::is_same_v<T, KillReplay>) {
+          KillTimer(t.msg_wnd, kReplayStopTimerId);
+          if (t.replay) TerminateProcess(t.replay, 1);  // our own child only; ReplayExited once its handle signals
+        } else if constexpr (std::is_same_v<T, StartReplayStopTimer>) {
+          SetTimer(t.msg_wnd, kReplayStopTimerId, kReplayStopMs, nullptr);
+        } else if constexpr (std::is_same_v<T, SetTooltip>) {
+          set_tooltip(t, x.text);
+        } else if constexpr (std::is_same_v<T, NotifyReplaySaved>) {
+          show_balloon(t, replay_saved_title(), saved_body(x.info), x.info.path);  // the child played the chime
+        } else if constexpr (std::is_same_v<T, NotifyNoReplay>) {
+          show_balloon(t, no_replay_title(), no_replay_body(t.settings.replay), L"");
+        } else if constexpr (std::is_same_v<T, NotifyReplayFailed>) {
+          show_balloon(t, replay_failed_title(x.warnings), replay_failed_body(x.warnings), L"");
         } else if constexpr (std::is_same_v<T, FocusSettings>) {
           HWND w = FindWindowW(kSettingsClass, nullptr);
           if (!w) w = FindWindowW(kIntroClass, nullptr);  // Settings is still showing its intro
@@ -219,11 +287,96 @@ void feed(Tray& t, const TrayEvent& e) {
   for (const TrayEvent& next : follow_ups) feed(t, next);
 }
 
+void rebuild_rules(Tray& t) {
+  t.rules = build_game_rules(t.settings);
+  t.rules_built = true;
+  t.rules_tick = GetTickCount64();
+}
+
+// replay_seen.txt gets each recognised game's path once (Settings lists them).
+void note_seen(Tray& t, const std::wstring& exe) {
+  if (!t.seen_loaded) {
+    t.seen_file = replay_seen_path();
+    t.seen = load_seen(t.seen_file);
+    t.seen_loaded = true;
+  }
+  if (t.seen.add(exe) && !t.seen_file.empty()) append_seen(t.seen_file, exe);
+}
+
+// Every 3 s while replay is on. The first recognised game is tracked (its exit handle is held) until it exits;
+// another game in front meanwhile counts as the tracked one leaving the front.
+void poll_game(Tray& t) {
+  if (!t.settings.replay || t.quitting) return;
+  if (!t.rules_built) rebuild_rules(t);
+  std::optional<FrontGame> g = poll_front(t.rules);
+  if (!g && rules_rebuild_due(GetTickCount64(), t.rules_tick)) {  // a game installed since the last build
+    rebuild_rules(t);
+    g = poll_front(t.rules);
+  }
+  uint32_t front = 0;
+  if (g) {
+    note_seen(t, g->path);
+    if (!t.game) {
+      // SYNCHRONIZE only: the tray just waits for the game to end (anti-cheat).
+      if (HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, g->pid)) {
+        t.game = h;
+        t.game_pid = g->pid;
+      }
+    }
+    if (t.game) front = g->pid;  // no handle: not tracked, so the controller is not told yet
+  }
+  switch (t.front.step(t.game_pid, front)) {
+    case PollStep::Front: feed(t, GameFront{g->pid, g->name}); break;
+    case PollStep::LeftFront: feed(t, GameLeftFront{}); break;
+    case PollStep::None: break;
+  }
+}
+
+void set_polling(Tray& t, bool on) {
+  if (on == t.polling) return;
+  if (on) {
+    t.polling = SetTimer(t.msg_wnd, kPollTimerId, kPollMs, nullptr) != 0;
+    return;
+  }
+  KillTimer(t.msg_wnd, kPollTimerId);
+  t.polling = false;
+  if (t.front.game_in_front) {  // no longer watched: its next GameFront is a new focus
+    t.front.game_in_front = false;
+    feed(t, GameLeftFront{});
+  }
+}
+
 void reload(Tray& t) {
+  const bool was_on = t.settings.replay;
   t.settings = load_settings(settings_path());
   bind_hotkeys(t, t.ctl.recorder_running());  // releases every old binding before taking the new ones
   set_icon(t, t.ctl.recording());
   sync_autostart(t.settings.start_with_windows);
+  t.rules_built = false;  // added and excluded games, and installs, may have changed
+  if (t.quitting) return;  // the replay is on its way out
+  if (t.settings.replay) rebuild_rules(t);
+  if (t.settings.replay != was_on) {
+    feed(t, ReplaySettingChanged{t.settings.replay});
+  } else {
+    feed(t, ReplaySettingsReloaded{});  // the replay reads settings at start, so it restarts
+  }
+  set_polling(t, t.settings.replay);
+}
+
+// Quit: a recorder finalizes its clip and a replay finishes a running save, within kQuitWaitMs.
+void begin_quit(Tray& t) {
+  if (t.quitting) return;
+  set_polling(t, false);
+  if (!t.ctl.recorder_running() && !t.replay) {
+    PostQuitMessage(0);
+    return;
+  }
+  // Stop (through the controller, so a recorder that has not said hello yet gets it too), then wait for the
+  // recorder to finalize the clip and exit, so its notification is shown. message_loop quits after that.
+  t.quitting = true;
+  t.quit_deadline = GetTickCount64() + kQuitWaitMs;
+  feed(t, MenuStop{});                      // also drops a recording or GIF waiting for the replay to let go
+  feed(t, ReplaySettingChanged{false});    // Stop to the replay (killed after 3 s unless saving); no restart
 }
 
 void open_recordings_folder(Tray& t) {
@@ -271,15 +424,7 @@ void show_menu(Tray& t, int x, int y) {
   } else if (cmd == kMenuSettings) {
     feed(t, MenuSettings{});
   } else if (cmd == kMenuQuit) {
-    if (!t.ctl.recorder_running()) {
-      PostQuitMessage(0);
-    } else if (!t.quitting) {
-      // Stop (through the controller, so a recorder that has not said hello yet gets it too), then wait for the
-      // recorder to finalize the clip and exit, so its notification is shown. message_loop quits after that.
-      t.quitting = true;
-      t.quit_deadline = GetTickCount64() + kQuitWaitMs;
-      feed(t, MenuStop{});
-    }
+    begin_quit(t);
   }
 }
 
@@ -291,13 +436,16 @@ LRESULT try_hotkey(Tray& t, const TryHotkeyMsg& m) {
   });
 }
 
-// The sender's window (WM_COPYDATA's wParam) belongs to the recorder process this tray started.
-bool from_our_recorder(const Tray& t, HWND sender) {
-  if (!t.recorder || !sender) return false;
+// The window (WM_COPYDATA's wParam, or a Hello's payload) belongs to the child process `proc` this tray started.
+bool from_child(HANDLE proc, HWND w) {
+  if (!proc || !w) return false;
   DWORD pid = 0;
-  GetWindowThreadProcessId(sender, &pid);
-  return pid != 0 && pid == GetProcessId(t.recorder);
+  GetWindowThreadProcessId(w, &pid);
+  return pid != 0 && pid == GetProcessId(proc);
 }
+
+bool from_our_recorder(const Tray& t, HWND sender) { return from_child(t.recorder, sender); }
+bool from_our_replay(const Tray& t, HWND sender) { return from_child(t.replay, sender); }
 
 LRESULT on_copydata(Tray& t, HWND sender, const COPYDATASTRUCT& cd) {
   switch (cd.dwData) {
@@ -327,6 +475,37 @@ LRESULT on_copydata(Tray& t, HWND sender, const COPYDATASTRUCT& cd) {
       feed(t, r);
       return TRUE;
     }
+    case kCopyReplayHello: {
+      // A refusal (0) makes the child exit: only the replay process this tray started is answered.
+      if (cd.cbData != sizeof(uint64_t) || !cd.lpData || !from_our_replay(t, sender)) return FALSE;
+      uint64_t hwnd;
+      std::memcpy(&hwnd, cd.lpData, sizeof hwnd);
+      const HWND w = reinterpret_cast<HWND>(static_cast<uintptr_t>(hwnd));
+      if (!from_our_replay(t, w)) return FALSE;  // Stop and Save go only to a window of that process
+      t.replay_wnd = w;
+      if (t.replay_stop_pending) {
+        t.replay_stop_pending = false;
+        PostMessageW(w, WM_JAVIL_STOP, 0, 0);
+      }
+      feed(t, ReplayHello{});
+      return TRUE;
+    }
+    case kCopyReplayState: {
+      if (cd.cbData != sizeof(ReplayStateMsg) || !cd.lpData || !from_our_replay(t, sender)) return FALSE;
+      ReplayStateMsg m;
+      std::memcpy(&m, cd.lpData, sizeof m);
+      feed(t, ReplayState{m.state});
+      return TRUE;
+    }
+    case kCopyReplaySaved: {
+      if (cd.cbData != sizeof(RecordResultMsg) || !cd.lpData || !from_our_replay(t, sender)) return FALSE;
+      ReplaySaved r{};
+      std::memcpy(&r.msg, cd.lpData, sizeof r.msg);
+      r.msg.path[MAX_PATH - 1] = L'\0';
+      if (!result_path_ok(r.msg.path)) return FALSE;  // the path ends up on explorer.exe's command line
+      feed(t, r);
+      return TRUE;
+    }
     case kCopyTryHotkey: {
       if (cd.cbData != sizeof(TryHotkeyMsg) || !cd.lpData) return kTryHotkeyNotAllowed;
       TryHotkeyMsg m;
@@ -348,11 +527,21 @@ LRESULT CALLBACK msg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         feed(*t, StopHotkey{});
       } else if (id == kDrawHotkeyId) {
         feed(*t, DrawHotkey{});
+      } else if (id == kSaveReplayHotkeyId) {
+        feed(*t, SaveReplayHotkey{});
       } else if (id >= 1 && id < kStopHotkeyId) {
         feed(*t, CaptureHotkey{static_cast<HotkeyAction>(id - 1)});
       }
       return 0;
     }
+    case WM_TIMER:
+      if (wp == kPollTimerId) {
+        poll_game(*t);
+      } else if (wp == kReplayStopTimerId) {
+        KillTimer(hwnd, kReplayStopTimerId);  // one shot
+        feed(*t, ReplayStopTimeout{});
+      }
+      return 0;
     case WM_COPYDATA:
       return on_copydata(*t, reinterpret_cast<HWND>(wp), *reinterpret_cast<const COPYDATASTRUCT*>(lp));
     case WM_JAVIL_RELOAD:
@@ -409,40 +598,67 @@ bool create_windows(Tray& t) {
   return t.msg_wnd && t.shell_wnd;
 }
 
-// Blocks in MsgWaitForMultipleObjectsEx on the child process handles and the message queue: no timers, no threads.
-// While quitting it also wakes at quit_deadline.
+// Blocks in MsgWaitForMultipleObjectsEx on the child process handles, the tracked game and the message queue; no
+// threads. Timers (the game poll while replay is on, the replay's stop deadline) arrive as messages. While quitting
+// it also wakes at quit_deadline.
 int message_loop(Tray& t) {
+  enum class Waited { Game, Replay, Recorder, Settings, Gif };
   for (;;) {
-    if (t.quitting && !t.recorder) return 0;  // the recorder finalized, sent its result and exited
+    if (t.quitting && !t.recorder && !t.replay) return 0;  // both finalized, sent their results and exited
     DWORD timeout = INFINITE;
     if (t.quitting) {
       const ULONGLONG now = GetTickCount64();
-      if (now >= t.quit_deadline) return 0;  // it did not exit in time: it still saves on its own
+      if (now >= t.quit_deadline) return 0;  // a recorder still saves on its own; run_tray kills a replay
       timeout = DWORD(t.quit_deadline - now);
     }
-    HANDLE handles[2];
-    bool is_recorder[2];
+    // The game comes before the replay: the child exits when the game does, and with both signalled the game's
+    // exit must be seen first (else the child's exit reads as a failure).
+    HANDLE handles[5];
+    Waited what[5];
     DWORD n = 0;
-    if (t.recorder) {
-      handles[n] = t.recorder;
-      is_recorder[n++] = true;
-    }
-    if (t.settings_proc) {
-      handles[n] = t.settings_proc;
-      is_recorder[n++] = false;
-    }
+    const auto add = [&](HANDLE h, Waited w) {
+      if (!h) return;
+      handles[n] = h;
+      what[n++] = w;
+    };
+    add(t.game, Waited::Game);
+    add(t.replay, Waited::Replay);
+    add(t.recorder, Waited::Recorder);
+    add(t.settings_proc, Waited::Settings);
+    add(t.gif, Waited::Gif);
 
     DWORD r = MsgWaitForMultipleObjectsEx(n, handles, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     if (r == WAIT_TIMEOUT) continue;  // only while quitting: the top of the loop gives up
     if (r < WAIT_OBJECT_0 + n) {
       DWORD i = r - WAIT_OBJECT_0;
       CloseHandle(handles[i]);  // drop it from the wait set before anything else
-      if (is_recorder[i]) {
-        t.recorder = nullptr;
-        feed(t, RecorderExited{});
-      } else {
-        t.settings_proc = nullptr;
-        feed(t, SettingsExited{});
+      switch (what[i]) {
+        case Waited::Game:
+          t.game = nullptr;
+          t.game_pid = 0;
+          t.front.game_in_front = false;
+          feed(t, GameExited{});
+          break;
+        case Waited::Replay:
+          t.replay = nullptr;
+          t.replay_wnd = nullptr;
+          t.replay_stop_pending = false;
+          KillTimer(t.msg_wnd, kReplayStopTimerId);
+          empty_buffer(default_buffer_dir());  // ring files only; the child no longer holds them
+          feed(t, ReplayExited{});
+          break;
+        case Waited::Recorder:
+          t.recorder = nullptr;
+          feed(t, RecorderExited{});
+          break;
+        case Waited::Settings:
+          t.settings_proc = nullptr;
+          feed(t, SettingsExited{});
+          break;
+        case Waited::Gif:
+          t.gif = nullptr;
+          feed(t, GifExited{});
+          break;
       }
       continue;
     }
@@ -508,13 +724,27 @@ int run_tray(bool autostart) {
       show_balloon(t, first_run_title(), first_run_body(t.settings.hotkeys[size_t(HotkeyAction::Region)]), L"");
       save_settings(ini, t.settings);
     }
+    empty_buffer(default_buffer_dir());  // a crash's leftovers
+    feed(t, ReplaySettingChanged{t.settings.replay});  // the controller starts with replay off
+    set_polling(t, t.settings.replay);
     if (!autostart) feed(t, StartupIntro{});  // opened by hand: the intro, then Settings
     code = message_loop(t);
 
+    set_polling(t, false);
+    KillTimer(t.msg_wnd, kReplayStopTimerId);
     NOTIFYICONDATAW nid = icon_data(t);
     Shell_NotifyIconW(NIM_DELETE, &nid);
     t.held = rebind_hotkeys(t.held, {}, false, false, hotkey_ops(t));  // release everything
   }
+  if (t.replay) {  // past the quit deadline (a long save) or a failed wait: our own child only
+    TerminateProcess(t.replay, 1);
+    WaitForSingleObject(t.replay, 2000);  // it holds the ring files until it is gone
+    CloseHandle(t.replay);
+    t.replay = nullptr;
+  }
+  empty_buffer(default_buffer_dir());
+  if (t.game) CloseHandle(t.game);
+  if (t.gif) CloseHandle(t.gif);
   if (t.recorder) CloseHandle(t.recorder);
   if (t.settings_proc) CloseHandle(t.settings_proc);
   if (t.icon) DestroyIcon(t.icon);

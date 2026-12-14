@@ -24,6 +24,7 @@ set(JAVIL_CORE_SOURCES
   src/core/replay_logic.cpp
   src/core/replay_buffer.cpp
   src/core/game_detect.cpp
+  src/core/replay_watch.cpp
   src/core/format.cpp
   src/core/pixelart.cpp
   src/core/tray_logic.cpp
@@ -80,6 +81,7 @@ add_executable(javil WIN32
   src/tray/tray_app.cpp
   src/tray/tray_icon.cpp
   src/tray/autostart.cpp
+  src/tray/game_watch.cpp
   src/ui/gfx.cpp
   src/ui/widgets.cpp
   src/ui/render_test.cpp
@@ -145,6 +147,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_replay_logic.cpp
   tests/test_replay_buffer.cpp
   tests/test_game_detect.cpp
+  tests/test_replay_watch.cpp
   tests/test_format.cpp
   tests/test_pixelart.cpp
   tests/test_tray_logic.cpp
