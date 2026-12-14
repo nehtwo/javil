@@ -8,11 +8,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
+#include <iterator>
 #include <optional>
 
 #include "core/camera_logic.h"
 #include "core/format.h"
 #include "core/ipc.h"
+#include "core/replay_logic.h"
+#include "core/replay_watch.h"
 #include "core/resolution.h"
 #include "core/settings.h"
 #include "core/settings_layout.h"
@@ -23,6 +27,7 @@
 #include "settings_app/intro_window.h"
 #include "settings_app/mic_test.h"
 #include "settings_app/settings_view.h"
+#include "tray/game_watch.h"
 #include "ui/gfx.h"
 #include "ui/widgets.h"
 
@@ -504,6 +509,58 @@ void pick_folder(App& a) {
   commit(a);
 }
 
+// replay_seen.txt as the tray wrote it (UTF-8, CRLF); never written from here.
+std::vector<std::wstring> read_seen_file() {
+  std::ifstream f(replay_seen_path(), std::ios::binary);
+  if (!f) return {};
+  const std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  return parse_seen(decode_seen_text(bytes));
+}
+
+// [ ADD GAME ]: the open dialog for a program, then it joins replay_games (and leaves replay_excluded).
+void add_game(App& a) {
+  ComPtr<IFileOpenDialog> dlg;
+  if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return;
+  DWORD opts = 0;
+  dlg->GetOptions(&opts);
+  dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST);
+  const COMDLG_FILTERSPEC types[] = {{L"Programs (*.exe)", L"*.exe"}};
+  dlg->SetFileTypes(1, types);
+  dlg->SetTitle(L"ADD GAME");
+  if (FAILED(dlg->Show(a.hwnd))) return;  // cancelled
+  ComPtr<IShellItem> item;
+  if (FAILED(dlg->GetResult(&item))) return;
+  PWSTR path = nullptr;
+  if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) || !path) return;
+  const std::wstring exe = path;
+  CoTaskMemFree(path);
+  add_replay_game(a.v.s, exe);
+  rebuild_replay_rows(a.v);
+  const std::wstring key = normalize_exe(exe);
+  for (size_t i = 0; i < a.v.replay_rows.size(); ++i)
+    if (normalize_exe(a.v.replay_rows[i].path) == key) {
+      a.v.replay_sel = int(i);
+      replay_select(a.v, 0);
+    }
+  commit(a);
+}
+
+// The stepper or a radio set the length; the estimate follows when painting.
+void set_replay_minutes(App& a, int minutes) {
+  if (minutes == a.v.s.replay_minutes) return;
+  a.v.s.replay_minutes = minutes;
+  commit(a);
+}
+
+void remove_game(App& a, int visible_row) {
+  const int idx = a.v.replay_top + visible_row;
+  if (idx < 0 || idx >= int(a.v.replay_rows.size())) return;
+  remove_replay_game(a.v.s, a.v.replay_rows[size_t(idx)]);
+  rebuild_replay_rows(a.v);
+  if (a.v.replay_rows.empty() && a.v.focus == kCtlReplayList) a.v.focus = kCtlReplayAdd;
+  commit(a);
+}
+
 // While dragging the volume slider: the value follows the pointer; it is saved once, on release (end_drag).
 void set_volume(App& a, int x) {
   Slider sl;
@@ -603,6 +660,33 @@ void activate(App& a, CtlRef t, int x) {
       s.camera_size = CameraSize(t.sub);
       break;
     case kCtlDrawing: s.drawing = !s.drawing; break;
+    case kCtlReplay: s.replay = !s.replay; break;
+    case kCtlReplayMic: s.replay_mic = !s.replay_mic; break;
+    case kCtlReplayMinutes:
+      if (t.sub < 3) {
+        a.v.replay_custom = false;
+        set_replay_minutes(a, kReplayPresets[t.sub]);
+        redraw(a);
+      } else if (!a.v.replay_custom) {  // CUSTOM starts at the current length
+        a.v.replay_custom = true;
+        set_replay_minutes(a, replay_custom_start(s.replay_minutes));
+        redraw(a);
+      }
+      return;
+    case kCtlReplayMinus:
+    case kCtlReplayPlus:
+      set_replay_minutes(a, replay_step(clamp_replay_minutes(s.replay_minutes), t.ctl == kCtlReplayPlus ? 1 : -1));
+      return;
+    case kCtlReplayAdd: add_game(a); return;
+    case kCtlReplayList:
+      if (x >= 0) {  // a click: pick the row
+        a.v.replay_sel = std::clamp(a.v.replay_top + t.sub, 0, std::max(0, int(a.v.replay_rows.size()) - 1));
+        redraw(a);
+      } else {  // Space or Enter: [ X ] on the selected row
+        remove_game(a, a.v.replay_sel - a.v.replay_top);
+      }
+      return;
+    case kCtlReplayRemove: remove_game(a, t.sub); return;
     case kCtlMic: s.mic = !s.mic; break;
     case kCtlMicTest: toggle_mic_test(a); return;
     case kCtlMicDevice: open_list(a, PopupKind::MicDevice); return;
@@ -647,7 +731,7 @@ void set_focus(App& a, int ctl) {
 }
 
 void move_focus(App& a, bool back) {
-  const std::vector<int> stops = focus_stops(a.v.s, a.v.advanced);
+  const std::vector<int> stops = focus_stops(a.v);
   auto it = std::find(stops.begin(), stops.end(), a.v.focus);
   const int cur = it == stops.end() ? 0 : int(it - stops.begin());
   set_focus(a, stops[size_t(focus_next(cur, int(stops.size()), back))]);
@@ -672,6 +756,20 @@ void arrow(App& a, int delta, bool vertical) {
       activate(a, {kCtlCameraAspect, radio_move(int(s.camera_aspect), 3, delta)}, -1);
       break;
     case kCtlCameraSize: activate(a, {kCtlCameraSize, radio_move(int(s.camera_size), 3, delta)}, -1); break;
+    case kCtlReplayMinutes:
+      activate(a, {kCtlReplayMinutes, radio_move(replay_minutes_selected(a.v), 4, delta)}, -1);
+      break;
+    case kCtlReplayMinus:
+    case kCtlReplayPlus:
+      if (vertical) move_focus(a, delta < 0);
+      else activate(a, {delta < 0 ? kCtlReplayMinus : kCtlReplayPlus, 0}, -1);
+      break;
+    case kCtlReplayList:
+      if (vertical) {
+        replay_select(a.v, delta);
+        redraw(a);
+      }
+      break;
     case kCtlVolume: {
       const int value = std::clamp(s.chime_volume + 10 * delta, 0, 100);
       if (value != s.chime_volume) {
@@ -709,8 +807,19 @@ void on_keydown(App& a, UINT vk) {
     case VK_SPACE:
     case VK_RETURN:
       if (a.v.focus != kCtlRes && a.v.focus != kCtlFps && a.v.focus != kCtlQuality && a.v.focus != kCtlTheme &&
-          a.v.focus != kCtlCameraAspect && a.v.focus != kCtlCameraSize && a.v.focus != kCtlVolume)
+          a.v.focus != kCtlCameraAspect && a.v.focus != kCtlCameraSize && a.v.focus != kCtlVolume &&
+          a.v.focus != kCtlReplayMinutes)
         activate(a, {a.v.focus, 0}, -1);
+      break;
+    case VK_DELETE:
+      if (a.v.focus == kCtlReplayList) activate(a, {kCtlReplayList, 0}, -1);
+      break;
+    case VK_OEM_MINUS:
+    case VK_SUBTRACT:
+    case VK_OEM_PLUS:
+    case VK_ADD:
+      if (a.v.focus == kCtlReplayMinus || a.v.focus == kCtlReplayPlus)
+        activate(a, {vk == VK_OEM_MINUS || vk == VK_SUBTRACT ? kCtlReplayMinus : kCtlReplayPlus, 0}, -1);
       break;
     case VK_LEFT: arrow(a, -1, false); break;
     case VK_RIGHT: arrow(a, 1, false); break;
@@ -762,7 +871,29 @@ void on_mousemove(App& a, int x, int y) {
   }
 }
 
-void on_wheel(App& a, int delta) {
+// Client-area point under a design rect?
+bool over(const App& a, RectI design, int x, int y) {
+  const RectI r = metrics(a).content(design);
+  return x >= r.l && x < r.r && y >= r.t && y < r.b;
+}
+
+void on_wheel(App& a, int delta, int x, int y) {
+  const SettingsLayout& l = a.v.layout;
+  const bool stepper = a.v.replay_custom && over(a, {l.replay_step_minus.l, l.replay_step_minus.t,
+                                                     l.replay_step_plus.r, l.replay_step_plus.b}, x, y);
+  const bool list = int(a.v.replay_rows.size()) > kReplayListRows && over(a, l.replay_list, x, y);
+  if (stepper || list) {
+    a.wheel_rest += delta;
+    const int notches = a.wheel_rest / WHEEL_DELTA;
+    a.wheel_rest -= notches * WHEEL_DELTA;
+    if (notches && stepper)
+      set_replay_minutes(a, replay_step(clamp_replay_minutes(a.v.s.replay_minutes), notches));
+    else if (notches) {
+      replay_scroll(a.v, -notches);
+      redraw(a);
+    }
+    return;
+  }
   UINT lines = 3;
   SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
   if (lines == WHEEL_PAGESCROLL) lines = 10;
@@ -856,8 +987,12 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       }
       return 0;
     case WM_MOUSEWHEEL:
-      on_wheel(a, GET_WHEEL_DELTA_WPARAM(wp));
+    {
+      POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+      ScreenToClient(hwnd, &pt);
+      on_wheel(a, GET_WHEEL_DELTA_WPARAM(wp), pt.x, pt.y);
       return 0;
+    }
     case WM_ACTIVATE:
       if (LOWORD(wp) == WA_INACTIVE) {
         stop_listening(a);
@@ -941,6 +1076,12 @@ int run_window(App& a) {
   // Asked once, at open: later rebinds tell their own outcome, and a reload posted after a commit would race it.
   a.v.keys_in_use = query_keys_not_held(a.v.s);
   a.v.mic_name = mic_name_of(a.v.s.mic_device);  // once: painting never asks the devices
+  // INSTANT REPLAY: CUSTOM unless the saved length is a preset; the seen games are read once (the tray owns the file).
+  a.v.replay_custom = !is_replay_preset(a.v.s.replay_minutes);
+  a.v.replay_screen = {GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+  a.v.replay_rules = build_game_rules(a.v.s);
+  a.v.replay_seen = read_seen_file();
+  rebuild_replay_rows(a.v);
   relayout(a.v);
 
   // Created hidden on the cursor's monitor so GetDpiForWindow gives that monitor's scale, then sized and centred.

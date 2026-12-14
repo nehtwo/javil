@@ -7,6 +7,7 @@
 #include "core/backdrop.h"
 #include "core/camera_logic.h"
 #include "core/dither.h"
+#include "core/replay_logic.h"
 #include "core/settings_model.h"
 #include "core/wordmark.h"
 #include "ui/resource_ids.h"
@@ -144,6 +145,36 @@ std::vector<Placed> content_widgets(const SettingsView& v, const ViewMetrics& m)
   }
   drop(kCtlCameraPos, l.camera_pos, std::wstring(camera_corner_label(v.s.camera_corner)), PopupKind::Position);
   check(kCtlCameraOnScreen, l.camera_on_screen, L"SHOW ME ON SCREEN WHILE RECORDING", v.s.camera_on_screen);
+  check(kCtlReplay, l.replay, L"INSTANT REPLAY", v.s.replay);
+  {
+    const int sel = replay_minutes_selected(v);
+    const wchar_t* labels[4] = {L"5", L"10", L"20", L"CUSTOM"};
+    for (int i = 0; i < 4; ++i) {
+      Radio& r = add<Radio>(out, {kCtlReplayMinutes, i}, m.content(l.replay_minutes[size_t(i)]));
+      r.label = labels[i];
+      r.selected = i == sel;
+      r.focus = r.selected && v.focus == kCtlReplayMinutes;
+    }
+    if (v.replay_custom) {
+      Button& minus = add<Button>(out, {kCtlReplayMinus, 0}, m.content(l.replay_step_minus));
+      minus.label = L"-";
+      minus.focus = v.focus == kCtlReplayMinus;
+      Button& plus = add<Button>(out, {kCtlReplayPlus, 0}, m.content(l.replay_step_plus));
+      plus.label = L"+";
+      plus.focus = v.focus == kCtlReplayPlus;
+    }
+    check(kCtlReplayMic, l.replay_mic, L"MIC IN REPLAYS", v.s.replay_mic);
+    Button& add_game = add<Button>(out, {kCtlReplayAdd, 0}, m.content(l.replay_add));
+    add_game.label = L"ADD GAME";
+    add_game.focus = v.focus == kCtlReplayAdd;
+    // [ X ] takes clicks and hover only: the list has one row-level focus highlight, so no 4 px ring spills into the
+    // next row (the rows sit 20 px apart).
+    for (int i = 0; i < kReplayListRows; ++i) {
+      if (v.replay_top + i >= int(v.replay_rows.size())) break;
+      Button& x = add<Button>(out, {kCtlReplayRemove, i}, m.content(l.replay_rows[size_t(i)].remove));
+      x.label = L"X";
+    }
+  }
   for (int a = 0; a < kHotkeyActionCount; ++a) {
     KeyBox& k = add<KeyBox>(out, {kCtlKey0 + a, 0}, m.content(l.key_box[size_t(a)]));
     k.hotkey = v.s.hotkeys[size_t(a)];
@@ -318,12 +349,52 @@ int ViewMetrics::S(int v) const { return int(std::lround(double(v) * double(scal
 RectI ViewMetrics::fixed(RectI r) const { return {S(r.l), S(r.t), S(r.r), S(r.b)}; }
 RectI ViewMetrics::content(RectI r) const { return {S(r.l), S(r.t - scroll), S(r.r), S(r.b - scroll)}; }
 
-std::vector<int> focus_stops(const Settings& s, bool advanced) {
+std::vector<int> focus_stops(const SettingsView& sv) {
   std::vector<int> v;
-  for (int c = kCtlRes; c <= kCtlVolume; ++c)
-    if (c != kCtlVolume || s.chime) v.push_back(c);
-  v.push_back(advanced ? kCtlEncoder : kCtlAdvanced);
+  for (int c = kCtlRes; c <= kCtlVolume; ++c) {
+    if (c == kCtlVolume && !sv.s.chime) continue;
+    if ((c == kCtlReplayMinus || c == kCtlReplayPlus) && !sv.replay_custom) continue;
+    if (c == kCtlReplayList && sv.replay_rows.empty()) continue;
+    if (c == kCtlReplayRemove) continue;
+    v.push_back(c);
+  }
+  v.push_back(sv.advanced ? kCtlEncoder : kCtlAdvanced);
   return v;
+}
+
+int replay_minutes_selected(const SettingsView& v) {
+  if (v.replay_custom || !is_replay_preset(v.s.replay_minutes)) return 3;
+  for (int i = 0; i < 3; ++i)
+    if (kReplayPresets[i] == v.s.replay_minutes) return i;
+  return 3;
+}
+
+std::wstring replay_estimate_text(const SettingsView& v) {
+  const Size out = replay_estimate_size(v.s.resolution, v.replay_screen);
+  return replay_estimate_label(
+      replay_estimate_bytes(out, v.s.fps, v.s.quality, clamp_replay_minutes(v.s.replay_minutes)));
+}
+
+void rebuild_replay_rows(SettingsView& v) {
+  v.replay_rows = replay_game_rows(v.replay_rules, v.replay_seen, v.s.replay_games, v.s.replay_excluded);
+  const int n = int(v.replay_rows.size());
+  v.replay_sel = std::clamp(v.replay_sel, 0, std::max(0, n - 1));
+  v.replay_top = std::clamp(v.replay_top, 0, std::max(0, n - kReplayListRows));
+  replay_select(v, 0);
+}
+
+void replay_select(SettingsView& v, int delta) {
+  const int n = int(v.replay_rows.size());
+  v.replay_sel = std::clamp(v.replay_sel + delta, 0, std::max(0, n - 1));
+  if (v.replay_sel < v.replay_top) v.replay_top = v.replay_sel;
+  if (v.replay_sel >= v.replay_top + kReplayListRows) v.replay_top = v.replay_sel - kReplayListRows + 1;
+}
+
+void replay_scroll(SettingsView& v, int delta) {
+  const int n = int(v.replay_rows.size());
+  v.replay_top = std::clamp(v.replay_top + delta, 0, std::max(0, n - kReplayListRows));
+  v.replay_sel = std::clamp(v.replay_sel, v.replay_top, v.replay_top + kReplayListRows - 1);
+  v.replay_sel = std::clamp(v.replay_sel, 0, std::max(0, n - 1));
 }
 
 PopupPlacement settings_popup(const SettingsView& v) {
@@ -351,6 +422,11 @@ CtlRef hit_settings(const SettingsView& v, const ViewMetrics& m, int x, int y) {
   if (y >= m.content_bottom()) return {};
   for (const Placed& p : content_widgets(v, m))
     if (p.w->contains(x, y)) return p.ref;
+  for (int i = 0; i < kReplayListRows && v.replay_top + i < int(v.replay_rows.size()); ++i) {
+    const RectI r = m.content({v.layout.replay_list_body.l, v.layout.replay_rows[size_t(i)].row.t,
+                               v.layout.replay_list_body.r, v.layout.replay_rows[size_t(i)].row.b});
+    if (x >= r.l && x < r.r && y >= r.t && y < r.b) return {kCtlReplayList, i};
+  }
   return {};
 }
 
@@ -362,9 +438,19 @@ RectI focus_rect(const SettingsView& v, int ctl) {
     return l.fps[size_t(i < 0 ? 0 : i)];
   }
   if (ctl == kCtlQuality) return l.quality[size_t(v.s.quality)];
+  if (ctl == kCtlReplayMinutes) return l.replay_minutes[size_t(replay_minutes_selected(v))];
+  if (ctl == kCtlReplayList) {
+    const int i = v.replay_sel - v.replay_top;
+    return i >= 0 && i < kReplayListRows ? l.replay_rows[size_t(i)].row : l.replay_list_body;
+  }
   if (ctl >= kCtlKey0 && ctl < kCtlKey0 + kHotkeyActionCount) return l.key_box[size_t(ctl - kCtlKey0)];
   switch (ctl) {
     case kCtlDrawing: return l.drawing;
+    case kCtlReplay: return l.replay;
+    case kCtlReplayMinus: return l.replay_step_minus;
+    case kCtlReplayPlus: return l.replay_step_plus;
+    case kCtlReplayMic: return l.replay_mic;
+    case kCtlReplayAdd: return l.replay_add;
     case kCtlMic: return l.mic;
     case kCtlMicTest: return l.mic_test;
     case kCtlMicDevice: return l.mic_device;
@@ -414,8 +500,10 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
   auto plate = [&](RectI r) { g.fill({r.l - pad, r.t - pad, r.r + pad, r.b + pad}, pal.base); };
   plate(m.content(l.header));
   for (RectI r : {l.res_label, l.fps_label, l.quality_label, l.camera_res_label, l.camera_aspect_label,
-                  l.camera_size_label, l.camera_pos_label, l.theme_label, l.save_label, l.save_path})
+                  l.camera_size_label, l.camera_pos_label, l.theme_label, l.save_label, l.save_path,
+                  l.replay_minutes_label, l.replay_estimate, l.replay_games_label, l.replay_list_body})
     plate(m.content(r));
+  if (v.replay_custom) plate(m.content(l.replay_step_value));
   for (int a = 0; a < kHotkeyActionCount; ++a) {
     plate(m.content(l.key_label[size_t(a)]));
     plate(m.content(l.key_dots[size_t(a)]));
@@ -461,6 +549,38 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
     const RectI km = m.content(l.key_message);
     plate({km.l, km.t, std::min(km.r, km.l + g.measure(key_line, tag_st).w), km.b});
     g.text(key_line, km, pal.highlight, tag_st);
+  }
+  g.text(L"MINUTES", m.content(l.replay_minutes_label), pal.highlight, body);
+  g.text(L"GAMES", m.content(l.replay_games_label), pal.highlight, body);
+  if (v.replay_custom)
+    g.text(std::to_wstring(clamp_replay_minutes(v.s.replay_minutes)), m.content(l.replay_step_value), pal.highlight,
+           {14.0f * sc, true, TextStyle::Center});
+  g.text(replay_estimate_text(v), m.content(l.replay_estimate), pal.highlight, {12.0f * sc, false, TextStyle::Right});
+  {
+    const int n = int(v.replay_rows.size());
+    if (n == 0) {
+      g.text(L"NO GAMES SEEN YET. ADD ONE.", inset(m.content(l.replay_rows[0].name)), pal.dither, body);
+    }
+    for (int i = 0; i < kReplayListRows && v.replay_top + i < n; ++i) {
+      const ReplayGameRow& r = v.replay_rows[size_t(v.replay_top + i)];
+      const ReplayRowRects& rr = l.replay_rows[size_t(i)];
+      const bool sel = v.focus == kCtlReplayList && v.replay_top + i == v.replay_sel;
+      Rgb fg = pal.highlight;
+      if (sel) {  // one highlight bar inside the list box, never outside it
+        const RectI bar = m.content({rr.row.l, rr.row.t, l.replay_list_body.r, rr.row.b});
+        g.fill(bar, pal.highlight);
+        fg = pal.base;
+      }
+      g.text(device_label(r.name, l.replay_name_chars), inset(m.content(rr.name)), fg, body);
+      g.text(std::wstring(game_source_label(r.source)), m.content(rr.source), fg, body);
+    }
+    if (n > kReplayListRows) {  // a thin scroll bar in the gap before [ X ]
+      const RectI lb = l.replay_list_body;
+      const int h = lb.h(), th = std::max(6, h * kReplayListRows / n);
+      const int ty = lb.t + (h - th) * v.replay_top / (n - kReplayListRows);
+      g.fill(m.content({lb.r - 3, lb.t, lb.r - 1, lb.b}), pal.dither);
+      g.fill(m.content({lb.r - 3, ty, lb.r - 1, ty + th}), pal.highlight);
+    }
   }
   g.text(L"THEME", m.content(l.theme_label), pal.highlight, body);
   g.text(L"SAVE TO", m.content(l.save_label), pal.highlight, body);

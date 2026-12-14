@@ -8,6 +8,7 @@
 #include "core/camera_logic.h"
 #include "core/mic_meter.h"
 #include "core/settings.h"
+#include "core/game_detect.h"
 #include "core/settings_layout.h"
 #include "media/camera.h"
 #include "ui/gfx.h"
@@ -34,6 +35,14 @@ enum SettingsCtl : int {
   kCtlCameraSize,
   kCtlCameraPos,
   kCtlCameraOnScreen,
+  kCtlReplay,         // INSTANT REPLAY checkbox
+  kCtlReplayMinutes,  // the 5 / 10 / 20 / CUSTOM radios
+  kCtlReplayMinus,    // the CUSTOM stepper, shown only for CUSTOM
+  kCtlReplayPlus,
+  kCtlReplayMic,
+  kCtlReplayAdd,
+  kCtlReplayList,    // the game list: one stop, Up/Down pick a row
+  kCtlReplayRemove,  // a row's [ X ] (sub = visible row); takes clicks only, never focus
   kCtlKey0,  // + HotkeyAction index
   kCtlTheme = kCtlKey0 + kHotkeyActionCount,
   kCtlChange,
@@ -85,6 +94,15 @@ struct SettingsView {
   CameraState camera_state = CameraState::Off;  // TEST / position preview
   CameraFrame camera_frame;                     // newest frame shown
   CameraMode camera_mode;                       // for the TEST line
+  // INSTANT REPLAY. CUSTOM is view state: picked, or the saved length is not a preset when Settings opens; it stays
+  // selected while the stepper lands on 5, 10 or 20.
+  bool replay_custom = false;
+  Size replay_screen{1920, 1080};  // primary monitor, for the disk estimate
+  GameRules replay_rules;          // library folders (added/excluded are taken from `s`)
+  std::vector<std::wstring> replay_seen;
+  std::vector<ReplayGameRow> replay_rows;  // the list, sorted; see rebuild_replay_rows
+  int replay_sel = 0;                      // the list's selected row (keyboard focus)
+  int replay_top = 0;                      // first visible row
   int scroll = 0;  // design px the content is scrolled up; the title strip and border stay put
   MicTestState mic_test = MicTestState::Off;
   float mic_level = 0;  // the level bar, 0..1
@@ -118,8 +136,20 @@ int hit_popup(const SettingsView& v, const ViewMetrics& m, int x, int y);
 // Design rect that keyboard focus highlights for a stop (the selected radio for a group).
 RectI focus_rect(const SettingsView& v, int ctl);
 
-// Focus stops in Tab order for the current settings (the volume slider only while the chime is on), ending with
-// [ ADVANCED ], or the encoder drop-down once `advanced`.
-std::vector<int> focus_stops(const Settings& s, bool advanced);
+// Focus stops in Tab order for the current settings (the volume slider only while the chime is on, the stepper
+// only for CUSTOM, the list only when it has rows), ending with [ ADVANCED ], or the encoder drop-down once
+// `advanced`.
+std::vector<int> focus_stops(const SettingsView& v);
+
+// The list from replay_seen and the added/excluded paths in `s`; keeps the selection and scroll in range.
+void rebuild_replay_rows(SettingsView& v);
+// Which of 5 / 10 / 20 / CUSTOM is selected.
+int replay_minutes_selected(const SettingsView& v);
+// The disk estimate text for the current settings.
+std::wstring replay_estimate_text(const SettingsView& v);
+// Moves the list's selection by `delta` and scrolls to keep it in view.
+void replay_select(SettingsView& v, int delta);
+// Scrolls the list by `delta` rows.
+void replay_scroll(SettingsView& v, int delta);
 
 }  // namespace javil

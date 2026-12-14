@@ -279,9 +279,35 @@ TEST(replay_step_clamps) {
   CHECK_EQ(replay_step(59, 5), 60);
   CHECK_EQ(replay_step(3, -9), 1);
   CHECK_EQ(replay_custom_start(15), 15);
-  for (int p : {5, 10, 20}) {  // a preset is not CUSTOM, so the stepper starts one off it
-    CHECK(!is_replay_preset(replay_custom_start(p)));
-    CHECK(replay_custom_start(p) >= 1 && replay_custom_start(p) <= 60);
-  }
-  CHECK(!is_replay_preset(replay_custom_start(0)));
+  for (int p : {5, 10, 20}) CHECK_EQ(replay_custom_start(p), p);  // CUSTOM starts at the current length
+  CHECK_EQ(replay_custom_start(1), 1);
+  CHECK_EQ(replay_custom_start(60), 60);
+  CHECK_EQ(replay_custom_start(0), 10);
+  CHECK_EQ(replay_custom_start(61), 10);
+}
+
+// What the INSTANT REPLAY card does to settings, through the ini: toggle, CUSTOM stepped to 15, a game added, then
+// a detected game removed.
+TEST(settings_replay_card_ini_round_trip) {
+  auto tmp = javil_test::tmp_path(L"replay_card.ini");
+  DeleteFileW(tmp.c_str());
+  Settings s = default_settings();
+  s.replay = true;
+  s.replay_minutes = replay_custom_start(s.replay_minutes);
+  for (int i = 0; i < 5; ++i) s.replay_minutes = replay_step(s.replay_minutes, 1);
+  CHECK_EQ(s.replay_minutes, 15);
+  s.replay_excluded = {L"D:\\Lib\\Gone\\g.exe"};
+  add_replay_game(s, L"D:\\Lib\\Gone\\g.exe");  // adding takes it off the excluded list
+  add_replay_game(s, L"E:\\Mine\\m.exe");
+  ReplayGameRow row;
+  row.path = L"E:\\Mine\\m.exe";
+  row.added = true;
+  remove_replay_game(s, row);
+  CHECK(save_settings(tmp, s));
+  const Settings r = load_settings(tmp);
+  CHECK(r.replay);
+  CHECK_EQ(r.replay_minutes, 15);
+  CHECK((r.replay_games == std::vector<std::wstring>{L"D:\\Lib\\Gone\\g.exe"}));
+  CHECK(r.replay_excluded.empty());
+  DeleteFileW(tmp.c_str());
 }

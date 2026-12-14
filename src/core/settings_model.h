@@ -97,7 +97,7 @@ void add_replay_game(Settings& s, const std::wstring& path);
 
 // The CUSTOM stepper: minutes + delta, kept in 1-60.
 int replay_step(int minutes, int delta);
-// Where the stepper starts when CUSTOM is picked: the current length, moved one off a preset so CUSTOM stays selected.
+// Where the stepper starts when CUSTOM is picked: the current length (1-60; out of range gives 10).
 int replay_custom_start(int minutes);
 
 }  // namespace javil

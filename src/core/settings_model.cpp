@@ -214,9 +214,6 @@ void add_replay_game(Settings& s, const std::wstring& path) {
 
 int replay_step(int minutes, int delta) { return std::clamp(minutes + delta, kReplayMinMinutes, kReplayMaxMinutes); }
 
-int replay_custom_start(int minutes) {
-  const int m = clamp_replay_minutes(minutes);
-  return is_replay_preset(m) ? m + 1 : m;
-}
+int replay_custom_start(int minutes) { return clamp_replay_minutes(minutes); }
 
 }  // namespace javil
