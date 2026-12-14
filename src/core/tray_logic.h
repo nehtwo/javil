@@ -56,10 +56,50 @@ struct RecorderExited {
 struct SettingsExited {
   bool operator==(const SettingsExited&) const = default;
 };
+struct GameFront {  // a recognised game is in front (sent on every poll while it is)
+  uint32_t pid = 0;
+  std::wstring name;
+  bool operator==(const GameFront&) const = default;
+};
+struct GameExited {  // the game left the front for good, or ended
+  bool operator==(const GameExited&) const = default;
+};
+struct SaveReplayHotkey {
+  bool operator==(const SaveReplayHotkey&) const = default;
+};
+struct ReplayHello {
+  bool operator==(const ReplayHello&) const = default;
+};
+struct ReplayState {  // kReplayRunning .. kReplayReleased (core/ipc.h)
+  uint32_t state = 0;
+  bool operator==(const ReplayState&) const = default;
+};
+struct ReplaySaved {
+  RecordResultMsg msg;
+  bool operator==(const ReplaySaved&) const = default;
+};
+struct ReplayExited {
+  bool operator==(const ReplayExited&) const = default;
+};
+struct ReplayStopTimeout {
+  bool operator==(const ReplayStopTimeout&) const = default;
+};
+struct GifExited {
+  bool operator==(const GifExited&) const = default;
+};
+struct ReplaySettingChanged {  // the replay switch changed
+  bool on = false;
+  bool operator==(const ReplaySettingChanged&) const = default;
+};
+struct ReplaySettingsReloaded {  // settings.ini was reloaded: the replay process reads it at start, so it restarts
+  bool operator==(const ReplaySettingsReloaded&) const = default;
+};
 
 using TrayEvent = std::variant<CaptureHotkey, StopHotkey, DrawHotkey, TrayLeftClick, MenuCapture, MenuStop, MenuSettings,
                                OpenSettingsRequest, StartupIntro, RecorderHello, RecordingStarted, RecorderResult,
-                               RecorderExited, SettingsExited>;
+                               RecorderExited, SettingsExited, GameFront, GameExited, SaveReplayHotkey, ReplayHello, ReplayState,
+                               ReplaySaved, ReplayExited, ReplayStopTimeout, GifExited, ReplaySettingChanged,
+                               ReplaySettingsReloaded>;
 
 // Actions the tray process carries out.
 struct SpawnRecorder {
@@ -82,7 +122,7 @@ struct FocusSettings {
 struct SpawnShot {  // javil.exe --shot: select, capture and annotate a screenshot
   bool operator==(const SpawnShot&) const = default;
 };
-struct SpawnGif {  // javil.exe --gif: select, record and annotate a GIF; stops the one recording if there is one
+struct SpawnGif {  // javil.exe --gif: select, record and annotate a GIF; the tray keeps the handle (GifExited at its end)
   bool operator==(const SpawnGif&) const = default;
 };
 struct RegisterStop {
@@ -105,9 +145,42 @@ struct NotifyFailed {
   uint32_t warnings = 0;  // the failed result's Warning bits; 0 when the recorder exited without a result
   bool operator==(const NotifyFailed&) const = default;
 };
+struct SpawnReplay {  // javil.exe --replay <pid>
+  uint32_t pid = 0;
+  bool operator==(const SpawnReplay&) const = default;
+};
+struct SendReplayStop {
+  bool operator==(const SendReplayStop&) const = default;
+};
+struct SendSaveReplay {
+  bool operator==(const SendSaveReplay&) const = default;
+};
+struct KillReplay {
+  bool operator==(const KillReplay&) const = default;
+};
+struct StartReplayStopTimer {  // 3 s, then ReplayStopTimeout
+  bool operator==(const StartReplayStopTimer&) const = default;
+};
+struct SetTooltip {  // the tray icon's tooltip; idle_tooltip() is the resting text
+  std::wstring text;
+  bool operator==(const SetTooltip&) const = default;
+};
+struct NotifyReplaySaved {
+  SavedInfo info;
+  bool operator==(const NotifyReplaySaved& o) const;
+};
+struct NotifyNoReplay {
+  bool operator==(const NotifyNoReplay&) const = default;
+};
+struct NotifyReplayFailed {
+  uint32_t warnings = 0;  // the failed save's Warning bits (DiskFull -> NOT ENOUGH DISK SPACE)
+  bool operator==(const NotifyReplayFailed&) const = default;
+};
 
 using TrayAction = std::variant<SpawnRecorder, SendStop, SendDraw, SpawnSettings, FocusSettings, SpawnShot, SpawnGif,
-                                RegisterStop, UnregisterStop, IconRecording, IconIdle, NotifySaved, NotifyFailed>;
+                                RegisterStop, UnregisterStop, IconRecording, IconIdle, NotifySaved, NotifyFailed,
+                                SpawnReplay, SendReplayStop, SendSaveReplay, KillReplay, StartReplayStopTimer,
+                                SetTooltip, NotifyReplaySaved, NotifyNoReplay, NotifyReplayFailed>;
 
 // Recorder argument for a capture action; empty for Stop.
 std::string recorder_mode(HotkeyAction a);
@@ -116,6 +189,7 @@ SavedInfo to_saved_info(const RecordResultMsg& r);
 // no `"` in it, since it ends up on explorer.exe's command line.
 bool result_path_ok(std::wstring_view path);
 // The one notification on the first run (no settings.ini when the tray started). `region` is the Region hotkey.
+std::wstring idle_tooltip();
 std::wstring first_run_title();
 std::wstring first_run_body(Hotkey region);
 
@@ -125,6 +199,7 @@ class TrayController {
   std::vector<TrayAction> on(const TrayEvent& e);
   bool recorder_running() const { return recorder_running_; }
   bool recording() const { return recording_; }
+  bool replay_child() const { return child_; }  // a replay process exists (also while it stops)
 
  private:
   std::vector<TrayAction> capture(HotkeyAction a);
@@ -139,6 +214,48 @@ class TrayController {
   bool have_result_ = false;
   RecordResultMsg result_{};
   bool settings_running_ = false;
+
+  // Instant replay. One child at a time, until ReplayExited (even while it stops).
+  enum class Pending { None, Recorder, Gif };
+  std::vector<TrayAction> game_front(const GameFront& g);
+  std::vector<TrayAction> game_exited();
+  std::vector<TrayAction> replay_state(uint32_t state);
+  std::vector<TrayAction> replay_saved(const RecordResultMsg& m);
+  std::vector<TrayAction> replay_exited();
+  std::vector<TrayAction> replay_timeout();
+  std::vector<TrayAction> save_replay();
+  std::vector<TrayAction> stop_child();      // SendReplayStop (+ the kill timer unless a save is in flight)
+  std::vector<TrayAction> take_pending();    // starts the paused recording or GIF, once
+  std::vector<TrayAction> try_start();       // SpawnReplay when every condition holds
+  void set_tooltip(std::vector<TrayAction>& out, std::wstring text);
+
+  bool replay_on_ = false;
+  bool game_known_ = false;
+  uint32_t game_pid_ = 0;
+  std::wstring game_name_;
+  bool child_ = false;
+  uint32_t child_pid_ = 0;
+  std::wstring child_name_;
+  bool child_running_ = false;  // Running received, not yet stopped
+  bool stopping_ = false;       // Stop was sent
+  bool released_ = false;       // Released received
+  bool timer_started_ = false;
+  bool save_in_flight_ = false;
+  bool restart_ = false;        // start again once the child is gone
+  uint32_t last_state_ = 0;
+  Pending pending_ = Pending::None;
+  std::string pending_mode_;
+  bool gif_running_ = false;
+  std::wstring tooltip_;
+  bool tooltip_failure_ = false;
+  // Respawn policy.
+  bool cant_blocked_ = false;
+  uint32_t cant_pid_ = 0;
+  bool nogpu_blocked_ = false;
+  bool disk_blocked_ = false;
+  uint32_t disk_pid_ = 0;
+  uint32_t failed_count_ = 0;  // failures in this game focus; one respawn is allowed
+  uint32_t focus_pid_ = 0;
 };
 
 }  // namespace javil

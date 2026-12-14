@@ -161,3 +161,251 @@ TEST(tray_save_replay_key_does_nothing_yet) {
   // No recorder was spawned, so a real capture key still works.
   CHECK(!c.on(CaptureHotkey{HotkeyAction::Region}).empty());
 }
+
+// ---- instant replay ----
+
+namespace {
+
+const std::wstring kDash = L"\u2014";
+
+TrayController replay_ready() {  // replay on, a game in front, its process spawned
+  TrayController c;
+  c.on(ReplaySettingChanged{true});
+  c.on(GameFront{100, L"Game"});
+  return c;
+}
+TrayController replay_running() {  // ... and sending Running
+  TrayController c = replay_ready();
+  c.on(ReplayHello{});
+  c.on(ReplayState{kReplayRunning});
+  return c;
+}
+RecordResultMsg saved_ok() {
+  RecordResultMsg r{}; r.ok = 1; r.duration_ms = 600000; r.bytes = 5000; wcscpy_s(r.path, L"C:\\v\\r.mp4");
+  return r;
+}
+
+}  // namespace
+
+TEST(tray_game_front_starts_replay) {
+  TrayController c; c.on(ReplaySettingChanged{true});
+  CHECK(c.on(GameFront{100, L"Game"}) == std::vector<TrayAction>{SpawnReplay{100}});
+  CHECK(c.on(ReplayHello{}).empty());  // Hello only marks it connected
+  auto a = c.on(ReplayState{kReplayRunning});
+  CHECK(a == std::vector<TrayAction>{SetTooltip{L"REPLAY ON " + kDash + L" Game"}});
+}
+TEST(tray_game_front_ignored_while_one_runs) {
+  auto c = replay_running();
+  CHECK(c.on(GameFront{100, L"Game"}).empty());
+  CHECK(c.on(GameFront{200, L"Other"}).empty());
+}
+TEST(tray_game_front_ignored_when_off) {
+  TrayController c;
+  CHECK(c.on(GameFront{100, L"Game"}).empty());
+  c.on(ReplaySettingChanged{true}); c.on(ReplaySettingChanged{false});
+  CHECK(c.on(GameFront{100, L"Game"}).empty());
+}
+TEST(tray_capture_pauses_replay_first) {
+  auto c = replay_running();
+  auto a = c.on(CaptureHotkey{HotkeyAction::Region});
+  CHECK(has(a, SendReplayStop{}) && has(a, StartReplayStopTimer{}) && !has(a, SpawnRecorder{"region"}));
+  CHECK(!c.recorder_running());
+  CHECK(c.on(CaptureHotkey{HotkeyAction::Window}).empty());  // one pause at a time
+  auto b = c.on(ReplayExited{});
+  CHECK(has(b, SpawnRecorder{"region"}) && has(b, RegisterStop{}) && c.recorder_running());
+}
+TEST(tray_menu_capture_pauses_replay_too) {
+  auto c = replay_running();
+  CHECK(has(c.on(MenuCapture{HotkeyAction::FullScreen}), SendReplayStop{}));
+  CHECK(has(c.on(ReplayState{kReplayReleased}), SpawnRecorder{"screen"}));
+}
+TEST(tray_replay_stop_timeout_kills) {
+  auto c = replay_running();
+  c.on(CaptureHotkey{HotkeyAction::Region});
+  auto a = c.on(ReplayStopTimeout{});
+  CHECK(a.size() >= 2 && std::holds_alternative<KillReplay>(a[0]) && has(a, SpawnRecorder{"region"}));
+  CHECK(count_of<SpawnRecorder>(c.on(ReplayExited{})) == 0);  // the recorder spawned once only
+  CHECK(c.on(ReplayStopTimeout{}).empty());  // stale
+}
+TEST(tray_replay_spawns_recorder_once_on_released) {
+  auto c = replay_running();
+  c.on(CaptureHotkey{HotkeyAction::Region});
+  CHECK(has(c.on(ReplayState{kReplayReleased}), SpawnRecorder{"region"}));
+  CHECK(c.on(ReplayExited{}).empty());
+  CHECK(c.on(ReplayStopTimeout{}).empty());
+}
+TEST(tray_gif_pauses_replay) {
+  auto c = replay_running();
+  auto a = c.on(CaptureHotkey{HotkeyAction::Gif});
+  CHECK(has(a, SendReplayStop{}) && has(a, StartReplayStopTimer{}) && !has(a, SpawnGif{}));
+  CHECK(has(c.on(ReplayExited{}), SpawnGif{}));
+  CHECK(c.on(GameFront{100, L"Game"}).empty());  // no replay while the GIF runs
+}
+TEST(tray_replay_resumes_after_recording) {
+  auto c = replay_running();
+  c.on(CaptureHotkey{HotkeyAction::Region}); c.on(ReplayExited{});
+  c.on(GameFront{100, L"Game"});  // the poll carries on, nothing spawns meanwhile
+  CHECK(c.on(GameFront{100, L"Game"}).empty());
+  auto a = c.on(RecorderExited{});
+  CHECK(has(a, SpawnReplay{100}));
+}
+TEST(tray_replay_resumes_after_gif) {
+  auto c = replay_running();
+  c.on(CaptureHotkey{HotkeyAction::Gif}); c.on(ReplayExited{});
+  CHECK(c.on(GifExited{}) == std::vector<TrayAction>{SpawnReplay{100}});
+}
+TEST(tray_no_resume_when_game_gone) {
+  auto c = replay_running();
+  c.on(CaptureHotkey{HotkeyAction::Region}); c.on(ReplayExited{});
+  c.on(GameExited{});
+  CHECK(!has(c.on(RecorderExited{}), SpawnReplay{100}));
+  TrayController d;  // replay off
+  d.on(GameFront{100, L"Game"}); d.on(CaptureHotkey{HotkeyAction::Region});
+  CHECK(!has(d.on(RecorderExited{}), SpawnReplay{100}));
+}
+TEST(tray_save_replay_sends) {
+  auto c = replay_running();
+  CHECK(c.on(SaveReplayHotkey{}) == std::vector<TrayAction>{SendSaveReplay{}});
+  CHECK(c.on(SaveReplayHotkey{}).empty());  // a save is in flight: ignored
+  c.on(ReplaySaved{saved_ok()});
+  CHECK(c.on(SaveReplayHotkey{}) == std::vector<TrayAction>{SendSaveReplay{}});
+}
+TEST(tray_save_replay_none_running) {
+  TrayController c;
+  CHECK(c.on(SaveReplayHotkey{}) == std::vector<TrayAction>{NotifyNoReplay{}});
+}
+TEST(tray_save_replay_before_running) {
+  auto c = replay_ready();
+  CHECK(c.on(SaveReplayHotkey{}) == std::vector<TrayAction>{NotifyNoReplay{}});
+  c.on(ReplayHello{});
+  CHECK(c.on(SaveReplayHotkey{}) == std::vector<TrayAction>{NotifyNoReplay{}});
+  c.on(ReplayState{kReplayRunning});
+  CHECK(c.on(SaveReplayHotkey{}) == std::vector<TrayAction>{SendSaveReplay{}});
+}
+TEST(tray_save_replay_while_paused) {
+  auto c = replay_running();
+  c.on(CaptureHotkey{HotkeyAction::Region});
+  CHECK(c.on(SaveReplayHotkey{}) == std::vector<TrayAction>{NotifyNoReplay{}});
+  c.on(ReplayExited{});
+  CHECK(c.on(SaveReplayHotkey{}) == std::vector<TrayAction>{NotifyNoReplay{}});
+}
+TEST(tray_replay_stop_waits_for_save) {
+  auto c = replay_running();
+  c.on(SaveReplayHotkey{});
+  auto a = c.on(CaptureHotkey{HotkeyAction::Region});
+  CHECK(a == std::vector<TrayAction>{SendReplayStop{}});  // no timer while the save runs
+  auto b = c.on(ReplayState{kReplayReleased});
+  CHECK(has(b, SpawnRecorder{"region"}));
+  auto n = c.on(ReplaySaved{saved_ok()});
+  CHECK(count_of<NotifyReplaySaved>(n) == 1 && count_of<SpawnRecorder>(n) == 0);
+  CHECK(c.on(ReplayExited{}).empty());
+}
+TEST(tray_replay_stop_timer_starts_at_saved) {
+  auto c = replay_running();
+  c.on(SaveReplayHotkey{}); c.on(CaptureHotkey{HotkeyAction::Region});
+  auto n = c.on(ReplaySaved{saved_ok()});
+  CHECK(has(n, StartReplayStopTimer{}));
+}
+TEST(tray_replay_exit_ends_the_save_wait) {
+  auto c = replay_running();
+  c.on(SaveReplayHotkey{}); c.on(CaptureHotkey{HotkeyAction::Region});
+  CHECK(has(c.on(ReplayExited{}), SpawnRecorder{"region"}));
+}
+TEST(tray_replay_saved_notifies) {
+  auto c = replay_running(); c.on(SaveReplayHotkey{});
+  RecordResultMsg r = saved_ok();
+  CHECK(c.on(ReplaySaved{r}) == std::vector<TrayAction>{NotifyReplaySaved{to_saved_info(r)}});
+  RecordResultMsg none{}; none.warnings = RecorderFailed | NothingBuffered;
+  c.on(SaveReplayHotkey{});
+  CHECK(c.on(ReplaySaved{none}) == std::vector<TrayAction>{NotifyNoReplay{}});
+  RecordResultMsg full{}; full.warnings = RecorderFailed | DiskFull;
+  c.on(SaveReplayHotkey{});
+  CHECK(c.on(ReplaySaved{full}) == std::vector<TrayAction>{NotifyReplayFailed{RecorderFailed | DiskFull}});
+}
+TEST(tray_replay_state_tooltips) {
+  struct Case { uint32_t state; std::wstring text; };
+  const Case cases[] = {{kReplayNoGpu, L"REPLAY OFF " + kDash + L" NO GPU ENCODER"},
+                        {kReplayDiskFull, L"REPLAY OFF " + kDash + L" DISK FULL"},
+                        {kReplayCantCapture, L"REPLAY CAN'T CAPTURE Game"},
+                        {kReplayFailed, L"REPLAY OFF"}};
+  for (const auto& k : cases) {
+    auto c = replay_ready(); c.on(ReplayHello{});
+    CHECK(c.on(ReplayState{k.state}) == std::vector<TrayAction>{SetTooltip{k.text}});
+    CHECK(!has(c.on(ReplayExited{}), SetTooltip{idle_tooltip()}));  // the failure stays on show
+  }
+}
+TEST(tray_unexpected_exit_counts_as_failed) {
+  auto c = replay_running();
+  CHECK(has(c.on(ReplayExited{}), SetTooltip{L"REPLAY OFF"}));
+  CHECK(has(c.on(GameFront{100, L"Game"}), SpawnReplay{100}));  // one respawn
+  CHECK(has(c.on(ReplayExited{}), SetTooltip{L"REPLAY OFF"}));
+  CHECK(c.on(GameFront{100, L"Game"}).empty());                 // not a second
+  c.on(GameExited{});
+  CHECK(has(c.on(GameFront{100, L"Game"}), SpawnReplay{100}));  // a new focus
+}
+TEST(tray_cant_capture_waits_for_the_game_to_return) {
+  auto c = replay_ready(); c.on(ReplayState{kReplayCantCapture}); c.on(ReplayExited{});
+  CHECK(c.on(GameFront{100, L"Game"}).empty());
+  CHECK(c.on(GameFront{100, L"Game"}).empty());
+  CHECK(has(c.on(GameFront{200, L"Other"}), SpawnReplay{200}));  // another game in front releases the block
+}
+TEST(tray_cant_capture_respawns_after_another_game_or_exit) {
+  auto c = replay_ready(); c.on(ReplayState{kReplayCantCapture}); c.on(ReplayExited{});
+  CHECK(has(c.on(GameFront{200, L"Other"}), SpawnReplay{200}));
+  auto d = replay_ready(); d.on(ReplayState{kReplayCantCapture}); d.on(ReplayExited{});
+  d.on(GameExited{});
+  CHECK(has(d.on(GameFront{100, L"Game"}), SpawnReplay{100}));
+}
+TEST(tray_no_gpu_waits_for_a_setting_change) {
+  auto c = replay_ready(); c.on(ReplayState{kReplayNoGpu}); c.on(ReplayExited{});
+  CHECK(c.on(GameFront{100, L"Game"}).empty());
+  c.on(GameExited{});
+  CHECK(c.on(GameFront{300, L"Next"}).empty());
+  CHECK(has(c.on(ReplaySettingChanged{true}), SpawnReplay{300}));
+  auto d = replay_ready(); d.on(ReplayState{kReplayNoGpu}); d.on(ReplayExited{});
+  CHECK(has(d.on(ReplaySettingsReloaded{}), SpawnReplay{100}));
+}
+TEST(tray_disk_full_waits_for_another_game) {
+  auto c = replay_ready(); c.on(ReplayState{kReplayDiskFull}); c.on(ReplayExited{});
+  CHECK(c.on(GameFront{100, L"Game"}).empty());
+  CHECK(has(c.on(GameFront{200, L"Other"}), SpawnReplay{200}));
+}
+TEST(tray_recorder_resume_respects_blocks) {
+  auto c = replay_ready(); c.on(ReplayState{kReplayCantCapture}); c.on(ReplayExited{});
+  c.on(CaptureHotkey{HotkeyAction::Region});
+  CHECK(!has(c.on(RecorderExited{}), SpawnReplay{100}));
+}
+TEST(tray_game_exited_clears_tooltip) {
+  auto c = replay_running();
+  auto a = c.on(GameExited{});
+  CHECK(has(a, SetTooltip{idle_tooltip()}) && has(a, SendReplayStop{}));
+  CHECK(c.on(ReplayExited{}).empty());
+  CHECK(c.on(SaveReplayHotkey{}) == std::vector<TrayAction>{NotifyNoReplay{}});
+  TrayController d;  // no child: only the tooltip
+  CHECK(d.on(GameExited{}) == std::vector<TrayAction>{SetTooltip{idle_tooltip()}});
+}
+TEST(tray_replay_turned_off_stops) {
+  auto c = replay_running();
+  auto a = c.on(ReplaySettingChanged{false});
+  CHECK(has(a, SendReplayStop{}) && has(a, StartReplayStopTimer{}));
+  CHECK(has(c.on(ReplayExited{}), SetTooltip{idle_tooltip()}));
+  CHECK(c.on(GameFront{100, L"Game"}).empty());  // no respawn
+  CHECK(has(c.on(ReplaySettingChanged{true}), SpawnReplay{100}));  // on again, game known
+}
+TEST(tray_replay_one_child_even_while_stopping) {
+  auto c = replay_running();
+  c.on(ReplaySettingChanged{false});
+  c.on(ReplaySettingChanged{true});  // the old one is still on its way out
+  CHECK(c.on(GameFront{100, L"Game"}).empty());
+  CHECK(has(c.on(ReplayExited{}), SpawnReplay{100}));
+}
+TEST(tray_replay_reload_restarts) {
+  auto c = replay_running();
+  CHECK(has(c.on(ReplaySettingsReloaded{}), SendReplayStop{}));
+  CHECK(has(c.on(ReplayExited{}), SpawnReplay{100}));
+}
+TEST(tray_hello_without_child_is_ignored) {
+  TrayController c;
+  CHECK(c.on(ReplayState{kReplayRunning}).empty());
+  CHECK(c.on(ReplayExited{}).empty());
+}
