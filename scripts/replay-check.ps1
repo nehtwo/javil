@@ -2,8 +2,9 @@
 # Usage: .\scripts\replay-check.ps1 [-Exe build\javil.exe] [-Probe build\javil_probe.exe]
 # Builds nothing. Each pass starts a hidden PowerShell that shows a window this script made (title `replay stand-in`,
 # a moving box) and loops a sine tone, runs `javil.exe --replay-test` on that process with a 1 minute buffer and a
-# save after 70 s, then checks the clip with javil_probe: 59.9-62 s long (never short of the minute), starting with a
-# keyframe, a sound track that is not silent, a picture that still moves late in the clip, and the buffer folder gone.
+# save after 70 s, then checks the clip with javil_probe: 59.9 s up to a minute plus one keyframe gap (never short of
+# the minute), starting with a keyframe, a sound track that is not silent, a picture that still moves late in the
+# clip, and the buffer folder gone.
 # Pass 2 closes the stand-in's window at 20 s and opens a new one in the same process; the replay must follow it
 # (otherwise the last frame would repeat to the end and the late frames would match). Prints `pass 1 ok` / `pass 2 ok`
 # (or FAIL lines) and exits 1 on any failure.
@@ -99,10 +100,13 @@ function Invoke-Pass([int]$n, [int]$recreate) {
             $info = (& $Probe $clip | Out-String).Trim()
             Write-Host "pass ${n}: $info"
             $ms = if ($info -match 'duration_ms=(\d+)') { [int64]$Matches[1] } else { -1 }
-            if ($ms -lt 59900 -or $ms -gt 62000) { $fail += "duration $ms ms is not 59.9-62 s" }
             if ($info -notmatch 'audio=1') { $fail += 'no audio stream' }
             $keys = (& $Probe $clip --keyframes | Select-Object -Last 1)
             Write-Host "pass ${n}: $keys"
+            # The clip starts at the last keyframe at or before the minute, so it can run over by one keyframe gap.
+            $gap = if ($keys -match 'max_key_gap_ms=([\d.]+)') { [double]$Matches[1] } else { 2000 }
+            $max = 60000 + $gap + 500
+            if ($ms -lt 59900 -or $ms -gt $max) { $fail += "duration $ms ms is not 59.9 s to $max ms" }
             if ($keys -notmatch 'first_key_ms=0\.0 ') { $fail += 'the clip does not start with a keyframe' }
             $rms = @(& $Probe $clip --audio-rms 1000 | Where-Object { $_ -match '^rms ' } |
                      ForEach-Object { [double]($_ -split ' ')[2] })
