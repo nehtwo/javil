@@ -16,6 +16,16 @@ TEST(unique_clip_path_suffix) {
   CHECK(unique_clip_path(L"D:\\v", t, [&](auto& p) { return taken.count(p) > 0; }) ==
         L"D:\\v\\javil_2026-11-30_14-03-22_3.mp4");
 }
+TEST(replay_clip_filename_tag) {
+  CHECK(replay_clip_filename(t) == L"javil_2026-11-30_14-03-22 replay.mp4");
+}
+TEST(unique_replay_clip_path_bumps) {
+  std::set<std::wstring> taken{L"D:\\v\\javil_2026-11-30_14-03-22 replay.mp4"};
+  auto exists = [&](auto& p) { return taken.count(p) > 0; };
+  CHECK(unique_replay_clip_path(L"D:\\v", t, exists) == L"D:\\v\\javil_2026-11-30_14-03-22 replay_2.mp4");
+  taken.clear();
+  CHECK(unique_replay_clip_path(L"D:\\v", t, exists) == L"D:\\v\\javil_2026-11-30_14-03-22 replay.mp4");
+}
 TEST(durations_sizes) {
   CHECK(format_duration(42000) == L"00:42");
   CHECK(format_duration(600000) == L"10:00");

@@ -57,9 +57,13 @@ std::wstring clip_filename(const SYSTEMTIME& t) {
   return fmt(L"javil_%04d-%02d-%02d_%02d-%02d-%02d.mp4", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
 }
 
-std::wstring unique_clip_path(const std::wstring& dir, const SYSTEMTIME& t,
-                              const std::function<bool(const std::wstring&)>& exists) {
+std::wstring replay_clip_filename(const SYSTEMTIME& t) {
   std::wstring name = clip_filename(t);
+  return name.insert(name.size() - 4, L" replay");
+}
+
+static std::wstring unique_path(const std::wstring& dir, const std::wstring& name,
+                                const std::function<bool(const std::wstring&)>& exists) {
   std::wstring path = join_path(dir, name);
   if (!exists(path)) return path;
   std::wstring stem = name.substr(0, name.size() - 4);  // strip ".mp4"
@@ -67,6 +71,16 @@ std::wstring unique_clip_path(const std::wstring& dir, const SYSTEMTIME& t,
     path = join_path(dir, stem + L"_" + std::to_wstring(n) + L".mp4");
     if (!exists(path)) return path;
   }
+}
+
+std::wstring unique_clip_path(const std::wstring& dir, const SYSTEMTIME& t,
+                              const std::function<bool(const std::wstring&)>& exists) {
+  return unique_path(dir, clip_filename(t), exists);
+}
+
+std::wstring unique_replay_clip_path(const std::wstring& dir, const SYSTEMTIME& t,
+                                     const std::function<bool(const std::wstring&)>& exists) {
+  return unique_path(dir, replay_clip_filename(t), exists);
 }
 
 std::wstring format_duration(int64_t ms) {

@@ -11,6 +11,10 @@ namespace javil {
 std::wstring clip_filename(const SYSTEMTIME& t);
 std::wstring unique_clip_path(const std::wstring& dir, const SYSTEMTIME& t,
                               const std::function<bool(const std::wstring&)>& exists);
+// Instant replay clips: "javil_<date>_<time> replay.mp4", bumped like unique_clip_path.
+std::wstring replay_clip_filename(const SYSTEMTIME& t);
+std::wstring unique_replay_clip_path(const std::wstring& dir, const SYSTEMTIME& t,
+                                     const std::function<bool(const std::wstring&)>& exists);
 
 std::wstring format_duration(int64_t ms);
 std::wstring format_size(uint64_t bytes);

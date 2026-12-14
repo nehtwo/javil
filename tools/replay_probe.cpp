@@ -5,6 +5,8 @@
 // and write_audio are. Works in %TEMP%\javil-tests\replay-probe\ and deletes it at the end.
 // Prints `pieces=<n> kept>=20.0s ok` (n is 3 or 4), `idr_every=<n> frames`, `bytes_per_min=<n> estimate=<n>` (for
 // information), `cap pieces=1 ok` and one line per raw-write check; exit code 0 when every check passes.
+// With --save: joins clips out of the ring instead (see save_probe) and prints
+// `clip=<ms> frames=<n> first_frame_at=<ms> audio_delta_ms=<n>` per run.
 #include <windows.h>
 
 #include <d3d11_4.h>
@@ -24,6 +26,7 @@
 #include "core/fmp4.h"
 #include "core/replay_logic.h"
 #include "recorder/video_parts.h"
+#include "replay/joiner.h"
 #include "replay/ring_stream.h"
 
 using Microsoft::WRL::ComPtr;
@@ -524,12 +527,146 @@ HRESULT probe() {
   return S_OK;
 }
 
+struct ClipInfo {
+  int64_t clip_ms = 0, first_frame_ms = -1, audio_delta_ms = 0;
+  long long frames = 0;
+  bool audio = false;
+};
+
+// Native read for the first video and audio times, then a real decode of the video for frames and their span.
+HRESULT inspect_clip(const std::wstring& path, ClipInfo& c) {
+  {
+    ComPtr<IMFSourceReader> r;
+    HR(MFCreateSourceReaderFromURL(path.c_str(), nullptr, &r));
+    std::vector<bool> video;
+    for (DWORD i = 0;; ++i) {
+      ComPtr<IMFMediaType> t;
+      if (FAILED(r->GetNativeMediaType(i, 0, &t))) break;
+      GUID major{};
+      t->GetMajorType(&major);
+      video.push_back(major == MFMediaType_Video);
+    }
+    LONGLONG first_v = -1, first_a = -1;
+    size_t ended = 0;
+    while (ended < video.size()) {
+      DWORD si = 0, flags = 0;
+      LONGLONG ts = 0;
+      ComPtr<IMFSample> s;
+      HR(r->ReadSample(DWORD(MF_SOURCE_READER_ANY_STREAM), 0, &si, &flags, &ts, &s));
+      if (flags & MF_SOURCE_READERF_ERROR) return E_FAIL;
+      if (flags & MF_SOURCE_READERF_ENDOFSTREAM) {
+        ++ended;
+        continue;
+      }
+      if (!s || si >= video.size()) continue;
+      LONGLONG& first = video[si] ? first_v : first_a;
+      if (first < 0) first = ts;
+    }
+    c.audio = first_a >= 0;
+    if (c.audio && first_v >= 0) c.audio_delta_ms = (first_a - first_v) / 10'000;
+  }
+  ComPtr<IMFAttributes> ra;
+  HR(MFCreateAttributes(&ra, 1));
+  ra->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
+  ComPtr<IMFSourceReader> r;
+  HR(MFCreateSourceReaderFromURL(path.c_str(), ra.Get(), &r));
+  r->SetStreamSelection(DWORD(MF_SOURCE_READER_ALL_STREAMS), FALSE);
+  r->SetStreamSelection(DWORD(MF_SOURCE_READER_FIRST_VIDEO_STREAM), TRUE);
+  ComPtr<IMFMediaType> want;
+  HR(MFCreateMediaType(&want));
+  want->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+  want->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
+  HR(r->SetCurrentMediaType(DWORD(MF_SOURCE_READER_FIRST_VIDEO_STREAM), nullptr, want.Get()));
+  LONGLONG first = -1, end = 0;
+  for (;;) {
+    DWORD si = 0, flags = 0;
+    LONGLONG ts = 0;
+    ComPtr<IMFSample> s;
+    HR(r->ReadSample(DWORD(MF_SOURCE_READER_FIRST_VIDEO_STREAM), 0, &si, &flags, &ts, &s));
+    if (flags & (MF_SOURCE_READERF_ENDOFSTREAM | MF_SOURCE_READERF_ERROR)) break;
+    if (!s) continue;
+    LONGLONG dur = 0;
+    s->GetSampleDuration(&dur);
+    if (first < 0) first = ts;
+    end = std::max(end, ts + dur);
+    ++c.frames;
+  }
+  c.first_frame_ms = first < 0 ? -1 : first / 10'000;
+  c.clip_ms = first < 0 ? 0 : (end - first) / 10'000;
+  return S_OK;
+}
+
+// `seconds` of content into a ring keeping 20 s in pieces of `piece_seconds`, then one save of the last
+// `want_seconds` + 1 GOP (0: everything kept). The clip must be lo_ms..hi_ms long, start with a decoded frame at 0 and
+// have its audio within 50 ms of the video.
+HRESULT save_run(Source& e, const std::wstring& dir, uint32_t seconds, double piece_seconds, uint32_t want_seconds,
+                 int64_t lo_ms, int64_t hi_ms, bool need_evicted, const char* label) {
+  ComPtr<RingStream> ring;
+  HR(javil::replay::create_ring_stream(dir, 20.0, piece_seconds, ~uint64_t(0), ring));
+  HR(run(e, ring.Get(), seconds, 0));
+  const Snapshot s = ring->begin_save();
+  const uint32_t vts = s.ring.video_timescale();
+  const uint64_t want = want_seconds ? uint64_t(want_seconds) * vts + vts : ~uint64_t(0);  // GOP = fps frames = 1 s
+  const std::wstring out = dir + L"\\clip.mp4";
+  const auto res = javil::replay::join(s, want, dir, out);
+  check(SUCCEEDED(res.hr), "join succeeded");
+  check(count_files(dir) == s.piece_paths.size() + 2, "after join: header, pieces and the clip only");
+  check(!exists(dir + L"\\cut.mp4") && !exists(out + L".part"), "cut and part deleted");
+  ring->end_save();
+  std::printf("%s: saved after %us, evicted=%.1fs kept=%.1fs want=%s hr=0x%08lx duration_ms=%lld bytes=%llu\n", label,
+              seconds, double(s.ring.evicted_video()) / vts, kept_seconds(s, true),
+              want_seconds ? (std::to_string(want_seconds) + "s+1gop").c_str() : "all",
+              static_cast<unsigned long>(res.hr), static_cast<long long>(res.duration_ms),
+              static_cast<unsigned long long>(res.bytes));
+  if (need_evicted) check(s.ring.evicted_video() > 0, "cut starts after evicted history");
+  ClipInfo c;
+  if (SUCCEEDED(res.hr)) {
+    check(res.bytes == file_size(out), "result bytes are the file size");
+    HR(inspect_clip(out, c));
+  }
+  const bool ok = SUCCEEDED(res.hr) && c.clip_ms >= lo_ms && c.clip_ms <= hi_ms && c.first_frame_ms == 0 && c.audio &&
+                  c.audio_delta_ms <= 50 && c.audio_delta_ms >= -50;
+  std::printf("clip=%lld frames=%lld first_frame_at=%lld audio_delta_ms=%lld (want clip %lld-%lld) %s\n",
+              static_cast<long long>(c.clip_ms), c.frames, static_cast<long long>(c.first_frame_ms),
+              static_cast<long long>(c.audio_delta_ms), static_cast<long long>(lo_ms), static_cast<long long>(hi_ms),
+              ok ? "ok" : "FAIL");
+  if (!ok) g_ok = false;
+  DeleteFileW(out.c_str());
+  ring->delete_all();
+  ring.Reset();
+  check(count_files(dir) == 0, "save: directory empty afterwards");
+  return S_OK;
+}
+
+// --save: (1) 60 s, keep 20 s, pieces 10 s, save the last 20 s + 1 GOP; (2) keep 20 s, save everything kept after
+// 25 s (nothing is evicted yet with 10 s pieces, so the clip is the whole ~25 s); (3) the same after 31 s, when the
+// first piece has been evicted and the cut starts after evicted history. Also: an empty snapshot is refused.
+HRESULT save_probe() {
+  const std::wstring dir = probe_dir();
+  CreateDirectoryW(dir.c_str(), nullptr);
+  empty_dir(dir);
+  Source e;
+  HR(make_source(e));
+  {
+    const auto res = javil::replay::join(Snapshot{}, 1, dir, dir + L"\\none.mp4");
+    check(res.hr == E_FAIL && res.bytes == 0 && count_files(dir) == 0, "empty snapshot refused, nothing written");
+    std::printf("empty snapshot refused %s\n", g_ok ? "ok" : "FAIL");
+  }
+  HR(save_run(e, dir, 60, 10.0, 20, 19000, 22000, true, "last 20s of 60s"));
+  HR(save_run(e, dir, 25, 10.0, 0, 23500, 25500, false, "all kept after 25s"));
+  HR(save_run(e, dir, 31, 10.0, 0, 19000, 22000, true, "all kept after 31s"));
+  RemoveDirectoryW(dir.c_str());
+  check(!exists(dir), "probe directory removed");
+  return S_OK;
+}
+
 }  // namespace
 
-int wmain() {
+int wmain(int argc, wchar_t** argv) {
+  const bool save = argc > 1 && std::wstring(argv[1]) == L"--save";
   if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 1;
   if (FAILED(MFStartup(MF_VERSION))) return 1;
-  const HRESULT hr = probe();
+  const HRESULT hr = save ? save_probe() : probe();
   MFShutdown();
   CoUninitialize();
   if (FAILED(hr)) return 1;
