@@ -216,3 +216,19 @@ TEST(ring_drop_last_fragment) {
   empty.drop_last_fragment();
   CHECK(empty.pieces().empty());
 }
+
+TEST(clip_start_never_short) {
+  const std::vector<int64_t> idrs = {0, 2000, 4000, 6000, 8000};  // a keyframe every 2 s, video ends at 10 s
+  CHECK_EQ(clip_start(idrs, 10000, 6000), (int64_t)4000);         // 4000 is exactly end - target
+  CHECK_EQ(clip_start(idrs, 10000, 5000), (int64_t)4000);         // the last one before 5000, so 6 s long
+  CHECK_EQ(clip_start(idrs, 10000, 7500), (int64_t)2000);
+  CHECK_EQ(clip_start(idrs, 10000, 0), (int64_t)8000);
+}
+
+TEST(clip_start_short_cut_takes_first_keyframe) {
+  const std::vector<int64_t> idrs = {500, 1500};
+  CHECK_EQ(clip_start(idrs, 3000, 2600), (int64_t)500);  // even the first is after end - target
+  CHECK_EQ(clip_start(idrs, 3000, INT64_MAX), (int64_t)500);
+  CHECK_EQ(clip_start(idrs, 3000, -1), (int64_t)500);
+  CHECK_EQ(clip_start({}, 3000, 1000), (int64_t)-1);
+}

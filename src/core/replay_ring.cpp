@@ -115,4 +115,16 @@ ReplayCut plan_cut(const ReplayRing& ring, uint64_t want_video_units, uint64_t s
   return cut;
 }
 
+int64_t clip_start(const std::vector<int64_t>& idr_times, int64_t end, int64_t target) {
+  if (idr_times.empty()) return -1;
+  if (target < 0 || target > end - idr_times.front()) return idr_times.front();
+  const int64_t latest = end - target;
+  int64_t start = idr_times.front();
+  for (int64_t t : idr_times) {
+    if (t > latest) break;
+    start = t;
+  }
+  return start;
+}
+
 }  // namespace javil

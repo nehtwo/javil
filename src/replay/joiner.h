@@ -16,15 +16,16 @@ struct JoinResult {
   uint64_t bytes;       // size of the saved file
 };
 
-// From a Snapshot: plan_cut for `want_video_units` (the caller adds a GOP to the length it wants, since the clip
-// starts at the first keyframe in the cut); write header + the cut's fragments (each moof's offsets shifted by
-// header_bytes - start_offset) to `temp_dir\cut.mp4`; find the first video sample with an IDR and drop the video and
-// audio before it; remux with a Source Reader (no decoding) into an MP4 Sink Writer (no encoding), times rebased so
-// the first IDR is 0 and audio keeps its offset to it. Writes `out_path + L".part"` and renames it to `out_path` after
-// Finalize. cut.mp4 is always deleted, the .part on failure. Fails with HRESULT_FROM_WIN32(ERROR_DISK_FULL) and
-// writes nothing when the save drive lacks room for the cut (replay_save_space_ok).
-// The caller creates out_path's folder first. Video samples are marked as keyframes only where they hold an IDR.
-JoinResult join(const Snapshot& snap, uint64_t want_video_units, const std::wstring& temp_dir,
-                const std::wstring& out_path);
+// From a Snapshot: plan_cut for `want_video_units` (the caller asks for a few seconds more than it needs); write header
+// + the cut's fragments (each moof's offsets shifted by header_bytes - start_offset) to `temp_dir\cut.mp4`; scan it for
+// IDRs and start at the last one at or before (end of the video - `target_video_units`), or at the first one when none
+// is (clip_start), so the clip is never shorter than the target while the cut holds it; drop the video and audio before
+// that IDR; remux with a Source Reader (no decoding) into an MP4 Sink Writer (no encoding), times rebased so that IDR
+// is 0 and audio keeps its offset to it. Writes `out_path + L".part"` and renames it to `out_path` after Finalize.
+// cut.mp4 is always deleted, the .part on failure. Fails with HRESULT_FROM_WIN32(ERROR_DISK_FULL) and writes nothing
+// when the save drive lacks room for the cut (replay_save_space_ok). The caller creates out_path's folder first. Video
+// samples are marked as keyframes only where they hold an IDR.
+JoinResult join(const Snapshot& snap, uint64_t want_video_units, uint64_t target_video_units,
+                const std::wstring& temp_dir, const std::wstring& out_path);
 
 }  // namespace javil::replay

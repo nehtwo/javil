@@ -2,10 +2,11 @@
 # Usage: .\scripts\replay-check.ps1 [-Exe build\javil.exe] [-Probe build\javil_probe.exe]
 # Builds nothing. Each pass starts a hidden PowerShell that shows a window this script made (title `replay stand-in`,
 # a moving box) and loops a sine tone, runs `javil.exe --replay-test` on that process with a 1 minute buffer and a
-# save after 70 s, then checks the clip with javil_probe: 55-62 s long, starting with a keyframe, a sound track that
-# is not silent, a picture that still moves late in the clip, and the buffer folder gone. Pass 2 closes the
-# stand-in's window at 20 s and opens a new one in the same process; the replay must follow it (otherwise the last
-# frame would repeat to the end and the late frames would match). Prints `pass 1 ok` / `pass 2 ok` (or FAIL lines) and exits 1 on any failure.
+# save after 70 s, then checks the clip with javil_probe: 59.9-62 s long (never short of the minute), starting with a
+# keyframe, a sound track that is not silent, a picture that still moves late in the clip, and the buffer folder gone.
+# Pass 2 closes the stand-in's window at 20 s and opens a new one in the same process; the replay must follow it
+# (otherwise the last frame would repeat to the end and the late frames would match). Prints `pass 1 ok` / `pass 2 ok`
+# (or FAIL lines) and exits 1 on any failure.
 # Only the processes it starts are stopped (by pid), nothing is sent to any window, settings.ini is only read, and
 # everything is written under %TEMP%\javil-tests\ and deleted at the end.
 param([string]$Exe = 'build\javil.exe', [string]$Probe = 'build\javil_probe.exe')
@@ -98,7 +99,7 @@ function Invoke-Pass([int]$n, [int]$recreate) {
             $info = (& $Probe $clip | Out-String).Trim()
             Write-Host "pass ${n}: $info"
             $ms = if ($info -match 'duration_ms=(\d+)') { [int64]$Matches[1] } else { -1 }
-            if ($ms -lt 55000 -or $ms -gt 62000) { $fail += "duration $ms ms is not 55-62 s" }
+            if ($ms -lt 59900 -or $ms -gt 62000) { $fail += "duration $ms ms is not 59.9-62 s" }
             if ($info -notmatch 'audio=1') { $fail += 'no audio stream' }
             $keys = (& $Probe $clip --keyframes | Select-Object -Last 1)
             Write-Host "pass ${n}: $keys"

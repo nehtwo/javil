@@ -235,7 +235,7 @@ HRESULT run(Source& e, RingStream* ring, uint32_t seconds, uint32_t hold_at) {
   target.fragmented = ring;
   javil::video::EncoderOptions opt;
   opt.allow_software = false;
-  opt.gop_frames = int(kFps);
+  opt.gop_seconds = 1;
   bool stepped = false;
   const javil::EncodeChoice want{{int(kW), int(kH)}, int(kFps), javil::Quality::Standard};
   HR(enc.open(e.gpu, target, want.out, want, true, opt, stepped));
@@ -442,7 +442,7 @@ HRESULT check_stepdown(const std::wstring& dir, Source& e) {
     target.fragmented = ring.Get();
     javil::video::EncoderOptions opt;
     opt.allow_software = false;
-    opt.gop_frames = int(kFps);
+    opt.gop_seconds = 1;
     const javil::EncodeChoice want{{8192, 4320}, int(kFps), javil::Quality::Standard};
     bool stepped = false;
     const HRESULT hr = enc.open(e.gpu, target, want.out, want, true, opt, stepped);
@@ -611,8 +611,9 @@ HRESULT inspect_clip(const std::wstring& path, ClipInfo& c) {
 }
 
 // `seconds` of content into a ring keeping 20 s in pieces of `piece_seconds`, then one save of the last
-// `want_seconds` + 1 GOP (0: everything kept). The clip must be lo_ms..hi_ms long, start with a decoded frame at 0 and
-// have its audio within 50 ms of the video.
+// `want_seconds` (0: everything kept): a cut of want + 5 s, the clip at least want long. The clip must be at least the
+// target less one frame and lo_ms..hi_ms long, start with a decoded frame at 0 and have its audio within 50 ms of the
+// video.
 HRESULT save_run(Source& e, const std::wstring& dir, uint32_t seconds, double piece_seconds, uint32_t want_seconds,
                  int64_t lo_ms, int64_t hi_ms, bool need_evicted, const char* label) {
   ComPtr<RingStream> ring;
@@ -620,16 +621,17 @@ HRESULT save_run(Source& e, const std::wstring& dir, uint32_t seconds, double pi
   HR(run(e, ring.Get(), seconds, 0));
   const Snapshot s = ring->begin_save();
   const uint32_t vts = s.ring.video_timescale();
-  const uint64_t want = want_seconds ? uint64_t(want_seconds) * vts + vts : ~uint64_t(0);  // GOP = fps frames = 1 s
+  const uint64_t want = want_seconds ? uint64_t(want_seconds + 5) * vts : ~uint64_t(0);
+  const uint64_t target = want_seconds ? uint64_t(want_seconds) * vts : ~uint64_t(0);
   const std::wstring out = dir + L"\\clip.mp4";
-  const auto res = javil::replay::join(s, want, dir, out);
+  const auto res = javil::replay::join(s, want, target, dir, out);
   check(SUCCEEDED(res.hr), "join succeeded");
   check(count_files(dir) == s.piece_paths.size() + 2, "after join: header, pieces and the clip only");
   check(!exists(dir + L"\\cut.mp4") && !exists(out + L".part"), "cut and part deleted");
   ring->end_save();
   std::printf("%s: saved after %us, evicted=%.1fs kept=%.1fs want=%s hr=0x%08lx duration_ms=%lld bytes=%llu\n", label,
               seconds, double(s.ring.evicted_video()) / vts, kept_seconds(s, true),
-              want_seconds ? (std::to_string(want_seconds) + "s+1gop").c_str() : "all",
+              want_seconds ? (std::to_string(want_seconds) + "s+5s").c_str() : "all",
               static_cast<unsigned long>(res.hr), static_cast<long long>(res.duration_ms),
               static_cast<unsigned long long>(res.bytes));
   if (need_evicted) check(s.ring.evicted_video() > 0, "cut starts after evicted history");
@@ -638,7 +640,13 @@ HRESULT save_run(Source& e, const std::wstring& dir, uint32_t seconds, double pi
     check(res.bytes == file_size(out), "result bytes are the file size");
     HR(inspect_clip(out, c));
   }
-  const bool ok = SUCCEEDED(res.hr) && c.clip_ms >= lo_ms && c.clip_ms <= hi_ms && c.first_frame_ms == 0 && c.audio &&
+  // Never short: at least the target less one frame (the clip's length is counted in whole frames).
+  const int64_t target_ms = int64_t(want_seconds) * 1000 - int64_t((1000 + kFps - 1) / kFps);
+  const bool long_enough = c.clip_ms >= target_ms && res.duration_ms >= target_ms;
+  std::printf("clip_ms=%lld >= target-1frame=%lld %s\n", static_cast<long long>(c.clip_ms),
+              static_cast<long long>(target_ms), long_enough ? "ok" : "FAIL");
+  const bool ok = SUCCEEDED(res.hr) && long_enough && c.clip_ms >= lo_ms && c.clip_ms <= hi_ms &&
+                  c.first_frame_ms == 0 && c.audio &&
                   c.audio_delta_ms <= 50 && c.audio_delta_ms >= -50;
   const bool keys_ok = SUCCEEDED(res.hr) && c.video_samples > 0 && c.mismatched == 0 && c.keyframes > 0;
   std::printf("keyframes_match=%lld (%lld keyframes, %lld mismatched) %s\n", c.video_samples - c.mismatched,
@@ -664,7 +672,7 @@ HRESULT failed_save(Source& e, const std::wstring& dir) {
   const Snapshot s = ring->begin_save();
   check(!s.piece_paths.empty() && DeleteFileW(s.piece_paths.front().c_str()), "piece file deleted");
   const std::wstring out = dir + L"\\clip.mp4";
-  const auto res = javil::replay::join(s, ~uint64_t(0), dir, out);
+  const auto res = javil::replay::join(s, ~uint64_t(0), ~uint64_t(0), dir, out);
   const bool ok = FAILED(res.hr) && !exists(out + L".part") && !exists(dir + L"\\cut.mp4") && !exists(out);
   check(ok, "failed save leaves nothing behind");
   ring->end_save();
@@ -675,9 +683,9 @@ HRESULT failed_save(Source& e, const std::wstring& dir) {
   return S_OK;
 }
 
-// --save: (1) 60 s, keep 20 s, pieces 10 s, save the last 20 s + 1 GOP; (2) keep 20 s, save everything kept after
-// 25 s (nothing is evicted yet with 10 s pieces, so the clip is the whole ~25 s); (3) the same after 31 s, when the
-// first piece has been evicted and the cut starts after evicted history. Also: an empty snapshot is refused.
+// --save: (1) 60 s, keep 20 s, pieces 10 s, save the last 20 s (a cut of 25 s); (2) keep 20 s, save everything
+// kept after 25 s (nothing is evicted yet with 10 s pieces, so the clip is the whole ~25 s); (3) the same after 31 s,
+// when the first piece has been evicted and the cut starts after evicted history. Also: an empty snapshot is refused.
 HRESULT save_probe() {
   const std::wstring dir = probe_dir();
   CreateDirectoryW(dir.c_str(), nullptr);
@@ -685,11 +693,11 @@ HRESULT save_probe() {
   Source e;
   HR(make_source(e));
   {
-    const auto res = javil::replay::join(Snapshot{}, 1, dir, dir + L"\\none.mp4");
+    const auto res = javil::replay::join(Snapshot{}, 1, 1, dir, dir + L"\\none.mp4");
     check(res.hr == E_FAIL && res.bytes == 0 && count_files(dir) == 0, "empty snapshot refused, nothing written");
     std::printf("empty snapshot refused %s\n", g_ok ? "ok" : "FAIL");
   }
-  HR(save_run(e, dir, 60, 10.0, 20, 19000, 22000, true, "last 20s of 60s"));
+  HR(save_run(e, dir, 60, 10.0, 20, 19966, 21100, true, "last 20s of 60s"));
   HR(save_run(e, dir, 25, 10.0, 0, 23500, 25500, false, "all kept after 25s"));
   HR(save_run(e, dir, 31, 10.0, 0, 19000, 22000, true, "all kept after 31s"));
   HR(failed_save(e, dir));

@@ -73,6 +73,7 @@ struct VideoSession::Impl {
   std::thread pacer;
   // Replay: no finalize, and a closed window only signals window_lost (the pacing thread goes on).
   bool replay = false;
+  bool file_opened = false;  // the encoder opened its output (a normal recording's file exists)
   uint32_t replay_pid = 0;
   HANDLE window_lost = CreateEventW(nullptr, TRUE, FALSE, nullptr);
 
@@ -225,7 +226,7 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
   video::EncoderOptions opt;
   opt.allow_hardware = settings.encoder == VideoEncoder::Gpu;
   const HRESULT hr = impl_->begin(target, settings, video::EncoderTarget{out_path}, opt, qpc_start, camera);
-  if (FAILED(hr)) DeleteFileW(out_path.c_str());
+  if (FAILED(hr) && impl_->file_opened) DeleteFileW(out_path.c_str());  // a partial file of this session only
   return hr;
 }
 
@@ -245,7 +246,7 @@ HRESULT VideoSession::start_replay(const CaptureTarget& window, const Settings& 
   target.fragmented = ring;
   video::EncoderOptions opt;
   opt.allow_software = false;
-  opt.gop_frames = settings.fps;  // one keyframe a second (the chosen rate only ever steps down from this)
+  opt.gop_seconds = 1;  // one keyframe a second at the rate that opened
   return s.begin(window, sound, target, opt, qpc_start, nullptr);
 }
 
@@ -311,6 +312,7 @@ HRESULT VideoSession::Impl::begin(const CaptureTarget& target, const Settings& s
   bool stepped = false;
   const EncodeChoice want{output_size(canvas, settings.resolution), settings.fps, settings.quality};
   if (FAILED(hr = s.encoder.open(s.gpu, file, canvas, want, s.has_audio, opt, stepped))) return hr;
+  s.file_opened = true;
   if (stepped) s.warnings |= StepDown;
   if (s.encoder.audio_refused()) {  // recorded without sound
     s.warnings |= AudioFailed;

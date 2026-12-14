@@ -171,12 +171,12 @@ struct EncoderTarget {
   std::wstring path;
   IMFByteStream* fragmented = nullptr;  // MFCreateFMPEG4MediaSink over this stream; the caller keeps it alive
 };
-// The defaults are a normal recording. `gop_frames` > 0 asks the encoder for a keyframe every that many frames (an
-// encoder that refuses is left alone).
+// The defaults are a normal recording. `gop_seconds` > 0 asks the encoder for a keyframe every that many seconds, in
+// frames of the choice that opened (an encoder that refuses is left alone).
 struct EncoderOptions {
   bool allow_hardware = true;  // false (Settings' CPU encoder): only the software encoder is tried
   bool allow_software = true;  // false (replay): hardware only; MF_E_TOPO_CODEC_NOT_FOUND when none opens
-  int gop_frames = 0;
+  int gop_seconds = 0;
 };
 
 // The MP4 sink writer with its H.264 stream and a pool of NV12 frames.
@@ -221,7 +221,7 @@ class Encoder {
  private:
   // Which step refused a writer.
   enum class Refused { Nothing, Video, AudioStream, BeginWriting };
-  HRESULT try_open(const EncoderTarget& target, int gop_frames, EncodeChoice c, bool hardware, bool audio,
+  HRESULT try_open(const EncoderTarget& target, int gop_seconds, EncodeChoice c, bool hardware, bool audio,
                    Refused& refused);
   HRESULT add_slot(Compositor& compositor);
 

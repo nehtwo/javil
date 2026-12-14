@@ -41,6 +41,7 @@ using replay::RingStream;
 
 constexpr double kPieceSeconds = 10.0;
 constexpr double kSlackSeconds = 10.0;        // one piece beyond LENGTH, so a save always covers it
+constexpr int kCutExtraSeconds = 5;           // the cut asks for this much more than LENGTH (keyframe slack)
 constexpr ULONGLONG kFirstFrameMs = 5000;     // no frame by then: the game cannot be captured
 constexpr ULONGLONG kWindowSearchMs = 10000;  // a closed window: look this long for the process's next one
 constexpr DWORD kPollMs = 250;
@@ -122,7 +123,8 @@ HWND largest_window(uint32_t pid) {
 
 // --- The tray ----------------------------------------------------------------------------------------------------
 
-// The tray's message window while it answers; every send that fails drops it. Absent in --replay-test.
+// The tray's message window. Absent in --replay-test. A send that fails (the tray is busy or hung) is only lost;
+// the replay stops once the window itself is gone (IsWindow), never on a failed send.
 struct TrayLink {
   HWND tray = nullptr;
   HWND self = nullptr;
@@ -131,13 +133,11 @@ struct TrayLink {
     if (!tray || !self) return false;
     COPYDATASTRUCT cd{kind, size, const_cast<void*>(data)};
     DWORD_PTR reply = 0;
-    if (!SendMessageTimeoutW(tray, WM_COPYDATA, reinterpret_cast<WPARAM>(self), reinterpret_cast<LPARAM>(&cd),
-                             SMTO_ABORTIFHUNG, kSendTimeoutMs, &reply)) {
-      tray = nullptr;
-      return false;
-    }
-    return reply != 0;
+    return SendMessageTimeoutW(tray, WM_COPYDATA, reinterpret_cast<WPARAM>(self), reinterpret_cast<LPARAM>(&cd),
+                               SMTO_ABORTIFHUNG, kSendTimeoutMs, &reply) &&
+           reply != 0;
   }
+  bool tray_gone() const { return tray && !IsWindow(tray); }
   void state(uint32_t s) {
     const ReplayStateMsg m{s};
     send(kCopyReplayState, &m, sizeof m);
@@ -181,8 +181,8 @@ struct SaveJob {
   std::wstring out;       // empty: a new replay clip name in the Settings save folder
   std::wstring save_dir;  // Settings' save folder (empty: the default one)
   int minutes = 0;
-  int gop_frames = 0;  // the encoder's keyframe interval, in frames
   EncodeChoice choice{{0, 0}, 0};
+  int chime_volume = 0;  // a chime after a good save; 0: none
 };
 
 struct SaveOutcome {
@@ -190,7 +190,8 @@ struct SaveOutcome {
   HRESULT hr = E_FAIL;
 };
 
-// The last `minutes` (plus one GOP, since the clip starts at the first keyframe in the cut) into a playable MP4.
+// The last `minutes` into a playable MP4: a cut of a few seconds more, and the clip starts at the keyframe that keeps
+// it at least `minutes` long (whatever the encoder's keyframe spacing).
 SaveOutcome save_clip(const SaveJob& job) {
   SaveOutcome o;
   uint32_t warnings = 0;
@@ -213,9 +214,9 @@ SaveOutcome save_clip(const SaveJob& job) {
   }
   const replay::Snapshot snap = job.ring->begin_save();
   const uint64_t vts = snap.ring.video_timescale();
-  const uint64_t fps = uint64_t(job.choice.fps > 0 ? job.choice.fps : 1);
-  const uint64_t want = uint64_t(job.minutes) * 60 * vts + uint64_t(job.gop_frames) * vts / fps;
-  const replay::JoinResult r = replay::join(snap, want, job.buffer_dir, path);
+  const uint64_t target = uint64_t(job.minutes) * 60 * vts;
+  const uint64_t want = target + uint64_t(kCutExtraSeconds) * vts;
+  const replay::JoinResult r = replay::join(snap, want, target, job.buffer_dir, path);
   job.ring->end_save();
   o.hr = r.hr;
   if (SUCCEEDED(r.hr))
@@ -225,7 +226,15 @@ SaveOutcome save_clip(const SaveJob& job) {
   return o;
 }
 
-// One save at a time on its own thread; done() is signalled when it has finished.
+// The save chime, played while the result goes to the tray. The buffer's sound is the game's process (and the mic only
+// with MIC IN REPLAYS), so the chime is not in it. winmm.dll is delay-loaded: only this loads it.
+void play_chime(int volume) {
+  const std::vector<uint8_t> wav = make_wav(synth_chime(48000, float(volume) / 100.0f), 48000);
+  PlaySoundW(reinterpret_cast<LPCWSTR>(wav.data()), nullptr, SND_MEMORY | SND_SYNC | SND_NODEFAULT);
+}
+
+// One save at a time on its own thread; done() is signalled when its outcome is ready. A chime then plays on the same
+// thread, so the thread is joined (by the next start, by join() or the destructor) only once the chime has finished.
 class Saver {
  public:
   Saver() = default;
@@ -245,22 +254,24 @@ class Saver {
     thread_ = std::thread([this, job = std::move(job)] {
       const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
       outcome_ = save_clip(job);
+      const bool chime = outcome_.msg.ok && job.chime_volume > 0;
+      SetEvent(done_);  // outcome_ is not touched again
+      if (chime) play_chime(job.chime_volume);
       if (SUCCEEDED(co)) CoUninitialize();
-      SetEvent(done_);
     });
   }
-  // Waits for the running save, if any, and returns its outcome.
-  SaveOutcome finish() {
-    join();
+  // After done() is signalled: the outcome (the thread may still be playing the chime).
+  SaveOutcome take() {
     busy_ = false;
     ResetEvent(done_);
     return outcome_;
   }
-
- private:
+  // Waits for the save and its chime to finish.
   void join() {
     if (thread_.joinable()) thread_.join();
   }
+
+ private:
   HANDLE done_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   std::thread thread_;
   bool busy_ = false;     // the loop's thread only
@@ -303,9 +314,9 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
     return;
   }
   Saver saver;
-  std::vector<uint8_t> chime;  // the WAV PlaySound plays asynchronously; kept until it has stopped
   {
     VideoSession session;
+    const ULONGLONG started = GetTickCount64();  // the 5 s for a first frame count from here
     LARGE_INTEGER qpc{};
     QueryPerformanceCounter(&qpc);
     res.hr = session.start_replay(target, settings, ring.Get(), qpc.QuadPart, a.buffer);
@@ -320,20 +331,15 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
     const auto report = [&](const SaveOutcome& o) {
       if (a.link) {
         a.link->send(kCopyReplaySaved, &o.msg, sizeof o.msg);
-        if (o.msg.ok && settings.chime && settings.chime_volume > 0) {
-          if (!chime.empty()) PlaySoundW(nullptr, nullptr, 0);  // the last chime stops before its WAV goes
-          chime = make_wav(synth_chime(48000, float(settings.chime_volume) / 100.0f), 48000);
-          PlaySoundW(reinterpret_cast<LPCWSTR>(chime.data()), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
-        }
       } else {
         res.saved = true;
         res.save = o;
       }
     };
-    const SaveJob job_base{ring.Get(), a.buffer, a.out, settings.save_dir, minutes, settings.fps, session.choice()};
+    const int chime = a.link && settings.chime ? settings.chime_volume : 0;  // never in test mode
+    const SaveJob job_base{ring.Get(), a.buffer, a.out, settings.save_dir, minutes, session.choice(), chime};
 
     const HANDLE waits[] = {game, session.ended_event(), session.window_lost_event(), saver.done()};
-    const ULONGLONG started = GetTickCount64();
     bool framed = false, save_asked = false;
     ULONGLONG lost_deadline = 0, last_search = 0;  // lost_deadline != 0: looking for the game's next window
     for (;;) {
@@ -356,12 +362,16 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
         res.hr = E_FAIL;
         break;
       }
-      if (r == WAIT_OBJECT_0 + 2) {  // the window closed: frames keep repeating while the next one is found
+      // The window closed (destroyed: WGC's item Closed): frames keep repeating while the next one is found. A
+      // minimised or hidden window is not closed: WGC just sends no frames, the last one repeats meanwhile, and the
+      // capture resumes on the same window when it shows again (a game that hides its window for good and opens
+      // another is not followed; the first frame of a minimised start counts against the 5 s below).
+      if (r == WAIT_OBJECT_0 + 2) {
         ResetEvent(session.window_lost_event());
         if (!lost_deadline) lost_deadline = GetTickCount64() + kWindowSearchMs;
       }
       if (r == WAIT_OBJECT_0 + 3) {
-        report(saver.finish());
+        report(saver.take());
         if (!a.link) break;  // test: one save, then stop
       }
       if (r == WAIT_OBJECT_0 + DWORD(std::size(waits))) {
@@ -411,16 +421,16 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
         save_asked = true;
         g_requests.save = true;
       }
-      if (a.link && a.link->tray && !IsWindow(a.link->tray)) break;  // the tray went away
+      if (a.link && a.link->tray_gone()) break;  // the tray went away (a crash): stop, the buffer goes too
     }
 
     // Stop capture and encoding; a running save finishes (and is reported) before the writer and the ring go.
     session.stop();
-    if (saver.busy()) report(saver.finish());
+    saver.join();  // a save still running, and any chime, finish first
+    if (saver.busy()) report(saver.take());
     session.abandon();
   }
   ring->delete_all();
-  if (!chime.empty()) PlaySoundW(nullptr, nullptr, 0);
 }
 
 // Everything but COM and the tray link: settings, the game, the window, the buffer, the run, and the buffer gone.

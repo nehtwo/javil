@@ -57,4 +57,9 @@ struct ReplayCut {
 ReplayCut plan_cut(const ReplayRing& ring, uint64_t want_video_units, uint64_t stream_video_before_first_piece,
                    uint64_t stream_audio_before_first_piece);
 
+// Where a saved clip starts, so it is never shorter than `target` while the cut allows: the last of `idr_times`
+// (ascending keyframe times) at or before `end - target`, else the first one. -1 when there is none. Any time unit;
+// a negative or huge `target` takes the first keyframe.
+int64_t clip_start(const std::vector<int64_t>& idr_times, int64_t end, int64_t target);
+
 }  // namespace javil

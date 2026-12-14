@@ -5,6 +5,7 @@
 #include <mfidl.h>
 #include <mfreadwrite.h>
 
+#include <cstdint>
 #include <deque>
 #include <vector>
 
@@ -152,10 +153,44 @@ struct Pending {
   LONGLONG time;
 };
 
-// Source Reader (native types, no decoder) -> MP4 Sink Writer (same types, no encoder), starting at the first IDR.
-// Every COM object is released on return, so both files can be deleted or renamed afterwards.
+// First pass over the cut, video only and not decoded: the stream times (skip added) of the samples holding an IDR,
+// ascending, and where the video ends.
+HRESULT scan_keyframes(const std::wstring& cut_path, LONGLONG skip_video, std::vector<int64_t>& idrs, int64_t& end) {
+  HRESULT hr;
+  ComPtr<IMFAttributes> ra;
+  if (FAILED(hr = MFCreateAttributes(&ra, 1))) return hr;
+  ra->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, FALSE);
+  ComPtr<IMFSourceReader> reader;
+  if (FAILED(hr = MFCreateSourceReaderFromURL(cut_path.c_str(), ra.Get(), &reader))) return hr;
+  const DWORD vs = DWORD(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
+  reader->SetStreamSelection(DWORD(MF_SOURCE_READER_ALL_STREAMS), FALSE);
+  if (FAILED(hr = reader->SetStreamSelection(vs, TRUE))) return hr;
+  ComPtr<IMFMediaType> native;
+  if (FAILED(hr = reader->GetNativeMediaType(vs, 0, &native))) return hr;
+  if (FAILED(hr = reader->SetCurrentMediaType(vs, nullptr, native.Get()))) return hr;
+  idrs.clear();
+  end = 0;
+  for (;;) {
+    DWORD flags = 0;
+    LONGLONG ts = 0;
+    ComPtr<IMFSample> s;
+    if (FAILED(hr = reader->ReadSample(vs, 0, nullptr, &flags, &ts, &s))) return hr;
+    if (flags & MF_SOURCE_READERF_ERROR) return E_FAIL;
+    if (flags & MF_SOURCE_READERF_ENDOFSTREAM) return S_OK;
+    if (!s) continue;
+    const LONGLONG time = ts + skip_video;
+    LONGLONG dur = 0;
+    s->GetSampleDuration(&dur);
+    if (time + dur > end) end = time + dur;
+    if (has_idr(s.Get()) && (idrs.empty() || time > idrs.back())) idrs.push_back(time);
+  }
+}
+
+// Source Reader (native types, no decoder) -> MP4 Sink Writer (same types, no encoder), starting at the IDR at stream
+// time `start_at` (skip added). Every COM object is released on return, so both files can be deleted or renamed
+// afterwards.
 HRESULT remux(const std::wstring& cut_path, const std::wstring& part_path, LONGLONG skip_video, LONGLONG skip_audio,
-              bool want_audio, int64_t& video_end) {
+              bool want_audio, LONGLONG start_at, int64_t& video_end) {
   HRESULT hr;
   ComPtr<IMFAttributes> ra;
   if (FAILED(hr = MFCreateAttributes(&ra, 1))) return hr;
@@ -243,8 +278,8 @@ HRESULT remux(const std::wstring& cut_path, const std::wstring& part_path, LONGL
       pending.push_back({t, s, time});
       continue;
     }
-    if (!idr) {
-      while (!pending.empty() && pending.front().time < time) pending.pop_front();  // before any later IDR
+    if (!idr || time < start_at) {
+      while (!pending.empty() && pending.front().time < time) pending.pop_front();  // before the start
       continue;
     }
     started = true;
@@ -260,8 +295,8 @@ HRESULT remux(const std::wstring& cut_path, const std::wstring& part_path, LONGL
 
 }  // namespace
 
-JoinResult join(const Snapshot& snap, uint64_t want_video_units, const std::wstring& temp_dir,
-                const std::wstring& out_path) {
+JoinResult join(const Snapshot& snap, uint64_t want_video_units, uint64_t target_video_units,
+                const std::wstring& temp_dir, const std::wstring& out_path) {
   const HRESULT refused = FAILED(snap.error) ? snap.error : E_FAIL;
   const auto& pieces = snap.ring.pieces();
   if (snap.video_track_id == 0 || pieces.empty() || snap.piece_paths.size() != pieces.size() ||
@@ -285,10 +320,19 @@ JoinResult join(const Snapshot& snap, uint64_t want_video_units, const std::wstr
 
   const std::wstring cut_path = temp_dir + L"\\cut.mp4", part_path = out_path + L".part";
   int64_t video_end = 0;
+  const LONGLONG skip_video = to_hns(cut.skipped_video, vts->second);
+  // A target past any real length (over ~11 days) means everything: start at the first keyframe.
+  const int64_t target = target_video_units / vts->second > 1'000'000 ? INT64_MAX
+                                                                       : to_hns(target_video_units, vts->second);
+  std::vector<int64_t> idrs;
+  int64_t end = 0;
   HRESULT hr = write_cut(snap, cut, cut_path);
+  if (SUCCEEDED(hr)) hr = scan_keyframes(cut_path, skip_video, idrs, end);
+  const int64_t start_at = clip_start(idrs, end, target);
+  if (SUCCEEDED(hr) && start_at < 0) hr = kBadData;  // no keyframe in the cut
   if (SUCCEEDED(hr))
-    hr = remux(cut_path, part_path, to_hns(cut.skipped_video, vts->second),
-               audio ? to_hns(cut.skipped_audio, ats->second) : 0, audio, video_end);
+    hr = remux(cut_path, part_path, skip_video, audio ? to_hns(cut.skipped_audio, ats->second) : 0, audio, start_at,
+               video_end);
   DeleteFileW(cut_path.c_str());
   uint64_t bytes = 0;
   if (SUCCEEDED(hr)) {

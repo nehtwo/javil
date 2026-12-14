@@ -131,7 +131,7 @@ void Encoder::abandon() {
   slots_.clear();
 }
 
-HRESULT Encoder::try_open(const EncoderTarget& target, int gop_frames, EncodeChoice c, bool hardware, bool audio,
+HRESULT Encoder::try_open(const EncoderTarget& target, int gop_seconds, EncodeChoice c, bool hardware, bool audio,
                           Refused& refused) {
   refused = Refused::Video;
   writer_.Reset();
@@ -203,13 +203,13 @@ HRESULT Encoder::try_open(const EncoderTarget& target, int gop_frames, EncodeCho
       return hr;
     }
   }
-  if (gop_frames > 0) {  // a keyframe every gop_frames frames; an encoder that refuses keeps its own
+  if (gop_seconds > 0 && c.fps > 0) {  // a keyframe every gop_seconds at this choice's rate; a refusal keeps its own
     ComPtr<ICodecAPI> api;
     if (SUCCEEDED(w->GetServiceForStream(stream, GUID_NULL, __uuidof(ICodecAPI), reinterpret_cast<void**>(api.GetAddressOf())))) {
       VARIANT v;
       VariantInit(&v);
       v.vt = VT_UI4;
-      v.ulVal = UINT32(gop_frames);
+      v.ulVal = UINT32(gop_seconds * c.fps);
       api->SetValue(&CODECAPI_AVEncMPVGOPSize, &v);
     }
   }
@@ -241,17 +241,17 @@ HRESULT Encoder::open(const Gpu& gpu, const EncoderTarget& target, Size src, Enc
   // One writer for `c`, telling an audio refusal from a video one. Leaves no file behind on failure.
   const auto attempt = [&](EncodeChoice c, bool hardware) {
     Refused refused = Refused::Nothing;
-    HRESULT r = try_open(target, opt.gop_frames, c, hardware, audio, refused);
+    HRESULT r = try_open(target, opt.gop_seconds, c, hardware, audio, refused);
     if (refused == Refused::AudioStream) {  // the audio stream, not the video: the same writer without it, no audio
       clean();
       audio = false;
       audio_refused_ = true;
-      r = try_open(target, opt.gop_frames, c, hardware, false, refused);
+      r = try_open(target, opt.gop_seconds, c, hardware, false, refused);
     } else if (refused == Refused::BeginWriting && audio && !begin_retried) {
       // Audio or video? Once, the same choice without audio tells.
       begin_retried = true;
       clean();
-      const HRESULT without = try_open(target, opt.gop_frames, c, hardware, false, refused);
+      const HRESULT without = try_open(target, opt.gop_seconds, c, hardware, false, refused);
       if (SUCCEEDED(without)) {
         audio_refused_ = true;
         r = without;
