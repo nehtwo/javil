@@ -1,12 +1,13 @@
-// javil_replay_probe: feeds 60 s of synthetic 720p30 frames and silence through the fragmented MP4 sink into a
-// RingStream (keep 20 s, pieces of 10 s) and checks what it keeps; then a short run with a 1-byte cap. Synthetic
-// frames only, never the screen. Works in %TEMP%\javil-tests\replay-probe\ and deletes it at the end.
-// Prints `pieces=<n> kept>=20.0s ok` (n is 3 or 4), `cap pieces=1 ok` and one line per raw-write check; exit code 0
-// when every check passes.
+// javil_replay_probe: feeds 60 s of synthetic 720p30 frames and silence through the product Encoder (fragmented MP4
+// sink, GPU encoder only, one keyframe a second) into a RingStream (keep 20 s, pieces of 10 s) and checks what it
+// keeps; then a short run with a 1-byte cap. Synthetic frames only, never the screen. The frames are written to the
+// Encoder's writer directly (no Compositor), so Encoder::write is not exercised; open, the fragmented sink, the GOP
+// and write_audio are. Works in %TEMP%\javil-tests\replay-probe\ and deletes it at the end.
+// Prints `pieces=<n> kept>=20.0s ok` (n is 3 or 4), `idr_every=<n> frames`, `bytes_per_min=<n> estimate=<n>` (for
+// information), `cap pieces=1 ok` and one line per raw-write check; exit code 0 when every check passes.
 #include <windows.h>
 
-#include <codecapi.h>
-#include <d3d11.h>
+#include <d3d11_4.h>
 #include <mfapi.h>
 #include <mferror.h>
 #include <mfidl.h>
@@ -14,16 +15,26 @@
 #include <strmif.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <string>
 #include <vector>
 
+#include "core/fmp4.h"
+#include "core/replay_logic.h"
+#include "recorder/video_parts.h"
 #include "replay/ring_stream.h"
 
 using Microsoft::WRL::ComPtr;
 using javil::replay::RingStream;
 using javil::replay::Snapshot;
+
+// encoder.cpp refers to the Compositor for Encoder::write and its frame pool; this probe never calls either.
+namespace javil::video {
+HRESULT Compositor::make_output_view(ID3D11Texture2D*, ID3D11VideoProcessorOutputView**) { return E_NOTIMPL; }
+HRESULT Compositor::blit(ID3D11VideoProcessorOutputView*) { return E_NOTIMPL; }
+}  // namespace javil::video
 
 namespace {
 
@@ -45,23 +56,6 @@ void check(bool cond, const char* what) {
       return hr_;                                                                           \
     }                                                                                       \
   } while (0)
-
-void set_video(IMFMediaType* t, const GUID& subtype) {
-  t->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-  t->SetGUID(MF_MT_SUBTYPE, subtype);
-  t->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-  MFSetAttributeSize(t, MF_MT_FRAME_SIZE, kW, kH);
-  MFSetAttributeRatio(t, MF_MT_FRAME_RATE, kFps, 1);
-  MFSetAttributeRatio(t, MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
-}
-
-void set_audio(IMFMediaType* t, const GUID& subtype) {
-  t->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
-  t->SetGUID(MF_MT_SUBTYPE, subtype);
-  t->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, kRate);
-  t->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2);
-  t->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
-}
 
 bool exists(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
@@ -127,23 +121,19 @@ double kept_seconds(const Snapshot& s, bool with_live) {
   return s.ring.video_timescale() ? double(v) / s.ring.video_timescale() : 0;
 }
 
-struct Encoder {
-  ComPtr<ID3D11Device> device;
-  ComPtr<ID3D11DeviceContext> context;
-  ComPtr<IMFDXGIDeviceManager> manager;
+// Synthetic NV12 frames and the device they live on.
+struct Source {
+  javil::video::Gpu gpu;
   std::vector<ComPtr<ID3D11Texture2D>> pool;
   std::vector<uint8_t> nv12;
 };
 
-HRESULT make_encoder(Encoder& e) {
+HRESULT make_source(Source& e) {
   HR(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
                        D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
-                       D3D11_SDK_VERSION, &e.device, nullptr, &e.context));
+                       D3D11_SDK_VERSION, &e.gpu.device, nullptr, &e.gpu.context));
   ComPtr<ID3D10Multithread> mt;
-  if (SUCCEEDED(e.context.As(&mt))) mt->SetMultithreadProtected(TRUE);
-  UINT token = 0;
-  HR(MFCreateDXGIDeviceManager(&token, &e.manager));
-  HR(e.manager->ResetDevice(e.device.Get(), token));
+  if (SUCCEEDED(e.gpu.context.As(&mt))) mt->SetMultithreadProtected(TRUE);
   D3D11_TEXTURE2D_DESC td{};
   td.Width = kW;
   td.Height = kH;
@@ -154,13 +144,13 @@ HRESULT make_encoder(Encoder& e) {
   td.Usage = D3D11_USAGE_DEFAULT;
   td.BindFlags = D3D11_BIND_RENDER_TARGET;
   e.pool.resize(8);
-  for (auto& t : e.pool) HR(e.device->CreateTexture2D(&td, nullptr, &t));
+  for (auto& t : e.pool) HR(e.gpu.device->CreateTexture2D(&td, nullptr, &t));
   e.nv12.resize(size_t(kW) * kH * 3 / 2);
   return S_OK;
 }
 
 // A moving diagonal pattern with a little noise, so the encoder has something to spend bits on.
-void fill_frame(Encoder& e, ID3D11Texture2D* tex, uint32_t frame) {
+void fill_frame(Source& e, ID3D11Texture2D* tex, uint32_t frame) {
   uint32_t rng = 0x9e3779b9u ^ frame;
   for (UINT32 y = 0; y < kH; ++y) {
     uint8_t* row = e.nv12.data() + size_t(y) * kW;
@@ -172,47 +162,84 @@ void fill_frame(Encoder& e, ID3D11Texture2D* tex, uint32_t frame) {
     }
   }
   for (size_t i = size_t(kW) * kH; i < e.nv12.size(); ++i) e.nv12[i] = uint8_t(128 + ((i + frame) & 31) - 16);
-  e.context->UpdateSubresource(tex, 0, nullptr, e.nv12.data(), kW, 0);
+  e.gpu.context->UpdateSubresource(tex, 0, nullptr, e.nv12.data(), kW, 0);
 }
 
-// Runs `seconds` of content into `ring`. At `hold_at` seconds (if > 0) takes a snapshot, keeps writing for 10 s
-// while held, checks no snapshot file went away, then ends the save and checks eviction caught up.
-HRESULT run(Encoder& e, RingStream* ring, uint32_t seconds, uint32_t hold_at) {
-  ComPtr<IMFMediaType> vout, aout, vin, ain;
-  HR(MFCreateMediaType(&vout));
-  set_video(vout.Get(), MFVideoFormat_H264);
-  vout->SetUINT32(MF_MT_AVG_BITRATE, 8000000);
-  vout->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High);
-  HR(MFCreateMediaType(&aout));
-  set_audio(aout.Get(), MFAudioFormat_AAC);
-  aout->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24000);
-  ComPtr<IMFMediaSink> sink;
-  HR(MFCreateFMPEG4MediaSink(ring, vout.Get(), aout.Get(), &sink));
-  ComPtr<IMFAttributes> attrs;
-  HR(MFCreateAttributes(&attrs, 2));
-  attrs->SetUnknown(MF_SINK_WRITER_D3D_MANAGER, e.manager.Get());
-  attrs->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
-  ComPtr<IMFSinkWriter> writer;
-  HR(MFCreateSinkWriterFromMediaSink(sink.Get(), attrs.Get(), &writer));
-  HR(MFCreateMediaType(&vin));
-  set_video(vin.Get(), MFVideoFormat_NV12);
-  HR(writer->SetInputMediaType(0, vin.Get(), nullptr));
-  HR(MFCreateMediaType(&ain));
-  set_audio(ain.Get(), MFAudioFormat_PCM);
-  ain->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 4);
-  ain->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, kRate * 4);
-  HR(writer->SetInputMediaType(1, ain.Get(), nullptr));
-  ComPtr<ICodecAPI> api;
-  if (SUCCEEDED(writer->GetServiceForStream(0, GUID_NULL, IID_PPV_ARGS(&api)))) {
-    VARIANT v;
-    VariantInit(&v);
-    v.vt = VT_UI4;
-    v.ulVal = kFps;
-    api->SetValue(&CODECAPI_AVEncMPVGOPSize, &v);
+std::vector<uint8_t> read_file(const std::wstring& path) {
+  std::vector<uint8_t> data;
+  HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                         OPEN_EXISTING, 0, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return data;
+  LARGE_INTEGER n{};
+  if (GetFileSizeEx(h, &n) && n.QuadPart > 0 && n.QuadPart < (1ll << 30)) {
+    data.resize(size_t(n.QuadPart));
+    DWORD got = 0;
+    if (!ReadFile(h, data.data(), DWORD(data.size()), &got, nullptr) || got != data.size()) data.clear();
   }
-  HR(writer->BeginWriting());
+  CloseHandle(h);
+  return data;
+}
 
+// Keyframe spacing of the video track over the kept fragments, from the length-prefixed (AVCC) samples in each mdat:
+// the sizes come from the moof's runs, the NAL types from the bytes. Returns the number of video samples between
+// consecutive IDR samples in `gaps`; false when the bytes do not parse.
+bool idr_gaps(const Snapshot& s, std::vector<uint32_t>& gaps) {
+  uint64_t since = 0;
+  bool seen = false;
+  for (const auto& path : s.piece_paths) {
+    const auto data = read_file(path);
+    size_t pos = 0;
+    while (pos + 8 <= data.size()) {
+      const auto frag = javil::fmp4::parse_moof(data.data() + pos, data.size() - pos, pos);
+      if (!frag || frag->moof_offset + frag->moof_size + frag->mdat_size > data.size()) return pos + 8 > data.size();
+      uint64_t at = pos + frag->moof_size + 8;  // the mdat payload (a plain 32-bit-size mdat header)
+      for (const auto& t : frag->tracks) {
+        for (const uint32_t size : t.sample_sizes) {
+          if (at + size > data.size()) return false;
+          if (t.track_id == s.video_track_id) {
+            bool idr = false;
+            for (uint64_t n = at; n < at + size;) {  // 4-byte length, then the NAL
+              if (n + 4 > at + size) return false;
+              const uint32_t len = uint32_t(data[n]) << 24 | uint32_t(data[n + 1]) << 16 | uint32_t(data[n + 2]) << 8 | data[n + 3];
+              if (len == 0 || n + 4 + len > at + size) return false;
+              if ((data[n + 4] & 0x1f) == 5) idr = true;
+              n += 4 + len;
+            }
+            if (idr) {
+              if (seen) gaps.push_back(uint32_t(since));
+              seen = true;
+              since = 0;
+            }
+            ++since;
+          }
+          at += size;
+        }
+      }
+      if (at != pos + frag->moof_size + 8 + (frag->mdat_size - 8)) return false;  // every sample accounted for
+      pos += frag->moof_size + frag->mdat_size;
+    }
+  }
+  return true;
+}
+
+// Runs `seconds` of content into `ring` through the product Encoder (fragmented sink, hardware only, GOP = fps). At
+// `hold_at` seconds (if > 0) takes a snapshot, keeps writing for 10 s while held, checks no snapshot file went away,
+// then ends the save and checks eviction caught up.
+HRESULT run(Source& e, RingStream* ring, uint32_t seconds, uint32_t hold_at) {
+  javil::video::Encoder enc;
+  javil::video::EncoderTarget target;
+  target.fragmented = ring;
+  javil::video::EncoderOptions opt;
+  opt.allow_software = false;
+  opt.gop_frames = int(kFps);
+  bool stepped = false;
+  const javil::EncodeChoice want{{int(kW), int(kH)}, int(kFps), javil::Quality::Standard};
+  HR(enc.open(e.gpu, target, want.out, want, true, opt, stepped));
+  check(!stepped && enc.hardware() && enc.audio_stream() != DWORD(-1) && !enc.audio_refused(),
+        "encoder: hardware, no step down, audio kept");
   constexpr UINT32 kAudioPerFrame = kRate / kFps;
+  const std::vector<float> silence(size_t(kAudioPerFrame) * 2, 0.0f);
+
   const uint32_t frames = seconds * kFps;
   Snapshot held;
   bool holding = false;
@@ -241,28 +268,12 @@ HRESULT run(Encoder& e, RingStream* ring, uint32_t seconds, uint32_t hold_at) {
     s->AddBuffer(buf.Get());
     s->SetSampleTime(LONGLONG(f) * 10'000'000 / kFps);
     s->SetSampleDuration(10'000'000 / kFps);
-    HR(writer->WriteSample(0, s.Get()));
-
-    ComPtr<IMFMediaBuffer> ab;
-    HR(MFCreateMemoryBuffer(kAudioPerFrame * 4, &ab));
-    BYTE* p = nullptr;
-    ab->Lock(&p, nullptr, nullptr);
-    ZeroMemory(p, kAudioPerFrame * 4);
-    ab->Unlock();
-    ab->SetCurrentLength(kAudioPerFrame * 4);
-    ComPtr<IMFSample> as;
-    HR(MFCreateSample(&as));
-    as->AddBuffer(ab.Get());
-    as->SetSampleTime(LONGLONG(f) * kAudioPerFrame * 10'000'000 / kRate);
-    as->SetSampleDuration(LONGLONG(kAudioPerFrame) * 10'000'000 / kRate);
-    HR(writer->WriteSample(1, as.Get()));
+    HR(enc.writer()->WriteSample(0, s.Get()));  // the fragmented sink's video stream is 0
+    HR(enc.write_audio(int64_t(f) * kAudioPerFrame, silence));
   }
   if (holding) ring->end_save();
-  // No Finalize: replay never finalizes (it would seek back). Tear the writer and the sink down.
-  writer.Reset();
-  api.Reset();
-  sink->Shutdown();
-  sink.Reset();
+  // No finalize: replay never finalizes (it would seek back). Release the writer and the sink.
+  enc.abandon();
   return ring->failed() ? ring->error() : S_OK;
 }
 
@@ -416,8 +427,8 @@ HRESULT probe() {
   const std::wstring dir = probe_dir();
   CreateDirectoryW(dir.c_str(), nullptr);
   empty_dir(dir);
-  Encoder e;
-  HR(make_encoder(e));
+  Source e;
+  HR(make_source(e));
 
   {  // 60 s, keep 20 s, pieces of 10 s, no byte cap to speak of.
     ComPtr<RingStream> ring;
@@ -434,6 +445,18 @@ HRESULT probe() {
     check(!pieces.empty() && len >= pieces.back().start + pieces.back().bytes, "length covers the pieces");
     check(s.ring.evicted_video() > 0, "something was evicted");
     const double kept = kept_seconds(s, false), kept_all = kept_seconds(s, true);
+    std::vector<uint32_t> gaps;
+    const bool parsed = idr_gaps(s, gaps);
+    check(parsed && !gaps.empty(), "keyframes: samples parse and there are at least two");
+    uint32_t lo = ~0u, hi = 0;
+    for (uint32_t g : gaps) lo = std::min(lo, g), hi = std::max(hi, g);
+    check(!gaps.empty() && lo == kFps && hi == kFps, "keyframe every fps frames");
+    if (lo == hi) std::printf("idr_every=%u frames (%zu gaps)\n", lo, gaps.size());
+    else std::printf("idr_every=%u-%u frames (%zu gaps)\n", gaps.empty() ? 0 : lo, hi, gaps.size());
+    if (kept_all > 0)
+      std::printf("bytes_per_min=%llu estimate=%llu\n", static_cast<unsigned long long>(double(total) / kept_all * 60),
+                  static_cast<unsigned long long>(javil::replay_estimate_bytes({int(kW), int(kH)}, int(kFps),
+                                                                              javil::Quality::Standard, 1)));
     ring->end_save();
     ring->delete_all();
     ring.Reset();

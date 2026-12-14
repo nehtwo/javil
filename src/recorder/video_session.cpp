@@ -265,8 +265,10 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
   s.has_audio = s.audio.wait_open() == S_OK;
   bool stepped = false;
   const EncodeChoice want{output_size(canvas, settings.resolution), settings.fps, settings.quality};
-  const bool allow_hardware = settings.encoder == VideoEncoder::Gpu;
-  if (FAILED(hr = s.encoder.open(s.gpu, out_path, canvas, want, s.has_audio, allow_hardware, stepped))) return hr;
+  video::EncoderOptions opt;
+  opt.allow_hardware = settings.encoder == VideoEncoder::Gpu;
+  const video::EncoderTarget file{out_path};
+  if (FAILED(hr = s.encoder.open(s.gpu, file, canvas, want, s.has_audio, opt, stepped))) return hr;
   if (stepped) s.warnings |= StepDown;
   if (s.encoder.audio_refused()) {  // recorded without sound
     s.warnings |= AudioFailed;

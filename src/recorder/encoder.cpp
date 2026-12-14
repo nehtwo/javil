@@ -4,6 +4,8 @@
 
 #include <codecapi.h>
 #include <mfapi.h>
+#include <mferror.h>
+#include <strmif.h>
 
 #include <atomic>
 
@@ -125,7 +127,8 @@ void Encoder::abandon() {
   slots_.clear();
 }
 
-HRESULT Encoder::try_open(const std::wstring& path, EncodeChoice c, bool hardware, bool audio, Refused& refused) {
+HRESULT Encoder::try_open(const EncoderTarget& target, int gop_frames, EncodeChoice c, bool hardware, bool audio,
+                          Refused& refused) {
   refused = Refused::Video;
   writer_.Reset();
   ComPtr<IMFAttributes> attrs;
@@ -135,25 +138,63 @@ HRESULT Encoder::try_open(const std::wstring& path, EncodeChoice c, bool hardwar
   attrs->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, hardware ? TRUE : FALSE);
   // WriteSample never blocks the pacing thread; the NV12 pool bounds how many frames the encoder can hold.
   attrs->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
-  attrs->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MPEG4);
   ComPtr<IMFSinkWriter> w;
-  if (FAILED(hr = MFCreateSinkWriterFromURL(path.c_str(), nullptr, attrs.Get(), &w))) return hr;
-
   ComPtr<IMFMediaType> out, in;
+  DWORD stream = 0;
   if (FAILED(hr = MFCreateMediaType(&out)) || FAILED(hr = set_video_common(out.Get(), c))) return hr;
   out->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
   out->SetUINT32(MF_MT_AVG_BITRATE, bitrate_for(c.out, c.fps, c.quality));
   out->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High);
-  DWORD stream = 0;
-  if (FAILED(hr = w->AddStream(out.Get(), &stream))) return hr;
+  if (target.fragmented) {
+    // The fragmented sink takes its stream types up front: video is stream 0, audio stream 1.
+    ComPtr<IMFMediaType> audio_out;
+    if (audio) {
+      if (FAILED(hr = MFCreateMediaType(&audio_out)) || FAILED(hr = set_audio_common(audio_out.Get(), MFAudioFormat_AAC)))
+        return hr;
+      if (FAILED(hr = audio_out->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24000))) return hr;
+    }
+    ComPtr<IMFMediaSink> sink;
+    if (FAILED(hr = MFCreateFMPEG4MediaSink(target.fragmented, out.Get(), audio_out.Get(), &sink))) {
+      // Video or audio refused the sink: told apart like a BeginWriting failure, by one try without audio.
+      if (audio) refused = Refused::BeginWriting;
+      return hr;
+    }
+    if (FAILED(hr = MFCreateSinkWriterFromMediaSink(sink.Get(), attrs.Get(), &w))) return hr;
+  } else {
+    attrs->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MPEG4);
+    if (FAILED(hr = MFCreateSinkWriterFromURL(target.path.c_str(), nullptr, attrs.Get(), &w))) return hr;
+    if (FAILED(hr = w->AddStream(out.Get(), &stream))) return hr;
+  }
 
   if (FAILED(hr = MFCreateMediaType(&in)) || FAILED(hr = set_video_common(in.Get(), c))) return hr;
   in->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
   if (FAILED(hr = w->SetInputMediaType(stream, in.Get(), nullptr))) return hr;
   DWORD audio_stream = DWORD(-1);
-  if (audio && FAILED(hr = add_audio_stream(w.Get(), audio_stream))) {
-    refused = Refused::AudioStream;
-    return hr;
+  if (audio) {
+    if (target.fragmented) {
+      audio_stream = 1;
+      ComPtr<IMFMediaType> pcm;
+      if (FAILED(hr = MFCreateMediaType(&pcm)) || FAILED(hr = set_audio_common(pcm.Get(), MFAudioFormat_PCM)) ||
+          FAILED(hr = pcm->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 4)) ||
+          FAILED(hr = pcm->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, kMixRate * 4)) ||
+          FAILED(hr = w->SetInputMediaType(audio_stream, pcm.Get(), nullptr))) {
+        refused = Refused::AudioStream;
+        return hr;
+      }
+    } else if (FAILED(hr = add_audio_stream(w.Get(), audio_stream))) {
+      refused = Refused::AudioStream;
+      return hr;
+    }
+  }
+  if (gop_frames > 0) {  // a keyframe every gop_frames frames; an encoder that refuses keeps its own
+    ComPtr<ICodecAPI> api;
+    if (SUCCEEDED(w->GetServiceForStream(stream, GUID_NULL, __uuidof(ICodecAPI), reinterpret_cast<void**>(api.GetAddressOf())))) {
+      VARIANT v;
+      VariantInit(&v);
+      v.vt = VT_UI4;
+      v.ulVal = UINT32(gop_frames);
+      api->SetValue(&CODECAPI_AVEncMPVGOPSize, &v);
+    }
   }
   if (FAILED(hr = w->BeginWriting())) {
     refused = Refused::BeginWriting;
@@ -167,41 +208,50 @@ HRESULT Encoder::try_open(const std::wstring& path, EncodeChoice c, bool hardwar
   return S_OK;
 }
 
-HRESULT Encoder::open(const Gpu& gpu, const std::wstring& path, Size src, EncodeChoice want, bool audio,
-                      bool allow_hardware, bool& stepped) {
+HRESULT Encoder::open(const Gpu& gpu, const EncoderTarget& target, Size src, EncodeChoice want, bool audio,
+                      const EncoderOptions& opt, bool& stepped) {
   device_ = gpu.device;
   HRESULT hr = MFCreateDXGIDeviceManager(&reset_token_, &manager_);
   if (FAILED(hr) || FAILED(hr = manager_->ResetDevice(gpu.device.Get(), reset_token_))) return hr;
   stepped = false;
   audio_refused_ = false;
   bool begin_retried = false;
+  HRESULT last = MF_E_TOPO_CODEC_NOT_FOUND;  // the newest refusal
+  const auto clean = [&] {  // a refused writer can leave an empty file behind
+    if (!target.fragmented) DeleteFileW(target.path.c_str());
+  };
   // One writer for `c`, telling an audio refusal from a video one. Leaves no file behind on failure.
   const auto attempt = [&](EncodeChoice c, bool hardware) {
+    // A stream that already holds bytes cannot be rewound for another writer.
+    QWORD used = 0;
+    if (target.fragmented && SUCCEEDED(target.fragmented->GetCurrentPosition(&used)) && used != 0) return last;
     Refused refused = Refused::Nothing;
-    HRESULT r = try_open(path, c, hardware, audio, refused);
+    HRESULT r = try_open(target, opt.gop_frames, c, hardware, audio, refused);
     if (refused == Refused::AudioStream) {  // the audio stream, not the video: the same writer without it, no audio
-      DeleteFileW(path.c_str());
+      clean();
       audio = false;
       audio_refused_ = true;
-      r = try_open(path, c, hardware, false, refused);
+      r = try_open(target, opt.gop_frames, c, hardware, false, refused);
     } else if (refused == Refused::BeginWriting && audio && !begin_retried) {
       // Audio or video? Once, the same choice without audio tells.
       begin_retried = true;
-      DeleteFileW(path.c_str());
-      const HRESULT without = try_open(path, c, hardware, false, refused);
+      clean();
+      const HRESULT without = try_open(target, opt.gop_frames, c, hardware, false, refused);
       if (SUCCEEDED(without)) {
         audio_refused_ = true;
         r = without;
       }
     }
-    if (FAILED(r)) DeleteFileW(path.c_str());  // a refused writer can leave an empty file behind
+    if (FAILED(r)) clean();
+    last = r;
     return r;
   };
   // Hardware: a choice the encoder refuses for what it is (is_encoder_capability_error) is first retried at a size
   // aligned to 16 (an AMD/Intel quirk), then stepped down. Any other failure is not about the choice: straight to the
   // software encoder at `want`. Software has nothing after it, so it steps down on any failure.
+  hr = MF_E_TOPO_CODEC_NOT_FOUND;
   for (bool hardware : {true, false}) {
-    if (hardware && !allow_hardware) continue;
+    if (hardware ? !opt.allow_hardware : !opt.allow_software) continue;
     for (std::optional<EncodeChoice> c = want; c; c = next_step_down(src, *c)) {
       hr = attempt(*c, hardware);
       if (hardware && FAILED(hr) && is_encoder_capability_error(hr)) {
@@ -217,7 +267,7 @@ HRESULT Encoder::open(const Gpu& gpu, const std::wstring& path, Size src, Encode
       if (hardware && !is_encoder_capability_error(hr)) break;
     }
   }
-  return hr;
+  return opt.allow_software ? hr : MF_E_TOPO_CODEC_NOT_FOUND;
 }
 
 HRESULT Encoder::add_slot(Compositor& compositor) {

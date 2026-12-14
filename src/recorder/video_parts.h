@@ -165,12 +165,27 @@ class Capture {
   std::shared_ptr<Shared> shared_;
 };
 
+// Where an Encoder's writer goes: an MP4 file by URL (a normal recording), or a fragmented MP4 sink over a byte stream
+// (replay; `path` is then unused).
+struct EncoderTarget {
+  std::wstring path;
+  IMFByteStream* fragmented = nullptr;  // MFCreateFMPEG4MediaSink over this stream; the caller keeps it alive
+};
+// The defaults are a normal recording. `gop_frames` > 0 asks the encoder for a keyframe every that many frames (an
+// encoder that refuses is left alone).
+struct EncoderOptions {
+  bool allow_hardware = true;  // false (Settings' CPU encoder): only the software encoder is tried
+  bool allow_software = true;  // false (replay): hardware only; MF_E_TOPO_CODEC_NOT_FOUND when none opens
+  int gop_frames = 0;
+};
+
 // The MP4 sink writer with its H.264 stream and a pool of NV12 frames.
 class Encoder {
  public:
   Encoder();
   ~Encoder();
-  // Opens `path` for `want`. Without `allow_hardware` (Settings' CPU encoder) only the software encoder is tried.
+  // Opens `target` for `want`. Without `opt.allow_hardware` (Settings' CPU encoder) only the software encoder is tried;
+  // without `opt.allow_software` only hardware ones.
   // When a hardware encoder refuses a choice with a capability error
   // (is_encoder_capability_error), the same choice is retried at align16_down of its size, then the choice steps
   // down (next_step_down from `src`); any other hardware failure goes straight to the software encoder at `want`,
@@ -179,9 +194,10 @@ class Encoder {
   // writer also gets an AAC stream (48 kHz stereo, 192 kbps, fed 16-bit PCM). If the writer refuses that stream, the
   // same choice is opened again without it and audio stays off (audio_refused()). The first time BeginWriting fails
   // with audio on, the same choice is also tried once without audio: if that works, audio was the cause
-  // (audio_refused()); if not, stepping down goes on with audio.
-  HRESULT open(const Gpu& gpu, const std::wstring& path, Size src, EncodeChoice want, bool audio,
-               bool allow_hardware, bool& stepped);
+  // (audio_refused()); if not, stepping down goes on with audio. A fragmented stream cannot be rewound: once a
+  // refused writer has put bytes into it, the choices that follow are not tried and the refusal is returned.
+  HRESULT open(const Gpu& gpu, const EncoderTarget& target, Size src, EncodeChoice want, bool audio,
+               const EncoderOptions& opt, bool& stepped);
   EncodeChoice choice() const { return choice_; }
   bool hardware() const { return hardware_; }  // the open writer uses a hardware encoder
   IMFSinkWriter* writer() const { return writer_.Get(); }
@@ -205,7 +221,8 @@ class Encoder {
  private:
   // Which step refused a writer.
   enum class Refused { Nothing, Video, AudioStream, BeginWriting };
-  HRESULT try_open(const std::wstring& path, EncodeChoice c, bool hardware, bool audio, Refused& refused);
+  HRESULT try_open(const EncoderTarget& target, int gop_frames, EncodeChoice c, bool hardware, bool audio,
+                   Refused& refused);
   HRESULT add_slot(Compositor& compositor);
 
   ComPtr<ID3D11Device> device_;
