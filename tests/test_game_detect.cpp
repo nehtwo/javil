@@ -158,3 +158,22 @@ TEST(classify_redist_only_below_library) {
   CHECK(*s == GameSource::Steam);
   CHECK(!classify_game(r, L"d:\\redist\\games\\some game\\_commonredist\\x.exe").has_value());
 }
+
+TEST(classify_added_beats_excluded) {
+  auto r = rules();
+  r.added.push_back(L"E:\\Stuff\\Tool.exe");
+  r.excluded.push_back(L"e:\\stuff\\tool.exe");
+  auto s = classify_game(r, L"e:\\stuff\\tool.exe");
+  CHECK(s.has_value());
+  CHECK(*s == GameSource::Added);
+}
+
+TEST(classify_non_ascii_case) {
+  GameRules r;
+  r.folders.push_back({normalize_dir(L"D:\\JEUX\\\u00c9T\u00c9\\"), GameSource::Gog});
+  auto s = classify_game(r, L"d:\\jeux\\\u00e9t\u00e9\\game.exe");
+  CHECK(s.has_value());
+  CHECK(*s == GameSource::Gog);
+  auto t = classify_game(r, L"D:\\JEUX\\\u00c9T\u00c9\\GAME.EXE");
+  CHECK(t.has_value());
+}

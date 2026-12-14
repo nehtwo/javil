@@ -27,7 +27,8 @@ struct GameRules {
   std::vector<LibraryFolder> folders;           // normalised dirs
   std::vector<std::wstring> added, excluded;    // full exe paths, any case
 };
-// Launchers, javil.exe and redistributables never count; then excluded loses, added wins, then library folders.
+// Launchers and javil.exe never count; then added wins, then excluded loses, then library folders (redistributables
+// below a library folder never count).
 std::optional<GameSource> classify_game(const GameRules& r, std::wstring_view exe_path);
 // The folder under the library root ("...\common\Some Game\bin\game.exe" -> "Some Game"); for Added, the file
 // name without ".exe".

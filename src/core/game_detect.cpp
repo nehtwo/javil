@@ -1,13 +1,13 @@
 #include "core/game_detect.h"
 
-#include <cwctype>
+#include <windows.h>
 
 namespace javil {
 namespace {
 
 std::wstring lower(std::wstring_view s) {
   std::wstring o(s);
-  for (auto& c : o) c = (wchar_t)towlower(c);
+  if (!o.empty()) CharLowerBuffW(o.data(), DWORD(o.size()));
   return o;
 }
 
@@ -144,10 +144,10 @@ std::optional<GameSource> classify_game(const GameRules& r, std::wstring_view ex
   std::wstring e = normalize_exe(exe_path);
   if (e.empty()) return std::nullopt;
   if (is_launcher_name(file_name(e), e)) return std::nullopt;
+  for (auto& a : r.added)
+    if (normalize_exe(a) == e) return GameSource::Added;
   for (auto& x : r.excluded)
     if (normalize_exe(x) == e) return std::nullopt;
-  for (auto& a : r.added)
-    if (normalize_exe(a) == e) return has_redist_segment(e) ? std::nullopt : std::optional<GameSource>(GameSource::Added);
   const LibraryFolder* f = match_folder(r, e);
   if (!f) return std::nullopt;
   if (has_redist_segment(std::wstring_view(e).substr(f->path.size()))) return std::nullopt;
