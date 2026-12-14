@@ -225,7 +225,27 @@ TEST(fmp4_shift_offsets_above_4gb) {
   CHECK_EQ(f->tracks[0].base_data_offset, uint64_t(0x1000));
   CHECK(shift_offsets(d.data(), d.size(), 0x200000000ll));
   f = parse_moof(d.data(), d.size(), 0);
+  CHECK(f.has_value());
+  if (!f) return;
   CHECK_EQ(f->tracks[0].base_data_offset, uint64_t(0x200001000ull));
+}
+TEST(fmp4_shift_offsets_rejects_wrap) {
+  Bytes p;
+  cat(p, mfhd());
+  cat(p, traf(1, 100, {1000}, {10}));
+  Bytes d = put_box("moof", p);
+  Bytes before = d;
+  CHECK(!shift_offsets(d.data(), d.size(), -200));
+  CHECK(d == before);
+  Bytes q;
+  cat(q, mfhd());
+  cat(q, traf(1, 0xfffffffffffffff0ull, {1000}, {10}));
+  Bytes e = put_box("moof", q);
+  Bytes eb = e;
+  CHECK(!shift_offsets(e.data(), e.size(), 0x20));
+  CHECK(e == eb);
+  CHECK(!shift_offsets(d.data(), d.size(), INT64_MIN));
+  CHECK(d == before);
 }
 TEST(fmp4_timescales) {
   Bytes mv;

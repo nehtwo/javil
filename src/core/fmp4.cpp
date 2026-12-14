@@ -164,7 +164,19 @@ bool shift_offsets(uint8_t* moof, size_t n, int64_t delta) {
       if (c.type != fcc("tfhd")) return true;
       Tfhd th;
       if (!parse_tfhd(moof, c, th)) return good = false, false;
-      if (th.has_base) patches.push_back({th.base_offset_pos, th.base + uint64_t(delta)});  // wraps mod 2^64
+      if (th.has_base) {
+        uint64_t v = th.base;
+        if (delta < 0) {
+          uint64_t mag = uint64_t(-(delta + 1)) + 1;  // |delta|, safe for INT64_MIN
+          if (v < mag) return good = false, false;
+          v -= mag;
+        } else {
+          uint64_t add = uint64_t(delta);
+          if (v > UINT64_MAX - add) return good = false, false;
+          v += add;
+        }
+        patches.push_back({th.base_offset_pos, v});
+      }
       return true;
     });
     if (!inner) good = false;
