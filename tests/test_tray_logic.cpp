@@ -153,3 +153,11 @@ TEST(tray_startup_intro_spawns_settings_with_the_intro_once) {
   c.on(SettingsExited{});
   CHECK(has(c.on(MenuSettings{}), SpawnSettings{false}));  // the menu never replays the intro
 }
+
+TEST(tray_save_replay_key_does_nothing_yet) {
+  TrayController c;
+  CHECK(c.on(CaptureHotkey{HotkeyAction::SaveReplay}).empty());
+  CHECK(recorder_mode(HotkeyAction::SaveReplay).empty());
+  // No recorder was spawned, so a real capture key still works.
+  CHECK(!c.on(CaptureHotkey{HotkeyAction::Region}).empty());
+}

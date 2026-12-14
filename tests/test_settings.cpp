@@ -247,3 +247,85 @@ TEST(settings_camera_bad_values_fall_back) {
   CHECK(r.camera_w == 1280 && r.camera_h == 720);
   DeleteFileW(tmp.c_str());
 }
+
+TEST(settings_replay_defaults) {
+  auto s = default_settings();
+  CHECK(!s.replay);
+  CHECK_EQ(s.replay_minutes, 10);
+  CHECK(!s.replay_mic);
+  CHECK(s.replay_games.empty() && s.replay_excluded.empty());
+  CHECK((s.hotkeys[(int)HotkeyAction::SaveReplay] == Hotkey{MOD_ALT | MOD_SHIFT, VK_F10}));
+}
+
+TEST(settings_replay_round_trip) {
+  auto tmp = javil_test::tmp_path(L"replay_rt.ini");
+  DeleteFileW(tmp.c_str());
+  auto s = default_settings();
+  s.replay = true;
+  s.replay_minutes = 37;
+  s.replay_mic = true;
+  s.replay_games = {L"D:\\Games\\One", L"E:\\Library\\Two Games"};
+  s.replay_excluded = {L"D:\\Games\\One\\tools"};
+  s.hotkeys[(int)HotkeyAction::SaveReplay] = Hotkey{MOD_CONTROL, VK_F9};
+  CHECK(save_settings(tmp, s));
+  auto r = load_settings(tmp);
+  CHECK(r.replay && r.replay_mic);
+  CHECK_EQ(r.replay_minutes, 37);
+  CHECK(r.replay_games == s.replay_games);
+  CHECK(r.replay_excluded == s.replay_excluded);
+  CHECK((r.hotkeys[(int)HotkeyAction::SaveReplay] == Hotkey{MOD_CONTROL, VK_F9}));
+  DeleteFileW(tmp.c_str());
+}
+
+TEST(settings_replay_list_parsing) {
+  auto tmp = javil_test::tmp_path(L"replay_list.ini");
+  DeleteFileW(tmp.c_str());
+  WritePrivateProfileStringW(L"replay", L"replay_games", L" D:\\A | |E:\\B ||", tmp.c_str());
+  WritePrivateProfileStringW(L"replay", L"replay_excluded", L"", tmp.c_str());
+  auto r = load_settings(tmp);
+  CHECK((r.replay_games == std::vector<std::wstring>{L"D:\\A", L"E:\\B"}));
+  CHECK(r.replay_excluded.empty());
+  DeleteFileW(tmp.c_str());
+}
+
+TEST(settings_replay_minutes_out_of_range) {
+  auto tmp = javil_test::tmp_path(L"replay_min.ini");
+  for (const wchar_t* v : {L"0", L"61", L"abc", L"-5", L""}) {
+    DeleteFileW(tmp.c_str());
+    WritePrivateProfileStringW(L"replay", L"replay_minutes", v, tmp.c_str());
+    CHECK_EQ(load_settings(tmp).replay_minutes, 10);
+  }
+  for (const wchar_t* v : {L"1", L"60", L"20"}) {
+    DeleteFileW(tmp.c_str());
+    WritePrivateProfileStringW(L"replay", L"replay_minutes", v, tmp.c_str());
+    CHECK_EQ(load_settings(tmp).replay_minutes, _wtoi(v));
+  }
+  DeleteFileW(tmp.c_str());
+}
+
+TEST(settings_old_ini_without_replay_loads_defaults) {
+  auto tmp = javil_test::tmp_path(L"replay_old.ini");
+  DeleteFileW(tmp.c_str());
+  WritePrivateProfileStringW(L"recording", L"fps", L"30", tmp.c_str());
+  WritePrivateProfileStringW(L"keys", L"region", L"ALT+SHIFT+Q", tmp.c_str());
+  auto r = load_settings(tmp);
+  CHECK_EQ(r.fps, 30);
+  CHECK(!r.replay && !r.replay_mic);
+  CHECK_EQ(r.replay_minutes, 10);
+  CHECK(r.replay_games.empty() && r.replay_excluded.empty());
+  CHECK((r.hotkeys[(int)HotkeyAction::SaveReplay] == Hotkey{MOD_ALT | MOD_SHIFT, VK_F10}));
+  DeleteFileW(tmp.c_str());
+}
+
+TEST(settings_save_replay_default_yields_to_user_binding) {
+  auto tmp = javil_test::tmp_path(L"replay_key.ini");
+  DeleteFileW(tmp.c_str());
+  WritePrivateProfileStringW(L"keys", L"region", L"ALT+SHIFT+F10", tmp.c_str());
+  auto r = load_settings(tmp);
+  CHECK((r.hotkeys[(int)HotkeyAction::Region] == Hotkey{MOD_ALT | MOD_SHIFT, VK_F10}));
+  CHECK(r.hotkeys[(int)HotkeyAction::SaveReplay].empty());
+  WritePrivateProfileStringW(L"keys", L"save_replay", L"ALT+SHIFT+F10", tmp.c_str());  // explicit: kept
+  r = load_settings(tmp);
+  CHECK((r.hotkeys[(int)HotkeyAction::SaveReplay] == Hotkey{MOD_ALT | MOD_SHIFT, VK_F10}));
+  DeleteFileW(tmp.c_str());
+}

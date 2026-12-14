@@ -18,6 +18,7 @@ std::string recorder_mode(HotkeyAction a) {
     case HotkeyAction::FullScreen: return "screen";
     case HotkeyAction::Screenshot:
     case HotkeyAction::Gif:
+    case HotkeyAction::SaveReplay:
     case HotkeyAction::Stop:
     case HotkeyAction::Draw: break;
   }
@@ -44,7 +45,10 @@ std::wstring first_run_body(Hotkey region) {
 }
 
 std::vector<TrayAction> TrayController::on(const TrayEvent& e) {
-  if (auto* p = std::get_if<CaptureHotkey>(&e)) return capture(p->action);
+  if (auto* p = std::get_if<CaptureHotkey>(&e)) {
+    if (p->action == HotkeyAction::SaveReplay) return {};  // not wired yet
+    return capture(p->action);
+  }
   if (auto* p = std::get_if<MenuCapture>(&e)) return capture(p->action);
   if (std::holds_alternative<TrayLeftClick>(e)) {
     return recorder_running_ ? stop() : capture(HotkeyAction::Region);

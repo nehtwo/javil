@@ -92,6 +92,7 @@ std::wstring_view action_label(HotkeyAction a) {
     case HotkeyAction::FullScreen: return L"RECORD FULL SCREEN";
     case HotkeyAction::Screenshot: return L"TAKE SCREENSHOT";
     case HotkeyAction::Gif: return L"RECORD GIF";
+    case HotkeyAction::SaveReplay: return L"SAVE REPLAY";
     case HotkeyAction::Stop: return L"STOP RECORDING";
     case HotkeyAction::Draw: return L"DRAW ON SCREEN";
   }

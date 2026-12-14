@@ -17,7 +17,7 @@ inline constexpr wchar_t kMutexName[] = L"Local\\javil.single-instance";
 inline constexpr UINT WM_JAVIL_STOP = WM_APP + 1;           // tray -> recorder; a second --gif -> the GIF window
 inline constexpr UINT WM_JAVIL_RELOAD = WM_APP + 2;         // settings -> tray
 inline constexpr UINT WM_JAVIL_OPEN_SETTINGS = WM_APP + 3;  // second instance -> tray
-// settings -> tray (SendMessageTimeout): the reply has bit i set for each capture action (HotkeyAction index 0-3)
+// settings -> tray (SendMessageTimeout): the reply has bit i set for each capture action and the SAVE REPLAY key (HotkeyAction index 0-6)
 // whose hotkey the tray holds, and kQueryHeldValid always, so a failed send (0) never reads as "holds nothing".
 inline constexpr UINT WM_JAVIL_QUERY_HELD = WM_APP + 4;
 inline constexpr UINT WM_JAVIL_DRAW = WM_APP + 5;  // tray -> recorder: toggle drawing on the screen

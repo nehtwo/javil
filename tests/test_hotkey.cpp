@@ -79,6 +79,7 @@ TEST(hotkey_conflict) {
                                             {MOD_ALT | MOD_SHIFT, 'F'},
                                             {0, VK_SNAPSHOT},
                                             {MOD_ALT | MOD_SHIFT, 'G'},
+                                            {MOD_ALT | MOD_SHIFT, VK_F10},
                                             {MOD_ALT | MOD_SHIFT, 'S'},
                                             {MOD_ALT | MOD_SHIFT, 'P'}}};
   CHECK(find_conflict(k, HotkeyAction::Region, {MOD_ALT | MOD_SHIFT, 'P'}) == HotkeyAction::Draw);
@@ -114,4 +115,10 @@ TEST(hotkey_display_names) {  // the mixed-case form used in notifications
   CHECK(hotkey_display(Hotkey{MOD_CONTROL, VK_NEXT}) == L"Ctrl+PgDn");
   CHECK(hotkey_display(Hotkey{MOD_CONTROL, VK_NUMPAD5}) == L"Ctrl+Num5");
   CHECK(hotkey_display(Hotkey{}) == L"None");
+}
+
+TEST(hotkey_save_replay_label) { CHECK(action_label(HotkeyAction::SaveReplay) == L"SAVE REPLAY"); }
+TEST(hotkey_count_is_nine) {
+  CHECK_EQ(kHotkeyActionCount, 9);
+  CHECK((int)HotkeyAction::SaveReplay < (int)HotkeyAction::Stop);  // always bound, like the capture keys
 }

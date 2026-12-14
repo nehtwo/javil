@@ -34,8 +34,8 @@ constexpr UINT AS = MOD_ALT | MOD_SHIFT;
 const Hotkey R{AS, 'R'}, D{AS, 'D'}, W{AS, 'W'}, F{AS, 'F'}, S{AS, 'S'}, X{AS, 'X'};
 
 HeldHotkeys keys(Hotkey region, Hotkey desktop, Hotkey window, Hotkey full, Hotkey stop, Hotkey shot = {},
-                 Hotkey gif = {}, Hotkey draw = {}) {
-  return {region, desktop, window, full, shot, gif, stop, draw};
+                 Hotkey gif = {}, Hotkey draw = {}, Hotkey replay = {}) {
+  return {region, desktop, window, full, shot, gif, replay, stop, draw};
 }
 
 }  // namespace
@@ -155,4 +155,13 @@ TEST(hotkey_draw_key_is_the_recordings) {
   FakeRegistry reg;
   const HeldHotkeys held = rebind_hotkeys({}, wanted_hotkeys(keys(P, D, W, F, S, {}, {}, Q), P), true, reg.ops());
   CHECK(held == keys(P, D, W, F, S));
+}
+
+TEST(hotkey_registry_binds_save_replay_always) {
+  const Hotkey V{AS, VK_F10};
+  FakeRegistry reg;
+  HeldHotkeys held = rebind_hotkeys({}, keys(R, D, W, F, S, {}, {}, {}, V), false, reg.ops());
+  CHECK(held == keys(R, D, W, F, {}, {}, {}, {}, V));  // like the capture keys, unlike Stop
+  CHECK_EQ(held_reply(held), LRESULT(0x8000004F));      // bit 6
+  CHECK(held[size_t(HotkeyAction::SaveReplay)] == V);
 }

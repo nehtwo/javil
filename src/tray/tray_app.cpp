@@ -33,7 +33,7 @@ constexpr int kScratchHotkeyId = 0x100;
 constexpr wchar_t kShellClass[] = L"javil.tray.shell";
 
 enum MenuId : UINT {
-  kMenuCapture = 100,  // + HotkeyAction index, for the four capture actions and the screenshot
+  kMenuCapture = 100,  // + HotkeyAction index, for the four capture actions, the screenshot and the GIF
   kMenuStop = 110,
   kMenuOpenFolder,
   kMenuSettings,

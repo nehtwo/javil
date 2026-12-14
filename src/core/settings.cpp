@@ -1,5 +1,7 @@
 #include "core/settings.h"
 
+#include "core/replay_logic.h"
+
 #include <windows.h>
 #include <shlobj.h>
 
@@ -21,7 +23,7 @@ constexpr ResEntry kRes[] = {{ResolutionCap::Original, L"original"}, {Resolution
 constexpr int kFps[] = {24, 30, 60, 120};
 constexpr const wchar_t* kKeyNames[kHotkeyActionCount] = {L"region",     L"desktop_region", L"window",
                                                           L"full_screen", L"screenshot",     L"gif",
-                                                          L"stop",        L"draw"};
+                                                          L"save_replay", L"stop",           L"draw"};
 // Distinguishes "key absent" from "key present but empty".
 constexpr const wchar_t* kMissing = L"\x01<missing>\x01";
 
@@ -74,6 +76,30 @@ bool ensure_utf16_file(const std::wstring& path) {
   return ok;
 }
 
+// Paths joined with '|' (a path cannot contain it); split trims and drops empties.
+std::vector<std::wstring> split_paths(const std::wstring& v) {
+  std::vector<std::wstring> out;
+  size_t pos = 0;
+  while (pos <= v.size()) {
+    size_t bar = v.find(L'|', pos);
+    if (bar == std::wstring::npos) bar = v.size();
+    std::wstring item = v.substr(pos, bar - pos);
+    const size_t a = item.find_first_not_of(L" \t");
+    if (a != std::wstring::npos) out.push_back(item.substr(a, item.find_last_not_of(L" \t") - a + 1));
+    pos = bar + 1;
+  }
+  return out;
+}
+
+std::wstring join_paths(const std::vector<std::wstring>& v) {
+  std::wstring out;
+  for (const auto& p : v) {
+    if (!out.empty()) out += L'|';
+    out += p;
+  }
+  return out;
+}
+
 }  // namespace
 
 Settings default_settings() {
@@ -84,6 +110,7 @@ Settings default_settings() {
   s.hotkeys[(int)HotkeyAction::FullScreen] = Hotkey{MOD_ALT | MOD_SHIFT, 'F'};
   s.hotkeys[(int)HotkeyAction::Screenshot] = Hotkey{0, VK_SNAPSHOT};  // Print Screen
   s.hotkeys[(int)HotkeyAction::Gif] = Hotkey{MOD_ALT | MOD_SHIFT, 'G'};
+  s.hotkeys[(int)HotkeyAction::SaveReplay] = Hotkey{MOD_ALT | MOD_SHIFT, VK_F10};
   s.hotkeys[(int)HotkeyAction::Stop] = Hotkey{MOD_ALT | MOD_SHIFT, 'S'};
   s.hotkeys[(int)HotkeyAction::Draw] = Hotkey{MOD_ALT | MOD_SHIFT, 'P'};
   return s;
@@ -211,6 +238,20 @@ Settings load_settings(const std::wstring& p) {
   if (!read_raw(p, L"keys", kKeyNames[size_t(kDraw)]) && find_conflict(s.hotkeys, kDraw, s.hotkeys[size_t(kDraw)]))
     s.hotkeys[size_t(kDraw)] = Hotkey{};
 
+  // Same rule for SAVE REPLAY: an ini from before it takes the default only if no other action holds it.
+  constexpr auto kReplayKey = HotkeyAction::SaveReplay;
+  if (!read_raw(p, L"keys", kKeyNames[size_t(kReplayKey)]) &&
+      find_conflict(s.hotkeys, kReplayKey, s.hotkeys[size_t(kReplayKey)]))
+    s.hotkeys[size_t(kReplayKey)] = Hotkey{};
+
+  s.replay = read_bool(p, L"replay", L"replay", s.replay);
+  if (auto v = read_raw(p, L"replay", L"replay_minutes")) {
+    if (auto n = parse_int(*v)) s.replay_minutes = clamp_replay_minutes(*n);
+  }
+  s.replay_mic = read_bool(p, L"replay", L"replay_mic", s.replay_mic);
+  if (auto v = read_raw(p, L"replay", L"replay_games")) s.replay_games = split_paths(*v);
+  if (auto v = read_raw(p, L"replay", L"replay_excluded")) s.replay_excluded = split_paths(*v);
+
   if (auto v = read_raw(p, L"general", L"theme")) {
     if (auto t = theme_from_key(*v)) s.theme = *t;
   }
@@ -273,6 +314,12 @@ bool save_settings(const std::wstring& p, const Settings& s) {
   w(L"audio", L"mic_device", s.mic_device);
 
   for (size_t i = 0; i < (size_t)kHotkeyActionCount; ++i) w(L"keys", kKeyNames[i], hotkey_to_string(s.hotkeys[i]));
+
+  w(L"replay", L"replay", b(s.replay));
+  w(L"replay", L"replay_minutes", std::to_wstring(clamp_replay_minutes(s.replay_minutes)));
+  w(L"replay", L"replay_mic", b(s.replay_mic));
+  w(L"replay", L"replay_games", join_paths(s.replay_games));
+  w(L"replay", L"replay_excluded", join_paths(s.replay_excluded));
 
   w(L"general", L"theme", std::wstring(theme_key(s.theme)));
   w(L"general", L"save_dir", s.save_dir);

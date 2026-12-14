@@ -3,6 +3,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "core/hotkey.h"
 #include "core/theme.h"
@@ -44,6 +45,10 @@ struct Settings {
   CameraSize camera_size = CameraSize::Medium;
   CameraCorner camera_corner = CameraCorner::BottomRight;
   bool camera_on_screen = true;  // shown over the recorded screen (off: only in the video)
+  bool replay = false;           // instant replay: keep the last minutes of a recognised game
+  int replay_minutes = 10;       // 1-60
+  bool replay_mic = false;
+  std::vector<std::wstring> replay_games, replay_excluded;  // folders added by hand; folders never recorded
 };
 
 Settings default_settings();

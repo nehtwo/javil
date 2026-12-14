@@ -239,13 +239,13 @@ TEST(settings_layout_drawing_tick_box) {
 
 TEST(settings_layout_all_inside_for_the_new_height) {
   const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
-  CHECK_EQ(kSettingsH, 941);
+  CHECK_EQ(kSettingsH, 965);
   const RectI win{kSettingsBorder, kSettingsTitleBottom, kSettingsW - kSettingsBorder, kSettingsH - kSettingsBorder};
   for (RectI r : settings_controls(l)) CHECK(inside(grow(r, kFocusMargin), win));
   CHECK(inside(l.cards[4].frame, win));
   CHECK(inside(grow(l.saved, 12), {0, 0, kSettingsW, kSettingsH - kSettingsBorder}));
-  // The eighth key row (DRAW ON SCREEN) sits inside the KEYBINDS card.
-  CHECK_EQ(kHotkeyActionCount, 8);
-  CHECK(inside(grow(l.key_box[7], kFocusMargin), inner(l.cards[3].frame)));
-  CHECK(inside(l.key_label[7], inner(l.cards[3].frame)));
+  // The last key row (DRAW ON SCREEN) sits inside the KEYBINDS card.
+  CHECK_EQ(kHotkeyActionCount, 9);
+  CHECK(inside(grow(l.key_box[8], kFocusMargin), inner(l.cards[3].frame)));
+  CHECK(inside(l.key_label[8], inner(l.cards[3].frame)));
 }
