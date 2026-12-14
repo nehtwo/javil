@@ -198,3 +198,21 @@ TEST(ring_evict_oldest_ignores_keep) {
   CHECK_EQ(r.pieces().size(), (size_t)1);
   CHECK_EQ(r.pieces()[0].start, 68 * kBytes);
 }
+
+TEST(ring_drop_last_fragment) {
+  ReplayRing r(60000, 20 * kSec, 10 * kSec);
+  add_n(r, 0, 34);  // one full piece
+  r.add_fragment(34 * kBytes, kBytes, kFrag, kAud);  // opens piece 1
+  CHECK_EQ(r.pieces().size(), (size_t)2);
+  r.drop_last_fragment();  // piece 1 is empty again and goes
+  CHECK_EQ(r.pieces().size(), (size_t)1);
+  r.drop_last_fragment();
+  CHECK_EQ(r.pieces()[0].bytes, 33 * kBytes);
+  CHECK_EQ(r.pieces()[0].video_total(), 33 * kFrag);
+  CHECK_EQ(r.pieces()[0].frag_offset.size(), (size_t)33);
+  CHECK_EQ(r.pieces()[0].frag_offset.back(), 32 * kBytes);
+  CHECK(!r.add_fragment(33 * kBytes, kBytes, kFrag, kAud));  // the piece is short of 10 s again
+  ReplayRing empty(60000, 20 * kSec, 10 * kSec);
+  empty.drop_last_fragment();
+  CHECK(empty.pieces().empty());
+}

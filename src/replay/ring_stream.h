@@ -21,8 +21,10 @@ namespace javil::replay {
 using Microsoft::WRL::ComPtr;
 
 // What a save needs, taken under the lock. The live ring stays held until end_save(), so none of these files is
-// deleted meanwhile; the live piece keeps growing past the bytes recorded here.
+// deleted meanwhile; the live piece keeps growing past the bytes recorded here. Every fragment in `ring` is fully on
+// disk, also after a write failure (`error` then says why the stream stopped).
 struct Snapshot {
+  HRESULT error = S_OK;
   std::wstring header_path;
   uint64_t header_bytes = 0;
   std::vector<std::wstring> piece_paths;  // piece_paths[i] is ring.pieces()[i]
@@ -36,7 +38,8 @@ struct Snapshot {
 // are present; the header (everything before the first moof) goes to `dir\header.bin`, each moof+mdat pair to the
 // current piece file `dir\piece-<n>.bin`, so piece byte i is virtual offset piece.start + i. Pieces evicted by the
 // ring (keep time) or by the byte cap are deleted. Thread-safe: the sink thread writes, the save thread snapshots.
-// A write failure is sticky: failed() turns true and every later Write/BeginWrite returns error().
+// A write failure is sticky: failed() turns true and every later Write/BeginWrite returns error(). A malformed box
+// (size 0, below its header, or larger than any fragment can be) fails the stream as soon as its header is readable.
 class RingStream
     : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
                                           IMFByteStream> {
@@ -63,11 +66,13 @@ class RingStream
   STDMETHODIMP Flush() override;
   STDMETHODIMP Close() override;
 
-  Snapshot begin_save();  // holds eviction
-  void end_save();        // releases it and catches up
+  Snapshot begin_save();  // holds eviction; pairs nest
+  void end_save();        // the last one releases it and catches up
   bool failed() const;
   HRESULT error() const;
-  void delete_all();  // closes the files and deletes the header and every kept piece (at stop)
+  // Closes the files and deletes the header and every kept piece (at stop). Meant for when no save holds a snapshot;
+  // while one does, the deletion waits for the last end_save().
+  void delete_all();
 
  private:
   HRESULT append(const BYTE* data, ULONG size);
@@ -75,6 +80,7 @@ class RingStream
   HRESULT finish_header();
   HRESULT add_fragment(const uint8_t* moof, uint64_t moof_size, uint64_t mdat_size, uint64_t offset);
   void evict_now();
+  void delete_files();
   void close_piece();
   std::wstring header_path() const;
 
@@ -91,7 +97,10 @@ class RingStream
   std::optional<ReplayRing> ring_;
   std::deque<std::wstring> piece_paths_;  // parallel to ring_->pieces()
   HANDLE piece_file_ = INVALID_HANDLE_VALUE;
+  uint64_t piece_written_ = 0;  // bytes of complete fragments in the live piece file
   uint32_t next_piece_ = 0;
+  int holds_ = 0;               // begin_save() calls not yet ended
+  bool delete_pending_ = false; // delete_all() while held
   uint32_t video_id_ = 0, audio_id_ = 0;
   std::map<uint32_t, uint32_t> timescales_;
   HRESULT error_ = S_OK;

@@ -1,7 +1,7 @@
 // javil_replay_probe: feeds 60 s of synthetic 720p30 frames and silence through the fragmented MP4 sink into a
 // RingStream (keep 20 s, pieces of 10 s) and checks what it keeps; then a short run with a 1-byte cap. Synthetic
 // frames only, never the screen. Works in %TEMP%\javil-tests\replay-probe\ and deletes it at the end.
-// Prints `pieces=<n> kept>=20.0s ok` (n is 3 or 4), `cap pieces=1 ok` and a line for raw-write checks; exit code 0
+// Prints `pieces=<n> kept>=20.0s ok` (n is 3 or 4), `cap pieces=1 ok` and one line per raw-write check; exit code 0
 // when every check passes.
 #include <windows.h>
 
@@ -281,7 +281,9 @@ void empty_dir(const std::wstring& dir) {
   HANDLE h = FindFirstFileW((dir + L"\\*.bin").c_str(), &fd);
   if (h == INVALID_HANDLE_VALUE) return;
   do {
-    DeleteFileW((dir + L"\\" + fd.cFileName).c_str());
+    const std::wstring path = dir + L"\\" + fd.cFileName;
+    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) RemoveDirectoryW(path.c_str());
+    else DeleteFileW(path.c_str());
   } while (FindNextFileW(h, &fd));
   FindClose(h);
 }
@@ -304,18 +306,41 @@ std::vector<uint8_t> cat(std::vector<uint8_t> a, const std::vector<uint8_t>& b) 
   return a;
 }
 
-// Raw writes without an encoder: seeks away from the end are refused, a box other than mdat after a moof fails the
-// stream, and the failure sticks.
-HRESULT check_raw(const std::wstring& dir) {
-  ComPtr<RingStream> ring;
-  HR(javil::replay::create_ring_stream(dir, 20.0, 10.0, 0, ring));
+void be64(std::vector<uint8_t>& b, uint64_t v) {
+  be32(b, uint32_t(v >> 32));
+  be32(b, uint32_t(v));
+}
+
+// ftyp + moov with one video track (id 1, timescale 30000).
+std::vector<uint8_t> raw_header() {
   std::vector<uint8_t> tkhd, mdhd, hdlr;
   for (uint32_t v : {0u, 0u, 0u, 1u, 0u, 0u}) be32(tkhd, v);  // version/flags, times, track id 1
   for (uint32_t v : {0u, 0u, 0u, 30000u, 0u, 0u}) be32(mdhd, v);
   for (uint32_t v : {0u, 0u, fcc("vide"), 0u, 0u, 0u}) be32(hdlr, v);
   hdlr.push_back(0);
   const auto trak = box("trak", cat(box("tkhd", tkhd), box("mdia", cat(box("mdhd", mdhd), box("hdlr", hdlr)))));
-  const auto header = cat(box("ftyp", std::vector<uint8_t>(8, 0)), box("moov", trak));
+  return cat(box("ftyp", std::vector<uint8_t>(8, 0)), box("moov", trak));
+}
+
+// moof + mdat holding one 1 s video sample of `payload` bytes.
+std::vector<uint8_t> raw_fragment(uint32_t payload) {
+  std::vector<uint8_t> mfhd, tfhd, trun;
+  be32(mfhd, 0);
+  be32(mfhd, 1);
+  be32(tfhd, 0x000001);
+  be32(tfhd, 1);
+  be64(tfhd, 0);
+  for (uint32_t v : {0x000f01u, 1u, 0u, 30000u, payload, 0x02000000u, 0u}) be32(trun, v);
+  const auto traf = box("traf", cat(box("tfhd", tfhd), box("trun", trun)));
+  return cat(box("moof", cat(box("mfhd", mfhd), traf)), box("mdat", std::vector<uint8_t>(payload, 0x5a)));
+}
+
+// Raw writes without an encoder: seeks away from the end are refused, a box other than mdat after a moof fails the
+// stream, and the failure sticks.
+HRESULT check_raw(const std::wstring& dir) {
+  ComPtr<RingStream> ring;
+  HR(javil::replay::create_ring_stream(dir, 20.0, 10.0, 0, ring));
+  const auto header = raw_header();
   ULONG done = 0;
   HR(ring->Write(header.data(), ULONG(header.size()), &done));
   QWORD pos = 0;
@@ -336,6 +361,54 @@ HRESULT check_raw(const std::wstring& dir) {
   ring->delete_all();
   check(count_files(dir) == 0, "raw: directory empty after delete_all");
   std::printf("raw seeks, stray box, sticky failure %s\n", g_ok ? "ok" : "FAIL");
+  return S_OK;
+}
+
+// A box declaring 4 bytes fails the stream at once, before any more bytes arrive.
+HRESULT check_bad_size(const std::wstring& dir) {
+  ComPtr<RingStream> ring;
+  HR(javil::replay::create_ring_stream(dir, 20.0, 10.0, 0, ring));
+  const auto header = raw_header();
+  ULONG done = 0;
+  HR(ring->Write(header.data(), ULONG(header.size()), &done));
+  const uint8_t bad[8] = {0, 0, 0, 4, 'm', 'o', 'o', 'f'};
+  check(ring->Write(bad, sizeof bad, &done) == E_UNEXPECTED && ring->failed(), "size-4 box fails at once");
+  ring->delete_all();
+  check(count_files(dir) == 0, "bad size: directory empty after delete_all");
+  std::printf("bad box size %s\n", g_ok ? "ok" : "FAIL");
+  return S_OK;
+}
+
+// A piece file that cannot be created (a folder sits at its name): the stream fails, and a snapshot afterwards holds
+// only fragments that are on disk, byte for byte.
+HRESULT check_write_failure(const std::wstring& dir) {
+  ComPtr<RingStream> ring;
+  HR(javil::replay::create_ring_stream(dir, 20.0, 1.0, 0, ring));
+  const std::wstring blocker = dir + L"\\piece-1.bin";
+  CreateDirectoryW(blocker.c_str(), nullptr);
+  const auto header = raw_header();
+  ULONG done = 0;
+  HR(ring->Write(header.data(), ULONG(header.size()), &done));
+  const auto frag = raw_fragment(5000);
+  HR(ring->Write(frag.data(), ULONG(frag.size()), &done));  // piece 0
+  const HRESULT hr = ring->Write(frag.data(), ULONG(frag.size()), &done);  // opens piece 1: fails
+  check(FAILED(hr) && ring->failed() && ring->error() == hr, "blocked piece fails the stream");
+  const Snapshot s = ring->begin_save();
+  check(s.error == hr, "snapshot carries the error");
+  check(s.ring.pieces().size() == 1 && s.piece_paths.size() == 1, "snapshot keeps only the written piece");
+  uint64_t ring_bytes = 0, disk_bytes = 0;
+  for (size_t i = 0; i < s.ring.pieces().size() && i < s.piece_paths.size(); ++i) {
+    ring_bytes += s.ring.pieces()[i].bytes;
+    disk_bytes += file_size(s.piece_paths[i]);
+  }
+  check(ring_bytes == frag.size() && ring_bytes == disk_bytes, "snapshot bytes equal the bytes on disk");
+  ring->delete_all();  // while held: waits for end_save
+  check(exists(s.piece_paths.empty() ? blocker : s.piece_paths[0]), "delete_all waits while held");
+  ring->end_save();
+  RemoveDirectoryW(blocker.c_str());
+  check(count_files(dir) == 0, "write failure: directory empty after end_save");
+  std::printf("write failure snapshot=%llu bytes disk=%llu bytes %s\n", static_cast<unsigned long long>(ring_bytes),
+              static_cast<unsigned long long>(disk_bytes), g_ok ? "ok" : "FAIL");
   return S_OK;
 }
 
@@ -388,6 +461,8 @@ HRESULT probe() {
     if (n != 1) g_ok = false;
   }
   HR(check_raw(dir));
+  HR(check_bad_size(dir));
+  HR(check_write_failure(dir));
   RemoveDirectoryW(dir.c_str());
   check(!exists(dir), "probe directory removed");
   return S_OK;

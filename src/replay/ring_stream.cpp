@@ -16,8 +16,22 @@ constexpr uint32_t fcc(const char (&s)[5]) {
   return uint32_t(uint8_t(s[0])) << 24 | uint32_t(uint8_t(s[1])) << 16 | uint32_t(uint8_t(s[2])) << 8 | uint8_t(s[3]);
 }
 
-// A fragment is about 0.3 s; anything this large unconsumed means a broken box size.
-constexpr size_t kMaxPending = size_t(256) << 20;
+// A fragment is about 0.3 s; a box or header this large means a broken box size.
+constexpr uint64_t kMaxPending = uint64_t(256) << 20;
+
+uint32_t rd32(const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; }
+
+// False when the box header at p (n bytes readable) declares an impossible size. True while it cannot tell yet.
+bool plausible_box(const uint8_t* p, size_t n) {
+  if (n < 8) return true;
+  uint64_t size = rd32(p), header = 8;
+  if (size == 1) {
+    if (n < 16) return true;
+    size = uint64_t(rd32(p + 8)) << 32 | rd32(p + 12);
+    header = 16;
+  }
+  return size >= header && size <= kMaxPending;
+}
 
 // Carries the byte count of a BeginWrite to its EndWrite.
 // {6B1F3C2A-8D4E-4F57-9A61-2C7E5B0D93A4}
@@ -71,9 +85,14 @@ HRESULT RingStream::append(const BYTE* data, ULONG size) {
   if (FAILED(error_)) return error_;
   if (closed_) return MF_E_SHUTDOWN;
   if (size > 0 && !data) return E_POINTER;
-  pending_.insert(pending_.end(), data, data + size);
-  position_ += size;
-  HRESULT hr = pending_.size() > kMaxPending ? E_UNEXPECTED : consume();
+  HRESULT hr = S_OK;
+  if (pending_.size() + uint64_t(size) > kMaxPending) {
+    hr = E_UNEXPECTED;
+  } else {
+    pending_.insert(pending_.end(), data, data + size);
+    position_ += size;
+    hr = consume();
+  }
   if (FAILED(hr)) {
     error_ = hr;
     close_piece();
@@ -88,6 +107,7 @@ HRESULT RingStream::consume() {
     const fmp4::Box& b = boxes[i];
     if (!header_done_) {
       if (b.type != fcc("moof")) {
+        if (header_.size() + b.size > kMaxPending) return E_UNEXPECTED;
         header_.insert(header_.end(), pending_.begin() + ptrdiff_t(b.offset),
                        pending_.begin() + ptrdiff_t(b.offset + b.size));
         used = size_t(b.offset + b.size);
@@ -106,6 +126,9 @@ HRESULT RingStream::consume() {
     used = size_t(m.offset + m.size);
     i += 2;
   }
+  // The first box not yet complete: fail now if its declared size cannot be right.
+  const uint64_t next = boxes.empty() ? 0 : boxes.back().offset + boxes.back().size;
+  if (!plausible_box(pending_.data() + next, size_t(pending_.size() - next))) return E_UNEXPECTED;
   if (used > 0) {
     pending_.erase(pending_.begin(), pending_.begin() + ptrdiff_t(used));
     pending_start_ += used;
@@ -134,6 +157,7 @@ HRESULT RingStream::finish_header() {
   const double scale = double(ts->second);
   ring_.emplace(ts->second, uint64_t(std::llround(keep_seconds_ * scale)),
                 uint64_t(std::llround(piece_seconds_ * scale)));
+  ring_->hold(holds_ > 0);
   header_bytes_ = header_.size();
   header_.clear();
   header_.shrink_to_fit();
@@ -150,16 +174,34 @@ HRESULT RingStream::add_fragment(const uint8_t* moof, uint64_t moof_size, uint64
     if (t.track_id == video_id_) video += t.duration;
     else if (t.track_id == audio_id_) audio += t.duration;
   }
+  HRESULT hr = S_OK;
   if (ring_->add_fragment(offset, bytes, video, audio)) {
     close_piece();
     piece_paths_.push_back(dir_ + L"\\piece-" + std::to_wstring(next_piece_++) + L".bin");
+    piece_written_ = 0;
     piece_file_ = CreateFileW(piece_paths_.back().c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE,
                               nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (piece_file_ == INVALID_HANDLE_VALUE) return last_error();
+    if (piece_file_ == INVALID_HANDLE_VALUE) hr = last_error();
+  } else if (piece_file_ == INVALID_HANDLE_VALUE) {
+    hr = E_UNEXPECTED;
   }
-  if (piece_file_ == INVALID_HANDLE_VALUE) return E_UNEXPECTED;
   // Unbuffered by us: once written, a save thread reading the piece sees these bytes.
-  if (HRESULT hr = write_all(piece_file_, moof, bytes); FAILED(hr)) return hr;
+  if (SUCCEEDED(hr)) hr = write_all(piece_file_, moof, bytes);
+  if (FAILED(hr)) {
+    // Keep the ring to what is on disk: forget the fragment, cut a partial write off, drop a piece it opened.
+    ring_->drop_last_fragment();
+    if (piece_paths_.size() > ring_->pieces().size()) {
+      close_piece();
+      DeleteFileW(piece_paths_.back().c_str());
+      piece_paths_.pop_back();
+    } else if (piece_file_ != INVALID_HANDLE_VALUE) {
+      LARGE_INTEGER at;
+      at.QuadPart = LONGLONG(piece_written_);
+      if (SetFilePointerEx(piece_file_, at, nullptr, FILE_BEGIN)) SetEndOfFile(piece_file_);
+    }
+    return hr;
+  }
+  piece_written_ += bytes;
   evict_now();
   return S_OK;
 }
@@ -238,16 +280,22 @@ STDMETHODIMP RingStream::Write(const BYTE* data, ULONG size, ULONG* written) {
 
 STDMETHODIMP RingStream::BeginWrite(const BYTE* data, ULONG size, IMFAsyncCallback* callback, IUnknown* state) {
   if (!callback) return E_POINTER;
-  if (HRESULT hr = append(data, size); FAILED(hr)) return hr;
-  // Completed already; the callback runs on a work queue thread.
+  // Everything that can fail before the bytes are taken comes first.
   ComPtr<IMFAttributes> count;
   HRESULT hr = MFCreateAttributes(&count, 1);
   if (SUCCEEDED(hr)) hr = count->SetUINT32(kWrittenBytes, size);
   ComPtr<IMFAsyncResult> result;
   if (SUCCEEDED(hr)) hr = MFCreateAsyncResult(count.Get(), callback, state, &result);
   if (FAILED(hr)) return hr;
+  if (FAILED(hr = append(data, size))) return hr;
+  // Completed already; the callback runs on a work queue thread.
   result->SetStatus(S_OK);
-  return MFInvokeCallback(result.Get());
+  if (FAILED(hr = MFInvokeCallback(result.Get()))) {
+    std::lock_guard<std::mutex> lock(mutex_);  // the bytes are in, but the sink will never hear: stop here
+    if (SUCCEEDED(error_)) error_ = hr;
+    close_piece();
+  }
+  return hr;
 }
 
 STDMETHODIMP RingStream::EndWrite(IMFAsyncResult* result, ULONG* written) {
@@ -281,7 +329,9 @@ STDMETHODIMP RingStream::Close() {
 
 Snapshot RingStream::begin_save() {
   std::lock_guard<std::mutex> lock(mutex_);
+  ++holds_;
   Snapshot s;
+  s.error = error_;
   s.header_path = header_path();
   s.header_bytes = header_bytes_;
   s.video_track_id = video_id_;
@@ -289,7 +339,7 @@ Snapshot RingStream::begin_save() {
   s.timescales = timescales_;
   if (ring_) {
     ring_->hold(true);
-    s.ring = *ring_;
+    s.ring = *ring_;  // fragments whose write failed were already dropped from it
     s.ring.hold(false);
     s.piece_paths.assign(piece_paths_.begin(), piece_paths_.end());
   }
@@ -298,6 +348,11 @@ Snapshot RingStream::begin_save() {
 
 void RingStream::end_save() {
   std::lock_guard<std::mutex> lock(mutex_);
+  if (holds_ == 0 || --holds_ > 0) return;
+  if (delete_pending_) {
+    delete_files();
+    return;
+  }
   if (!ring_) return;
   ring_->hold(false);
   evict_now();
@@ -317,6 +372,15 @@ void RingStream::delete_all() {
   std::lock_guard<std::mutex> lock(mutex_);
   close_piece();
   closed_ = true;
+  if (holds_ > 0) {
+    delete_pending_ = true;
+    return;
+  }
+  delete_files();
+}
+
+void RingStream::delete_files() {
+  delete_pending_ = false;
   DeleteFileW(header_path().c_str());
   for (const std::wstring& p : piece_paths_) DeleteFileW(p.c_str());
   piece_paths_.clear();

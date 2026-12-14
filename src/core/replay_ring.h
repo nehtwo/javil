@@ -29,6 +29,8 @@ class ReplayRing {
   // Removes and returns the oldest piece regardless of keep (for a byte cap). Nothing while held or when only the
   // live piece is left.
   std::optional<ReplayPiece> evict_oldest();
+  // Undoes the last add_fragment (its bytes never reached disk). A piece left without fragments is removed.
+  void drop_last_fragment();
   void hold(bool on);  // while a save copies pieces
   const std::deque<ReplayPiece>& pieces() const { return pieces_; }
   uint64_t evicted_video() const { return evicted_video_; }

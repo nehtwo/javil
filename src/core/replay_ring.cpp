@@ -61,6 +61,19 @@ std::optional<ReplayPiece> ReplayRing::evict_oldest() {
   return oldest;
 }
 
+void ReplayRing::drop_last_fragment() {
+  if (pieces_.empty()) return;
+  ReplayPiece& p = pieces_.back();
+  if (!p.frag_bytes.empty()) {
+    p.bytes -= p.frag_bytes.back();
+    p.video_dur.pop_back();
+    p.audio_dur.pop_back();
+    p.frag_offset.pop_back();
+    p.frag_bytes.pop_back();
+  }
+  if (p.frag_bytes.empty()) pieces_.pop_back();
+}
+
 void ReplayRing::hold(bool on) { held_ = on; }
 
 ReplayCut plan_cut(const ReplayRing& ring, uint64_t want_video_units, uint64_t stream_video_before_first_piece,
