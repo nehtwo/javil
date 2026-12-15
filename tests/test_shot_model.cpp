@@ -326,3 +326,35 @@ TEST(shot_doc_clear) {
   CHECK(d.items().empty());
   CHECK(!d.clear());
 }
+
+TEST(shot_toolbar_beside_before_inside) {
+  const RectI screen{0, 0, 1920, 1080};
+  // Full height, room on the right: beside it, bottom-aligned, not inside it.
+  RectI sel{100, 0, 900, 1080};
+  RectI t = place_toolbar(sel, screen, 300, 40, 8);
+  CHECK(t.l >= sel.r + 8 && t.r <= 1912 && t.b <= 1072 && t.t >= 8);
+  // Room only on the left.
+  sel = {1000, 0, 1920, 1080};
+  t = place_toolbar(sel, screen, 300, 40, 8);
+  CHECK(t.r <= sel.l - 8 && t.l >= 8);
+  // Neither above, below nor beside: inside the bottom-right corner, as before.
+  t = place_toolbar({200, 0, 1800, 1080}, screen, 300, 40, 8);
+  CHECK(t.r == 1792 && t.b == 1072);
+}
+
+TEST(shot_live_toolbar_dodges_rec_bar_off_the_area) {
+  const RectI screen{0, 0, 1920, 1080};
+  // Recorded area with 60 px under it; the REC bar sits there, so the toolbar can't go under the area.
+  const RectI area{0, 0, 1920, 1020};
+  const RectI rec{760, 1030, 1160, 1070};
+  const RectI t{760, 1028, 1160, 1068};  // where place_toolbar put it: on the bar
+  const RectI moved = dodge_rec_bar(t, rec, area, screen, 8);
+  const bool on_area = moved.l < area.r && area.l < moved.r && moved.t < area.b && area.t < moved.b;
+  const bool on_bar = moved.l < rec.r && rec.l < moved.r && moved.t < rec.b && rec.t < moved.b;
+  CHECK(!on_bar);
+  CHECK(!on_area);  // beside the bar, not up into the recording
+  CHECK(moved.l >= 0 && moved.r <= 1920 && moved.t >= 0 && moved.b <= 1080);
+  // Full-screen recording: nowhere off the area, so just off the bar.
+  const RectI full = dodge_rec_bar({760, 1000, 1160, 1040}, {760, 1020, 1160, 1060}, screen, screen, 8);
+  CHECK(!(full.l < 1160 && 760 < full.r && full.t < 1060 && 1020 < full.b));
+}

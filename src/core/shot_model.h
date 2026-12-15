@@ -267,8 +267,8 @@ std::vector<int> first_mark_after(const ItemList& items);
 // Whether anything but erase marks is there to draw.
 bool has_ink(const ItemList& items);
 
-// Where the toolbar goes for a selection: centred under it if it fits on the selection's screen, else above it,
-// else inside its bottom-right corner (a full-screen shot). `screen` is the monitor's area holding the selection.
+// Where the toolbar goes for a selection: centred under it if it fits on the selection's screen, else above it, else
+// beside it (right, then left, level with its bottom), else inside its bottom-right corner (a full-screen shot). `screen` is the monitor's area holding the selection.
 RectI place_toolbar(RectI selection, RectI screen, int bar_w, int bar_h, int gap);
 // Where an option menu opens for a toolbar: below it if it fits, else above it; left-aligned with the toolbar,
 // moved in to stay on the screen.
@@ -276,6 +276,9 @@ RectI place_menu(RectI toolbar, RectI screen, int menu_w, int menu_h, int gap);
 // The first of `options` that lies on `screen` and meets none of `avoid` (an empty rect avoids nothing; touching is
 // not meeting); options[0] when none does. Live drawing keeps its toolbar, menus and tooltips off the REC bar with it.
 RectI first_clear(std::initializer_list<RectI> options, std::initializer_list<RectI> avoid, RectI screen);
+// Live drawing's toolbar, moved off the REC bar `rec`: where it is, else above, below or beside the bar, taking the
+// first spot on `screen` that is off both the bar and the recorded `area`, else the first off the bar alone.
+RectI dodge_rec_bar(RectI toolbar, RectI rec, RectI area, RectI screen, int gap);
 // Where the GIF editor's timeline goes for a toolbar placed by place_toolbar: on the other side of the selection
 // (above it when the toolbar is below, and the other way round) if it fits, else inside the selection's top edge
 // (bottom edge when the toolbar is above). Left-aligned with the toolbar.

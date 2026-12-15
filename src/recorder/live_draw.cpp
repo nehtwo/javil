@@ -578,12 +578,9 @@ struct LiveDraw::Impl {
     ui.keep_clear = has_bar ? RectI{br.left, br.top, br.right, br.bottom} : RectI{0, 0, 0, 0};
     const ShotTool open = ui.menu_tool;
     layout_toolbar(ui, live_toolbar_area(area, mon), mon, sc);
-    if (has_bar) {  // off the bar: above it, else below it, else beside it
-      const RectI k = ui.keep_clear, t = ui.bar;
-      const int g = S(sc, 8), w = t.w(), h = t.h();
-      auto at = [&](int l, int y) { return RectI{l, y, l + w, y + h}; };
-      const RectI moved = first_clear(
-          {t, at(t.l, k.t - g - h), at(t.l, k.b + g), at(k.l - g - w, t.t), at(k.r + g, t.t)}, {k}, mon);
+    if (has_bar) {  // off the bar, and off the recording where there is room: above, below or beside the bar
+      const RectI t = ui.bar;
+      const RectI moved = dodge_rec_bar(t, ui.keep_clear, area, mon, S(sc, 8));
       const int dx = moved.l - t.l, dy = moved.t - t.t;
       ui.bar = moved;
       for (RectI& b : ui.buttons)

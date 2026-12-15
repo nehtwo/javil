@@ -376,6 +376,12 @@ RectI place_toolbar(RectI sel, RectI screen, int bar_w, int bar_h, int gap) {
   int left = std::clamp(cx - bar_w / 2, screen.l + gap, std::max(screen.l + gap, screen.r - gap - bar_w));
   if (sel.b + gap + bar_h <= screen.b - gap) return {left, sel.b + gap, left + bar_w, sel.b + gap + bar_h};
   if (sel.t - gap - bar_h >= screen.t + gap) return {left, sel.t - gap - bar_h, left + bar_w, sel.t - gap};
+  // Beside it, level with its bottom (kept on the screen).
+  const int side_b = std::clamp(sel.b, screen.t + gap + bar_h, screen.b - gap);
+  if (sel.r + gap + bar_w <= screen.r - gap)
+    return {sel.r + gap, side_b - bar_h, sel.r + gap + bar_w, side_b};
+  if (sel.l - gap - bar_w >= screen.l + gap)
+    return {sel.l - gap - bar_w, side_b - bar_h, sel.l - gap, side_b};
   // No room outside: inside the selection's bottom-right corner, kept on the screen.
   const int r = std::min(sel.r, screen.r) - gap, b = std::min(sel.b, screen.b) - gap;
   left = std::max(screen.l + gap, r - bar_w);
@@ -399,6 +405,26 @@ RectI first_clear(std::initializer_list<RectI> options, std::initializer_list<Re
     if (std::none_of(avoid.begin(), avoid.end(), [&](RectI a) { return meets(r, a); })) return r;
   }
   return options.size() ? *options.begin() : RectI{0, 0, 0, 0};
+}
+
+RectI dodge_rec_bar(RectI t, RectI k, RectI area, RectI screen, int gap) {
+  const int w = t.w(), h = t.h();
+  auto at = [&](int l, int y) { return RectI{l, y, l + w, y + h}; };
+  const int beside_t = std::clamp(t.t, screen.t, screen.b - h);
+  const int level_t = std::clamp(k.b - h, screen.t, screen.b - h);  // level with the bar's bottom
+  const std::initializer_list<RectI> options = {t,
+                                                at(t.l, k.t - gap - h),
+                                                at(t.l, k.b + gap),
+                                                at(k.l - gap - w, level_t),
+                                                at(k.r + gap, level_t),
+                                                at(k.l - gap - w, beside_t),
+                                                at(k.r + gap, beside_t)};
+  const RectI off_both = first_clear(options, {k, area}, screen);
+  auto meets = [](RectI a, RectI b) { return a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b; };
+  const bool on_screen = off_both.l >= screen.l && off_both.t >= screen.t && off_both.r <= screen.r &&
+                         off_both.b <= screen.b;
+  if (on_screen && !meets(off_both, k) && !meets(off_both, area)) return off_both;
+  return first_clear(options, {k}, screen);
 }
 
 RectI place_timeline(RectI sel, RectI screen, RectI bar, int w, int h, int gap) {
