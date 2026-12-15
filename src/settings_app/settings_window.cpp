@@ -58,6 +58,7 @@ struct App {
   int client_h = 0;  // physical px
   SettingsView v;
   std::wstring ini;
+  uint32_t auto_opened = 0;  // cards opened for this window only (a held key to show); never saved as the user's choice
   KeyBoxState key_state;
   HHOOK listen_hook = nullptr;  // WH_KEYBOARD_LL, only while a key box listens
   int dragging = -1;  // the slider (kCtlBitrate or a kCtlSound0 + n) that has the mouse, or -1
@@ -718,12 +719,16 @@ void toggle_card(App& a, int card) {
       a.v.key_message.clear();
     }
   }
+  a.auto_opened &= ~card_bit(card);  // from now on the card's state is the user's
+  const int legend_y = a.v.layout.cards[size_t(card)].legend.t - a.v.scroll;  // where the legend is on screen
   a.v.open ^= card_bit(card);
   a.v.hover = {};
   relayout(a.v);
   if (folding && ctl_card(a.v.focus) == card) a.v.focus = fold_ctl(card);
   fit_window_height(a);
-  save_open_cards(a.ini, a.v.open);
+  set_scroll(a, a.v.layout.cards[size_t(card)].legend.t - legend_y);  // keep the legend where it was, as far as the content allows
+  scroll_into_view(a, a.v.layout.cards[size_t(card)].legend);
+  save_open_cards(a.ini, a.v.open & ~a.auto_opened);
   redraw(a);
 }
 
@@ -1222,7 +1227,10 @@ int run_window(App& a) {
   a.v.replay_seen = read_seen_file();
   rebuild_replay_rows(a.v);
   a.v.open = load_open_cards(a.ini);
-  if (a.v.keys_in_use) a.v.open |= card_bit(kCardKeybinds);  // the note about taken keys must be seen
+  if (a.v.keys_in_use) {  // the note about taken keys must be seen, but this is not the user's choice
+    a.auto_opened = card_bit(kCardKeybinds) & ~a.v.open;
+    a.v.open |= a.auto_opened;
+  }
   relayout(a.v);
   {
     const std::vector<int> stops = focus_stops(a.v);

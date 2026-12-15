@@ -363,41 +363,8 @@ int ViewMetrics::S(int v) const { return int(std::lround(double(v) * double(scal
 RectI ViewMetrics::fixed(RectI r) const { return {S(r.l), S(r.t), S(r.r), S(r.b)}; }
 RectI ViewMetrics::content(RectI r) const { return {S(r.l), S(r.t - scroll), S(r.r), S(r.b - scroll)}; }
 
-int ctl_card(int ctl) {
-  if (ctl >= kCtlFoldRecording && ctl <= kCtlDrawing) return kCardRecording;
-  if (ctl >= kCtlFoldAudio && ctl <= kCtlSysSound) return kCardAudio;
-  if (ctl >= kCtlFoldCamera && ctl <= kCtlCameraOnScreen) return kCardCamera;
-  if (ctl >= kCtlFoldReplay && ctl <= kCtlReplayRemove) return kCardReplay;
-  if (ctl >= kCtlFoldKeybinds && ctl < kCtlFoldGeneral) return kCardKeybinds;
-  if (ctl >= kCtlFoldGeneral && ctl <= kCtlSkipIntro) return kCardGeneral;
-  if (ctl >= kCtlFoldSounds && ctl <= kCtlSoundLast) return kCardSounds;
-  return -1;
-}
-
-int fold_ctl(int card) {
-  static constexpr int k[kCardCount] = {kCtlFoldRecording, kCtlFoldAudio,    kCtlFoldCamera,  kCtlFoldReplay,
-                                        kCtlFoldKeybinds,  kCtlFoldGeneral, kCtlFoldSounds};
-  return k[std::clamp(card, 0, kCardCount - 1)];
-}
-
-int fold_card(int ctl) {
-  for (int c = 0; c < kCardCount; ++c)
-    if (fold_ctl(c) == ctl) return c;
-  return -1;
-}
-
 std::vector<int> focus_stops(const SettingsView& sv) {
-  std::vector<int> v;
-  for (int c = kCtlFoldRecording; c <= kCtlSoundLast; ++c) {
-    const int card = ctl_card(c);
-    if (card >= 0 && c != fold_ctl(card) && !(sv.open & card_bit(card))) continue;  // a folded card's controls
-    if ((c == kCtlReplayMinus || c == kCtlReplayPlus) && !sv.replay_custom) continue;
-    if (c == kCtlReplayList && sv.replay_rows.empty()) continue;
-    if (c == kCtlReplayRemove) continue;
-    v.push_back(c);
-  }
-  v.push_back(sv.advanced ? kCtlEncoder : kCtlAdvanced);
-  return v;
+  return settings_focus_stops(sv.open, sv.replay_custom, !sv.replay_rows.empty(), sv.advanced);
 }
 
 int replay_minutes_selected(const SettingsView& v) {
@@ -452,16 +419,10 @@ CtlRef hit_settings(const SettingsView& v, const ViewMetrics& m, int x, int y) {
     return close_button(v, m).contains(x, y) ? CtlRef{kCtlClose, 0} : CtlRef{};
   }
   if (y >= m.content_bottom()) return {};
-  for (int c = 0; c < kCardCount; ++c) {
-    const RectI r = m.content(v.layout.cards[size_t(c)].legend);
-    if (x >= r.l && x < r.r && y >= r.t && y < r.b) return {fold_ctl(c), 0};
-  }
-  for (const Placed& p : content_widgets(v, m))
-    if (p.w->contains(x, y)) return p.ref;
-  for (int i = 0; i < kReplayListRows && v.replay_top + i < int(v.replay_rows.size()); ++i) {
-    const RectI r = m.content({v.layout.replay_list_body.l, v.layout.replay_rows[size_t(i)].row.t,
-                               v.layout.replay_list_body.r, v.layout.replay_rows[size_t(i)].row.b});
-    if (x >= r.l && x < r.r && y >= r.t && y < r.b) return {kCtlReplayList, i};
+  const int rows = std::clamp(int(v.replay_rows.size()) - v.replay_top, 0, kReplayListRows);
+  for (const CtlRect& c : control_rects(v.layout, v.replay_custom, rows, v.advanced)) {
+    const RectI r = m.content(c.rect);
+    if (x >= r.l && x < r.r && y >= r.t && y < r.b) return c.ref;
   }
   return {};
 }
@@ -574,7 +535,7 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
     const SettingsCard& c = l.cards[size_t(i)];
     g.frame(m.content(c.frame), pal.highlight, bd);
     const RectI lg = m.content(c.legend);
-    const bool lit = v.focus == fold_ctl(i) || (v.popup == PopupKind::None && v.hover == CtlRef{fold_ctl(i), 0});
+    const bool lit = v.focus == fold_ctl(i) || (v.popup == PopupKind::None && v.hover == CtlRef{fold_ctl(i), 0});  // as a button: inverted on hover or focus
     g.fill(lg, lit ? pal.highlight : pal.base);
     g.text(std::wstring(c.open ? L"[-] " : L"[+] ") + std::wstring(c.title), inset(lg), lit ? pal.base : pal.highlight,
            bold);
@@ -668,6 +629,12 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
     if (!p.w->focus) p.w->paint(g, pal, sc);
   for (Placed& p : ws)
     if (p.w->focus) p.w->paint(g, pal, sc);
+  for (int i = 0; i < kCardCount; ++i) {  // a focused legend has the same 2 px outline as any control
+    if (v.focus != fold_ctl(i)) continue;
+    const RectI lg = m.content(l.cards[size_t(i)].legend);
+    const int o = m.S(4);
+    g.frame({lg.l - o, lg.t - o, lg.r + o, lg.b + o}, pal.highlight, m.S(2));
+  }
   if (v.popup == PopupKind::Position) paint_position_popup(g, v, m, pal);
   else if (v.popup == PopupKind::CameraTest) paint_camera_test(g, v, m, pal);
   else if (v.popup != PopupKind::None) make_popup(v, m).paint(g, pal, sc);

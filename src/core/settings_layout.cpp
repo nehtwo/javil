@@ -24,6 +24,7 @@ int mark_w(size_t label_chars) { return body_text_w(label_chars + 4) + 8; }
 int card(SettingsCard& c, std::wstring_view title, int y, int content_h, bool open) {
   c.title = title;
   c.open = open;
+  c.bar = {kCardL, y, kCardR, y + kRow};
   c.legend = at(kCardL + 8, y, body_text_w(title.size() + 4) + 8);  // "[-] " before the title
   c.frame = {kCardL, y + 9, kCardR, y + 24 + (open ? content_h : 0) + 10};  // 8 px padding under the rows, then the border
   return y + 24;

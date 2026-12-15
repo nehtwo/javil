@@ -9,79 +9,18 @@
 #include "core/game_detect.h"
 #include "core/mic_meter.h"
 #include "core/settings.h"
+#include "core/settings_ctl.h"
 #include "core/settings_layout.h"
 #include "media/camera.h"
 #include "ui/gfx.h"
 
 namespace javil {
 
-// Focus (Tab) order. Each radio group is one stop; the close button takes clicks only.
-enum SettingsCtl : int {
-  kCtlFoldRecording,  // a card's legend: the fold toggle, first in its card's tab order
-  kCtlRes,
-  kCtlFps,
-  kCtlBitrate,
-  kCtlDrawing,
-  kCtlFoldAudio,
-  kCtlMic,
-  kCtlMicTest,
-  kCtlMicDevice,
-  kCtlAppSound,
-  kCtlPicker,
-  kCtlSysSound,
-  kCtlFoldCamera,
-  kCtlCamera,
-  kCtlCameraDevice,
-  kCtlCameraRes,
-  kCtlCameraTest,
-  kCtlCameraAspect,
-  kCtlCameraSize,
-  kCtlCameraPos,
-  kCtlCameraOnScreen,
-  kCtlFoldReplay,
-  kCtlReplay,         // INSTANT REPLAY checkbox
-  kCtlReplayMinutes,  // the 5 / 10 / 20 / CUSTOM radios
-  kCtlReplayMinus,    // the CUSTOM stepper, shown only for CUSTOM
-  kCtlReplayPlus,
-  kCtlReplayMic,
-  kCtlReplayCamera,
-  kCtlReplayRefresh,
-  kCtlReplayAdd,
-  kCtlReplayList,    // the game list: one stop, Up/Down pick a row
-  kCtlReplayRemove,  // a row's [ X ] (sub = visible row); takes clicks only, never focus
-  kCtlFoldKeybinds,
-  kCtlKey0,  // + HotkeyAction index
-  kCtlFoldGeneral = kCtlKey0 + kHotkeyActionCount,
-  kCtlTheme,
-  kCtlChange,
-  kCtlAutostart,
-  kCtlSkipIntro,
-  kCtlFoldSounds,
-  kCtlSound0,  // + slider index: RECORD START, RECORD STOP, REPLAY SAVED, SCREENSHOT, GIF
-  kCtlSoundLast = kCtlSound0 + kSoundSliderCount - 1,
-  kCtlAdvanced,  // until pressed; then kCtlEncoder takes its place
-  kCtlEncoder,
-  kCtlClose,
-};
-
-// The card a control stop belongs to (SettingsCardId), or -1 for the rows under the cards and the close button. The
-// legends count as their card's. fold_ctl is a card's legend stop; fold_card the card of a legend stop, else -1.
-int ctl_card(int ctl);
-int fold_ctl(int card);
-int fold_card(int ctl);
-
 // The microphone drop-down's first row and its label while mic_device is empty (or no longer present).
 inline constexpr wchar_t kDefaultMicrophone[] = L"DEFAULT MICROPHONE";
 
 // The open popup: a list under its drop-down (the encoder's opens upward), or the camera TEST preview.
 enum class PopupKind { None, App, Encoder, MicDevice, Camera, CameraRes, Position, CameraTest };
-
-// A control, and the radio within its group.
-struct CtlRef {
-  int ctl = -1;
-  int sub = 0;
-  bool operator==(const CtlRef&) const = default;
-};
 
 struct SettingsView {
   Settings s;
@@ -152,7 +91,7 @@ int hit_popup(const SettingsView& v, const ViewMetrics& m, int x, int y);
 // Design rect that keyboard focus highlights for a stop (the selected radio for a group).
 RectI focus_rect(const SettingsView& v, int ctl);
 
-// Focus stops in Tab order for the current settings: each card's legend, then its controls unless it is folded (the
+// Focus stops in Tab order for the current settings (settings_focus_stops): each card's legend, then its controls unless it is folded (the
 // stepper only for CUSTOM, the list only when it has rows), ending with [ ADVANCED ], or the encoder drop-down once
 // `advanced`.
 std::vector<int> focus_stops(const SettingsView& v);

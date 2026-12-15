@@ -34,6 +34,7 @@ set(JAVIL_CORE_SOURCES
   src/core/settings_model.cpp
   src/core/settings_layout.cpp
   src/core/card_fold.cpp
+  src/core/settings_ctl.cpp
   src/core/selection.cpp
   src/core/picker_logic.cpp
   src/core/video_logic.cpp
@@ -160,6 +161,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_settings_model.cpp
   tests/test_settings_layout.cpp
   tests/test_card_fold.cpp
+  tests/test_settings_ctl.cpp
   tests/test_selection.cpp
   tests/test_picker_logic.cpp
   tests/test_video_logic.cpp

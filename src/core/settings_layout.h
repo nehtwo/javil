@@ -26,6 +26,7 @@ int small_text_w(size_t chars);  // 12 px text, rounded up
 
 struct SettingsCard {
   RectI frame;   // 2 px border
+  RectI bar;     // the whole title strip across the card: where a click folds it
   RectI legend;  // base-filled "[-] TITLE" / "[+] TITLE" over the top border; clicking it folds the card
   std::wstring_view title;
   bool open = true;  // folded: only the legend bar, and none of the card's controls have a rect
