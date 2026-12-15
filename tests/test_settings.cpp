@@ -79,7 +79,7 @@ TEST(settings_roundtrip) {
   s.encoder = VideoEncoder::Cpu;
   s.mic = true;
   set_app_sound(s, true);
-  s.app_exe = L"spotify.exe";
+  s.app_exes = {kRecordedWindowApp, L"spotify.exe", L"vlc.exe"};
   s.theme = ThemeId::Paper;
   s.sound_record_start = 10;
   s.sound_record_stop = 0;
@@ -95,7 +95,7 @@ TEST(settings_roundtrip) {
   CHECK_EQ(r.bitrate_mbps, 40);
   CHECK(r.encoder == VideoEncoder::Cpu);
   CHECK(r.mic && r.app_sound && !r.system_sound);
-  CHECK(r.app_exe == L"spotify.exe");
+  CHECK((r.app_exes == std::vector<std::wstring>{kRecordedWindowApp, L"spotify.exe", L"vlc.exe"}));
   CHECK(r.theme == ThemeId::Paper);
   CHECK_EQ(r.sound_record_start, 10);
   CHECK_EQ(r.sound_record_stop, 0);
@@ -495,4 +495,69 @@ TEST(settings_replay_camera_and_skip_intro_round_trip) {
   r = load_settings(tmp);
   CHECK(!r.replay_camera && !r.skip_intro);
   DeleteFileW(tmp.c_str());
+}
+
+TEST(settings_app_exes_default_is_recorded_window) {
+  CHECK((default_settings().app_exes == std::vector<std::wstring>{kRecordedWindowApp}));
+  CHECK((load_settings(L"C:\\nope\\x.ini").app_exes == std::vector<std::wstring>{kRecordedWindowApp}));
+}
+
+TEST(settings_app_exe_migrates_to_one_entry) {
+  auto tmp = javil_test::tmp_path(L"appmig.ini");
+  javil_test::write_file(tmp, L"[audio]\napplication=1\napp_exe=Spotify.EXE\n");
+  auto r = load_settings(tmp);
+  CHECK((r.app_exes == std::vector<std::wstring>{L"spotify.exe"}));
+  CHECK(r.app_sound);
+  javil_test::write_file(tmp, L"[audio]\napplication=1\napp_exe=\n");  // the old "recorded window's app"
+  r = load_settings(tmp);
+  CHECK((r.app_exes == std::vector<std::wstring>{kRecordedWindowApp}));
+  javil_test::write_file(tmp, L"[audio]\napplication=1\n");  // neither key
+  CHECK((load_settings(tmp).app_exes == std::vector<std::wstring>{kRecordedWindowApp}));
+  DeleteFileW(tmp.c_str());
+}
+
+TEST(settings_app_exes_new_key_wins_and_old_key_is_dropped) {
+  auto tmp = javil_test::tmp_path(L"appnew.ini");
+  javil_test::write_file(tmp, L"[audio]\napplication=1\napp_exe=old.exe\napp_exes=A.exe|b.exe\n");
+  auto r = load_settings(tmp);
+  CHECK((r.app_exes == std::vector<std::wstring>{L"a.exe", L"b.exe"}));
+  CHECK(save_settings(tmp, r));
+  wchar_t buf[64] = {};
+  GetPrivateProfileStringW(L"audio", L"app_exe", L"gone", buf, 64, tmp.c_str());
+  CHECK(std::wstring(buf) == L"gone");
+  DeleteFileW(tmp.c_str());
+}
+
+TEST(settings_app_exes_cleaned_on_load) {
+  auto tmp = javil_test::tmp_path(L"appclean.ini");
+  javil_test::write_file(tmp, L"[audio]\napplication=1\napp_exes=A.exe||a.exe|bad\\path.exe|x?.exe|*|B.EXE|*\n");
+  auto r = load_settings(tmp);
+  CHECK((r.app_exes == std::vector<std::wstring>{L"a.exe", kRecordedWindowApp, L"b.exe"}));
+  std::wstring many = L"[audio]\napplication=1\napp_exes=";
+  for (int i = 0; i < 12; ++i) many += L"p" + std::to_wstring(i) + L".exe|";
+  javil_test::write_file(tmp, many + L"\n");
+  r = load_settings(tmp);
+  CHECK_EQ(r.app_exes.size(), kMaxAppExes);
+  CHECK(r.app_exes.back() == L"p7.exe");
+  DeleteFileW(tmp.c_str());
+}
+
+TEST(settings_app_exes_empty_list_turns_app_sound_off) {
+  auto tmp = javil_test::tmp_path(L"appempty.ini");
+  javil_test::write_file(tmp, L"[audio]\napplication=1\napp_exes=\n");
+  auto r = load_settings(tmp);
+  CHECK(r.app_exes.empty());
+  CHECK(!r.app_sound);
+  auto s = default_settings();
+  s.app_exes.clear();
+  set_app_sound(s, true);  // ticking APPLICATION SOUND again brings the default choice back
+  CHECK(s.app_sound);
+  CHECK((s.app_exes == std::vector<std::wstring>{kRecordedWindowApp}));
+  DeleteFileW(tmp.c_str());
+}
+
+TEST(clean_app_exes_rules) {
+  CHECK((clean_app_exes({L" Foo.exe ", L"FOO.EXE", L"", L"a/b.exe", L"c:d.exe", L"q\"r.exe", L"*"}) ==
+         std::vector<std::wstring>{L"foo.exe", kRecordedWindowApp}));
+  CHECK(clean_app_exes({}).empty());
 }

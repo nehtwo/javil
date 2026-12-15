@@ -2,6 +2,7 @@
 #include "core/ipc.h"
 #include "core/settings.h"
 #include "core/replay_logic.h"
+#include "core/settings_layout.h"
 #include "core/settings_model.h"
 
 using namespace javil;
@@ -117,17 +118,81 @@ TEST(app_choice_labels) {
   CHECK_EQ(app_choice_label(L"averyveryverylongname.exe", 12), std::wstring(L"averyvery..."));
 }
 
-TEST(app_picker_rows_and_choice) {
-  const std::vector<std::wstring> apps{L"firefox.exe", L"spotify.exe"};
-  CHECK(app_picker_rows(apps) ==
-        std::vector<std::wstring>{L"RECORDED WINDOW'S APP", L"firefox.exe", L"spotify.exe"});
-  CHECK_EQ(app_picker_selected(apps, L""), 0);
-  CHECK_EQ(app_picker_selected(apps, L"spotify.exe"), 2);
-  CHECK_EQ(app_picker_selected(apps, L"vlc.exe"), -1);  // saved app not playing now
-  CHECK_EQ(app_picker_choice(apps, 0), std::wstring(L""));
-  CHECK_EQ(app_picker_choice(apps, 1), std::wstring(L"firefox.exe"));
-  CHECK(app_picker_rows({}) == std::vector<std::wstring>{L"RECORDED WINDOW'S APP"});
+TEST(app_choices_label_for_none_one_and_many) {
+  CHECK_EQ(app_choices_label({}, 38), std::wstring(L"NO PROGRAMS"));
+  CHECK_EQ(app_choices_label({kRecordedWindowApp}, 38), std::wstring(L"RECORDED WINDOW'S APP"));
+  CHECK_EQ(app_choices_label({L"spotify.exe"}, 38), std::wstring(L"spotify.exe"));
+  CHECK_EQ(app_choices_label({L"spotify.exe", L"vlc.exe"}, 38), std::wstring(L"spotify.exe + 1 MORE"));
+  CHECK_EQ(app_choices_label({kRecordedWindowApp, L"a.exe", L"b.exe"}, 38),
+           std::wstring(L"RECORDED WINDOW'S APP + 2 MORE"));
+  // The first name is cut so the whole label fits.
+  const std::wstring cut = app_choices_label({L"averyveryverylongname.exe", L"b.exe", L"c.exe"}, 20);
+  CHECK_EQ(cut.size(), size_t(20));
+  CHECK(cut.substr(cut.size() - 9) == L" + 2 MORE");
+  CHECK(cut.find(L"...") != std::wstring::npos);
+  for (size_t n = 0; n <= 8; ++n) {
+    std::vector<std::wstring> v;
+    for (size_t i = 0; i < n; ++i) v.push_back(i == 0 ? L"averyveryverylongprogramname.exe" : L"x" + std::to_wstring(i) + L".exe");
+    CHECK(app_choices_label(v, kPickerLabelChars).size() <= kPickerLabelChars);
+  }
+}
+
+TEST(app_picker_entries_rows_and_ticks) {
+  const std::vector<std::wstring> playing{L"firefox.exe", L"spotify.exe"};
+  // Nothing ticked: the recorded window's app, then what plays.
+  CHECK((app_picker_entries(playing, {}) ==
+         std::vector<std::wstring>{kRecordedWindowApp, L"firefox.exe", L"spotify.exe"}));
+  // Ticked ones come first (after the window entry), including one that is not playing; nothing twice.
+  const std::vector<std::wstring> ticked{L"vlc.exe", L"spotify.exe"};
+  const auto entries = app_picker_entries(playing, ticked);
+  CHECK((entries == std::vector<std::wstring>{kRecordedWindowApp, L"spotify.exe", L"vlc.exe", L"firefox.exe"}));
+  CHECK((app_picker_rows(entries, ticked) ==
+         std::vector<std::wstring>{L"[ ] RECORDED WINDOW'S APP", L"[x] spotify.exe", L"[x] vlc.exe", L"[ ] firefox.exe"}));
+  const std::vector<std::wstring> with_window{kRecordedWindowApp};
+  CHECK(app_picker_rows(app_picker_entries({}, with_window), with_window)[0] == L"[x] RECORDED WINDOW'S APP");
   CHECK_EQ(std::wstring(kNoAppsNote), std::wstring(L"NO APPS PLAYING SOUND RIGHT NOW."));
+  CHECK_EQ(std::wstring(kMaxAppsNote), std::wstring(L"UP TO 8 PROGRAMS."));
+}
+
+TEST(app_picker_toggle_and_limit) {
+  AppToggle t = app_picker_toggle({}, L"vlc.exe");
+  CHECK(!t.refused);
+  CHECK((t.ticked == std::vector<std::wstring>{L"vlc.exe"}));
+  t = app_picker_toggle(t.ticked, kRecordedWindowApp);  // the window entry sorts first
+  CHECK((t.ticked == std::vector<std::wstring>{kRecordedWindowApp, L"vlc.exe"}));
+  t = app_picker_toggle(t.ticked, L"a.exe");
+  CHECK((t.ticked == std::vector<std::wstring>{kRecordedWindowApp, L"a.exe", L"vlc.exe"}));
+  t = app_picker_toggle(t.ticked, L"vlc.exe");  // untick
+  CHECK(!t.refused);
+  CHECK((t.ticked == std::vector<std::wstring>{kRecordedWindowApp, L"a.exe"}));
+  t = app_picker_toggle({kRecordedWindowApp}, kRecordedWindowApp);  // untick everything: allowed
+  CHECK(!t.refused && t.ticked.empty());
+
+  std::vector<std::wstring> eight;
+  for (size_t i = 0; i < kMaxAppExes; ++i) eight.push_back(L"p" + std::to_wstring(i) + L".exe");
+  t = app_picker_toggle(eight, L"extra.exe");  // a 9th tick is refused and changes nothing
+  CHECK(t.refused);
+  CHECK(t.ticked == eight);
+  t = app_picker_toggle(eight, L"p3.exe");  // unticking at the limit still works
+  CHECK(!t.refused);
+  CHECK_EQ(t.ticked.size(), kMaxAppExes - 1);
+}
+
+TEST(apply_app_choice_on_close) {
+  auto s = default_settings();
+  set_app_sound(s, true);
+  CHECK(!apply_app_choice(s, {kRecordedWindowApp}));  // the same choice: nothing changed
+  CHECK(apply_app_choice(s, {kRecordedWindowApp, L"a.exe"}));
+  CHECK((s.app_exes == std::vector<std::wstring>{kRecordedWindowApp, L"a.exe"}));
+  CHECK(s.app_sound);
+  CHECK(apply_app_choice(s, {}));  // everything unticked: APPLICATION SOUND turns off
+  CHECK(s.app_exes.empty());
+  CHECK(!s.app_sound);
+  CHECK(!apply_app_choice(s, {}));  // no change
+  s.app_sound = false;
+  apply_app_choice(s, {L"b.exe"});  // ticking programs does not turn APPLICATION SOUND on by itself
+  CHECK(!s.app_sound);
+  CHECK((s.app_exes == std::vector<std::wstring>{L"b.exe"}));
 }
 
 TEST(exe_names_normalised) {

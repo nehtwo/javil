@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "core/format.h"
+#include "core/settings.h"
 
 namespace javil {
 
@@ -104,6 +105,57 @@ uint32_t choose_app_pid(const std::vector<ProcessEntry>& procs, std::wstring_vie
     if (!parent_matches) return p->pid;
   }
   return matches.front()->pid;
+}
+
+namespace {
+// Is `pid` inside the process tree of `root` (a child, grandchild, ...; not the same process)?
+bool in_tree(const std::vector<ProcessEntry>& procs, uint32_t pid, uint32_t root) {
+  for (int depth = 0; depth < 64; ++depth) {
+    auto it = std::find_if(procs.begin(), procs.end(), [&](const ProcessEntry& p) { return p.pid == pid; });
+    if (it == procs.end() || it->parent == 0 || it->parent == pid) return false;
+    pid = it->parent;
+    if (pid == root) return true;
+  }
+  return false;
+}
+}  // namespace
+
+AppPlan plan_app_sources(const std::vector<std::wstring>& entries, uint32_t window_pid,
+                         const std::vector<ProcessEntry>& procs, const std::vector<uint32_t>& playing,
+                         const std::vector<uint32_t>& captured, const std::vector<bool>& done) {
+  struct Cand {
+    size_t entry;
+    uint32_t pid;
+  };
+  std::vector<Cand> cands;
+  for (size_t i = 0; i < entries.size(); ++i) {
+    if (i < done.size() && done[i]) continue;
+    uint32_t pid = 0;
+    if (entries[i] == kRecordedWindowApp) {
+      const bool alive = std::any_of(procs.begin(), procs.end(), [&](const ProcessEntry& p) { return p.pid == window_pid; });
+      if (window_pid != 0 && alive) pid = window_pid;
+    } else {
+      pid = choose_app_pid(procs, entries[i], playing);
+    }
+    if (pid != 0) cands.push_back({i, pid});
+  }
+  AppPlan plan;
+  for (size_t j = 0; j < cands.size(); ++j) {
+    const uint32_t pid = cands[j].pid;
+    bool covered = false;
+    for (uint32_t c : captured)
+      if (c == pid || in_tree(procs, pid, c) || in_tree(procs, c, pid)) covered = true;
+    for (size_t k = 0; k < cands.size() && !covered; ++k) {
+      if (k == j) continue;
+      const uint32_t other = cands[k].pid;
+      if (other == pid ? k < j : in_tree(procs, pid, other)) covered = true;  // the same process: the first entry opens it
+    }
+    if (covered)
+      plan.covered.push_back(cands[j].entry);
+    else
+      plan.open.push_back({cands[j].entry, pid});
+  }
+  return plan;
 }
 
 }  // namespace javil

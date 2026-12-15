@@ -68,10 +68,17 @@ std::wstring elide_left(const std::wstring& s, size_t max_chars) {
   return L"..." + tail;
 }
 
-std::wstring app_choice_label(const std::wstring& exe, size_t max_chars) {
-  if (exe.empty()) return kRecordedWindowsApp;
-  if (exe.size() <= max_chars || max_chars <= 3) return exe;
-  return exe.substr(0, max_chars - 3) + L"...";
+std::wstring app_choice_label(const std::wstring& entry, size_t max_chars) {
+  if (entry.empty() || entry == kRecordedWindowApp) return kRecordedWindowsApp;
+  if (entry.size() <= max_chars || max_chars <= 3) return entry;
+  return entry.substr(0, max_chars - 3) + L"...";
+}
+
+std::wstring app_choices_label(const std::vector<std::wstring>& entries, size_t max_chars) {
+  if (entries.empty()) return kNoPrograms;
+  if (entries.size() == 1) return app_choice_label(entries[0], max_chars);
+  const std::wstring more = L" + " + std::to_wstring(entries.size() - 1) + L" MORE";
+  return app_choice_label(entries[0], max_chars > more.size() ? max_chars - more.size() : 0) + more;
 }
 
 std::wstring device_label(const std::wstring& name, size_t max_chars) {
@@ -84,21 +91,61 @@ std::wstring device_label(const std::wstring& name, size_t max_chars) {
   return up + L"...";
 }
 
-std::vector<std::wstring> app_picker_rows(const std::vector<std::wstring>& apps) {
-  std::vector<std::wstring> rows{kRecordedWindowsApp};
-  rows.insert(rows.end(), apps.begin(), apps.end());
+namespace {
+// kRecordedWindowApp first, then sorted.
+void sort_app_entries(std::vector<std::wstring>& v) {
+  std::sort(v.begin(), v.end(), [](const std::wstring& a, const std::wstring& b) {
+    const bool wa = a == kRecordedWindowApp, wb = b == kRecordedWindowApp;
+    return wa != wb ? wa : a < b;
+  });
+}
+bool has(const std::vector<std::wstring>& v, const std::wstring& x) { return std::find(v.begin(), v.end(), x) != v.end(); }
+}  // namespace
+
+std::vector<std::wstring> app_picker_entries(const std::vector<std::wstring>& playing,
+                                             const std::vector<std::wstring>& ticked) {
+  std::vector<std::wstring> rest, mine;
+  for (const std::wstring& t : ticked)
+    if (t != kRecordedWindowApp && !has(mine, t)) mine.push_back(t);
+  std::sort(mine.begin(), mine.end());
+  for (const std::wstring& p : playing)
+    if (p != kRecordedWindowApp && !has(mine, p) && !has(rest, p)) rest.push_back(p);
+  std::sort(rest.begin(), rest.end());
+  std::vector<std::wstring> out{kRecordedWindowApp};
+  out.insert(out.end(), mine.begin(), mine.end());
+  out.insert(out.end(), rest.begin(), rest.end());
+  return out;
+}
+
+std::vector<std::wstring> app_picker_rows(const std::vector<std::wstring>& entries,
+                                          const std::vector<std::wstring>& ticked) {
+  std::vector<std::wstring> rows;
+  for (const std::wstring& e : entries)
+    rows.push_back((has(ticked, e) ? L"[x] " : L"[ ] ") + (e == kRecordedWindowApp ? std::wstring(kRecordedWindowsApp) : e));
   return rows;
 }
 
-int app_picker_selected(const std::vector<std::wstring>& apps, const std::wstring& exe) {
-  if (exe.empty()) return 0;
-  auto it = std::find(apps.begin(), apps.end(), exe);
-  return it == apps.end() ? -1 : int(it - apps.begin()) + 1;
+AppToggle app_picker_toggle(const std::vector<std::wstring>& ticked, const std::wstring& entry) {
+  AppToggle t;
+  t.ticked = ticked;
+  auto it = std::find(t.ticked.begin(), t.ticked.end(), entry);
+  if (it != t.ticked.end()) {
+    t.ticked.erase(it);
+  } else if (t.ticked.size() >= kMaxAppExes) {
+    t.refused = true;
+  } else {
+    t.ticked.push_back(entry);
+    sort_app_entries(t.ticked);
+  }
+  return t;
 }
 
-std::wstring app_picker_choice(const std::vector<std::wstring>& apps, int row) {
-  if (row <= 0 || row > int(apps.size())) return L"";
-  return apps[size_t(row - 1)];
+bool apply_app_choice(Settings& s, const std::vector<std::wstring>& ticked) {
+  const bool off = ticked.empty() && s.app_sound;
+  if (ticked == s.app_exes && !off) return false;
+  s.app_exes = ticked;
+  if (ticked.empty()) s.app_sound = false;
+  return true;
 }
 
 std::vector<std::wstring> normalize_exe_names(const std::vector<std::wstring>& paths) {

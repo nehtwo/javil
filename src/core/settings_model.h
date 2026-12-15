@@ -42,8 +42,13 @@ std::vector<int> fps_radio_values(const std::vector<int>& choices, int saved);
 // `s` if it fits in max_chars, else "..." and the tail, starting at a backslash when the tail holds one.
 std::wstring elide_left(const std::wstring& s, size_t max_chars);
 
-// The app picker button's text (without brackets): RECORDED WINDOW'S APP, or the exe, cut with "..." to fit.
-std::wstring app_choice_label(const std::wstring& exe, size_t max_chars);
+// The app picker button's text for one entry (without brackets): RECORDED WINDOW'S APP for kRecordedWindowApp (or
+// an empty name), else the exe, cut with "..." to fit.
+std::wstring app_choice_label(const std::wstring& entry, size_t max_chars);
+inline constexpr wchar_t kNoPrograms[] = L"NO PROGRAMS";
+// The button's text for the chosen entries: NO PROGRAMS, the one entry, or "FIRST + N MORE" with the first cut so
+// the whole fits max_chars.
+std::wstring app_choices_label(const std::vector<std::wstring>& entries, size_t max_chars);
 
 inline constexpr size_t kMicDeviceChars = 38, kCameraDeviceChars = 29;  // what fits in the device buttons
 // A device name in capitals; one too long is cut with "..." at the end (spaces before the dots dropped).
@@ -52,12 +57,25 @@ std::wstring device_label(const std::wstring& name, size_t max_chars);
 inline constexpr wchar_t kRecordedWindowsApp[] = L"RECORDED WINDOW'S APP";
 inline constexpr wchar_t kNoAppsNote[] = L"NO APPS PLAYING SOUND RIGHT NOW.";
 
-// Picker rows: RECORDED WINDOW'S APP, then the apps playing sound.
-std::vector<std::wstring> app_picker_rows(const std::vector<std::wstring>& apps);
-// Row of the saved choice: 0 for the recorded window's app, -1 if the saved exe isn't playing right now.
-int app_picker_selected(const std::vector<std::wstring>& apps, const std::wstring& exe);
-// The app_exe value for a picked row.
-std::wstring app_picker_choice(const std::vector<std::wstring>& apps, int row);
+inline constexpr wchar_t kMaxAppsNote[] = L"UP TO 8 PROGRAMS.";
+
+// The picker's entries, fixed while it is open: kRecordedWindowApp first, then the ticked programs (playing or not)
+// sorted, then the other playing programs. `playing` is sorted and lower-case; `ticked` is Settings::app_exes.
+std::vector<std::wstring> app_picker_entries(const std::vector<std::wstring>& playing,
+                                             const std::vector<std::wstring>& ticked);
+// One row, "[x] NAME" or "[ ] NAME", for each entry.
+std::vector<std::wstring> app_picker_rows(const std::vector<std::wstring>& entries,
+                                          const std::vector<std::wstring>& ticked);
+// `entry` ticked or unticked. A 9th tick (kMaxAppExes) is refused: `refused`, the list unchanged. The result is
+// ordered like app_exes: kRecordedWindowApp first, then sorted.
+struct AppToggle {
+  std::vector<std::wstring> ticked;
+  bool refused = false;
+};
+AppToggle app_picker_toggle(const std::vector<std::wstring>& ticked, const std::wstring& entry);
+// The picker closed with `ticked`: stores it as app_exes. With none left, APPLICATION SOUND turns off. True when
+// anything changed.
+bool apply_app_choice(Settings& s, const std::vector<std::wstring>& ticked);
 
 // Full image paths to unique, sorted, lower-case file names, without javil.exe and empty entries.
 std::vector<std::wstring> normalize_exe_names(const std::vector<std::wstring>& paths);

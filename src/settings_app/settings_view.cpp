@@ -123,7 +123,7 @@ std::vector<Placed> content_widgets(const SettingsView& v, const ViewMetrics& m)
   drop(kCtlMicDevice, l.mic_device, field_label(mic_choice_label(v), kMicDeviceChars), PopupKind::MicDevice);
   check(kCtlAppSound, l.app_sound, L"APPLICATION SOUND", v.s.app_sound);
   Button& picker = add<Button>(out, {kCtlPicker, 0}, m.content(l.picker));
-  picker.label = app_choice_label(v.s.app_exe, kPickerLabelChars);
+  picker.label = app_choices_label(v.s.app_exes, kPickerLabelChars);
   picker.focus = v.focus == kCtlPicker;
   picker.pressed = v.popup == PopupKind::App;
   check(kCtlSysSound, l.sys_sound, L"ALL SYSTEM SOUNDS", v.s.system_sound);

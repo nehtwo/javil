@@ -56,7 +56,7 @@ class AudioMixer {
 enum class AudioSource { Mic, System, App };
 uint32_t audio_open_warning(AudioSource source, int32_t hr);
 
-// A running process, for matching Settings::app_exe.
+// A running process, for matching Settings::app_exes.
 struct ProcessEntry {
   uint32_t pid;
   uint32_t parent;
@@ -67,5 +67,24 @@ struct ProcessEntry {
 // loopback records whole), else the first match. 0 when nothing matches.
 uint32_t choose_app_pid(const std::vector<ProcessEntry>& procs, std::wstring_view exe,
                         const std::vector<uint32_t>& playing);
+
+// APPLICATION SOUND with several programs. `entries` is Settings::app_exes (kRecordedWindowApp stands for the process
+// `window_pid`), `done[i]` says entry i needs nothing more (it has a source, or another source covers it). For the
+// entries not done: `open` lists the entries to give a process loopback source, each with its process; `covered`
+// lists the entries whose process is the same as, inside the process tree of, or the parent of one already
+// recorded (`captured`: pids with a source) or opened in this plan, so they add no source. Entries whose program is
+// not running are in neither: ask again later. Process loopback records a pid's whole tree, so recording two
+// processes of one tree would only play it twice.
+struct AppPick {
+  size_t entry;
+  uint32_t pid;
+};
+struct AppPlan {
+  std::vector<AppPick> open;
+  std::vector<size_t> covered;
+};
+AppPlan plan_app_sources(const std::vector<std::wstring>& entries, uint32_t window_pid,
+                         const std::vector<ProcessEntry>& procs, const std::vector<uint32_t>& playing,
+                         const std::vector<uint32_t>& captured, const std::vector<bool>& done);
 
 }  // namespace javil

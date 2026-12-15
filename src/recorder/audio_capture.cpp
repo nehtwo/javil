@@ -11,6 +11,7 @@
 #include <wrl/client.h>
 
 #include <atomic>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -26,7 +27,11 @@ namespace {
 constexpr REFERENCE_TIME kBuffer = 10'000'000;  // 1 s: a late wake-up never loses sound
 constexpr DWORD kOpenTimeoutMs = 3000;       // process loopback activation
 constexpr ULONGLONG kOpenDeadlineMs = 6000;  // all sources together: start() gives up on the rest after this
-enum : int { kMicSlot, kSystemSlot, kAppSlot, kSlots };
+constexpr int kSettlePackets = 8;           // packets placed by timestamp alone when a source starts
+constexpr DWORD kLatePollMs = 2000;         // how often programs that were not running at the start are looked for
+constexpr DWORD kPollExitWaitMs = 1500;      // stop() waits this long for that thread, then leaves it behind
+// Mixer slots: the microphone, all system sound, then one for each program (up to kMaxAppExes).
+enum : int { kMicSlot, kSystemSlot, kAppSlot0, kSlots = kAppSlot0 + int(kMaxAppExes) };
 
 // What every source is converted to (process loopback takes it as is: it has no mix format of its own).
 WAVEFORMATEX mix_format() {
@@ -140,7 +145,7 @@ HRESULT activate_process_loopback(uint32_t pid, ComPtr<IAudioClient>& client) {
 
 }  // namespace
 
-struct AudioCapture::Impl {
+struct AudioCapture::Impl : std::enable_shared_from_this<AudioCapture::Impl> {
   struct Source {
     // Opening -> Ready (the source thread finished opening; `hr` says how) or Opening -> Abandoned (wait_open() or
     // stop() gave up on it: never joined, never pumps). Both sides leave Opening with compare-exchange, so exactly
@@ -149,6 +154,8 @@ struct AudioCapture::Impl {
     AudioSource kind;
     int slot;
     uint32_t pid = 0;  // App only
+    bool late = false;       // App only: opened while recording, not at the start
+    ULONGLONG deadline = 0;  // late only: GetTickCount64 by which it must have opened
     bool fell_back = false;  // Mic only: the chosen microphone was not found, the default was opened
     HANDLE settled = CreateEventW(nullptr, TRUE, FALSE, nullptr);  // wakes wait_open() when opening finishes
     std::atomic<HRESULT> hr{E_PENDING};
@@ -169,16 +176,96 @@ struct AudioCapture::Impl {
   int64_t qpc_freq = 1;
   int64_t start_100ns = 0;
   std::wstring mic_device;  // Settings::mic_device
-  std::vector<std::shared_ptr<Source>> sources;
-  ULONGLONG open_deadline = 0;  // GetTickCount64
+  std::vector<std::shared_ptr<Source>> sources;  // opened at the start
+  ULONGLONG open_deadline = 0;                    // GetTickCount64
   bool running = false;
 
-  ~Impl() { CloseHandle(stop_event); }
+  // APPLICATION SOUND: one source per program, the ones not running at the start found by poll() while recording.
+  std::mutex app_mu;  // guards everything below up to poll_exited
+  std::vector<std::wstring> app_entries;  // Settings::app_exes
+  std::vector<bool> app_done;             // per entry: has a source, or one covers it
+  std::vector<uint32_t> app_pids;         // processes with a source
+  std::vector<std::shared_ptr<Source>> late;
+  uint32_t window_pid = 0;
+  int next_app_slot = kAppSlot0;
+  bool app_stopping = false;
+  bool app_polling = false;
+  std::thread poll_thread;
+  HANDLE poll_exited = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  std::atomic<bool> app_wanted{false};  // APPLICATION SOUND with programs chosen
+  std::atomic<bool> app_found{false};   // at least one chosen program was running at some point
+
+  ~Impl() {
+    CloseHandle(stop_event);
+    CloseHandle(poll_exited);
+  }
+
+  // Looks for the chosen programs not yet recorded and opens a source for each one found. `late`: while recording.
+  void start_apps(bool is_late);
+  void poll();
 
   HRESULT open(Source& src, HANDLE packet, ComPtr<IAudioClient>& client, ComPtr<IAudioCaptureClient>& capture);
   HRESULT pump(Source& src, HANDLE packet, IAudioCaptureClient* capture);
   void run(Source& src);
 };
+
+void AudioCapture::Impl::start_apps(bool is_late) {
+  const std::vector<ProcessEntry> procs = running_processes();  // slow calls first, outside the lock
+  const std::vector<uint32_t> playing = playing_pids();
+  std::lock_guard lock(app_mu);
+  if (app_stopping) return;
+  const AppPlan plan = plan_app_sources(app_entries, window_pid, procs, playing, app_pids, app_done);
+  for (size_t e : plan.covered) {
+    app_done[e] = true;
+    app_found = true;
+  }
+  for (const AppPick& pick : plan.open) {
+    app_done[pick.entry] = true;  // one try: a program that cannot be opened is not retried
+    app_found = true;
+    app_pids.push_back(pick.pid);
+    auto src = std::make_shared<Source>();
+    src->kind = AudioSource::App;
+    src->slot = next_app_slot++;
+    src->pid = pick.pid;
+    src->late = is_late;
+    if (is_late) {
+      src->deadline = GetTickCount64() + kOpenDeadlineMs;
+      src->thread = std::thread([self = shared_from_this(), src] { self->run(*src); });
+      late.push_back(std::move(src));
+    } else {
+      sources.push_back(std::move(src));  // started by open() with the others
+    }
+  }
+}
+
+void AudioCapture::Impl::poll() {
+  const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  while (WaitForSingleObject(stop_event, kLatePollMs) == WAIT_TIMEOUT) {
+    bool pending = false;
+    {
+      std::lock_guard lock(app_mu);
+      for (bool d : app_done) pending = pending || !d;
+    }
+    if (pending) start_apps(true);
+    bool opening = false;
+    {
+      std::lock_guard lock(app_mu);
+      const ULONGLONG now = GetTickCount64();
+      for (auto& src : late) {
+        if (src->state != Source::State::Opening) continue;
+        if (now > src->deadline && src->leave_opening(Source::State::Abandoned))  // given up on: never pumps
+          warnings |= audio_open_warning(AudioSource::App, HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+        else
+          opening = true;
+      }
+      pending = false;
+      for (bool d : app_done) pending = pending || !d;
+    }
+    if (!pending && !opening) break;  // nothing left to wait for
+  }
+  if (SUCCEEDED(co)) CoUninitialize();
+  SetEvent(poll_exited);
+}
 
 HRESULT AudioCapture::Impl::open(Source& src, HANDLE packet, ComPtr<IAudioClient>& client,
                                  ComPtr<IAudioCaptureClient>& capture) {
@@ -216,6 +303,7 @@ HRESULT AudioCapture::Impl::open(Source& src, HANDLE packet, ComPtr<IAudioClient
 HRESULT AudioCapture::Impl::pump(Source& src, HANDLE packet, IAudioCaptureClient* capture) {
   std::vector<float> zeros;
   int64_t expected = -1;  // where the previous packet ended
+  int packets = 0;        // pushed so far
   const HANDLE waits[] = {stop_event, packet};
   for (;;) {
     if (WaitForMultipleObjects(2, waits, FALSE, INFINITE) != WAIT_OBJECT_0 + 1) return S_OK;
@@ -236,7 +324,9 @@ HRESULT AudioCapture::Impl::pump(Source& src, HANDLE packet, IAudioCaptureClient
       if ((flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) || qpc_100ns == 0 || stamped < arrived - kMixRate ||
           stamped > arrived + kMixRate)
         stamped = arrived;
-      const int64_t at = place_packet(stamped, expected, (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0);
+      // The first packets go where their timestamps say: a stream's first packet is often short, and following the
+      // drift one frame a packet from there would bend the pitch for seconds.
+      const int64_t at = place_packet(stamped, packets < kSettlePackets ? -1 : expected, (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0);
       if (flags & AUDCLNT_BUFFERFLAGS_SILENT) {
         zeros.assign(size_t(frames) * 2, 0.0f);
         mixer.push(src.slot, at, zeros.data(), frames);
@@ -244,6 +334,7 @@ HRESULT AudioCapture::Impl::pump(Source& src, HANDLE packet, IAudioCaptureClient
         mixer.push(src.slot, at, reinterpret_cast<const float*>(data), frames);
       }
       expected = at + int64_t(frames);
+      ++packets;
       if (FAILED(hr = capture->ReleaseBuffer(frames))) return hr;
     }
   }
@@ -259,6 +350,7 @@ void AudioCapture::Impl::run(Source& src) {
     src.hr = hr;
     const bool kept = src.leave_opening(Impl::Source::State::Ready);  // false: given up on, so never pump
     SetEvent(src.settled);
+    if (FAILED(hr) && kept && src.late) warnings |= audio_open_warning(src.kind, hr);  // wait_open() does not see it
     if (SUCCEEDED(hr) && kept) {
       if (src.fell_back) warnings |= MicFallback;  // only once the default actually runs
       SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
@@ -293,24 +385,24 @@ void AudioCapture::open(const Settings& settings, const CaptureTarget& target, i
   if (settings.mic) add(AudioSource::Mic, kMicSlot, 0);
   if (settings.system_sound) add(AudioSource::System, kSystemSlot, 0);
   if (settings.app_sound) {
-    const std::vector<ProcessEntry> procs = running_processes();
-    uint32_t pid = 0;
-    if (!settings.app_exe.empty()) {
-      pid = choose_app_pid(procs, settings.app_exe, playing_pids());
-    } else {
-      for (const ProcessEntry& p : procs)
-        if (target.pid != 0 && p.pid == target.pid) pid = target.pid;
-    }
-    if (pid)
-      add(AudioSource::App, kAppSlot, pid);
-    else
-      s.warnings |= AppNotRunning;
+    s.app_entries = clean_app_exes(settings.app_exes);
+    s.window_pid = target.pid;
+    s.app_done.assign(s.app_entries.size(), false);
+    s.app_wanted = !s.app_entries.empty();
+    if (s.app_wanted) s.start_apps(false);
   }
 
   // All sources open in parallel. Each thread shares ownership of everything it touches, so one stuck in the audio
   // stack can be left behind (detached) without blocking stop() or touching freed memory.
   s.open_deadline = GetTickCount64() + kOpenDeadlineMs;
   for (auto& src : s.sources) src->thread = std::thread([self = impl_, src] { self->run(*src); });
+  // Programs not running yet are looked for every few seconds while recording.
+  bool pending = false;
+  for (bool d : s.app_done) pending = pending || !d;
+  if (pending) {
+    s.app_polling = true;
+    s.poll_thread = std::thread([self = impl_] { self->poll(); });
+  }
 }
 
 HRESULT AudioCapture::wait_open() {
@@ -334,13 +426,29 @@ HRESULT AudioCapture::wait_open() {
       s.running = true;
     }
   }
-  return s.running ? S_OK : S_FALSE;
+  // A program that starts later still records, so with one to wait for the file gets its sound track.
+  return s.running || s.app_polling ? S_OK : S_FALSE;
 }
 
 void AudioCapture::stop() {
   Impl& s = *impl_;
+  {
+    std::lock_guard lock(s.app_mu);
+    s.app_stopping = true;  // from here on no source is added
+  }
   SetEvent(s.stop_event);
-  for (auto& src : s.sources) {
+  if (s.poll_thread.joinable()) {
+    if (WaitForSingleObject(s.poll_exited, kPollExitWaitMs) == WAIT_OBJECT_0)
+      s.poll_thread.join();
+    else
+      s.poll_thread.detach();  // stuck in the audio stack: it shares ownership of its state
+  }
+  std::vector<std::shared_ptr<Impl::Source>> all = s.sources;
+  {
+    std::lock_guard lock(s.app_mu);
+    all.insert(all.end(), s.late.begin(), s.late.end());
+  }
+  for (auto& src : all) {
     if (!src->thread.joinable()) continue;
     // Still opening (stop() before wait_open() finished), or given up on: it exits on its own if opening ever
     // returns, and never pumps.
@@ -351,7 +459,11 @@ void AudioCapture::stop() {
   }
 }
 
-uint32_t AudioCapture::warnings() const { return impl_->warnings; }
+uint32_t AudioCapture::warnings() const {
+  // Only when none of the chosen programs was running at any time of the recording.
+  const bool none = impl_->app_wanted && !impl_->app_found;
+  return impl_->warnings | (none ? uint32_t(AppNotRunning) : 0u);
+}
 AudioMixer& AudioCapture::mixer() { return impl_->mixer; }
 
 }  // namespace javil

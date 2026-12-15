@@ -32,7 +32,9 @@ struct Settings {
   VideoEncoder encoder = VideoEncoder::Gpu;
   std::wstring mic_device;  // empty: the Windows default microphone
   bool mic = false, app_sound = false, system_sound = false;
-  std::wstring app_exe;  // empty: the recorded window's app
+  // APPLICATION SOUND: the programs whose sound is recorded, lower-case exe file names, at most kMaxAppExes. The entry
+  // kRecordedWindowApp stands for the recorded window's own app. Empty: no programs (APPLICATION SOUND is off).
+  std::vector<std::wstring> app_exes{L"*"};
   std::array<Hotkey, kHotkeyActionCount> hotkeys{};
   ThemeId theme = ThemeId::Monochrome;
   std::wstring save_dir;  // empty: the default folder
@@ -94,7 +96,16 @@ bool save_settings(const std::wstring& ini_path, const Settings& s);
 // %APPDATA%\javil\settings.ini
 std::wstring settings_path();
 
-// Application sound and system sound are mutually exclusive: turning one on turns the other off.
+// The most programs APPLICATION SOUND records at once, and the entry that means "the recorded window's app". It is
+// '*' because no file name can hold one.
+inline constexpr size_t kMaxAppExes = 8;
+inline constexpr wchar_t kRecordedWindowApp[] = L"*";
+// `names` as app_exes holds them: trimmed, lower-case, empty and invalid entries (a path or a character no file name
+// can hold, other than the kRecordedWindowApp entry) dropped, duplicates removed, the first kMaxAppExes kept.
+std::vector<std::wstring> clean_app_exes(const std::vector<std::wstring>& names);
+
+// Application sound and system sound are mutually exclusive: turning one on turns the other off. Turning application
+// sound on with no programs chosen brings back the default choice, the recorded window's app.
 void set_app_sound(Settings& s, bool on);
 void set_system_sound(Settings& s, bool on);
 

@@ -27,7 +27,7 @@ std::wstring join_path(const std::wstring& dir, const std::wstring& name) {
 const wchar_t* warning_text(uint32_t bit) {
   switch (bit) {
     case MicBlocked: return L"Microphone blocked by Windows privacy settings. Recorded without it.";
-    case AppNotRunning: return L"Chosen app was not running. Recorded without its sound.";
+    case AppNotRunning: return L"Chosen programs were not running. Recorded without their sound.";
     case Hdr: return L"HDR is on for this screen. Colours may look washed out.";
     case DiskFull: return L"Disk full. Saved what fit.";
     case WindowClosed: return L"Window closed. Recording stopped.";

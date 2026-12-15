@@ -238,7 +238,15 @@ int run_record_headless(int argc, wchar_t** argv) {
     settings.mic = has_arg(argc, argv, L"--mic");
     settings.system_sound = has_arg(argc, argv, L"--system");
     settings.app_sound = app_arg || app_pid_arg;
-    settings.app_exe = app_arg ? app_arg : L"";
+    // --app may repeat, one program each; an empty name, or only --app-pid, means the recorded window's app.
+    std::vector<std::wstring> apps;
+    for (int i = 1; i + 1 < argc; ++i)
+      if (std::wcscmp(argv[i], L"--app") == 0) apps.push_back(argv[i + 1][0] ? argv[i + 1] : kRecordedWindowApp);
+    settings.app_exes = clean_app_exes(apps);
+    if (settings.app_exes.empty()) {
+      if (app_arg) return 1;  // names that cannot be file names
+      settings.app_exes = {kRecordedWindowApp};
+    }
   }
   uint32_t app_pid = 0;
   if (app_pid_arg) {

@@ -39,7 +39,8 @@ struct SettingsView {
   // isn't the default, so a changed setting is never hidden.
   bool advanced = false;
   PopupKind popup = PopupKind::None;
-  std::vector<std::wstring> popup_apps;  // apps playing sound when the picker opened
+  std::vector<std::wstring> popup_apps;    // the app picker's entries (see app_picker_entries), fixed while it is open
+  std::vector<std::wstring> popup_ticked;  // the ticked ones; stored in Settings::app_exes when it closes
   // The open list, taken when it opened (painting never asks the devices): its rows, the current choice's row (-1:
   // none) and a last, unselectable note line (NO CAMERA FOUND).
   std::vector<std::wstring> popup_rows;

@@ -342,8 +342,17 @@ the next control.
   the DRAW ON SCREEN key during video recordings (see [Drawing while recording](#drawing-while-recording)). Turn it off,
   for games for example, and recordings show no `[ DRAW ]`, the key is not taken and nothing extra is drawn. It
   applies from the next recording.
-- **Audio:** Microphone, Application Sound (one app's audio, by default the recorded window's app) and All System
-  Sounds. All are off by default. Everything is mixed into one AAC track.
+- **Audio:** Microphone, Application Sound (the audio of the programs you tick) and All System Sounds. All are off
+  by default. Everything is mixed into one AAC track.
+  The button next to Application Sound opens a list of programs with tick boxes: **RECORDED WINDOW'S APP** (ticked
+  by default), the programs playing sound right now, and any program you ticked earlier that is quiet at the moment.
+  Click a row or press Space to tick it; the list stays open. Enter, Esc or a click outside closes it, and the choice
+  is saved then. You can tick up to 8 programs; a 9th is refused with a note. The button shows **NO PROGRAMS**, the
+  program's name, or the first name and **+ N MORE**. Unticking everything turns Application Sound off. A program
+  that is not running when the recording starts is looked for every 2 seconds, and its sound is mixed in from the
+  moment it appears. A program that runs inside another ticked program's process tree is recorded once. If none of
+  the ticked programs runs during the whole recording, the notification says so. All System Sounds includes every
+  program, so it cannot be on together with Application Sound.
   The drop-down next to Microphone picks **DEFAULT MICROPHONE** (whatever Windows uses) or one microphone by name. If
   the chosen one is not there when you record, the default is used and the notification says so.
   **TEST** listens to the chosen microphone for 15 seconds (or until STOP) and shows its level on a bar that goes
@@ -482,7 +491,7 @@ alongside `javil.exe` (see `docs/gpu-test-checklist.md`).
 | `javil.exe --gif` | Records a GIF, as Alt+Shift+G does. Run again while recording, it stops the recording. |
 | `javil.exe --autostart` | Starts the tray without the intro, as Windows does at sign-in when Start with Windows is on. |
 | `javil.exe --record <region\|desktop\|window\|screen>` | Runs the picker and records, as a hotkey does. |
-| `javil.exe --record <mode> --target <spec> --seconds <n> --out <file.mp4> [--fps <n>] [--res <original\|2160\|1440\|1080\|720\|480>] [--quality <standard\|high\|max>] [--bitrate <mbps>] [--software] [--mic] [--system] [--app <exe>] [--app-pid <pid>]` | Records without the picker or any window. `<spec>` is `monitor:<i>`, `rect:<l>,<t>,<r>,<b>` or `window:<hex hwnd>`. `--quality` sets the bitrate for this run: standard, high or max are 15, 25 or 40 Mbps. `--bitrate <mbps>` sets it directly (5 to 100, in steps of 5). `--software` uses the CPU encoder for this run, as the CPU (SOFTWARE) setting does. Prints `saved=<path> out=<W>x<H> fps=<n> warnings=<hex> audio=<0\|1> encoder=<gpu\|cpu>` (the encoder that ran), or `failed hr=<hex> warnings=<hex>` (exit code 3); exit code 5 means Media Foundation is missing. |
+| `javil.exe --record <mode> --target <spec> --seconds <n> --out <file.mp4> [--fps <n>] [--res <original\|2160\|1440\|1080\|720\|480>] [--quality <standard\|high\|max>] [--bitrate <mbps>] [--software] [--mic] [--system] [--app <exe>]... [--app-pid <pid>]` | Records without the picker or any window. `--app <exe>` can be repeated to record several programs. `<spec>` is `monitor:<i>`, `rect:<l>,<t>,<r>,<b>` or `window:<hex hwnd>`. `--quality` sets the bitrate for this run: standard, high or max are 15, 25 or 40 Mbps. `--bitrate <mbps>` sets it directly (5 to 100, in steps of 5). `--software` uses the CPU encoder for this run, as the CPU (SOFTWARE) setting does. Prints `saved=<path> out=<W>x<H> fps=<n> warnings=<hex> audio=<0\|1> encoder=<gpu\|cpu>` (the encoder that ran), or `failed hr=<hex> warnings=<hex>` (exit code 3); exit code 5 means Media Foundation is missing. |
 | `javil.exe --record-gif <file.gif> --target rect:<l>,<t>,<r>,<b> --seconds <n> [--low]` | Records a GIF of that area without the editor and writes it at HIGH (or LOW). Prints `saved=<path> frames=<n> written=<n> out=<W>x<H> fps=<n> ...`, or `failed...` (exit code 3). |
 | `javil.exe --pick <mode> [--out <file>] [--capturable]` | Runs the picker only and prints what was picked. `--capturable` lets screenshots show the overlay. |
 | `javil.exe --render-test <file.png> --theme <key> --scale <f>` | Draws the widget sampler into a PNG. |

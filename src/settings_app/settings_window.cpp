@@ -104,7 +104,7 @@ int max_refresh_hz() {
 }
 
 void relayout(SettingsView& v) {
-  v.layout = settings_layout(v.fps_values, app_choice_label(v.s.app_exe, kPickerLabelChars).size(), v.open);
+  v.layout = settings_layout(v.fps_values, app_choices_label(v.s.app_exes, kPickerLabelChars).size(), v.open);
 }
 
 int max_scroll(const App& a) {
@@ -308,8 +308,16 @@ void sync_camera(App& a) {
   if (changed) redraw(a);
 }
 
+// The app picker closes: what is ticked is stored, in one save, and with nothing ticked APPLICATION SOUND is off.
+void finish_app_popup(App& a) {
+  if (!apply_app_choice(a.v.s, a.v.popup_ticked)) return;
+  relayout(a.v);
+  commit(a);
+}
+
 void close_popup(App& a) {
   if (a.v.popup == PopupKind::None) return;
+  if (a.v.popup == PopupKind::App) finish_app_popup(a);
   if (camera_popup(a.v.popup)) stop_camera(a);
   a.v.popup = PopupKind::None;
   a.v.popup_rows.clear();
@@ -317,6 +325,8 @@ void close_popup(App& a) {
   a.v.popup_selected = -1;
   a.v.popup_hover = -1;
   a.v.popup_top = 0;
+  a.v.popup_apps.clear();
+  a.v.popup_ticked.clear();
   a.list_mics.clear();
   a.list_cams.clear();
   a.list_sizes.clear();
@@ -350,10 +360,10 @@ void open_list(App& a, PopupKind kind) {
   a.list_sizes.clear();
   switch (kind) {
     case PopupKind::App:
-      v.popup_apps = apps_playing_sound();
-      rows = app_picker_rows(v.popup_apps);
-      if (v.popup_apps.empty()) note = kNoAppsNote;
-      sel = app_picker_selected(v.popup_apps, s.app_exe);
+      v.popup_ticked = s.app_exes;
+      v.popup_apps = app_picker_entries(apps_playing_sound(), v.popup_ticked);  // fixed while the popup is open
+      rows = app_picker_rows(v.popup_apps, v.popup_ticked);
+      if (v.popup_apps.size() == 1) note = kNoAppsNote;  // only the recorded window's app
       break;
     case PopupKind::Encoder:
       for (int i = 0; i < kEncoderCount; ++i) rows.emplace_back(encoder_label(VideoEncoder(i)));
@@ -432,13 +442,17 @@ void camera_tick(App& a) {
   sync_camera(a);
 }
 
-void pick_app(App& a, int row) {
-  const std::wstring exe = app_picker_choice(a.v.popup_apps, row);
-  close_popup(a);
-  if (exe == a.v.s.app_exe) return;
-  a.v.s.app_exe = exe;
-  relayout(a.v);
-  commit(a);
+// A click or Space on a row of the app picker: tick or untick it; the popup stays open. A 9th tick is refused.
+void toggle_app(App& a, int row) {
+  SettingsView& v = a.v;
+  if (row < 0 || size_t(row) >= v.popup_apps.size()) return;
+  const AppToggle t = app_picker_toggle(v.popup_ticked, v.popup_apps[size_t(row)]);
+  v.popup_ticked = t.ticked;
+  v.popup_rows = app_picker_rows(v.popup_apps, v.popup_ticked);
+  if (t.refused) v.popup_note = kMaxAppsNote;
+  else v.popup_note = v.popup_apps.size() == 1 ? kNoAppsNote : L"";
+  popup_show_row(v, row);
+  redraw(a);
 }
 
 void pick_encoder(App& a, int row) {
@@ -503,7 +517,7 @@ void pick_position(App& a, int row) {
 void pick_row(App& a, int row) {
   if (a.v.popup_rows.empty()) return close_popup(a);
   switch (a.v.popup) {
-    case PopupKind::App: pick_app(a, row); break;
+    case PopupKind::App: toggle_app(a, row); break;
     case PopupKind::Encoder: pick_encoder(a, row); break;
     case PopupKind::MicDevice: pick_mic(a, row); break;
     case PopupKind::Camera: pick_camera(a, row); break;
@@ -963,9 +977,11 @@ void on_keydown(App& a, UINT vk) {
         popup_show_row(a.v, a.v.popup_hover);
         redraw(a);
       }
-    } else if (vk == VK_RETURN || vk == VK_SPACE) {
+    } else if (vk == VK_SPACE || (vk == VK_RETURN && a.v.popup != PopupKind::App)) {
       if (rows > 0) pick_row(a, std::clamp(a.v.popup_hover, 0, rows - 1));
       else close_popup(a);
+    } else if (vk == VK_RETURN) {  // the app picker stays open for ticking: Enter is how it is closed
+      close_popup(a);
     } else if (vk == VK_ESCAPE || vk == VK_TAB) {
       close_popup(a);
     }

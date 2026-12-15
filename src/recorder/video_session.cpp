@@ -278,7 +278,7 @@ HRESULT VideoSession::start_replay(const CaptureTarget& window, const Settings& 
   s.folder = buffer_dir;
   Settings sound = settings;
   sound.app_sound = true;  // the game's own sound, by its pid
-  sound.app_exe = L"";
+  sound.app_exes = {kRecordedWindowApp};
   sound.system_sound = false;
   sound.mic = settings.replay_mic;
   video::EncoderTarget target;

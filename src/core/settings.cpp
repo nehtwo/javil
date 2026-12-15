@@ -120,9 +120,29 @@ Settings default_settings() {
   return s;
 }
 
+std::vector<std::wstring> clean_app_exes(const std::vector<std::wstring>& names) {
+  std::vector<std::wstring> out;
+  for (std::wstring n : names) {
+    const size_t a = n.find_first_not_of(L" \t");
+    if (a == std::wstring::npos) continue;
+    n = n.substr(a, n.find_last_not_of(L" \t") - a + 1);
+    if (n != kRecordedWindowApp) {
+      if (n.size() > 255 || n.find_first_of(L"\\/:*?\"<>|") != std::wstring::npos) continue;
+      CharLowerBuffW(n.data(), DWORD(n.size()));
+    }
+    if (std::find(out.begin(), out.end(), n) != out.end()) continue;
+    out.push_back(std::move(n));
+    if (out.size() == kMaxAppExes) break;
+  }
+  return out;
+}
+
 void set_app_sound(Settings& s, bool on) {
   s.app_sound = on;
-  if (on) s.system_sound = false;
+  if (on) {
+    s.system_sound = false;
+    if (s.app_exes.empty()) s.app_exes = {kRecordedWindowApp};
+  }
 }
 
 void set_system_sound(Settings& s, bool on) {
@@ -270,7 +290,12 @@ Settings load_settings(const std::wstring& p) {
   s.app_sound = read_bool(p, L"audio", L"application", s.app_sound);
   s.system_sound = read_bool(p, L"audio", L"system", s.system_sound);
   if (s.app_sound && s.system_sound) s.app_sound = false;  // mutually exclusive: keep system
-  if (auto v = read_raw(p, L"audio", L"app_exe")) s.app_exe = *v;
+  if (auto v = read_raw(p, L"audio", L"app_exes")) {
+    s.app_exes = clean_app_exes(split_paths(*v));
+  } else if (auto old = read_raw(p, L"audio", L"app_exe")) {  // the one-app key of older versions
+    s.app_exes = old->empty() ? std::vector<std::wstring>{kRecordedWindowApp} : clean_app_exes({*old});
+  }
+  if (s.app_exes.empty()) s.app_sound = false;
   if (auto v = read_raw(p, L"audio", L"mic_device")) s.mic_device = *v;
 
   for (size_t i = 0; i < (size_t)kHotkeyActionCount; ++i) {
@@ -373,7 +398,8 @@ bool save_settings(const std::wstring& p, const Settings& s) {
   w(L"audio", L"microphone", b(s.mic));
   w(L"audio", L"application", b(s.app_sound));
   w(L"audio", L"system", b(s.system_sound));
-  w(L"audio", L"app_exe", s.app_exe);
+  w(L"audio", L"app_exes", join_paths(s.app_exes));
+  WritePrivateProfileStringW(L"audio", L"app_exe", nullptr, p.c_str());  // the old key, if any
   w(L"audio", L"mic_device", s.mic_device);
 
   for (size_t i = 0; i < (size_t)kHotkeyActionCount; ++i) w(L"keys", kKeyNames[i], hotkey_to_string(s.hotkeys[i]));

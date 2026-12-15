@@ -147,6 +147,98 @@ TEST(mix_choose_app_pid) {
 TEST(saved_body_audio_failed) {
   SavedInfo i{L"a.mp4", 1000, 2048, AudioFailed | AppNotRunning, 1920, 1080, 60};
   CHECK(saved_body(i) == L"a.mp4 ... 00:01 ... 2 KB\n"
-                         L"Chosen app was not running. Recorded without its sound.\n"
+                         L"Chosen programs were not running. Recorded without their sound.\n"
                          L"Sound could not be recorded. Saved without it.");
+}
+
+// A source that joins late: silence before its first frame, its sound where its timestamps put it, and the sources
+// already running are not disturbed.
+TEST(mix_source_joining_late) {
+  AudioMixer m(3);
+  std::vector<float> a(2 * 480, 0.25f), b(2 * 100, 0.5f), out;
+  m.push(0, 0, a.data(), 480);
+  CHECK_EQ(m.pull(300, out), 300u);  // the timeline has moved on before source 1 shows up
+  CHECK(out[0] == 0.25f);
+  m.push(0, 480, a.data(), 480);
+  m.push(1, 400, b.data(), 100);  // late: its first frame lands at 400, inside what is still to be pulled
+  CHECK_EQ(m.pull(960, out), 660u);
+  CHECK(out[0] == 0.25f);                // frame 300: source 0 alone (index 0 of this pull)
+  CHECK(out[2 * (399 - 300)] == 0.25f);  // frame 399: still source 0 alone
+  CHECK(out[2 * (400 - 300)] == 0.75f);  // frame 400: both
+  CHECK(out[2 * (499 - 300)] == 0.75f);
+  CHECK(out[2 * (500 - 300)] == 0.25f);  // frame 500: source 1 ended
+  // Frames a late source stamps before the position are dropped, not shifted.
+  m.push(2, 900, b.data(), 100);
+  CHECK_EQ(m.pull(1000, out), 40u);
+  CHECK(out[0] == 0.5f && out[2 * 39] == 0.5f);  // only frames 960-999 of its 900-999 were still wanted
+}
+
+namespace {
+std::vector<ProcessEntry> tree() {
+  return {{100, 1, L"game.exe"},  {101, 100, L"game.exe"}, {102, 101, L"helper.exe"},
+          {200, 1, L"spotify.exe"}, {300, 1, L"vlc.exe"},  {400, 1, L"chrome.exe"}, {401, 400, L"chrome.exe"}};
+}
+}  // namespace
+
+TEST(plan_app_sources_resolves_each_entry) {
+  const auto p = plan_app_sources({L"*", L"spotify.exe", L"vlc.exe"}, 100, tree(), {}, {}, {false, false, false});
+  CHECK_EQ(p.open.size(), 3u);
+  CHECK(p.open[0].entry == 0 && p.open[0].pid == 100u);  // the recorded window's app: the target pid
+  CHECK(p.open[1].entry == 1 && p.open[1].pid == 200u);
+  CHECK(p.open[2].entry == 2 && p.open[2].pid == 300u);
+  CHECK(p.covered.empty());
+}
+
+TEST(plan_app_sources_not_running_stays_pending) {
+  const auto p = plan_app_sources({L"nope.exe", L"*"}, 0, tree(), {}, {}, {false, false});
+  CHECK(p.open.empty() && p.covered.empty());  // neither is running: both are tried again later
+  const auto q = plan_app_sources({L"*"}, 4242, tree(), {}, {}, {false});  // a window pid that is not a process
+  CHECK(q.open.empty());
+}
+
+TEST(plan_app_sources_dedupes_same_pid_and_trees) {
+  // The window's app is the game, and the user also ticked game.exe: one source.
+  auto p = plan_app_sources({L"*", L"game.exe"}, 100, tree(), {}, {}, {false, false});
+  CHECK_EQ(p.open.size(), 1u);
+  CHECK(p.open[0].pid == 100u);
+  CHECK((p.covered == std::vector<size_t>{1}));
+  // helper.exe (pid 102) lives in the game's process tree, which process loopback records whole.
+  p = plan_app_sources({L"helper.exe", L"game.exe"}, 0, tree(), {}, {}, {false, false});
+  CHECK_EQ(p.open.size(), 1u);
+  CHECK(p.open[0].entry == 1 && p.open[0].pid == 100u);
+  CHECK((p.covered == std::vector<size_t>{0}));
+  // chrome.exe: the root of its tree is chosen (401's parent is a match).
+  p = plan_app_sources({L"chrome.exe"}, 0, tree(), {}, {}, {false});
+  CHECK(p.open.size() == 1 && p.open[0].pid == 400u);
+}
+
+TEST(plan_app_sources_late_starters) {
+  // At the start only spotify was running.
+  std::vector<ProcessEntry> procs{{200, 1, L"spotify.exe"}};
+  std::vector<bool> done{false, false};
+  auto p = plan_app_sources({L"spotify.exe", L"vlc.exe"}, 0, procs, {}, {}, done);
+  CHECK(p.open.size() == 1 && p.open[0].entry == 0);
+  done[0] = true;
+  std::vector<uint32_t> captured{200};
+  // Later vlc starts; spotify is done and not asked again.
+  procs.push_back({300, 1, L"vlc.exe"});
+  p = plan_app_sources({L"spotify.exe", L"vlc.exe"}, 0, procs, {}, captured, done);
+  CHECK(p.open.size() == 1 && p.open[0].entry == 1 && p.open[0].pid == 300u);
+  CHECK(p.covered.empty());
+  done[1] = true;
+  captured.push_back(300);
+  p = plan_app_sources({L"spotify.exe", L"vlc.exe"}, 0, procs, {}, captured, done);
+  CHECK(p.open.empty() && p.covered.empty());  // nothing left to poll for
+}
+
+TEST(plan_app_sources_late_child_of_captured_tree) {
+  // game is captured (pid 100); a program that turns out to be inside its tree is covered, not recorded twice.
+  std::vector<uint32_t> captured{100};
+  auto p = plan_app_sources({L"game.exe", L"helper.exe"}, 0, tree(), {}, captured, {true, false});
+  CHECK(p.open.empty());
+  CHECK((p.covered == std::vector<size_t>{1}));
+  // A new program that is the PARENT of a captured one would record it twice: skipped too.
+  p = plan_app_sources({L"helper.exe", L"game.exe"}, 0, tree(), {}, {102}, {true, false});
+  CHECK(p.open.empty());
+  CHECK((p.covered == std::vector<size_t>{1}));
 }
