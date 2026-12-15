@@ -380,7 +380,7 @@ std::optional<TrayEvent> apply(Tray& t, const TrayAction& a) {
         } else if constexpr (std::is_same_v<T, SetTooltip>) {
           set_tooltip(t, x.text);
         } else if constexpr (std::is_same_v<T, NotifyReplaySaved>) {
-          show_balloon(t, replay_saved_title(), saved_body(x.info), x.info.path);  // the child played the chime
+          show_balloon(t, replay_saved_title(), saved_body(x.info), x.info.path);  // the child played the sound
         } else if constexpr (std::is_same_v<T, NotifyNoReplay>) {
           show_balloon(t, no_replay_title(), no_replay_body(t.settings.replay, x.nothing_buffered), L"");
         } else if constexpr (std::is_same_v<T, NotifyReplayFailed>) {

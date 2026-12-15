@@ -5,7 +5,6 @@
 // IPC window's, and the capture items' Closed events. The tray is optional: without it (not running, Hello refused,
 // or gone mid-recording) the clip is still recorded and saved, and [ STOP ] or the source ending stops it.
 #include <windows.h>
-#include <mmsystem.h>
 #include <objbase.h>
 
 #include <cwchar>
@@ -222,7 +221,10 @@ int record(CaptureMode initial, TrayLink& link) {
 
   // The start sound plays to its end before the capture and the audio start, so it is never in the recording (even
   // with ALL SYSTEM SOUNDS). 0: off.
-  play_sound_sync(Sound::RecordStart, settings.sound_record_start);
+  if (settings.sound_record_start > 0) {
+    play_sound_sync(Sound::RecordStart, settings.sound_record_start);
+    Sleep(40);  // and a short pause: the tail of the sound is out of the speakers before the capture opens
+  }
   LARGE_INTEGER qpc_start{};
   QueryPerformanceCounter(&qpc_start);
   const HRESULT hr = session.start(*target, settings, path, qpc_start.QuadPart, settings.camera ? &camera : nullptr);

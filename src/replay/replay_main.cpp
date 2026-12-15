@@ -8,7 +8,6 @@
 #include <dwmapi.h>
 #include <mfapi.h>
 #include <mferror.h>
-#include <mmsystem.h>
 #include <objbase.h>
 
 #include <cwchar>
@@ -236,7 +235,8 @@ class Saver {
     wait();
     busy_ = false;
     ResetEvent(done_);
-    if (outcome_.msg.ok && sound_volume_ > 0) sounds_.emplace_back([v = sound_volume_] { play_sound_sync(Sound::ReplaySaved, v); });
+    if (outcome_.msg.ok && sound_volume_ > 0)
+      sounds_.emplace_back([v = sound_volume_] { play_sound_sync(Sound::ReplaySaved, v); });
     return outcome_;
   }
   // Waits for a running save to finish.

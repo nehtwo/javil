@@ -52,11 +52,27 @@ TEST(sounds_have_the_designed_lengths) {
   }
 }
 
-TEST(sounds_peak_is_about_minus_six_db_and_never_clips) {
+TEST(sounds_peak_is_at_most_minus_six_db_and_never_clips) {
   for (Sound k : kAll) {
     const int p = peak_of(synth_sound(k, kRate, 1.0f));
-    CHECK(p <= 32767);
-    CHECK(p >= 15500 && p <= 17000);  // 0.5 of full scale
+    CHECK(p <= 16400);  // 0.5 of full scale
+    CHECK(p >= 4000);
+  }
+}
+
+TEST(sounds_have_a_similar_rms_and_no_dc_offset) {
+  for (Sound k : kAll) {
+    const auto s = synth_sound(k, kRate, 1.0f);
+    double sum = 0.0, sq = 0.0;
+    for (size_t i = 0; i < s.size(); i += 2) {
+      sum += s[i];
+      sq += double(s[i]) * s[i];
+    }
+    const double n = double(s.size() / 2), mean = sum / n, rms = std::sqrt(sq / n);
+    CHECK(std::abs(mean) < 0.01 * 32767.0);  // centred: no thump at note edges
+    CHECK(rms < 0.2 * 32767.0);
+    // About -15 dBFS for the tones and the whirrs; the shutter is mostly silence, so its peak limit comes first.
+    if (k != Sound::Screenshot) CHECK(rms > 0.15 * 32767.0);
   }
 }
 

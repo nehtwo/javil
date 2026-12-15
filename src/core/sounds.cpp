@@ -8,7 +8,8 @@ namespace javil {
 
 namespace {
 
-constexpr double kPeak = 0.5;  // of full scale at volume 1: -6 dBFS
+constexpr double kPeak = 0.5;  // of full scale at volume 1: -6 dBFS, the most any sound reaches
+constexpr double kRms = 0.18;  // the level (-15 dBFS) the sounds are brought to, so a ding and a click feel alike
 
 using Buf = std::vector<double>;
 
@@ -37,7 +38,7 @@ void add_tone(Buf& buf, int rate, const Tone& n) {
     if (n.tau > 0.0) env *= std::exp(-t / n.tau);
     if (n.dur - t < release) env *= std::max(0.0, (n.dur - t) / release);
     if (n.ripple_hz > 0.0) env *= std::fmod(t * n.ripple_hz, 1.0) < 0.5 ? 1.0 : 1.0 - n.ripple_depth;
-    buf[i] += n.amp * env * (phase < n.duty ? 1.0 : -1.0);
+    buf[i] += n.amp * env * (phase < n.duty ? 2.0 * (1.0 - n.duty) : -2.0 * n.duty);  // zero mean
   }
 }
 
@@ -63,18 +64,20 @@ void add_click(Buf& buf, int rate, double t0, double dur, double amp, double tau
   }
 }
 
-// Mono mix -> 8-bit steps -> peak at -6 dBFS * volume -> duplicated to both channels.
+// Mono mix -> 8-bit steps -> RMS of kRms (peak never above kPeak) * volume -> duplicated to both channels.
 std::vector<int16_t> finish(const Buf& mono, double volume) {
   std::vector<int16_t> out(mono.size() * 2, 0);
   if (volume <= 0.0) return out;
   Buf crushed(mono.size());
-  double peak = 0.0;
+  double peak = 0.0, sum = 0.0;
   for (size_t i = 0; i < mono.size(); ++i) {
     crushed[i] = std::round(mono[i] * 127.0) / 127.0;
     peak = std::max(peak, std::abs(crushed[i]));
+    sum += crushed[i] * crushed[i];
   }
   if (peak <= 0.0) return out;
-  const double scale = volume * kPeak * 32767.0 / peak;
+  const double rms = std::sqrt(sum / double(mono.size()));
+  const double scale = volume * std::min(kPeak / peak, kRms / rms) * 32767.0;
   for (size_t i = 0; i < mono.size(); ++i) {
     const auto v = int16_t(std::clamp(std::lround(crushed[i] * scale), -32767L, 32767L));
     out[i * 2] = out[i * 2 + 1] = v;

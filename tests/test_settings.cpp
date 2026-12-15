@@ -409,9 +409,8 @@ TEST(settings_sounds_migrate_the_old_chime) {
   javil_test::write_file(tmp, L"[general]\nchime=1\nchime_volume=30\n[sounds]\nrecord_stop=20\n");
   CHECK_EQ(load_settings(tmp).sound_record_stop, 20);  // the new key wins
   // Saving drops the old keys, and the migrated value stays.
-  auto s = load_settings(tmp);
   javil_test::write_file(tmp, L"[general]\nchime=1\nchime_volume=30\n");
-  s = load_settings(tmp);
+  auto s = load_settings(tmp);
   CHECK(save_settings(tmp, s));
   wchar_t buf[16] = L"";
   GetPrivateProfileStringW(L"general", L"chime", L"gone", buf, 16, tmp.c_str());

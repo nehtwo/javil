@@ -9,6 +9,7 @@ namespace javil {
 
 namespace {
 constexpr int kRate = 48000;
+constexpr size_t kSlots = 8;
 
 std::vector<uint8_t> wav_for(Sound sound, int volume) {
   return make_wav(synth_sound(sound, kRate, float(volume) / 100.0f), kRate);
@@ -22,9 +23,15 @@ void play_sound_sync(Sound sound, int volume) {
 }
 
 void play_sound_async(Sound sound, int volume) {
-  static std::vector<uint8_t> wav;  // must outlive the playback: replaced only after it was stopped
+  // SND_ASYNC reads the memory until the sound ends, and a purge only asks it to stop. So the buffers are never
+  // freed (they are leaked on purpose, so nothing is destroyed at exit under a playing sound) and a slot is reused
+  // only after kSlots newer plays, each of which purged the one before it.
+  static std::vector<uint8_t>* const slots = new std::vector<uint8_t>[kSlots];
+  static size_t next = 0;
   PlaySoundW(nullptr, nullptr, SND_PURGE);
   if (volume <= 0) return;
+  std::vector<uint8_t>& wav = slots[next];
+  next = (next + 1) % kSlots;
   wav = wav_for(sound, volume);
   PlaySoundW(reinterpret_cast<LPCWSTR>(wav.data()), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
 }
