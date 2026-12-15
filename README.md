@@ -351,9 +351,13 @@ Open Settings from the tray menu (or launch `javil.exe` a second time). Changes 
   art, an Annunciation woodcut, is dithered in the theme's own colours, so it changes with the theme.
 - **Save to:** the folder for clips.
 - **Start with Windows:** off by default.
-- **Save chime:** a short synthesised chime when a clip is saved. Off by default. It plays after recording has
-  stopped, so it is never in the video. While it is on, a volume slider sets its loudness (default 60 of 100); the
-  new volume is saved when you let go of the slider.
+- **Sounds:** short 90s PC style sounds, generated in code (no audio files), so you know what happened without
+  looking. RECORD START and RECORD STOP are a bright two note ding, rising and then the same ding lower and falling.
+  REPLAY SAVED is a small rising jingle. SCREENSHOT is a camera shutter. GIF is a click and a film wind whirr when
+  the recording starts, and the same in reverse when it stops. Each has its own slider from OFF (0) to 100 in steps
+  of 10, default 60, and you hear the sound when you let go of the slider or step it with the arrow keys. The start
+  sound finishes before the recording begins and the stop sound plays after the file is saved, so neither is in the
+  video, even with ALL SYSTEM SOUNDS. If you had turned on the old save chime, its volume becomes RECORD STOP.
 - **Encoder:** hidden until you click **[ ADVANCED ]** under the cards, so it isn't changed by accident. Its
   drop-down has GPU (HARDWARE), the default, and CPU (SOFTWARE). GPU uses the graphics card's H.264 encoder (NVENC on
   NVIDIA, AMF on AMD, Quick Sync on Intel) and switches to the software encoder by itself if the card refuses. CPU

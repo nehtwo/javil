@@ -37,7 +37,7 @@ set(JAVIL_CORE_SOURCES
   src/core/picker_logic.cpp
   src/core/video_logic.cpp
   src/core/audio_mix.cpp
-  src/core/chime.cpp
+  src/core/sounds.cpp
   src/core/session_logic.cpp
   src/core/backdrop.cpp
   src/core/wordmark.cpp
@@ -85,6 +85,7 @@ add_executable(javil WIN32
   src/tray/game_watch.cpp
   src/ui/gfx.cpp
   src/ui/widgets.cpp
+  src/ui/sound_player.cpp
   src/ui/render_test.cpp
   src/settings_app/settings_window.cpp
   src/settings_app/settings_view.cpp
@@ -161,7 +162,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_picker_logic.cpp
   tests/test_video_logic.cpp
   tests/test_audio_mix.cpp
-  tests/test_chime.cpp
+  tests/test_sounds.cpp
   tests/test_session_logic.cpp
   tests/test_backdrop.cpp
   tests/test_wordmark.cpp

@@ -127,6 +127,36 @@ void set_system_sound(Settings& s, bool on) {
   if (on) s.app_sound = false;
 }
 
+int& sound_slider_volume(Settings& s, int slider) {
+  switch (slider) {
+    case 0: return s.sound_record_start;
+    case 1: return s.sound_record_stop;
+    case 2: return s.sound_replay_saved;
+    case 3: return s.sound_screenshot;
+    default: return s.sound_gif;
+  }
+}
+
+Sound sound_slider_sound(int slider) {
+  constexpr Sound k[kSoundSliderCount] = {Sound::RecordStart, Sound::RecordStop, Sound::ReplaySaved, Sound::Screenshot,
+                                          Sound::GifStart};
+  return k[std::clamp(slider, 0, kSoundSliderCount - 1)];
+}
+
+int sound_volume_for(const Settings& s, Sound sound) {
+  switch (sound) {
+    case Sound::RecordStart: return s.sound_record_start;
+    case Sound::RecordStop: return s.sound_record_stop;
+    case Sound::ReplaySaved: return s.sound_replay_saved;
+    case Sound::Screenshot: return s.sound_screenshot;
+    case Sound::GifStart:
+    case Sound::GifStop: return s.sound_gif;
+  }
+  return 0;
+}
+
+int clamp_sound_volume(int v) { return std::clamp((std::clamp(v, 0, 100) + 5) / 10 * 10, 0, 100); }
+
 int clamp_bitrate_mbps(int mbps) {
   const int snapped = int(std::lround(double(mbps) / kBitrateStepMbps)) * kBitrateStepMbps;
   return std::clamp(snapped, kBitrateMinMbps, kBitrateMaxMbps);
@@ -265,9 +295,18 @@ Settings load_settings(const std::wstring& p) {
   }
   if (auto v = read_raw(p, L"general", L"save_dir")) s.save_dir = *v;
   s.start_with_windows = read_bool(p, L"general", L"start_with_windows", s.start_with_windows);
-  s.chime = read_bool(p, L"general", L"chime", s.chime);
-  if (auto v = read_raw(p, L"general", L"chime_volume")) {
-    if (auto n = parse_int(*v)) s.chime_volume = std::clamp(*n, 0, 100);
+  // Sounds. An ini from before them had a save chime: its volume becomes RECORD STOP's, when it was on.
+  if (read_bool(p, L"general", L"chime", false)) {
+    int old = 60;
+    if (auto v = read_raw(p, L"general", L"chime_volume"))
+      if (auto n = parse_int(*v)) old = clamp_sound_volume(*n);
+    s.sound_record_stop = old;
+  }
+  static constexpr const wchar_t* kSoundKeys[kSoundSliderCount] = {L"record_start", L"record_stop", L"replay_saved",
+                                                                   L"screenshot", L"gif"};
+  for (int i = 0; i < kSoundSliderCount; ++i) {
+    if (auto v = read_raw(p, L"sounds", kSoundKeys[i]))
+      if (auto n = parse_int(*v)) sound_slider_volume(s, i) = clamp_sound_volume(*n);
   }
 
   s.camera = read_bool(p, L"camera", L"enabled", s.camera);
@@ -333,8 +372,13 @@ bool save_settings(const std::wstring& p, const Settings& s) {
   w(L"general", L"theme", std::wstring(theme_key(s.theme)));
   w(L"general", L"save_dir", s.save_dir);
   w(L"general", L"start_with_windows", b(s.start_with_windows));
-  w(L"general", L"chime", b(s.chime));
-  w(L"general", L"chime_volume", std::to_wstring(std::clamp(s.chime_volume, 0, 100)));
+  WritePrivateProfileStringW(L"general", L"chime", nullptr, p.c_str());  // the old keys, if any
+  WritePrivateProfileStringW(L"general", L"chime_volume", nullptr, p.c_str());
+  static constexpr const wchar_t* kSoundKeys[kSoundSliderCount] = {L"record_start", L"record_stop", L"replay_saved",
+                                                                   L"screenshot", L"gif"};
+  const int vols[kSoundSliderCount] = {s.sound_record_start, s.sound_record_stop, s.sound_replay_saved,
+                                       s.sound_screenshot, s.sound_gif};
+  for (int i = 0; i < kSoundSliderCount; ++i) w(L"sounds", kSoundKeys[i], std::to_wstring(clamp_sound_volume(vols[i])));
 
   w(L"camera", L"enabled", b(s.camera));
   w(L"camera", L"device", s.camera_device);

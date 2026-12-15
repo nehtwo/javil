@@ -17,7 +17,6 @@
 #include <utility>
 #include <vector>
 
-#include "core/chime.h"
 #include "core/format.h"
 #include "core/ipc.h"
 #include "core/picker_logic.h"
@@ -31,6 +30,7 @@
 #include "recorder/video_session.h"
 #include "replay/joiner.h"
 #include "replay/ring_stream.h"
+#include "ui/sound_player.h"
 
 namespace javil {
 
@@ -154,7 +154,7 @@ struct SaveJob {
   std::wstring save_dir;  // Settings' save folder (empty: the default one)
   int minutes = 0;
   EncodeChoice choice{{0, 0}, 0};
-  int chime_volume = 0;  // a chime after a good save; 0: none
+  int sound_volume = 0;  // the replay-saved sound after a good save; 0: none
 };
 
 struct SaveOutcome {
@@ -202,22 +202,15 @@ SaveOutcome save_clip(const SaveJob& job) {
   return o;
 }
 
-// The save chime, played while the result goes to the tray. The buffer's sound is the game's process (and the mic only
-// with MIC IN REPLAYS), so the chime is not in it. winmm.dll is delay-loaded: only this loads it.
-void play_chime(int volume) {
-  const std::vector<uint8_t> wav = make_wav(synth_chime(48000, float(volume) / 100.0f), 48000);
-  PlaySoundW(reinterpret_cast<LPCWSTR>(wav.data()), nullptr, SND_MEMORY | SND_SYNC | SND_NODEFAULT);
-}
-
 // One save at a time on its own thread; done() is signalled when its outcome is ready, and the thread ends right after.
-// The chime of a good save plays on a thread of its own (take() starts it), so it never holds up the next save; the
-// destructor waits for every chime, so the process never exits mid-chime.
+// The sound of a good save plays on a thread of its own (take() starts it), so it never holds up the next save; the
+// destructor waits for every sound, so the process never exits mid-sound.
 class Saver {
  public:
   Saver() = default;
   ~Saver() {
     wait();
-    for (std::thread& t : chimes_) t.join();
+    for (std::thread& t : sounds_) t.join();
     if (done_) CloseHandle(done_);
   }
   Saver(const Saver&) = delete;
@@ -230,7 +223,7 @@ class Saver {
     wait();
     ResetEvent(done_);
     busy_ = true;
-    chime_volume_ = job.chime_volume;
+    sound_volume_ = job.sound_volume;
     thread_ = std::thread([this, job = std::move(job)] {
       const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
       outcome_ = save_clip(job);
@@ -238,12 +231,12 @@ class Saver {
       SetEvent(done_);  // outcome_ is not touched again
     });
   }
-  // After done() is signalled (or wait()): the outcome. A good save's chime starts here.
+  // After done() is signalled (or wait()): the outcome. A good save's sound starts here.
   SaveOutcome take() {
     wait();
     busy_ = false;
     ResetEvent(done_);
-    if (outcome_.msg.ok && chime_volume_ > 0) chimes_.emplace_back([v = chime_volume_] { play_chime(v); });
+    if (outcome_.msg.ok && sound_volume_ > 0) sounds_.emplace_back([v = sound_volume_] { play_sound_sync(Sound::ReplaySaved, v); });
     return outcome_;
   }
   // Waits for a running save to finish.
@@ -254,9 +247,9 @@ class Saver {
  private:
   HANDLE done_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   std::thread thread_;
-  std::vector<std::thread> chimes_;  // joined by the destructor
+  std::vector<std::thread> sounds_;  // joined by the destructor
   bool busy_ = false;     // the loop's thread only
-  int chime_volume_ = 0;  // of the running save
+  int sound_volume_ = 0;  // of the running save
   SaveOutcome outcome_;   // written by the worker before done_ is set
 };
 
@@ -318,8 +311,8 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
         res.save = o;
       }
     };
-    const int chime = a.link && settings.chime ? settings.chime_volume : 0;  // never in test mode
-    const SaveJob job_base{ring.Get(), a.buffer, a.out, settings.save_dir, minutes, session.choice(), chime};
+    const int sound = a.link ? settings.sound_replay_saved : 0;  // never in test mode
+    const SaveJob job_base{ring.Get(), a.buffer, a.out, settings.save_dir, minutes, session.choice(), sound};
 
     const HANDLE waits[] = {game, session.ended_event(), session.window_lost_event(), saver.done()};
     bool framed = false, save_asked = false;

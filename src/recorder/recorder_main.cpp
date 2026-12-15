@@ -1,5 +1,5 @@
 // The recorder process (javil.exe --record <mode>): picker -> VideoSession (video, sound, webcam) -> border and
-// control bar -> stop -> optional save chime -> result to the tray, which shows the balloon once this process exits.
+// control bar -> stop -> result to the tray, which shows the balloon once this process exits.
 //
 // One STA UI thread owns every window and pumps messages for the whole session: the picker's, the session UI's, the
 // IPC window's, and the capture items' Closed events. The tray is optional: without it (not running, Hello refused,
@@ -13,7 +13,6 @@
 #include <string>
 #include <vector>
 
-#include "core/chime.h"
 #include "core/format.h"
 #include "core/ipc.h"
 #include "core/session_logic.h"
@@ -23,6 +22,7 @@
 #include "recorder/recorder_main.h"
 #include "recorder/session_ui.h"
 #include "recorder/video_session.h"
+#include "ui/sound_player.h"
 
 namespace javil {
 
@@ -111,14 +111,6 @@ uint64_t file_size(const std::wstring& path) {
   WIN32_FILE_ATTRIBUTE_DATA a{};
   if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a)) return 0;
   return (uint64_t(a.nFileSizeHigh) << 32) | a.nFileSizeLow;
-}
-
-// Only after the file is finalized (and the result sent), so it can never be in the recording. winmm.dll is
-// delay-loaded: this is the only thing that loads it, and only in the recorder.
-void play_chime(int volume) {
-  if (volume <= 0) return;
-  const std::vector<uint8_t> wav = make_wav(synth_chime(48000, float(volume) / 100.0f), 48000);
-  PlaySoundW(reinterpret_cast<LPCWSTR>(wav.data()), nullptr, SND_MEMORY | SND_SYNC | SND_NODEFAULT);
 }
 
 // Pumps messages until Stop ([ STOP ], WM_JAVIL_STOP) or the source ends (window closed, monitor lost, disk full,
@@ -215,12 +207,12 @@ int record(CaptureMode initial, TrayLink& link) {
       rc = 5;
       return;
     }
-    // The result first, so the tray never waits on the chime; the tray shows the balloon when this process exits.
+    // The result first, so the tray never waits on the stop sound; the tray shows the balloon when this process exits.
     link.send_result(saved_result(path, warnings, session.duration_ms(), file_size(path), session.choice()));
   };
   EndSessionWindow end_session([&] {
                                  g_stop.requested = true;
-                                 ending = true;  // no chime while Windows signs out or shuts down
+                                 ending = true;  // no stop sound while Windows signs out or shuts down
                                },
                                [&] {
                                  g_stop.requested = true;  // so wait_for_stop returns once this has run
@@ -228,6 +220,9 @@ int record(CaptureMode initial, TrayLink& link) {
                                  finish();
                                });
 
+  // The start sound plays to its end before the capture and the audio start, so it is never in the recording (even
+  // with ALL SYSTEM SOUNDS). 0: off.
+  play_sound_sync(Sound::RecordStart, settings.sound_record_start);
   LARGE_INTEGER qpc_start{};
   QueryPerformanceCounter(&qpc_start);
   const HRESULT hr = session.start(*target, settings, path, qpc_start.QuadPart, settings.camera ? &camera : nullptr);
@@ -250,9 +245,10 @@ int record(CaptureMode initial, TrayLink& link) {
 
   wait_for_stop(session, settings.camera ? &camera : nullptr);
   finish();
-  camera.stop();  // light off before the chime
+  camera.stop();  // light off before the stop sound
   end_session.done();
-  if (rc == 0 && settings.chime && !ending) play_chime(settings.chime_volume);
+  // Only after the file is finalized (and the result sent), so it can never be in the recording.
+  if (rc == 0 && !ending) play_sound_sync(Sound::RecordStop, settings.sound_record_stop);
   return rc;
 }
 

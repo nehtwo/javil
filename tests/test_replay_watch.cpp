@@ -126,8 +126,8 @@ TEST(replay_watch_settings_the_replay_reads) {
   CHECK(changed([](Settings& s) { s.resolution = ResolutionCap::P720; }));
   CHECK(changed([](Settings& s) { s.mic_device = L"device"; }));
   CHECK(changed([](Settings& s) { s.save_dir = L"X:\\clips"; }));
-  CHECK(changed([](Settings& s) { s.chime = !s.chime; }));
-  CHECK(changed([](Settings& s) { s.chime_volume = 5; }));
+  CHECK(changed([](Settings& s) { s.sound_replay_saved = 20; }));
+  CHECK(!changed([](Settings& s) { s.sound_record_stop = 20; }));  // read by recordings only
   // Read by recordings only, or by the tray: no restart.
   CHECK(!changed([](Settings& s) { s.replay = !s.replay; }));
   CHECK(!changed([](Settings& s) { s.mic = !s.mic; }));

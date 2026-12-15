@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "core/hotkey.h"
+#include "core/sounds.h"
 #include "core/theme.h"
 
 namespace javil {
@@ -35,8 +36,9 @@ struct Settings {
   std::array<Hotkey, kHotkeyActionCount> hotkeys{};
   ThemeId theme = ThemeId::Monochrome;
   std::wstring save_dir;  // empty: the default folder
-  bool start_with_windows = false, chime = false;
-  int chime_volume = 60;  // 0-100
+  bool start_with_windows = false;
+  // Volume of each action sound, 0-100 in steps of 10; 0 is off. GIF covers both the start and the end sound.
+  int sound_record_start = 60, sound_record_stop = 60, sound_replay_saved = 60, sound_screenshot = 60, sound_gif = 60;
   bool drawing = true;  // drawing while recording as a whole: [ DRAW ], the DRAW key, the overlay and the marks
   bool camera = false;
   std::wstring camera_device, camera_name;  // empty device: the first camera found
@@ -54,6 +56,14 @@ struct Settings {
 Settings default_settings();
 // "original", "2160", "1440", "1080", "720", "480" (the ini's resolution values).
 std::optional<ResolutionCap> resolution_from_key(std::wstring_view key);
+// The settings window's sound sliders, in order: RECORD START, RECORD STOP, REPLAY SAVED, SCREENSHOT, GIF.
+inline constexpr int kSoundSliderCount = 5;
+int& sound_slider_volume(Settings& s, int slider);
+Sound sound_slider_sound(int slider);  // the sound a slider previews (GIF: the start sound)
+// The volume (0-100) set for a sound.
+int sound_volume_for(const Settings& s, Sound sound);
+// Within 0..100 and the nearest multiple of 10.
+int clamp_sound_volume(int v);
 // The nearest multiple of 5 within 5..100.
 int clamp_bitrate_mbps(int mbps);
 // The old quality presets as a bitrate: "standard" 15, "high" 25, "max" 40 (old ini files, and --quality).

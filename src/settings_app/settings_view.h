@@ -47,8 +47,8 @@ enum SettingsCtl : int {
   kCtlTheme = kCtlKey0 + kHotkeyActionCount,
   kCtlChange,
   kCtlAutostart,
-  kCtlChime,
-  kCtlVolume,    // shown only while the chime is on
+  kCtlSound0,  // + slider index: RECORD START, RECORD STOP, REPLAY SAVED, SCREENSHOT, GIF
+  kCtlSoundLast = kCtlSound0 + kSoundSliderCount - 1,
   kCtlAdvanced,  // until pressed; then kCtlEncoder takes its place
   kCtlEncoder,
   kCtlClose,
@@ -135,7 +135,7 @@ int hit_popup(const SettingsView& v, const ViewMetrics& m, int x, int y);
 // Design rect that keyboard focus highlights for a stop (the selected radio for a group).
 RectI focus_rect(const SettingsView& v, int ctl);
 
-// Focus stops in Tab order for the current settings (the volume slider only while the chime is on, the stepper
+// Focus stops in Tab order for the current settings (the stepper
 // only for CUSTOM, the list only when it has rows), ending with [ ADVANCED ], or the encoder drop-down once
 // `advanced`.
 std::vector<int> focus_stops(const SettingsView& v);

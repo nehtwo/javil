@@ -11,8 +11,12 @@ TEST(settings_defaults) {
   CHECK(s.encoder == VideoEncoder::Gpu);
   CHECK(!s.mic && !s.app_sound && !s.system_sound);
   CHECK(s.theme == ThemeId::Monochrome);
-  CHECK(!s.start_with_windows && !s.chime);
-  CHECK_EQ(s.chime_volume, 60);
+  CHECK(!s.start_with_windows);
+  CHECK_EQ(s.sound_record_start, 60);
+  CHECK_EQ(s.sound_record_stop, 60);
+  CHECK_EQ(s.sound_replay_saved, 60);
+  CHECK_EQ(s.sound_screenshot, 60);
+  CHECK_EQ(s.sound_gif, 60);
   CHECK(hotkey_to_string(s.hotkeys[(int)HotkeyAction::Stop]) == L"ALT+SHIFT+S");
   CHECK(s.drawing);
   CHECK((s.hotkeys[(int)HotkeyAction::Draw] == Hotkey{MOD_ALT | MOD_SHIFT, 'P'}));
@@ -77,8 +81,11 @@ TEST(settings_roundtrip) {
   set_app_sound(s, true);
   s.app_exe = L"spotify.exe";
   s.theme = ThemeId::Paper;
-  s.chime_volume = 30;
-  s.chime = true;
+  s.sound_record_start = 10;
+  s.sound_record_stop = 0;
+  s.sound_replay_saved = 30;
+  s.sound_screenshot = 90;
+  s.sound_gif = 100;
   s.start_with_windows = true;
   s.hotkeys[0] = Hotkey{};
   CHECK(save_settings(tmp, s));
@@ -90,8 +97,12 @@ TEST(settings_roundtrip) {
   CHECK(r.mic && r.app_sound && !r.system_sound);
   CHECK(r.app_exe == L"spotify.exe");
   CHECK(r.theme == ThemeId::Paper);
-  CHECK_EQ(r.chime_volume, 30);
-  CHECK(r.chime && r.start_with_windows);
+  CHECK_EQ(r.sound_record_start, 10);
+  CHECK_EQ(r.sound_record_stop, 0);
+  CHECK_EQ(r.sound_replay_saved, 30);
+  CHECK_EQ(r.sound_screenshot, 90);
+  CHECK_EQ(r.sound_gif, 100);
+  CHECK(r.start_with_windows);
   CHECK(r.hotkeys[0].empty());
   CHECK(r.hotkeys[4] == s.hotkeys[4]);
   DeleteFileW(tmp.c_str());
@@ -130,7 +141,7 @@ TEST(settings_creates_parent_folder) {
 TEST(settings_garbage_falls_back_per_key) {
   auto tmp = javil_test::tmp_path(L"garbage.ini");
   javil_test::write_file(tmp,
-                         L"[recording]\nfps=77\nresolution=8k\nquality=ultra\nbitrate=lots\nencoder=fpga\n[general]\ntheme=pink\nchime_volume=900\nchime=yes\n"
+                         L"[recording]\nfps=77\nresolution=8k\nquality=ultra\nbitrate=lots\nencoder=fpga\n[general]\ntheme=pink\n\n[sounds]\nrecord_start=900\nrecord_stop=-5\nreplay_saved=44\nscreenshot=loud\n"
                          L"[keys]\nregion=ALT+BANANA\n");
   auto r = load_settings(tmp);
   CHECK_EQ(r.fps, 60);
@@ -138,8 +149,11 @@ TEST(settings_garbage_falls_back_per_key) {
   CHECK_EQ(r.bitrate_mbps, 15);
   CHECK(r.encoder == VideoEncoder::Gpu);
   CHECK(r.theme == ThemeId::Monochrome);
-  CHECK_EQ(r.chime_volume, 100);
-  CHECK(!r.chime);
+  CHECK_EQ(r.sound_record_start, 100);  // clamped
+  CHECK_EQ(r.sound_record_stop, 0);
+  CHECK_EQ(r.sound_replay_saved, 40);   // rounded to a step of 10
+  CHECK_EQ(r.sound_screenshot, 60);     // garbage: the default
+  CHECK_EQ(r.sound_gif, 60);
   CHECK(hotkey_to_string(r.hotkeys[0]) == L"ALT+SHIFT+R");
   DeleteFileW(tmp.c_str());
 }
@@ -381,4 +395,44 @@ TEST(settings_save_replay_default_yields_to_user_binding) {
   r = load_settings(tmp);
   CHECK((r.hotkeys[(int)HotkeyAction::SaveReplay] == Hotkey{MOD_ALT | MOD_SHIFT, VK_F10}));
   DeleteFileW(tmp.c_str());
+}
+
+TEST(settings_sounds_migrate_the_old_chime) {
+  auto tmp = javil_test::tmp_path(L"chime.ini");
+  javil_test::write_file(tmp, L"[general]\nchime=1\nchime_volume=30\n");
+  auto r = load_settings(tmp);
+  CHECK_EQ(r.sound_record_stop, 30);  // the chime played when a recording was saved
+  CHECK_EQ(r.sound_record_start, 60);
+  CHECK_EQ(r.sound_gif, 60);
+  javil_test::write_file(tmp, L"[general]\nchime=0\nchime_volume=30\n");
+  CHECK_EQ(load_settings(tmp).sound_record_stop, 60);  // it was off: the defaults
+  javil_test::write_file(tmp, L"[general]\nchime=1\nchime_volume=30\n[sounds]\nrecord_stop=20\n");
+  CHECK_EQ(load_settings(tmp).sound_record_stop, 20);  // the new key wins
+  // Saving drops the old keys, and the migrated value stays.
+  auto s = load_settings(tmp);
+  javil_test::write_file(tmp, L"[general]\nchime=1\nchime_volume=30\n");
+  s = load_settings(tmp);
+  CHECK(save_settings(tmp, s));
+  wchar_t buf[16] = L"";
+  GetPrivateProfileStringW(L"general", L"chime", L"gone", buf, 16, tmp.c_str());
+  CHECK(std::wstring(buf) == L"gone");
+  CHECK_EQ(load_settings(tmp).sound_record_stop, 30);
+  DeleteFileW(tmp.c_str());
+}
+
+TEST(settings_sound_slots_and_steps) {
+  Settings s = default_settings();
+  for (int i = 0; i < kSoundSliderCount; ++i) sound_slider_volume(s, i) = i * 10;
+  CHECK_EQ(s.sound_record_start, 0);
+  CHECK_EQ(s.sound_record_stop, 10);
+  CHECK_EQ(s.sound_replay_saved, 20);
+  CHECK_EQ(s.sound_screenshot, 30);
+  CHECK_EQ(s.sound_gif, 40);
+  CHECK_EQ(sound_volume_for(s, Sound::GifStart), 40);
+  CHECK_EQ(sound_volume_for(s, Sound::GifStop), 40);
+  CHECK_EQ(sound_volume_for(s, Sound::RecordStop), 10);
+  CHECK(sound_slider_sound(4) == Sound::GifStart);
+  CHECK_EQ(clamp_sound_volume(-3), 0);
+  CHECK_EQ(clamp_sound_volume(55), 60);
+  CHECK_EQ(clamp_sound_volume(999), 100);
 }

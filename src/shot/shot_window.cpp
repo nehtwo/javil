@@ -31,6 +31,7 @@
 #include "shot/shot_render.h"
 #include "shot/shot_ui.h"
 #include "ui/gfx.h"
+#include "ui/sound_player.h"
 #include "ui/widgets.h"
 
 using Microsoft::WRL::ComPtr;
@@ -84,6 +85,7 @@ struct Shot {
   // GIF mode (--gif): the selection is recorded, then edited here as it plays.
   bool gif = false;
   ThemeId theme = ThemeId{};
+  int volume_screenshot = 0, volume_gif = 0;  // [sounds] volumes, read when the editor opens (0: off; tests stay silent)
   bool drawing = false;  // drawing while recording ([recording] drawing, read when the editor opens)
   GifClip clip;
   std::unique_ptr<GifRecorder> recorder;
@@ -569,6 +571,7 @@ void finish_recording(Shot& s, GifRecorder::End why) {
     s.grab = std::move(fresh);
     s.screen.Reset();
   }
+  play_sound_async(Sound::GifStop, s.volume_gif);
   const int n = s.clip.count();
   s.gb = GifBarState{n, 0, 0, n - 1, false, s.set.gif_quality};
   begin_editing(s, s.sel);
@@ -661,7 +664,10 @@ void begin_editing(Shot& s, RectI sel) {
   s.sel = sel;
   s.phase = Shot::Phase::Editing;
   s.ui.gif = s.gif;
-  if (!s.gif) s.area.set(sel);  // resized and moved from here on, in the editor
+  if (!s.gif) {
+    s.area.set(sel);  // resized and moved from here on, in the editor
+    play_sound_async(Sound::Screenshot, s.volume_screenshot);
+  }
   lay_out_toolbar(s);
   redraw(s);
 }
@@ -696,7 +702,9 @@ void start_recording(Shot& s, RectI sel) {
     ShowWindow(s.hwnd, SW_SHOW);
     SetForegroundWindow(s.hwnd);
     set_toast(s, L"COULDN'T START RECORDING");
+    return;
   }
+  play_sound_async(Sound::GifStart, s.volume_gif);  // a GIF has no sound track: it can't end up in the clip
 }
 
 void enter_editing(Shot& s, RectI sel) {
@@ -1228,6 +1236,8 @@ void load_state(Shot& s) {
   s.pal = palette_for(settings.theme);
   s.theme = settings.theme;
   s.drawing = settings.drawing;
+  s.volume_screenshot = settings.sound_screenshot;
+  s.volume_gif = settings.sound_gif;
   s.ini = settings_path();
   s.set = load_shot_settings(s.ini);
   s.save_dir = choose_save_dir(settings.save_dir, default_save_dir(), ensure_dir).dir;

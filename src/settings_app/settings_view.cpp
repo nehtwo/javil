@@ -195,11 +195,13 @@ std::vector<Placed> content_widgets(const SettingsView& v, const ViewMetrics& m)
   change.label = L"CHANGE";
   change.focus = v.focus == kCtlChange;
   check(kCtlAutostart, l.autostart, L"START WITH WINDOWS", v.s.start_with_windows);
-  check(kCtlChime, l.chime, L"SAVE CHIME", v.s.chime);
-  if (v.s.chime) {
-    Slider& sl = add<Slider>(out, {kCtlVolume, 0}, m.content(l.volume));
-    sl.value = v.s.chime_volume;
-    sl.focus = v.focus == kCtlVolume;
+  for (int i = 0; i < kSoundSliderCount; ++i) {
+    Slider& sl = add<Slider>(out, {kCtlSound0 + i, 0}, m.content(l.sound[size_t(i)]));
+    sl.min_value = 0;
+    sl.max_value = 100;
+    sl.step = 10;
+    sl.value = sound_volume_for(v.s, sound_slider_sound(i));
+    sl.focus = v.focus == kCtlSound0 + i;
   }
   if (!v.advanced) {
     Button& adv = add<Button>(out, {kCtlAdvanced, 0}, m.content(l.advanced));
@@ -353,8 +355,7 @@ RectI ViewMetrics::content(RectI r) const { return {S(r.l), S(r.t - scroll), S(r
 
 std::vector<int> focus_stops(const SettingsView& sv) {
   std::vector<int> v;
-  for (int c = kCtlRes; c <= kCtlVolume; ++c) {
-    if (c == kCtlVolume && !sv.s.chime) continue;
+  for (int c = kCtlRes; c <= kCtlSoundLast; ++c) {
     if ((c == kCtlReplayMinus || c == kCtlReplayPlus) && !sv.replay_custom) continue;
     if (c == kCtlReplayList && sv.replay_rows.empty()) continue;
     if (c == kCtlReplayRemove) continue;
@@ -439,6 +440,7 @@ RectI focus_rect(const SettingsView& v, int ctl) {
     return i >= 0 && i < kReplayListRows ? l.replay_rows[size_t(i)].row : l.replay_list_body;
   }
   if (ctl >= kCtlKey0 && ctl < kCtlKey0 + kHotkeyActionCount) return l.key_box[size_t(ctl - kCtlKey0)];
+  if (ctl >= kCtlSound0 && ctl <= kCtlSoundLast) return l.sound[size_t(ctl - kCtlSound0)];
   switch (ctl) {
     case kCtlDrawing: return l.drawing;
     case kCtlReplay: return l.replay;
@@ -463,9 +465,7 @@ RectI focus_rect(const SettingsView& v, int ctl) {
     case kCtlTheme: return l.theme[size_t(v.s.theme)];
     case kCtlChange: return l.change;
     case kCtlAutostart: return l.autostart;
-    case kCtlChime: return l.chime;
     case kCtlBitrate: return l.bitrate;
-    case kCtlVolume: return l.volume;
     case kCtlAdvanced: return l.advanced;
     case kCtlEncoder: return l.encoder;
   }
@@ -504,7 +504,10 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
     plate(m.content(l.key_label[size_t(a)]));
     plate(m.content(l.key_dots[size_t(a)]));
   }
-  if (v.s.chime) plate(m.content(l.volume_label));
+  for (int i = 0; i < kSoundSliderCount; ++i) {
+    plate(m.content(l.sound_label[size_t(i)]));
+    plate(m.content(l.sound_value[size_t(i)]));
+  }
   if (v.advanced) plate(m.content(l.encoder_label));
   for (const Placed& p : ws) plate(p.w->rect);
 
@@ -582,7 +585,16 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
   g.text(L"THEME", m.content(l.theme_label), pal.highlight, body);
   g.text(L"SAVE TO", m.content(l.save_label), pal.highlight, body);
   g.text(elide_left(v.save_dir_shown, l.save_path_chars), inset(m.content(l.save_path)), pal.highlight, body);
-  if (v.s.chime) g.text(L"VOLUME", m.content(l.volume_label), pal.highlight, body);
+  {
+    static constexpr const wchar_t* kSoundLabels[kSoundSliderCount] = {L"RECORD START", L"RECORD STOP", L"REPLAY SAVED",
+                                                                       L"SCREENSHOT", L"GIF"};
+    const TextStyle right{14.0f * sc, false, TextStyle::Right};
+    for (int i = 0; i < kSoundSliderCount; ++i) {
+      const int vol = sound_volume_for(v.s, sound_slider_sound(i));
+      g.text(kSoundLabels[i], m.content(l.sound_label[size_t(i)]), pal.highlight, body);
+      g.text(vol > 0 ? std::to_wstring(vol) : std::wstring(L"OFF"), m.content(l.sound_value[size_t(i)]), pal.highlight, right);
+    }
+  }
   paint_mic_meter(g, v, m, pal);
   if (v.advanced) g.text(L"ENCODER", m.content(l.encoder_label), pal.highlight, body);
   if (v.saved_visible) {

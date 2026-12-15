@@ -29,6 +29,7 @@
 #include "settings_app/settings_view.h"
 #include "tray/game_watch.h"
 #include "ui/gfx.h"
+#include "ui/sound_player.h"
 #include "ui/widgets.h"
 
 using Microsoft::WRL::ComPtr;
@@ -58,7 +59,7 @@ struct App {
   std::wstring ini;
   KeyBoxState key_state;
   HHOOK listen_hook = nullptr;  // WH_KEYBOARD_LL, only while a key box listens
-  int dragging = -1;  // the slider (kCtlVolume or kCtlBitrate) that has the mouse, or -1
+  int dragging = -1;  // the slider (kCtlBitrate or a kCtlSound0 + n) that has the mouse, or -1
   int drag_start_value = 0;
   bool tracking_leave = false;
   bool length_pending = false;  // replay_minutes changed and is not saved yet (kStepTimer)
@@ -583,12 +584,23 @@ Slider slider_for(App& a, int ctl) {
     sl.step = kBitrateStepMbps;
     sl.rect = metrics(a).content(a.v.layout.bitrate);
   } else {
-    sl.rect = metrics(a).content(a.v.layout.volume);
+    sl.step = 10;  // a sound's volume: 0..100
+    sl.rect = metrics(a).content(a.v.layout.sound[size_t(ctl - kCtlSound0)]);
   }
   return sl;
 }
 
-int& slider_value(App& a, int ctl) { return ctl == kCtlBitrate ? a.v.s.bitrate_mbps : a.v.s.chime_volume; }
+bool is_sound_slider(int ctl) { return ctl >= kCtlSound0 && ctl <= kCtlSoundLast; }
+
+int& slider_value(App& a, int ctl) {
+  return ctl == kCtlBitrate ? a.v.s.bitrate_mbps : sound_slider_volume(a.v.s, ctl - kCtlSound0);
+}
+
+// A sound slider was set: play that sound at its new volume (a later one replaces it).
+void preview_sound(App& a, int ctl) {
+  const int i = ctl - kCtlSound0;
+  play_sound_async(sound_slider_sound(i), slider_value(a, ctl));
+}
 
 // While dragging a slider: the value follows the pointer; it is saved once, on release (end_drag).
 void set_slider(App& a, int ctl, int x) {
@@ -604,7 +616,10 @@ void end_drag(App& a) {
   const int ctl = a.dragging;
   a.dragging = -1;
   if (GetCapture() == a.hwnd) ReleaseCapture();  // its WM_CAPTURECHANGED finds dragging already reset
-  if (slider_value(a, ctl) != a.drag_start_value) commit(a);
+  if (slider_value(a, ctl) != a.drag_start_value) {
+    commit(a);
+    if (is_sound_slider(ctl)) preview_sound(a, ctl);
+  }
 }
 
 void stop_mic_test(App& a, MicTestState shown) {
@@ -726,7 +741,6 @@ void activate(App& a, CtlRef t, int x) {
     case kCtlAppSound: set_app_sound(s, !s.app_sound); break;
     case kCtlSysSound: set_system_sound(s, !s.system_sound); break;
     case kCtlAutostart: s.start_with_windows = !s.start_with_windows; break;
-    case kCtlChime: s.chime = !s.chime; break;
     case kCtlPicker: open_list(a, PopupKind::App); return;
     case kCtlAdvanced:  // the encoder row takes its place, focused
       a.v.advanced = true;
@@ -737,7 +751,11 @@ void activate(App& a, CtlRef t, int x) {
     case kCtlEncoder: open_list(a, PopupKind::Encoder); return;
     case kCtlChange: pick_folder(a); return;
     case kCtlBitrate:
-    case kCtlVolume:
+    case kCtlSound0:
+    case kCtlSound0 + 1:
+    case kCtlSound0 + 2:
+    case kCtlSound0 + 3:
+    case kCtlSoundLast:
       if (x >= 0) {
         a.dragging = t.ctl;
         a.drag_start_value = slider_value(a, t.ctl);
@@ -770,6 +788,21 @@ void move_focus(App& a, bool back) {
 // Arrow keys: move within a radio group or the slider; elsewhere Up/Down move focus.
 void arrow(App& a, int delta, bool vertical) {
   Settings& s = a.v.s;
+  if (is_sound_slider(a.v.focus)) {  // Left/Right step the volume and play it; Up/Down move on
+    if (vertical) {
+      move_focus(a, delta < 0);
+    } else {
+      int& vol = slider_value(a, a.v.focus);
+      const int value = slider_step(vol, delta, 0, 100, 10);
+      if (value != vol) {
+        vol = value;
+        commit(a);
+        preview_sound(a, a.v.focus);
+      }
+    }
+    scroll_to_focus(a);
+    return;
+  }
   switch (a.v.focus) {
     case kCtlRes: activate(a, {kCtlRes, radio_move(resolution_index(s.resolution), kResolutionCount, delta)}, -1); break;
     case kCtlFps: {
@@ -805,14 +838,6 @@ void arrow(App& a, int delta, bool vertical) {
         redraw(a);
       }
       break;
-    case kCtlVolume: {
-      const int value = slider_step(s.chime_volume, delta, 0, 100, 10);
-      if (value != s.chime_volume) {
-        s.chime_volume = value;
-        commit(a);
-      }
-      break;
-    }
     default:
       if (vertical) move_focus(a, delta < 0);
   }
@@ -842,7 +867,7 @@ void on_keydown(App& a, UINT vk) {
     case VK_SPACE:
     case VK_RETURN:
       if (a.v.focus != kCtlRes && a.v.focus != kCtlFps && a.v.focus != kCtlBitrate && a.v.focus != kCtlTheme &&
-          a.v.focus != kCtlCameraAspect && a.v.focus != kCtlCameraSize && a.v.focus != kCtlVolume && a.v.focus != kCtlBitrate &&
+          a.v.focus != kCtlCameraAspect && a.v.focus != kCtlCameraSize && !is_sound_slider(a.v.focus) &&
           a.v.focus != kCtlReplayMinutes && a.v.focus != kCtlReplayList)
         activate(a, {a.v.focus, 0}, -1);
       break;

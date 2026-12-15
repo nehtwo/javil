@@ -142,8 +142,8 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   const int msg_y = y + (kHotkeyActionCount - 1) * kKeyPitch + kRow + 4;
   l.key_message = {kContentL, msg_y, kContentR, msg_y + 16};
 
-  // GENERAL: theme radios in two columns, save folder, start with Windows, chime and volume.
-  y = card(l.cards[5], L"GENERAL", l.cards[4].frame.b, 6 * kRow);
+  // GENERAL: theme radios in two columns, save folder, start with Windows.
+  y = card(l.cards[5], L"GENERAL", l.cards[4].frame.b, 5 * kRow);
   const int th = kContentL + body_text_w(8) + 5;  // after "SAVE TO "
   l.theme_label = at(kContentL, y, body_text_w(5));
   int tw[2] = {0, 0};
@@ -157,13 +157,20 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   l.save_path = {th, y + 3 * kRow, l.change.l - 8, y + 4 * kRow};
   l.save_path_chars = size_t((l.save_path.w() - 4) * 5 / 42);
   l.autostart = at(kCheckL, y + 4 * kRow, mark_w(18));  // START WITH WINDOWS
-  l.chime = at(kCheckL, y + 5 * kRow, mark_w(10));      // SAVE CHIME
-  l.volume_label = at(l.chime.r + 16, y + 5 * kRow, body_text_w(6));
-  l.volume = at(l.volume_label.r + 8, y + 5 * kRow, 160);
+
+  // SOUNDS: the label column lines up with the other cards' option column; the value sits at the right edge.
+  y = card(l.cards[6], L"SOUNDS", l.cards[5].frame.b, kSoundSliderCount * kRow);
+  const size_t kSoundLabelChars[kSoundSliderCount] = {12, 11, 12, 10, 3};
+  for (int i = 0; i < kSoundSliderCount; ++i) {
+    const int ry = y + i * kRow;
+    l.sound_label[size_t(i)] = at(kContentL, ry, body_text_w(kSoundLabelChars[i]));
+    l.sound_value[size_t(i)] = {kContentR - body_text_w(3), ry, kContentR, ry + kRow};
+    l.sound[size_t(i)] = {opts, ry, l.sound_value[size_t(i)].l - 8, ry + kRow};
+  }
 
   // [ SAVED ] at the bottom right, 12 px bold.
   const int sw = small_text_w(9) + 8;
-  l.saved = {kCardR - sw, l.cards[5].frame.b + 8, kCardR, l.cards[5].frame.b + 8 + kRow};
+  l.saved = {kCardR - sw, l.cards[6].frame.b + 8, kCardR, l.cards[6].frame.b + 8 + kRow};
 
   // The advanced row on the same line, from the cards' left edge; ENCODER's "E" sits under the button's "[".
   l.advanced = at(kCardL, l.saved.t, mark_w(8));  // "[ ADVANCED ]"
@@ -188,7 +195,8 @@ std::vector<RectI> settings_controls(const SettingsLayout& l) {
   v.insert(v.end(), l.camera_size.begin(), l.camera_size.end());
   v.insert(v.end(), l.key_box.begin(), l.key_box.end());
   v.insert(v.end(), l.theme.begin(), l.theme.end());
-  for (RectI r : {l.change, l.autostart, l.chime, l.volume}) v.push_back(r);
+  for (RectI r : {l.change, l.autostart}) v.push_back(r);
+  v.insert(v.end(), l.sound.begin(), l.sound.end());
   return v;
 }
 

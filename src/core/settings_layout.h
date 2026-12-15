@@ -12,7 +12,7 @@
 
 namespace javil {
 
-inline constexpr int kSettingsW = 444, kSettingsH = 1199;
+inline constexpr int kSettingsW = 444, kSettingsH = 1322;
 inline constexpr int kSettingsBorder = 2, kSettingsTitleBottom = 26;  // title strip is y 2..26
 inline constexpr int kFocusMargin = 4;                               // the focus outline paints 4 px outside a rect
 inline constexpr size_t kPickerLabelChars = 38;                      // longest app picker label
@@ -36,7 +36,7 @@ struct ReplayRowRects {
 struct SettingsLayout {
   RectI title, close;
   RectI header;  // the Javil wordmark: Jacquard 24 at one design px per font pixel (78 x 31)
-  std::array<SettingsCard, 6> cards{};  // RECORDING, AUDIO, CAMERA, INSTANT REPLAY, KEYBINDS, GENERAL
+  std::array<SettingsCard, 7> cards{};  // RECORDING, AUDIO, CAMERA, INSTANT REPLAY, KEYBINDS, GENERAL, SOUNDS
   RectI res_label, fps_label;
   std::array<RectI, kResolutionCount> res{};
   std::vector<RectI> fps;
@@ -55,7 +55,10 @@ struct SettingsLayout {
   std::array<RectI, 5> theme{};
   RectI save_label, save_path, change;
   size_t save_path_chars = 0;  // characters that fit in save_path after its 4 px inset
-  RectI autostart, chime, volume_label, volume;
+  RectI autostart;
+  // SOUNDS: one row each for RECORD START, RECORD STOP, REPLAY SAVED, SCREENSHOT and GIF: label, slider, then its value
+  // (or OFF).
+  std::array<RectI, kSoundSliderCount> sound_label{}, sound{}, sound_value{};
   // INSTANT REPLAY: checkbox; MINUTES and the 5/10/20/CUSTOM radios; the CUSTOM stepper (shown only for CUSTOM) and
   // the disk estimate (always); MIC IN REPLAYS; GAMES, [ ADD GAME ] and a 4 row list (replay_list_body is the list
   // without its [ X ] column).

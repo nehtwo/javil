@@ -50,7 +50,7 @@ TEST(settings_layout_fits_the_window) {
   CHECK(l.cards[0].legend.t > l.header.b);
   CHECK_EQ(l.header.w(), 78);
   CHECK_EQ(l.header.h(), 31);
-  CHECK(l.saved.t >= l.cards[5].frame.b + 4);
+  CHECK(l.saved.t >= l.cards[6].frame.b + 4);
   CHECK(inside(grow(l.saved, 12), {0, 0, kSettingsW, kSettingsH - kSettingsBorder}));
   CHECK(inside(l.key_message, inner(l.cards[4].frame)));
   CHECK(l.key_message.w() >= small_text_w(kKeyMessageChars));
@@ -96,7 +96,7 @@ TEST(settings_layout_advanced_row) {
     CHECK_EQ(r.t, l.saved.t);  // the [ SAVED ] line
     CHECK_EQ(r.b, l.saved.b);
     CHECK(inside(grow(r, kFocusMargin), body));
-    CHECK(r.t - kFocusMargin >= l.cards[5].frame.b);
+    CHECK(r.t - kFocusMargin >= l.cards[6].frame.b);
   }
   CHECK(l.advanced.r + kFocusMargin < l.saved.l);
   CHECK(l.encoder.r + kFocusMargin < l.saved.l);
@@ -113,7 +113,7 @@ TEST(settings_encoder_popup_opens_upward) {
   CHECK_EQ(p.rect.b, l.encoder.t - 4);
   CHECK_EQ(p.rect.h(), kEncoderCount * 24 + 4);
   CHECK(p.rect.w() >= l.encoder.w());
-  CHECK(p.rect.l >= l.cards[5].frame.l && p.rect.r <= l.cards[5].frame.r);
+  CHECK(p.rect.l >= l.cards[6].frame.l && p.rect.r <= l.cards[6].frame.r);
   const PopupPlacement many = encoder_popup(l, 100, kEncoderLabelChars);  // cut to what fits under the title
   CHECK(many.rows < 100);
   CHECK(many.rect.t >= kSettingsTitleBottom);
@@ -245,10 +245,10 @@ TEST(settings_layout_drawing_tick_box) {
 
 TEST(settings_layout_all_inside_for_the_new_height) {
   const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
-  CHECK_EQ(kSettingsH, 1199);
+  CHECK_EQ(kSettingsH, 1322);
   const RectI win{kSettingsBorder, kSettingsTitleBottom, kSettingsW - kSettingsBorder, kSettingsH - kSettingsBorder};
   for (RectI r : settings_controls(l)) CHECK(inside(grow(r, kFocusMargin), win));
-  CHECK(inside(l.cards[5].frame, win));
+  CHECK(inside(l.cards[6].frame, win));
   CHECK(inside(grow(l.saved, 12), {0, 0, kSettingsW, kSettingsH - kSettingsBorder}));
   // The last key row (DRAW ON SCREEN) sits inside the KEYBINDS card.
   CHECK_EQ(kHotkeyActionCount, 9);
@@ -258,11 +258,12 @@ TEST(settings_layout_all_inside_for_the_new_height) {
 
 TEST(settings_layout_replay_card_order) {
   const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
-  CHECK_EQ(l.cards.size(), size_t(6));
+  CHECK_EQ(l.cards.size(), size_t(7));
   CHECK(std::wstring_view(l.cards[2].title) == L"CAMERA");
   CHECK(std::wstring_view(l.cards[3].title) == L"INSTANT REPLAY");
   CHECK(std::wstring_view(l.cards[4].title) == L"KEYBINDS");
   CHECK(std::wstring_view(l.cards[5].title) == L"GENERAL");
+  CHECK(std::wstring_view(l.cards[6].title) == L"SOUNDS");
   CHECK_EQ(l.cards[3].frame.t, l.cards[2].frame.b + 9);
   CHECK_EQ(l.cards[4].frame.t, l.cards[3].frame.b + 9);
   const RectI in = inner(l.cards[3].frame);
@@ -332,4 +333,26 @@ TEST(settings_layout_replay_fits_window) {
   for (const SettingsCard& c : l.cards) CHECK(inside(c.frame, win));
   CHECK(l.saved.b + 12 <= kSettingsH - kSettingsBorder);
   CHECK(l.cards[3].frame.h() >= 24 + 9 * 20);
+}
+
+TEST(settings_layout_sounds_card) {
+  const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
+  const RectI in = inner(l.cards[6].frame);
+  CHECK_EQ(l.cards[6].frame.t, l.cards[5].frame.b + 9);
+  const auto controls = settings_controls(l);
+  for (int i = 0; i < kSoundSliderCount; ++i) {
+    const size_t k = size_t(i);
+    CHECK(std::find(controls.begin(), controls.end(), l.sound[k]) != controls.end());
+    CHECK(inside(grow(l.sound[k], kFocusMargin), in));
+    CHECK(inside(l.sound_label[k], in) && inside(l.sound_value[k], in));
+    CHECK_EQ(l.sound[k].t, l.sound_label[k].t);
+    CHECK_EQ(l.sound[k].t, l.sound_value[k].t);
+    CHECK(l.sound[k].l >= l.sound_label[k].r);
+    CHECK(l.sound[k].r + 4 <= l.sound_value[k].l);
+    CHECK(l.sound[k].w() >= 160);
+    CHECK_EQ(l.sound[k].l, l.bitrate.l);  // the slider column of the other cards
+    CHECK_EQ(l.sound_value[k].w(), body_text_w(3));  // "100" and "OFF"
+    if (i) CHECK_EQ(l.sound[k].t, l.sound[k - 1].b);
+  }
+  CHECK_EQ(l.sound_value[0].r, 420);
 }
