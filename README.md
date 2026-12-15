@@ -319,6 +319,8 @@ GIFs there an hour later.
 
 Open Settings from the tray menu (or launch `javil.exe` a second time). Changes save instantly.
 
+Every section folds. Click a section's title (or Tab to it and press Enter or Space) to open or close it: `[-]` means open, `[+]` folded. RECORDING and AUDIO start open, the rest folded. javil remembers what you open.
+
 - **Resolution:** Original (default), 2160p, 1440p, 1080p, 720p, 480p. This caps the output height, keeps the aspect
   ratio and never upscales.
 - **Frame rate:** 24, 30, 60 (default), 120. 120 is only offered when a monitor runs at 120 Hz or more.

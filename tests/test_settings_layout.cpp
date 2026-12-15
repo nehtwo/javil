@@ -356,3 +356,139 @@ TEST(settings_layout_sounds_card) {
   }
   CHECK_EQ(l.sound_value[0].r, 420);
 }
+
+namespace {
+
+uint32_t all_but(int card) { return kAllCardsOpen & ~card_bit(card); }
+bool all_empty(std::initializer_list<RectI> rs) {
+  for (RectI r : rs)
+    if (r.w() != 0 || r.h() != 0) return false;
+  return true;
+}
+// The rects of one card's controls (the ones settings_controls reports), found by their position inside the frame.
+int controls_in(const SettingsLayout& l, int card) {
+  int n = 0;
+  for (RectI c : settings_controls(l))
+    if (inside(grow(c, kFocusMargin), inner(l.cards[size_t(card)].frame))) ++n;
+  return n;
+}
+
+}  // namespace
+
+TEST(settings_layout_all_open_is_the_full_height) {
+  const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
+  CHECK_EQ(l.height, l.saved.b + 12 + kSettingsBorder);  // the bottom row, 12 px of focus room, then the border
+  CHECK(l.height <= kSettingsH);                          // kSettingsH is the most the window ever takes
+  CHECK_EQ(settings_layout(kAllFps, kPickerLabelChars, kAllCardsOpen).height, l.height);
+  for (const SettingsCard& c : l.cards) CHECK(c.open);
+}
+
+TEST(settings_layout_legend_has_room_for_the_fold_mark) {
+  const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
+  for (const SettingsCard& c : l.cards) CHECK_EQ(c.legend.w(), body_text_w(c.title.size() + 4) + 8);  // "[-] "
+  const SettingsLayout f = settings_layout(kAllFps, kPickerLabelChars, 0);
+  for (size_t i = 0; i < f.cards.size(); ++i) CHECK_EQ(f.cards[i].legend.w(), l.cards[i].legend.w());
+}
+
+TEST(settings_layout_folding_one_card_removes_its_content_exactly) {
+  const SettingsLayout full = settings_layout(kAllFps, kPickerLabelChars);
+  // The content heights, as laid out: the open frame less the folded frame.
+  for (int k = 0; k < kCardCount; ++k) {
+    const SettingsLayout f = settings_layout(kAllFps, kPickerLabelChars, all_but(k));
+    CHECK(!f.cards[size_t(k)].open);
+    const int gone = full.cards[size_t(k)].frame.h() - f.cards[size_t(k)].frame.h();
+    CHECK(gone > 0);
+    CHECK_EQ(f.cards[size_t(k)].frame.t, full.cards[size_t(k)].frame.t);
+    CHECK_EQ(f.cards[size_t(k)].legend.t, full.cards[size_t(k)].legend.t);
+    for (int j = 0; j < kCardCount; ++j) {
+      if (j <= k) {
+        if (j < k) CHECK_EQ(f.cards[size_t(j)].frame.t, full.cards[size_t(j)].frame.t);
+        continue;
+      }
+      CHECK_EQ(f.cards[size_t(j)].frame.t, full.cards[size_t(j)].frame.t - gone);  // later cards move up exactly
+      CHECK_EQ(f.cards[size_t(j)].frame.h(), full.cards[size_t(j)].frame.h());
+    }
+    CHECK_EQ(f.height, full.height - gone);
+    CHECK_EQ(f.saved.t, full.saved.t - gone);
+    CHECK_EQ(f.advanced.t, full.advanced.t - gone);
+    CHECK(f.height < full.height);
+    CHECK_EQ(controls_in(f, k), 0);
+    CHECK(settings_controls(f).size() < settings_controls(full).size());
+  }
+}
+
+TEST(settings_layout_folded_cards_have_empty_rects) {
+  const SettingsLayout r = settings_layout(kAllFps, kPickerLabelChars, all_but(kCardRecording));
+  CHECK(r.fps.empty());
+  CHECK(all_empty({r.res_label, r.fps_label, r.bitrate_label, r.bitrate, r.bitrate_info, r.drawing, r.res[0], r.res[8]}));
+  const SettingsLayout a = settings_layout(kAllFps, kPickerLabelChars, all_but(kCardAudio));
+  CHECK(all_empty({a.mic, a.mic_test, a.mic_meter, a.mic_device, a.app_sound, a.picker, a.sys_sound}));
+  const SettingsLayout c = settings_layout(kAllFps, kPickerLabelChars, all_but(kCardCamera));
+  CHECK(all_empty({c.camera, c.camera_device, c.camera_res, c.camera_test, c.camera_pos, c.camera_on_screen,
+                   c.camera_aspect[0], c.camera_size[2]}));
+  const SettingsLayout p = settings_layout(kAllFps, kPickerLabelChars, all_but(kCardReplay));
+  CHECK(all_empty({p.replay, p.replay_add, p.replay_mic, p.replay_list, p.replay_list_body, p.replay_minutes[3],
+                   p.replay_rows[0].row, p.replay_rows[3].remove, p.replay_estimate}));
+  CHECK_EQ(p.replay_name_chars, size_t(0));
+  const SettingsLayout k = settings_layout(kAllFps, kPickerLabelChars, all_but(kCardKeybinds));
+  CHECK(all_empty({k.key_box[0], k.key_box[8], k.key_label[3], k.key_dots[3], k.key_message}));
+  const SettingsLayout g = settings_layout(kAllFps, kPickerLabelChars, all_but(kCardGeneral));
+  CHECK(all_empty({g.theme[0], g.theme[4], g.save_label, g.save_path, g.change, g.autostart}));
+  CHECK_EQ(g.save_path_chars, size_t(0));
+  const SettingsLayout s = settings_layout(kAllFps, kPickerLabelChars, all_but(kCardSounds));
+  CHECK(all_empty({s.sound[0], s.sound[4], s.sound_label[2], s.sound_value[1]}));
+  // The cards that stay open keep their controls.
+  CHECK(s.res[0].w() > 0 && s.mic.w() > 0 && s.change.w() > 0);
+}
+
+TEST(settings_layout_nothing_open_is_legend_bars_and_the_bottom_rows) {
+  const SettingsLayout none = settings_layout(kAllFps, kPickerLabelChars, 0);
+  CHECK(settings_controls(none).empty());
+  int sum = 0;
+  for (size_t i = 0; i < none.cards.size(); ++i) {
+    CHECK(!none.cards[i].open);
+    CHECK_EQ(none.cards[i].frame.h(), 25);  // the legend bar: the title strip plus its padding, no rows
+    sum += none.cards[i].frame.h() + (i ? 9 : 0);
+    if (i) CHECK_EQ(none.cards[i].frame.t, none.cards[i - 1].frame.b + 9);
+  }
+  const SettingsLayout full = settings_layout(kAllFps, kPickerLabelChars);
+  CHECK_EQ(none.cards[0].frame.t, full.cards[0].frame.t);
+  CHECK_EQ(none.cards[6].frame.b, none.cards[0].frame.t + sum);
+  // The rows under the cards (SAVED, ADVANCED) sit as far below the last card as before.
+  CHECK_EQ(none.saved.t - none.cards[6].frame.b, full.saved.t - full.cards[6].frame.b);
+  CHECK_EQ(none.height - none.saved.t, full.height - full.saved.t);
+  CHECK(none.height < kSettingsH / 3);
+  CHECK(inside(grow(none.advanced, kFocusMargin), {kSettingsBorder, kSettingsTitleBottom, kSettingsW - kSettingsBorder, none.height - kSettingsBorder}));
+}
+
+TEST(settings_layout_every_open_mask_keeps_the_invariants) {
+  for (uint32_t m = 0; m <= kAllCardsOpen; ++m) {
+    const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars, m);
+    const RectI body{kSettingsBorder, kSettingsTitleBottom, kSettingsW - kSettingsBorder, l.height - kSettingsBorder};
+    const auto controls = settings_controls(l);
+    for (size_t i = 0; i < controls.size(); ++i) {
+      bool in_card = false;
+      for (const SettingsCard& card : l.cards)
+        in_card = in_card || (card.open && inside(grow(controls[i], kFocusMargin), inner(card.frame)));
+      CHECK(in_card);
+      for (size_t j = i + 1; j < controls.size(); ++j) CHECK(!overlap(controls[i], controls[j]));
+    }
+    for (size_t i = 0; i < l.cards.size(); ++i) {
+      CHECK(inside(l.cards[i].frame, body));
+      CHECK_EQ(l.cards[i].open, (m & card_bit(int(i))) != 0);
+      if (i) CHECK(l.cards[i].legend.t >= l.cards[i - 1].frame.b);
+    }
+    CHECK(l.saved.t >= l.cards[6].frame.b + 4);
+    CHECK(inside(grow(l.saved, 12), {0, 0, kSettingsW, l.height - kSettingsBorder}));
+    CHECK(inside(grow(l.advanced, kFocusMargin), body));
+    CHECK(l.height <= kSettingsH);
+  }
+}
+
+TEST(settings_layout_popups_use_the_current_height) {
+  const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars, kDefaultOpenCards);
+  CHECK(l.height < kSettingsH);
+  const PopupPlacement p = list_popup_under(l, l.picker, 100, 20);
+  CHECK(p.rect.b <= l.height - kSettingsBorder);
+  CHECK(p.rows < 100);
+}

@@ -13,6 +13,7 @@
 #include <optional>
 
 #include "core/camera_logic.h"
+#include "core/card_fold.h"
 #include "core/format.h"
 #include "core/ipc.h"
 #include "core/replay_logic.h"
@@ -100,12 +101,12 @@ int max_refresh_hz() {
 }
 
 void relayout(SettingsView& v) {
-  v.layout = settings_layout(v.fps_values, app_choice_label(v.s.app_exe, kPickerLabelChars).size());
+  v.layout = settings_layout(v.fps_values, app_choice_label(v.s.app_exe, kPickerLabelChars).size(), v.open);
 }
 
 int max_scroll(const App& a) {
   const int visible = int(double(a.client_h) / double(a.scale));
-  return std::max(0, kSettingsH - visible);
+  return std::max(0, a.v.layout.height - visible);
 }
 
 void set_scroll(App& a, int s) {
@@ -670,9 +671,51 @@ void meter_tick(App& a) {
   }
 }
 
+SIZE window_size(const App& a, const RECT& work);
+RECT work_area_of(HMONITOR mon);
+
+// Resizes the window to the content height now laid out (as far as the work area allows), keeping its top-left; it
+// moves up only as far as needed to stay on screen.
+void fit_window_height(App& a) {
+  RECT wr{};
+  GetWindowRect(a.hwnd, &wr);
+  const RECT work = work_area_of(MonitorFromWindow(a.hwnd, MONITOR_DEFAULTTONEAREST));
+  const SIZE sz = window_size(a, work);
+  const int top = std::max<int>(work.top, std::min<int>(wr.top, work.bottom - sz.cy));
+  SetWindowPos(a.hwnd, nullptr, wr.left, top, sz.cx, sz.cy, SWP_NOZORDER | SWP_NOACTIVATE);
+  set_scroll(a, a.v.scroll);  // the new height may leave less to scroll
+}
+
+// The legend was clicked, or Enter / Space on it. Folding takes down what the card's controls had open (a popup, a
+// microphone test, a key box listening); focus inside it moves to the legend. The state is remembered in the ini
+// without the reload message, so the tray never restarts anything for it.
+void toggle_card(App& a, int card) {
+  const bool folding = (a.v.open & card_bit(card)) != 0;
+  if (folding) {
+    close_popup(a);
+    if (card == kCardAudio && (a.v.mic_test == MicTestState::Opening || a.v.mic_test == MicTestState::Running))
+      stop_mic_test(a, MicTestState::Off);
+    if (card == kCardKeybinds) {
+      stop_listening(a);
+      a.v.key_message.clear();
+    }
+  }
+  a.v.open ^= card_bit(card);
+  a.v.hover = {};
+  relayout(a.v);
+  if (folding && ctl_card(a.v.focus) == card) a.v.focus = fold_ctl(card);
+  fit_window_height(a);
+  save_open_cards(a.ini, a.v.open);
+  redraw(a);
+}
+
 // A click or Space/Enter on a control. x is the pointer's x for the slider, or -1 from the keyboard.
 void activate(App& a, CtlRef t, int x) {
   Settings& s = a.v.s;
+  if (const int card = fold_card(t.ctl); card >= 0) {
+    toggle_card(a, card);
+    return;
+  }
   if (t.ctl >= kCtlKey0 && t.ctl < kCtlKey0 + kHotkeyActionCount) {
     if (a.v.listening != t.ctl - kCtlKey0) start_listening(a, t.ctl - kCtlKey0);
     return;
@@ -968,9 +1011,10 @@ void on_wheel(App& a, int delta, int x, int y) {
   if (notches) set_scroll(a, a.v.scroll - notches * int(lines) * kScrollStep);
 }
 
-// Window size for the current scale on the work area `work`: fixed width, as tall as fits (the rest scrolls).
+// Window size for the current scale on the work area `work`: fixed width, as tall as the open cards need and fits
+// (the rest scrolls).
 SIZE window_size(const App& a, const RECT& work) {
-  return {S(a, kSettingsW), std::min<LONG>(S(a, kSettingsH), work.bottom - work.top)};
+  return {S(a, kSettingsW), std::min<LONG>(S(a, a.v.layout.height), work.bottom - work.top)};
 }
 
 RECT work_area_of(HMONITOR mon) {
@@ -1154,7 +1198,13 @@ int run_window(App& a) {
   a.v.replay_rules = build_game_rules(a.v.s);
   a.v.replay_seen = read_seen_file();
   rebuild_replay_rows(a.v);
+  a.v.open = load_open_cards(a.ini);
+  if (a.v.keys_in_use) a.v.open |= card_bit(kCardKeybinds);  // the note about taken keys must be seen
   relayout(a.v);
+  {
+    const std::vector<int> stops = focus_stops(a.v);
+    if (std::find(stops.begin(), stops.end(), a.v.focus) == stops.end()) a.v.focus = stops.front();
+  }
 
   // Created hidden on the cursor's monitor so GetDpiForWindow gives that monitor's scale, then sized and centred.
   POINT cursor{};
@@ -1213,10 +1263,11 @@ bool render_settings_png(const std::wstring& path, ThemeId theme, float scale) {
   v.s.theme = theme;
   v.fps_values = {24, 30, 60, 120};
   v.save_dir_shown = default_save_dir();
+  v.open = kAllCardsOpen;  // the whole window
   relayout(v);
   const SettingsLayout& l = v.layout;
-  if (l.saved.b + 12 > kSettingsH - kSettingsBorder) return false;  // content overflowed the window
-  const int w = int(std::lround(kSettingsW * double(scale))), h = int(std::lround(kSettingsH * double(scale)));
+  if (l.saved.b + 12 > l.height - kSettingsBorder) return false;  // content overflowed the window
+  const int w = int(std::lround(kSettingsW * double(scale))), h = int(std::lround(l.height * double(scale)));
   Gfx g;
   if (!g.init_wic(UINT(w), UINT(h))) return false;
   g.set_scale(scale);

@@ -81,6 +81,8 @@ std::wstring_view camera_corner_key(CameraCorner c);
 std::optional<CameraCorner> camera_corner_from_key(std::wstring_view key);
 // Missing file or invalid keys fall back to defaults, key by key.
 Settings load_settings(const std::wstring& ini_path);
+// Creates the parent folder and, if absent, an empty UTF-16LE file (so the ini API keeps it Unicode).
+bool ensure_settings_file(const std::wstring& ini_path);
 // Creates the parent folder; the file is UTF-16LE.
 bool save_settings(const std::wstring& ini_path, const Settings& s);
 // %APPDATA%\javil\settings.ini

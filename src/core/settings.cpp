@@ -336,6 +336,8 @@ Settings load_settings(const std::wstring& p) {
   return s;
 }
 
+bool ensure_settings_file(const std::wstring& path) { return ensure_utf16_file(path); }
+
 bool save_settings(const std::wstring& p, const Settings& s) {
   if (!ensure_utf16_file(p)) return false;
   bool ok = true;

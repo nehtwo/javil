@@ -20,12 +20,52 @@ RectI at(int x, int y, int w, int h = kRow) { return {x, y, x + w, y + h}; }
 // "( ) LABEL" or "[ ] LABEL" with the widget's 4 px insets.
 int mark_w(size_t label_chars) { return body_text_w(label_chars + 4) + 8; }
 
-// A card titled `title` starting at y, with `content_h` of rows; returns the first content row's y.
-int card(SettingsCard& c, std::wstring_view title, int y, int content_h) {
+// A card titled `title` starting at y, with `content_h` of rows (none when folded); returns the first content row's y.
+int card(SettingsCard& c, std::wstring_view title, int y, int content_h, bool open) {
   c.title = title;
-  c.legend = at(kCardL + 8, y, body_text_w(title.size()) + 8);
-  c.frame = {kCardL, y + 9, kCardR, y + 24 + content_h + 10};  // 8 px padding under the rows, then the border
+  c.open = open;
+  c.legend = at(kCardL + 8, y, body_text_w(title.size() + 4) + 8);  // "[-] " before the title
+  c.frame = {kCardL, y + 9, kCardR, y + 24 + (open ? content_h : 0) + 10};  // 8 px padding under the rows, then the border
   return y + 24;
+}
+
+// A folded card has no controls: their rects are empty (and a stale list of frame rates is gone).
+void clear_recording(SettingsLayout& l) {
+  l.res_label = l.fps_label = l.bitrate_label = l.bitrate = l.bitrate_info = l.drawing = {};
+  l.res.fill({});
+  l.fps.clear();
+}
+void clear_audio(SettingsLayout& l) {
+  l.mic = l.app_sound = l.picker = l.sys_sound = l.mic_device = l.mic_test = l.mic_meter = {};
+}
+void clear_camera(SettingsLayout& l) {
+  l.camera = l.camera_device = l.camera_res_label = l.camera_res = l.camera_test = {};
+  l.camera_aspect_label = l.camera_size_label = l.camera_pos_label = l.camera_pos = l.camera_on_screen = {};
+  l.camera_aspect.fill({});
+  l.camera_size.fill({});
+}
+void clear_replay(SettingsLayout& l) {
+  l.replay = l.replay_minutes_label = l.replay_step_minus = l.replay_step_value = l.replay_step_plus = {};
+  l.replay_estimate = l.replay_mic = l.replay_games_label = l.replay_add = l.replay_list = l.replay_list_body = {};
+  l.replay_minutes.fill({});
+  l.replay_rows.fill({});
+  l.replay_name_chars = 0;
+}
+void clear_keybinds(SettingsLayout& l) {
+  l.key_label.fill({});
+  l.key_dots.fill({});
+  l.key_box.fill({});
+  l.key_message = {};
+}
+void clear_general(SettingsLayout& l) {
+  l.theme_label = l.save_label = l.save_path = l.change = l.autostart = {};
+  l.theme.fill({});
+  l.save_path_chars = 0;
+}
+void clear_sounds(SettingsLayout& l) {
+  l.sound_label.fill({});
+  l.sound.fill({});
+  l.sound_value.fill({});
 }
 
 }  // namespace
@@ -33,8 +73,9 @@ int card(SettingsCard& c, std::wstring_view title, int y, int content_h) {
 int body_text_w(size_t chars) { return int((chars * 42 + 4) / 5); }
 int small_text_w(size_t chars) { return int((chars * 36 + 4) / 5); }
 
-SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker_label_chars) {
+SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker_label_chars, uint32_t open_cards) {
   SettingsLayout l;
+  auto open = [&](int card_id) { return (open_cards & card_bit(card_id)) != 0; };
   l.title = {kSettingsBorder, kSettingsBorder, kSettingsW - kSettingsBorder, kSettingsTitleBottom};
   l.close = {l.title.r - 2 - body_text_w(5) - 8, l.title.t, l.title.r - 2, l.title.b};
 
@@ -43,7 +84,7 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   l.header = {kContentL, top, kContentL + 78, top + 31};
 
   // RECORDING: resolution in three columns over two rows, then the frame rates, then the bitrate slider and its info line.
-  int y = card(l.cards[0], L"RECORDING", l.header.b + 12, 6 * kRow);
+  int y = card(l.cards[0], L"RECORDING", l.header.b + 12, 6 * kRow, open(kCardRecording));
   const int opts = kContentL + body_text_w(12) + 3;  // after "RESOLUTION  "
   l.res_label = at(kContentL, y, body_text_w(10));
   l.fps_label = at(kContentL, y + 2 * kRow, body_text_w(10));
@@ -66,8 +107,10 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   l.bitrate_info = at(kContentL, y + 4 * kRow, small_text_w(kBitrateInfoChars));
   l.drawing = at(kCheckL, y + 5 * kRow, mark_w(23));  // DRAWING WHILE RECORDING
 
+  if (!open(kCardRecording)) clear_recording(l);
+
   // AUDIO.
-  y = card(l.cards[1], L"AUDIO", l.cards[0].frame.b, 5 * kRow);
+  y = card(l.cards[1], L"AUDIO", l.cards[0].frame.b, 5 * kRow, open(kCardAudio));
   // Checkboxes start 4 px left of the content edge so their text (after the widget's 4 px inset) lines up with the
   // row labels; the picker's "[" lines up with the checkbox label text.
   l.mic = at(kCheckL, y, mark_w(10));                // MICROPHONE
@@ -78,8 +121,10 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   l.picker = at(kCheckL + 34, y + 3 * kRow, body_text_w(picker_label_chars + 4) + 8);
   l.sys_sound = at(kCheckL, y + 4 * kRow, mark_w(17));  // ALL SYSTEM SOUNDS
 
+  if (!open(kCardAudio)) clear_audio(l);
+
   // CAMERA.
-  y = card(l.cards[2], L"CAMERA", l.cards[1].frame.b, 6 * kRow);
+  y = card(l.cards[2], L"CAMERA", l.cards[1].frame.b, 6 * kRow, open(kCardCamera));
   l.camera = at(kCheckL, y, mark_w(6));  // WEBCAM
   l.camera_device = {opts, y, kContentR, y + kRow};
   l.camera_res_label = at(kContentL, y + kRow, body_text_w(10));
@@ -98,8 +143,10 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   l.camera_pos = at(opts, y + 4 * kRow, mark_w(12));  // "BOTTOM RIGHT"
   l.camera_on_screen = at(kCheckL, y + 5 * kRow, mark_w(33));  // SHOW ME ON SCREEN WHILE RECORDING
 
+  if (!open(kCardCamera)) clear_camera(l);
+
   // INSTANT REPLAY.
-  y = card(l.cards[3], L"INSTANT REPLAY", l.cards[2].frame.b, 9 * kRow);
+  y = card(l.cards[3], L"INSTANT REPLAY", l.cards[2].frame.b, 9 * kRow, open(kCardReplay));
   l.replay = at(kCheckL, y, mark_w(14));  // INSTANT REPLAY
   l.replay_minutes_label = at(kContentL, y + kRow, body_text_w(7));
   const size_t minutes_chars[4] = {1, 2, 2, 6};  // 5 10 20 CUSTOM
@@ -129,8 +176,10 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   l.replay_list_body = {kContentL, l.replay_list.t, rm_l - 4, l.replay_list.b};
   l.replay_name_chars = size_t((l.replay_rows[0].name.w() - 4) * 5 / 42);
 
+  if (!open(kCardReplay)) clear_replay(l);
+
   // KEYBINDS: label, dotted leader, key box; then one 12 px message line across the card.
-  y = card(l.cards[4], L"KEYBINDS", l.cards[3].frame.b, (kHotkeyActionCount - 1) * kKeyPitch + kRow + 4 + 16);
+  y = card(l.cards[4], L"KEYBINDS", l.cards[3].frame.b, (kHotkeyActionCount - 1) * kKeyPitch + kRow + 4 + 16, open(kCardKeybinds));
   const int box_l = kContentL + body_text_w(kKeyLeaderChars + 1) + 2;
   for (int a = 0; a < kHotkeyActionCount; ++a) {
     const size_t n = action_label(HotkeyAction(a)).size();
@@ -142,8 +191,10 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   const int msg_y = y + (kHotkeyActionCount - 1) * kKeyPitch + kRow + 4;
   l.key_message = {kContentL, msg_y, kContentR, msg_y + 16};
 
+  if (!open(kCardKeybinds)) clear_keybinds(l);
+
   // GENERAL: theme radios in two columns, save folder, start with Windows.
-  y = card(l.cards[5], L"GENERAL", l.cards[4].frame.b, 5 * kRow);
+  y = card(l.cards[5], L"GENERAL", l.cards[4].frame.b, 5 * kRow, open(kCardGeneral));
   const int th = kContentL + body_text_w(8) + 5;  // after "SAVE TO "
   l.theme_label = at(kContentL, y, body_text_w(5));
   int tw[2] = {0, 0};
@@ -158,8 +209,10 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   l.save_path_chars = size_t((l.save_path.w() - 4) * 5 / 42);
   l.autostart = at(kCheckL, y + 4 * kRow, mark_w(18));  // START WITH WINDOWS
 
+  if (!open(kCardGeneral)) clear_general(l);
+
   // SOUNDS: the label column lines up with the other cards' option column; the value sits at the right edge.
-  y = card(l.cards[6], L"SOUNDS", l.cards[5].frame.b, kSoundSliderCount * kRow);
+  y = card(l.cards[6], L"SOUNDS", l.cards[5].frame.b, kSoundSliderCount * kRow, open(kCardSounds));
   const size_t kSoundLabelChars[kSoundSliderCount] = {12, 11, 12, 10, 3};
   for (int i = 0; i < kSoundSliderCount; ++i) {
     const int ry = y + i * kRow;
@@ -167,6 +220,8 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
     l.sound_value[size_t(i)] = {kContentR - body_text_w(3), ry, kContentR, ry + kRow};
     l.sound[size_t(i)] = {opts, ry, l.sound_value[size_t(i)].l - 8, ry + kRow};
   }
+
+  if (!open(kCardSounds)) clear_sounds(l);
 
   // [ SAVED ] at the bottom right, 12 px bold.
   const int sw = small_text_w(9) + 8;
@@ -176,6 +231,7 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   l.advanced = at(kCardL, l.saved.t, mark_w(8));  // "[ ADVANCED ]"
   l.encoder_label = at(kCardL + 4, l.saved.t, body_text_w(7));
   l.encoder = at(l.encoder_label.r + 8, l.saved.t, mark_w(kEncoderLabelChars));
+  l.height = l.saved.b + 12 + kSettingsBorder;
   return l;
 }
 
@@ -197,14 +253,15 @@ std::vector<RectI> settings_controls(const SettingsLayout& l) {
   v.insert(v.end(), l.theme.begin(), l.theme.end());
   for (RectI r : {l.change, l.autostart}) v.push_back(r);
   v.insert(v.end(), l.sound.begin(), l.sound.end());
+  std::erase_if(v, [](RectI r) { return r.w() <= 0 || r.h() <= 0; });  // folded cards
   return v;
 }
 
-PopupPlacement list_popup_under(const SettingsLayout&, RectI button, int rows, size_t widest_chars) {
+PopupPlacement list_popup_under(const SettingsLayout& l, RectI button, int rows, size_t widest_chars) {
   const int w = std::min(std::max(button.w(), body_text_w(widest_chars) + 16 + 4), kCardR - kCardL);
   const int left = std::max(kCardL, std::min(button.l, kCardR - w));
   const int t = button.b + 4;
-  const int fit = (kSettingsH - kSettingsBorder - t - 4) / kPopupRow;
+  const int fit = (l.height - kSettingsBorder - t - 4) / kPopupRow;
   const int n = std::clamp(rows, 0, std::max(fit, 0));
   return {{left, t, left + w, t + n * kPopupRow + 4}, n};
 }

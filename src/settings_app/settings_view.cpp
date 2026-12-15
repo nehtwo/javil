@@ -213,6 +213,11 @@ std::vector<Placed> content_widgets(const SettingsView& v, const ViewMetrics& m)
     enc.focus = v.focus == kCtlEncoder;
     enc.pressed = v.popup == PopupKind::Encoder;
   }
+  // A folded card's controls are not there: not painted, not hit, not focused.
+  std::erase_if(out, [&](const Placed& p) {
+    const int c = ctl_card(p.ref.ctl);
+    return c >= 0 && !l.cards[size_t(c)].open;
+  });
   for (Placed& p : out) p.w->hover = v.popup == PopupKind::None && p.ref == v.hover;
   return out;
 }
@@ -353,9 +358,34 @@ int ViewMetrics::S(int v) const { return int(std::lround(double(v) * double(scal
 RectI ViewMetrics::fixed(RectI r) const { return {S(r.l), S(r.t), S(r.r), S(r.b)}; }
 RectI ViewMetrics::content(RectI r) const { return {S(r.l), S(r.t - scroll), S(r.r), S(r.b - scroll)}; }
 
+int ctl_card(int ctl) {
+  if (ctl >= kCtlFoldRecording && ctl <= kCtlDrawing) return kCardRecording;
+  if (ctl >= kCtlFoldAudio && ctl <= kCtlSysSound) return kCardAudio;
+  if (ctl >= kCtlFoldCamera && ctl <= kCtlCameraOnScreen) return kCardCamera;
+  if (ctl >= kCtlFoldReplay && ctl <= kCtlReplayRemove) return kCardReplay;
+  if (ctl >= kCtlFoldKeybinds && ctl < kCtlFoldGeneral) return kCardKeybinds;
+  if (ctl >= kCtlFoldGeneral && ctl <= kCtlAutostart) return kCardGeneral;
+  if (ctl >= kCtlFoldSounds && ctl <= kCtlSoundLast) return kCardSounds;
+  return -1;
+}
+
+int fold_ctl(int card) {
+  static constexpr int k[kCardCount] = {kCtlFoldRecording, kCtlFoldAudio,    kCtlFoldCamera,  kCtlFoldReplay,
+                                        kCtlFoldKeybinds,  kCtlFoldGeneral, kCtlFoldSounds};
+  return k[std::clamp(card, 0, kCardCount - 1)];
+}
+
+int fold_card(int ctl) {
+  for (int c = 0; c < kCardCount; ++c)
+    if (fold_ctl(c) == ctl) return c;
+  return -1;
+}
+
 std::vector<int> focus_stops(const SettingsView& sv) {
   std::vector<int> v;
-  for (int c = kCtlRes; c <= kCtlSoundLast; ++c) {
+  for (int c = kCtlFoldRecording; c <= kCtlSoundLast; ++c) {
+    const int card = ctl_card(c);
+    if (card >= 0 && c != fold_ctl(card) && !(sv.open & card_bit(card))) continue;  // a folded card's controls
     if ((c == kCtlReplayMinus || c == kCtlReplayPlus) && !sv.replay_custom) continue;
     if (c == kCtlReplayList && sv.replay_rows.empty()) continue;
     if (c == kCtlReplayRemove) continue;
@@ -417,6 +447,10 @@ CtlRef hit_settings(const SettingsView& v, const ViewMetrics& m, int x, int y) {
     return close_button(v, m).contains(x, y) ? CtlRef{kCtlClose, 0} : CtlRef{};
   }
   if (y >= m.content_bottom()) return {};
+  for (int c = 0; c < kCardCount; ++c) {
+    const RectI r = m.content(v.layout.cards[size_t(c)].legend);
+    if (x >= r.l && x < r.r && y >= r.t && y < r.b) return {fold_ctl(c), 0};
+  }
   for (const Placed& p : content_widgets(v, m))
     if (p.w->contains(x, y)) return p.ref;
   for (int i = 0; i < kReplayListRows && v.replay_top + i < int(v.replay_rows.size()); ++i) {
@@ -429,6 +463,7 @@ CtlRef hit_settings(const SettingsView& v, const ViewMetrics& m, int x, int y) {
 
 RectI focus_rect(const SettingsView& v, int ctl) {
   const SettingsLayout& l = v.layout;
+  if (const int fc = fold_card(ctl); fc >= 0) return l.cards[size_t(fc)].legend;
   if (ctl == kCtlRes) return l.res[size_t(resolution_selected(v.s))];
   if (ctl == kCtlFps) {
     const int i = fps_selected(v);
@@ -493,13 +528,16 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
   }
   std::vector<Placed> ws = content_widgets(v, m);
   const int pad = m.S(2);
-  auto plate = [&](RectI r) { g.fill({r.l - pad, r.t - pad, r.r + pad, r.b + pad}, pal.base); };
+  auto plate = [&](RectI r) {
+    if (r.w() > 0 && r.h() > 0) g.fill({r.l - pad, r.t - pad, r.r + pad, r.b + pad}, pal.base);  // none for folded cards
+  };
+  auto open = [&](int card) { return l.cards[size_t(card)].open; };
   plate(m.content(l.header));
   for (RectI r : {l.res_label, l.fps_label, l.bitrate_label, l.bitrate_info, l.camera_res_label, l.camera_aspect_label,
                   l.camera_size_label, l.camera_pos_label, l.theme_label, l.save_label, l.save_path,
                   l.replay_minutes_label, l.replay_estimate, l.replay_games_label, l.replay_list_body})
     plate(m.content(r));
-  if (v.replay_custom) plate(m.content(l.replay_step_value));
+  if (v.replay_custom && open(kCardReplay)) plate(m.content(l.replay_step_value));
   for (int a = 0; a < kHotkeyActionCount; ++a) {
     plate(m.content(l.key_label[size_t(a)]));
     plate(m.content(l.key_dots[size_t(a)]));
@@ -523,40 +561,50 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
     g.pixels(1, wl.w, wl.h, px, float(h.l), float(h.t), sc);
   }
 
-  // Cards.
-  for (const SettingsCard& c : l.cards) {
+  // Cards. The legend reads "[-] TITLE" (open) or "[+] TITLE" (folded); it inverts under the pointer or the focus.
+  for (int i = 0; i < kCardCount; ++i) {
+    const SettingsCard& c = l.cards[size_t(i)];
     g.frame(m.content(c.frame), pal.highlight, bd);
     const RectI lg = m.content(c.legend);
-    g.fill(lg, pal.base);
-    g.text(c.title, inset(lg), pal.highlight, bold);
+    const bool lit = v.focus == fold_ctl(i) || (v.popup == PopupKind::None && v.hover == CtlRef{fold_ctl(i), 0});
+    g.fill(lg, lit ? pal.highlight : pal.base);
+    g.text(std::wstring(c.open ? L"[-] " : L"[+] ") + std::wstring(c.title), inset(lg), lit ? pal.base : pal.highlight,
+           bold);
   }
-  g.text(L"RESOLUTION", m.content(l.res_label), pal.highlight, body);
-  g.text(L"FRAME RATE", m.content(l.fps_label), pal.highlight, body);
-  g.text(L"BITRATE", m.content(l.bitrate_label), pal.highlight, body);
-  g.text(L"RESOLUTION", m.content(l.camera_res_label), pal.highlight, body);
-  g.text(L"ASPECT", m.content(l.camera_aspect_label), pal.highlight, body);
-  g.text(L"SIZE", m.content(l.camera_size_label), pal.highlight, body);
-  g.text(L"POSITION", m.content(l.camera_pos_label), pal.highlight, body);
-  for (int a = 0; a < kHotkeyActionCount; ++a) {
+  if (open(kCardRecording)) {
+    g.text(L"RESOLUTION", m.content(l.res_label), pal.highlight, body);
+    g.text(L"FRAME RATE", m.content(l.fps_label), pal.highlight, body);
+    g.text(L"BITRATE", m.content(l.bitrate_label), pal.highlight, body);
+  }
+  if (open(kCardCamera)) {
+    g.text(L"RESOLUTION", m.content(l.camera_res_label), pal.highlight, body);
+    g.text(L"ASPECT", m.content(l.camera_aspect_label), pal.highlight, body);
+    g.text(L"SIZE", m.content(l.camera_size_label), pal.highlight, body);
+    g.text(L"POSITION", m.content(l.camera_pos_label), pal.highlight, body);
+  }
+  for (int a = 0; a < kHotkeyActionCount && open(kCardKeybinds); ++a) {
     g.text(action_label(HotkeyAction(a)), m.content(l.key_label[size_t(a)]), pal.highlight, body);
     const size_t n = action_label(HotkeyAction(a)).size();  // label, a space, then dots up to the leader column
     const size_t dots = kKeyLeaderChars > n + 1 ? kKeyLeaderChars - n - 1 : 0;
     g.text(std::wstring(dots, L'.'), m.content(l.key_dots[size_t(a)]), pal.dither, body);
   }
   const std::wstring key_line = v.key_message.empty() ? keys_in_use_message(v.keys_in_use) : v.key_message;
-  if (!key_line.empty()) {
+  if (!key_line.empty() && open(kCardKeybinds)) {
     const RectI km = m.content(l.key_message);
     plate({km.l, km.t, std::min(km.r, km.l + g.measure(key_line, tag_st).w), km.b});
     g.text(key_line, km, pal.highlight, tag_st);
   }
-  g.text(bitrate_info_text(v.s.bitrate_mbps), m.content(l.bitrate_info), pal.highlight, {12.0f * sc, false, TextStyle::Left});
-  g.text(L"MINUTES", m.content(l.replay_minutes_label), pal.highlight, body);
-  g.text(L"GAMES", m.content(l.replay_games_label), pal.highlight, body);
-  if (v.replay_custom)
-    g.text(std::to_wstring(clamp_replay_minutes(v.s.replay_minutes)), m.content(l.replay_step_value), pal.highlight,
-           {14.0f * sc, true, TextStyle::Center});
-  g.text(replay_estimate_text(v), m.content(l.replay_estimate), pal.highlight, {12.0f * sc, false, TextStyle::Right});
-  {
+  if (open(kCardRecording))
+    g.text(bitrate_info_text(v.s.bitrate_mbps), m.content(l.bitrate_info), pal.highlight, {12.0f * sc, false, TextStyle::Left});
+  if (open(kCardReplay)) {
+    g.text(L"MINUTES", m.content(l.replay_minutes_label), pal.highlight, body);
+    g.text(L"GAMES", m.content(l.replay_games_label), pal.highlight, body);
+    if (v.replay_custom)
+      g.text(std::to_wstring(clamp_replay_minutes(v.s.replay_minutes)), m.content(l.replay_step_value), pal.highlight,
+             {14.0f * sc, true, TextStyle::Center});
+    g.text(replay_estimate_text(v), m.content(l.replay_estimate), pal.highlight, {12.0f * sc, false, TextStyle::Right});
+  }
+  if (open(kCardReplay)) {
     const int n = int(v.replay_rows.size());
     if (n == 0) {
       g.text(L"NO GAMES SEEN YET. ADD ONE.", inset(m.content(l.replay_rows[0].name)), pal.dither, body);
@@ -582,10 +630,12 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
       g.fill(m.content({lb.r - 3, ty, lb.r - 1, ty + th}), pal.highlight);
     }
   }
-  g.text(L"THEME", m.content(l.theme_label), pal.highlight, body);
-  g.text(L"SAVE TO", m.content(l.save_label), pal.highlight, body);
-  g.text(elide_left(v.save_dir_shown, l.save_path_chars), inset(m.content(l.save_path)), pal.highlight, body);
-  {
+  if (open(kCardGeneral)) {
+    g.text(L"THEME", m.content(l.theme_label), pal.highlight, body);
+    g.text(L"SAVE TO", m.content(l.save_label), pal.highlight, body);
+    g.text(elide_left(v.save_dir_shown, l.save_path_chars), inset(m.content(l.save_path)), pal.highlight, body);
+  }
+  if (open(kCardSounds)) {
     static constexpr const wchar_t* kSoundLabels[kSoundSliderCount] = {L"RECORD START", L"RECORD STOP", L"REPLAY SAVED",
                                                                        L"SCREENSHOT", L"GIF"};
     const TextStyle right{14.0f * sc, false, TextStyle::Right};
@@ -595,7 +645,7 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
       g.text(vol > 0 ? std::to_wstring(vol) : std::wstring(L"OFF"), m.content(l.sound_value[size_t(i)]), pal.highlight, right);
     }
   }
-  paint_mic_meter(g, v, m, pal);
+  if (open(kCardAudio)) paint_mic_meter(g, v, m, pal);
   if (v.advanced) g.text(L"ENCODER", m.content(l.encoder_label), pal.highlight, body);
   if (v.saved_visible) {
     const RectI t = m.content(l.saved);

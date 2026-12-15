@@ -17,16 +17,19 @@ namespace javil {
 
 // Focus (Tab) order. Each radio group is one stop; the close button takes clicks only.
 enum SettingsCtl : int {
+  kCtlFoldRecording,  // a card's legend: the fold toggle, first in its card's tab order
   kCtlRes,
   kCtlFps,
   kCtlBitrate,
   kCtlDrawing,
+  kCtlFoldAudio,
   kCtlMic,
   kCtlMicTest,
   kCtlMicDevice,
   kCtlAppSound,
   kCtlPicker,
   kCtlSysSound,
+  kCtlFoldCamera,
   kCtlCamera,
   kCtlCameraDevice,
   kCtlCameraRes,
@@ -35,6 +38,7 @@ enum SettingsCtl : int {
   kCtlCameraSize,
   kCtlCameraPos,
   kCtlCameraOnScreen,
+  kCtlFoldReplay,
   kCtlReplay,         // INSTANT REPLAY checkbox
   kCtlReplayMinutes,  // the 5 / 10 / 20 / CUSTOM radios
   kCtlReplayMinus,    // the CUSTOM stepper, shown only for CUSTOM
@@ -43,16 +47,25 @@ enum SettingsCtl : int {
   kCtlReplayAdd,
   kCtlReplayList,    // the game list: one stop, Up/Down pick a row
   kCtlReplayRemove,  // a row's [ X ] (sub = visible row); takes clicks only, never focus
+  kCtlFoldKeybinds,
   kCtlKey0,  // + HotkeyAction index
-  kCtlTheme = kCtlKey0 + kHotkeyActionCount,
+  kCtlFoldGeneral = kCtlKey0 + kHotkeyActionCount,
+  kCtlTheme,
   kCtlChange,
   kCtlAutostart,
+  kCtlFoldSounds,
   kCtlSound0,  // + slider index: RECORD START, RECORD STOP, REPLAY SAVED, SCREENSHOT, GIF
   kCtlSoundLast = kCtlSound0 + kSoundSliderCount - 1,
   kCtlAdvanced,  // until pressed; then kCtlEncoder takes its place
   kCtlEncoder,
   kCtlClose,
 };
+
+// The card a control stop belongs to (SettingsCardId), or -1 for the rows under the cards and the close button. The
+// legends count as their card's. fold_ctl is a card's legend stop; fold_card the card of a legend stop, else -1.
+int ctl_card(int ctl);
+int fold_ctl(int card);
+int fold_card(int ctl);
 
 // The microphone drop-down's first row and its label while mic_device is empty (or no longer present).
 inline constexpr wchar_t kDefaultMicrophone[] = L"DEFAULT MICROPHONE";
@@ -72,6 +85,7 @@ struct SettingsView {
   std::vector<int> fps_values;  // the frame-rate radios
   SettingsLayout layout;
   std::wstring save_dir_shown;  // s.save_dir, or the default folder
+  uint32_t open = kDefaultOpenCards;  // the open cards (card_bit); the others show only their legend
   int focus = kCtlRes;
   CtlRef hover;
   int listening = -1;  // the key box (HotkeyAction index) waiting for keys
@@ -135,8 +149,8 @@ int hit_popup(const SettingsView& v, const ViewMetrics& m, int x, int y);
 // Design rect that keyboard focus highlights for a stop (the selected radio for a group).
 RectI focus_rect(const SettingsView& v, int ctl);
 
-// Focus stops in Tab order for the current settings (the stepper
-// only for CUSTOM, the list only when it has rows), ending with [ ADVANCED ], or the encoder drop-down once
+// Focus stops in Tab order for the current settings: each card's legend, then its controls unless it is folded (the
+// stepper only for CUSTOM, the list only when it has rows), ending with [ ADVANCED ], or the encoder drop-down once
 // `advanced`.
 std::vector<int> focus_stops(const SettingsView& v);
 

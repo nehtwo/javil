@@ -5,6 +5,7 @@
 #include <string_view>
 #include <vector>
 
+#include "core/card_fold.h"
 #include "core/hotkey.h"
 #include "core/resolution.h"
 #include "core/settings.h"
@@ -12,7 +13,9 @@
 
 namespace javil {
 
-inline constexpr int kSettingsW = 444, kSettingsH = 1322;
+inline constexpr int kSettingsW = 444;
+// The window's height with every card open: the most it ever needs. Folded cards make it shorter (SettingsLayout::height).
+inline constexpr int kSettingsH = 1322;
 inline constexpr int kSettingsBorder = 2, kSettingsTitleBottom = 26;  // title strip is y 2..26
 inline constexpr int kFocusMargin = 4;                               // the focus outline paints 4 px outside a rect
 inline constexpr size_t kPickerLabelChars = 38;                      // longest app picker label
@@ -23,8 +26,9 @@ int small_text_w(size_t chars);  // 12 px text, rounded up
 
 struct SettingsCard {
   RectI frame;   // 2 px border
-  RectI legend;  // base-filled title over the top border
+  RectI legend;  // base-filled "[-] TITLE" / "[+] TITLE" over the top border; clicking it folds the card
   std::wstring_view title;
+  bool open = true;  // folded: only the legend bar, and none of the card's controls have a rect
 };
 
 // The game list shows this many rows; more scroll.
@@ -34,6 +38,7 @@ struct ReplayRowRects {
 };
 
 struct SettingsLayout {
+  int height = 0;  // the window's content height: everything down to the bottom row, plus the border
   RectI title, close;
   RectI header;  // the Javil wordmark: Jacquard 24 at one design px per font pixel (78 x 31)
   std::array<SettingsCard, 7> cards{};  // RECORDING, AUDIO, CAMERA, INSTANT REPLAY, KEYBINDS, GENERAL, SOUNDS
@@ -73,10 +78,12 @@ struct SettingsLayout {
 };
 
 // fps_values: the frame-rate radios in order. picker_label_chars: the app picker label's length, without brackets.
-SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker_label_chars);
+// open_cards: the open cards (card_bit); a folded card keeps its legend and gives its controls empty rects.
+SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker_label_chars,
+                               uint32_t open_cards = kAllCardsOpen);
 
-// Every control in the cards that takes clicks or focus (the slider included), for tests. The advanced row under
-// the cards is not among them.
+// Every control in the cards that takes clicks or focus (the slider included), for tests; folded cards have none.
+// The advanced row under the cards is not among them.
 std::vector<RectI> settings_controls(const SettingsLayout& l);
 
 struct PopupPlacement {
