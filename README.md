@@ -12,6 +12,8 @@ C:\> JAVIL.EXE
 Idle cost: no CPU time, about 1.5 MB of private bytes. Recording cost: measured below. Editing: not included.
 ```
 
+Latest version: [1.6.0](https://github.com/nehtwo/javil/releases/tag/v1.6.0)
+
 javil is one portable `.exe` of about 1.5 MB. It has no installer, no runtime to install, no network access and no
 telemetry. It draws its own interface in the QRush style: three flat colours per theme, dithering, IBM Plex Mono,
 square corners.
@@ -95,7 +97,8 @@ Notifications).
 ## Intro
 
 When you start javil yourself, a short intro plays before Settings opens. It does not play when javil starts with
-Windows, or when you open Settings from the tray.
+Windows, or when you open Settings from the tray. Tick **SKIP INTRO** in Settings, under GENERAL, to turn it off: javil
+then starts quietly into the tray, like it does with Windows, and Settings does not open.
 
 - The Annunciation woodcut fills the window, dithered in your theme's colours (Monochrome on a first run).
 - Words of the angel Gabriel, from the Douay-Rheims Bible, sit in the middle with their verse, the Javil wordmark
@@ -353,6 +356,8 @@ Every section folds. Click a section's title (or Tab to it and press Enter or Sp
   art, an Annunciation woodcut, is dithered in the theme's own colours, so it changes with the theme.
 - **Save to:** the folder for clips.
 - **Start with Windows:** off by default.
+- **Skip intro:** off by default. When on, starting javil by hand shows no intro and does not open Settings; open
+  Settings from the tray icon.
 - **Sounds:** short 90s PC style sounds, generated in code (no audio files), so you know what happened without
   looking. RECORD START and RECORD STOP are a bright two note ding, rising and then the same ding lower and falling.
   REPLAY SAVED is a small rising jingle. SCREENSHOT is a camera shutter. GIF is a click and a film wind whirr when
@@ -393,10 +398,16 @@ While a game is in front, javil keeps the last 5, 10 or 20 minutes on disk, or a
 **SAVE REPLAY** (**Alt+Shift+F10** by default) and the kept part is saved as an MP4 in your save folder.
 
 Games are recognised from their Steam, Epic, GOG, Xbox and Battle.net installs. Games can be added or removed in
-Settings, under INSTANT REPLAY. It is off by default.
+Settings, under INSTANT REPLAY. It is off by default. **REFRESH**, beside **ADD GAME**, looks for games again, so
+a game you just installed or ran shows up without restarting javil. The list also refreshes when you come back to
+the Settings window.
 
 Sound is the game's own sound, plus the microphone if **MIC IN REPLAYS** is on. Replay needs a hardware (GPU) video
 encoder.
+
+Tick **WEBCAM IN REPLAYS** (off by default) to draw your webcam into replays too. It uses the camera, size and corner
+you set under CAMERA. The camera is on, and its light stays on, the whole time a game is in front and replay is
+running. It is never shown on screen during replay. If the camera can't be opened, replay goes on without it.
 
 The buffer lives in `%LOCALAPPDATA%\javil\replay\` and is deleted when replay stops. Settings shows the disk use (for
 example about 3.8 GB for 20 minutes at 25 Mbps). Replay won't start without enough free disk space.
@@ -404,7 +415,8 @@ example about 3.8 GB for 20 minutes at 25 Mbps). Replay won't start without enou
 Anti-cheat: javil only reads which program is in front and waits for it to close. It never injects into, hooks or
 reads the memory of a game. Capture uses the same Windows screen capture as normal recordings.
 
-Recordings and GIFs pause replay while they run, and replay resumes afterwards.
+Recordings and GIFs pause replay while they run (replay stops and lets go of the capture and the webcam), and replay
+resumes afterwards.
 
 ## Resource use
 
