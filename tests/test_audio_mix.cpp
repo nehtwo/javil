@@ -258,6 +258,12 @@ TEST(plan_app_sources_failed_parent_lets_children_record) {
   CHECK((pids(plan_app_sources({L"vlc.exe"}, 0, tree(), {}, {}, {{300, 29, false}})) == Pids{300}));
 }
 
+TEST(plan_app_sources_empty_snapshot_changes_nothing) {
+  // A failed process snapshot is empty: live sources must not look gone, and nothing is opened.
+  const auto p = plan_app_sources({L"spotify.exe", L"*"}, 100, {}, {}, {{200, 20, true}}, {});
+  CHECK(p.open.empty() && p.retire.empty() && !p.found);
+}
+
 TEST(plan_app_sources_program_that_exits_and_returns) {
   // spotify (pid 200) ran and exited; its source is retired. Started again as pid 210.
   std::vector<ProcessEntry> procs{{210, 1, L"spotify.exe", 70}};

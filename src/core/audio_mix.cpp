@@ -136,6 +136,7 @@ AppPlan plan_app_sources(const std::vector<std::wstring>& entries, uint32_t wind
                          const std::vector<ProcessEntry>& procs, const std::vector<uint32_t>& playing,
                          const std::vector<LiveSource>& live, const std::vector<LiveSource>& tried) {
   AppPlan plan;
+  if (procs.empty()) return plan;  // the snapshot failed: it says nothing, so nothing is opened or retired
   struct Res {
     size_t entry;
     const ProcessEntry* proc;

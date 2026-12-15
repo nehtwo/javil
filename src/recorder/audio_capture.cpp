@@ -210,6 +210,7 @@ struct AudioCapture::Impl : std::enable_shared_from_this<AudioCapture::Impl> {
   std::vector<std::wstring> app_entries;  // Settings::app_exes
   std::vector<std::shared_ptr<Source>> app_srcs;  // every app source made, those of the start included
   std::vector<std::shared_ptr<Source>> late;      // the ones made while recording (for stop())
+  std::vector<LiveSource> tried_hist;             // processes whose source ended on its own
   uint32_t window_pid = 0;
   bool app_stopping = false;
   bool app_polling = false;
@@ -240,11 +241,25 @@ void AudioCapture::Impl::refresh_apps(bool is_late) {
   const std::vector<uint32_t> playing = named ? playing_pids() : std::vector<uint32_t>{};
   std::lock_guard lock(app_mu);
   if (app_stopping) return;
-  std::vector<LiveSource> live, tried;
+  if (procs.empty()) return;  // the snapshot failed: skip the round, never retire on a bad one
+  // Sources that ended: joined and dropped, so a program that keeps restarting does not pile up threads and handles.
+  // A source that ended on its own is remembered (tried_hist) so its process is not opened again.
+  for (auto it = app_srcs.begin(); it != app_srcs.end();) {
+    const std::shared_ptr<Source> s = *it;
+    if (!s->finished) {
+      ++it;
+      continue;
+    }
+    if (s->thread.joinable()) s->thread.join();  // finished is its last act
+    if (!s->retired) tried_hist.push_back({s->pid, s->created});
+    late.erase(std::remove(late.begin(), late.end(), s), late.end());
+    it = app_srcs.erase(it);
+  }
+  std::vector<LiveSource> live, tried = tried_hist;
   for (const auto& s : app_srcs) {
     if (s->retired) continue;
-    if (s->finished || s->state == Source::State::Abandoned) {
-      tried.push_back({s->pid, s->created});  // ended or failed: not opened again
+    if (s->state == Source::State::Abandoned) {
+      tried.push_back({s->pid, s->created});  // given up on: not opened again
     } else {
       live.push_back({s->pid, s->created, s->state == Source::State::Ready && SUCCEEDED(s->hr.load())});
     }
@@ -381,7 +396,7 @@ void AudioCapture::Impl::run(Source& src) {
     src.hr = hr;
     const bool kept = src.leave_opening(Impl::Source::State::Ready);  // false: given up on, so never pump
     SetEvent(src.settled);
-    if (FAILED(hr) && kept && src.late && !src.retired) warnings |= audio_open_warning(src.kind, hr);  // wait_open() does not see it
+    if (FAILED(hr) && kept && src.late && !src.retired && process_alive(src.pid)) warnings |= audio_open_warning(src.kind, hr);  // wait_open() does not see it
     if (SUCCEEDED(hr) && kept) {
       if (src.fell_back) warnings |= MicFallback;  // only once the default actually runs
       SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
