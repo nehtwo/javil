@@ -448,8 +448,9 @@ TEST(settings_layout_folded_cards_have_empty_rects) {
   CHECK(all_empty({c.camera, c.camera_device, c.camera_res, c.camera_test, c.camera_pos, c.camera_on_screen,
                    c.camera_aspect[0], c.camera_size[2]}));
   const SettingsLayout p = settings_layout(kAllFps, kPickerLabelChars, all_but(kCardReplay));
-  CHECK(all_empty({p.replay, p.replay_add, p.replay_refresh, p.replay_mic, p.replay_camera, p.replay_list, p.replay_list_body, p.replay_minutes[3],
-                   p.replay_rows[0].row, p.replay_rows[3].remove, p.replay_estimate}));
+  CHECK(all_empty({p.replay, p.replay_add, p.replay_refresh, p.replay_mic, p.replay_camera, p.replay_list,
+                   p.replay_list_body, p.replay_minutes[3], p.replay_rows[0].row, p.replay_rows[3].remove,
+                   p.replay_estimate}));
   CHECK_EQ(p.replay_name_chars, size_t(0));
   const SettingsLayout k = settings_layout(kAllFps, kPickerLabelChars, all_but(kCardKeybinds));
   CHECK(all_empty({k.key_box[0], k.key_box[8], k.key_label[3], k.key_dots[3], k.key_message}));

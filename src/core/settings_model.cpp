@@ -239,6 +239,21 @@ ReplayListPos replay_list_scroll(ReplayListPos p, int count, int rows, int delta
   return p;
 }
 
+ReplayListPos replay_list_after_rebuild(const std::vector<ReplayGameRow>& old_rows,
+                                        const std::vector<ReplayGameRow>& new_rows, ReplayListPos old, int rows) {
+  const auto find = [&](size_t old_index) -> int {
+    if (old_index >= old_rows.size()) return -1;
+    const std::wstring key = normalize_exe(old_rows[old_index].path);
+    for (size_t i = 0; i < new_rows.size(); ++i)
+      if (normalize_exe(new_rows[i].path) == key) return int(i);
+    return -1;
+  };
+  ReplayListPos p = old;
+  if (const int s = find(size_t(std::max(old.sel, 0))); s >= 0) p.sel = s;
+  if (const int t = find(size_t(std::max(old.top, 0))); t >= 0) p.top = t;
+  return replay_list_select(p, int(new_rows.size()), rows, 0);
+}
+
 int replay_step(int minutes, int delta) { return std::clamp(minutes + delta, kReplayMinMinutes, kReplayMaxMinutes); }
 
 int replay_custom_start(int minutes) { return clamp_replay_minutes(minutes); }

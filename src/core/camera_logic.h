@@ -35,6 +35,9 @@ std::wstring_view camera_message(CameraState s);  // the settings preview line; 
 // Whether a running camera whose newest frame came at `last_frame_ms` has stopped delivering by `now_ms` (both from
 // one millisecond clock): kCameraStaleMs or more without a frame. A clock reading before the frame is not stale.
 bool camera_stale(uint64_t last_frame_ms, uint64_t now_ms);
+// How long a replay waits before opening a failed or stalled camera again, after `failures` failures in a row: 10 s,
+// then 30 s, then 60 s for every later one.
+uint64_t camera_retry_delay_ms(int failures);
 // Whether a locked 2D buffer of `len` bytes holds every byte read from it: rows [top, bottom), bytes [l_byte, r_byte)
 // of each, row y starting at `scan0 + pitch * y` (offsets from the buffer's start; a negative pitch is bottom-up).
 bool camera_rows_fit(int64_t scan0, int64_t pitch, int top, int bottom, int64_t l_byte, int64_t r_byte, int64_t len);

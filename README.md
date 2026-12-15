@@ -406,8 +406,11 @@ Sound is the game's own sound, plus the microphone if **MIC IN REPLAYS** is on. 
 encoder.
 
 Tick **WEBCAM IN REPLAYS** (off by default) to draw your webcam into replays too. It uses the camera, size and corner
-you set under CAMERA. The camera is on, and its light stays on, the whole time a game is in front and replay is
-running. It is never shown on screen during replay. If the camera can't be opened, replay goes on without it.
+you set under CAMERA, even if WEBCAM is off. Replay keeps running when the game loses focus, until the game closes (or
+replay stops), so the camera, and its light, stay on until then, and it records you while the game is in the
+background. It is never shown on screen during replay. If the camera can't be opened, or stops working, replay goes on
+without it and tries again after 10 seconds, then 30, then every minute. While a replay holds the camera, Settings'
+camera **TEST** may say it is in use.
 
 The buffer lives in `%LOCALAPPDATA%\javil\replay\` and is deleted when replay stops. Settings shows the disk use (for
 example about 3.8 GB for 20 minutes at 25 Mbps). Replay won't start without enough free disk space.

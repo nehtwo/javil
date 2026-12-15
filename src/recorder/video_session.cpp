@@ -57,6 +57,12 @@ struct VideoSession::Impl {
   std::vector<float> mix;  // the pacing thread's scratch
   Camera* camera = nullptr;  // drawn into the video while set; the pacing thread's once started
   CameraFrame camera_frame;  // the pacing thread's scratch
+  // Replay only: a camera that fails or stalls is closed and opened again later (camera_retry_delay_ms), the video
+  // going on without it meanwhile. All of it on the pacing thread, which alone touches the camera once running.
+  bool camera_retry = false, camera_waiting = false;
+  std::wstring camera_link;
+  int camera_w = 0, camera_h = 0, camera_failures = 0;
+  uint64_t camera_retry_at = 0;
   int64_t video_end_tick = 0;  // the tick after the last one written; the pacing thread's, read after the join
   std::atomic<bool> running{false};  // start() succeeded: enable_marks and set_marks reach the compositor
   bool finalized = false;
@@ -115,6 +121,10 @@ struct VideoSession::Impl {
   // Before each frame: the camera's newest frame into the compositor, or, once it has failed, no camera.
   void poll_camera() {
     if (!camera) return;
+    if (camera_retry) {
+      poll_camera_retrying();
+      return;
+    }
     const HRESULT hr = camera->status();
     if (FAILED(hr)) {
       compositor.drop_camera();
@@ -123,6 +133,30 @@ struct VideoSession::Impl {
       return;
     }
     if (camera->latest(camera_frame)) compositor.update_camera(camera_frame);
+  }
+
+  // A replay's camera: on a failure the device is closed (light off), the overlay hidden and, after the back-off, the
+  // camera started again. No warning is raised: nothing is shown to the user.
+  void poll_camera_retrying() {
+    const uint64_t now = GetTickCount64();
+    if (camera_waiting) {
+      if (now < camera_retry_at) return;
+      camera_waiting = false;
+      camera_frame = {};  // the new start counts its frames from 1 again
+      camera->start(camera_link, camera_w, camera_h);
+      return;
+    }
+    if (FAILED(camera->status())) {
+      camera->stop();
+      compositor.hide_camera();
+      camera_retry_at = now + camera_retry_delay_ms(++camera_failures);
+      camera_waiting = true;
+      return;
+    }
+    if (camera->latest(camera_frame)) {
+      compositor.update_camera(camera_frame);
+      camera_failures = 0;
+    }
   }
 
   void pace();
@@ -342,6 +376,13 @@ HRESULT VideoSession::Impl::begin(const CaptureTarget& target, const Settings& s
     return hr;
   }
   s.capture->wait_first_frames(1000);  // a covered or minimised window may send nothing; record black then
+  if (s.replay && s.camera) {  // opened only now that everything else started, so a failed start never lights it
+    s.camera_retry = true;
+    s.camera_link = settings.camera_device;
+    s.camera_w = settings.camera_w;
+    s.camera_h = settings.camera_h;
+    s.camera->start(s.camera_link, s.camera_w, s.camera_h);
+  }
   s.pacer = std::thread([&s] { s.pace(); });
   started = true;
   s.running = true;

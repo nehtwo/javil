@@ -100,3 +100,13 @@ TEST(camera_rows_fit_bounds) {
   CHECK(camera_rows_fit(48, -16, 1, 3, 4, 12, 64));
   CHECK(!camera_rows_fit(0, 16, 2, 2, 0, 16, 64));   // nothing to read
 }
+
+TEST(camera_retry_delay_backs_off_to_a_minute) {
+  CHECK_EQ(camera_retry_delay_ms(0), uint64_t(10000));  // before any failure counts as the first
+  CHECK_EQ(camera_retry_delay_ms(1), uint64_t(10000));
+  CHECK_EQ(camera_retry_delay_ms(2), uint64_t(30000));
+  CHECK_EQ(camera_retry_delay_ms(3), uint64_t(60000));
+  CHECK_EQ(camera_retry_delay_ms(4), uint64_t(60000));
+  CHECK_EQ(camera_retry_delay_ms(1000000), uint64_t(60000));  // capped
+  CHECK_EQ(camera_retry_delay_ms(-5), uint64_t(10000));
+}

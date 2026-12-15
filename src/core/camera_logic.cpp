@@ -123,6 +123,11 @@ bool camera_stale(uint64_t last_frame_ms, uint64_t now_ms) {
   return now_ms >= last_frame_ms && now_ms - last_frame_ms >= kCameraStaleMs;
 }
 
+uint64_t camera_retry_delay_ms(int failures) {
+  if (failures <= 1) return 10000;
+  return failures == 2 ? 30000 : 60000;
+}
+
 bool camera_rows_fit(int64_t scan0, int64_t pitch, int top, int bottom, int64_t l_byte, int64_t r_byte, int64_t len) {
   if (top < 0 || bottom <= top || l_byte < 0 || r_byte <= l_byte || len <= 0) return false;
   // Linear in y: the lowest and highest addresses read are at the first and last row (swapped when bottom-up).

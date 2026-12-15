@@ -58,6 +58,7 @@ class Compositor {
   HRESULT enable_camera(const Gpu& gpu, CameraAspect a, CameraSize s, CameraCorner c);
   // Uploads `f` into the camera texture (made again when the frame size changes); blit draws it from then on.
   void update_camera(const CameraFrame& f);
+  void hide_camera();  // the camera stays enabled but shows nothing until its next frame (a replay waiting to retry)
   void drop_camera();  // no camera from now on; releases what enable_camera made (but what the marks still use)
   // Live drawing: transparent marks bitmaps of the allocated size on the same Direct2D context (and the frame
   // texture, if the camera has not made it). Any thread after init, while recording (it holds the lock and the

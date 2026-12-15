@@ -66,8 +66,8 @@ struct SettingsLayout {
   // (or OFF).
   std::array<RectI, kSoundSliderCount> sound_label{}, sound{}, sound_value{};
   // INSTANT REPLAY: checkbox; MINUTES and the 5/10/20/CUSTOM radios; the CUSTOM stepper (shown only for CUSTOM) and
-  // the disk estimate (always); MIC IN REPLAYS and WEBCAM IN REPLAYS; GAMES, [ REFRESH ], [ ADD GAME ] and a 4 row list (replay_list_body is the list
-  // without its [ X ] column).
+  // the disk estimate (always); MIC IN REPLAYS and WEBCAM IN REPLAYS; GAMES, [ REFRESH ], [ ADD GAME ] and a 4 row
+  // list (replay_list_body is the list without its [ X ] column).
   RectI replay, replay_minutes_label, replay_step_minus, replay_step_value, replay_step_plus, replay_estimate;
   std::array<RectI, 4> replay_minutes{};
   RectI replay_mic, replay_camera, replay_games_label, replay_add, replay_refresh, replay_list, replay_list_body;

@@ -48,9 +48,11 @@ class VideoSession {
   // which the caller keeps alive until abandon(). The GPU encoder only, through the usual step-down choices
   // (MF_E_TOPO_CODEC_NOT_FOUND when no hardware encoder opens), one keyframe a second. Sound: the game's own
   // (process loopback of window.pid) always, the microphone only with settings.replay_mic, never system sound; no
-  // marks. With `camera` (the caller's, as for start(); only with settings.replay_camera) its newest frame is drawn into
-  // every frame at the camera_* settings, and a camera that fails is dropped as in a recording. A closed window does not end it: window_lost_event() is signalled, and the pacing thread keeps
-  // writing the last frame until retarget(). `buffer_dir` is the drive the low-disk check watches. stop() never
+  // marks. With `camera` (the caller's, not started; only with settings.replay_camera) the session starts it once
+  // everything else has, draws its newest frame into every frame at the camera_* settings, and, when it fails or
+  // stalls, closes it and opens it again after a back-off (camera_retry_delay_ms), without a warning. The caller
+  // stops it after stop(). A closed window does not end it: window_lost_event() is signalled, and the pacing thread
+  // keeps writing the last frame until retarget(). `buffer_dir` is the drive the low-disk check watches. stop() never
   // finalizes; abandon() then releases the writer. Same threading rules as start().
   HRESULT start_replay(const CaptureTarget& window, const Settings& settings, IMFByteStream* ring, int64_t qpc_start,
                        const std::wstring& buffer_dir, Camera* camera = nullptr);

@@ -381,3 +381,28 @@ TEST(replay_list_select_and_scroll_bounds) {
   p = replay_list_scroll({3, 2}, 2, 4, 1);  // fewer rows than fit
   CHECK(p.sel == 1 && p.top == 0);
 }
+
+TEST(replay_list_after_rebuild_follows_the_games_by_path) {
+  const auto row = [](const wchar_t* path) {
+    ReplayGameRow r;
+    r.path = path;
+    return r;
+  };
+  const std::vector<ReplayGameRow> old_rows = {row(L"C:\\g\\a.exe"), row(L"C:\\g\\c.exe"), row(L"C:\\g\\d.exe"),
+                                              row(L"C:\\g\\e.exe"), row(L"C:\\g\\f.exe"), row(L"C:\\g\\g.exe")};
+  // Two games arrive above the window: the selection (e) and the first visible row (c) keep their games.
+  std::vector<ReplayGameRow> grown = {row(L"C:\\g\\0.exe"), row(L"c:\\g\\A.exe"), row(L"C:\\g\\b.exe")};
+  grown.insert(grown.end(), old_rows.begin() + 1, old_rows.end());
+  const ReplayListPos p = replay_list_after_rebuild(old_rows, grown, {3, 1}, 4);
+  CHECK_EQ(p.sel, 5);  // e
+  CHECK_EQ(p.top, 3);  // c
+  // The selected game is gone: the same row number, in range.
+  std::vector<ReplayGameRow> shrunk(old_rows.begin(), old_rows.begin() + 2);
+  const ReplayListPos q = replay_list_after_rebuild(old_rows, shrunk, {4, 2}, 4);
+  CHECK_EQ(q.sel, 1);
+  CHECK_EQ(q.top, 0);
+  const ReplayListPos e = replay_list_after_rebuild(old_rows, {}, {4, 2}, 4);  // nothing left
+  CHECK_EQ(e.sel, 0);
+  CHECK_EQ(e.top, 0);
+  CHECK(row(L"x") == row(L"x") && !(row(L"x") == row(L"y")));
+}

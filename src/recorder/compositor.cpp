@@ -252,6 +252,13 @@ void Compositor::update_camera(const CameraFrame& f) {
   ctx_->UpdateSubresource(cam_tex_.Get(), 0, nullptr, f.px.data(), UINT(f.w) * 4, 0);
 }
 
+void Compositor::hide_camera() {
+  std::lock_guard lock(mu_);
+  cam_bmp_.Reset();
+  cam_tex_.Reset();
+  cam_px_ = {0, 0};
+}
+
 void Compositor::drop_camera() {
   std::lock_guard lock(mu_);
   camera_ = false;

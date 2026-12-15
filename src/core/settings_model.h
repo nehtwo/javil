@@ -86,6 +86,7 @@ struct ReplayGameRow {
   GameSource source = GameSource::Added;  // Added when the user added it, else the launcher found it in
   bool added = false;                     // in replay_games
   bool detected = false;                  // seen and recognised from a library folder
+  bool operator==(const ReplayGameRow&) const = default;
 };
 // The list, sorted by name (then path): every added path, and every seen path the library folders in `rules`
 // recognise that `excluded` doesn't drop. A path both added and detected is one row (source Added). `rules.added`
@@ -104,6 +105,12 @@ struct ReplayListPos {
 };
 ReplayListPos replay_list_select(ReplayListPos p, int count, int rows, int delta);  // moves the selection, scrolls to it
 ReplayListPos replay_list_scroll(ReplayListPos p, int count, int rows, int delta);  // scrolls; the selection stays visible
+
+// After the list was rebuilt from `old_rows` to `new_rows`: the selection follows its game by path (when the game is
+// gone, the same row number, kept in range) and the first visible row follows its game too, so rows added or dropped
+// above the window do not move what the user is looking at.
+ReplayListPos replay_list_after_rebuild(const std::vector<ReplayGameRow>& old_rows,
+                                        const std::vector<ReplayGameRow>& new_rows, ReplayListPos old, int rows);
 
 // The CUSTOM stepper: minutes + delta, kept in 1-60.
 int replay_step(int minutes, int delta);

@@ -292,17 +292,17 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
   Saver saver;
   {
     // The webcam, when asked for and started by the tray (never in a test run, which reads the user's real settings).
-    // Declared before the session so it outlives it; a camera that cannot open or later fails is dropped by the
-    // session and the replay goes on without it. It is released (light off) as soon as the session has stopped, before
-    // the tray hears the replay let go: a recording that follows can then open it.
+    // Declared before the session so it outlives it. The session opens it once the replay has started, and closes and
+    // retries it when it fails, the replay going on without it meanwhile. It is released (light off) as soon as the
+    // session has stopped, before the tray hears the replay let go: a recording that follows can then open it.
     Camera camera;
     const bool want_camera = settings.replay_camera && a.link;
-    if (want_camera) camera.start(settings.camera_device, settings.camera_w, settings.camera_h);
     VideoSession session;
     const ULONGLONG started = GetTickCount64();  // the 5 s for a first frame count from here
     LARGE_INTEGER qpc{};
     QueryPerformanceCounter(&qpc);
-    res.hr = session.start_replay(target, settings, ring.Get(), qpc.QuadPart, a.buffer, want_camera ? &camera : nullptr);
+    res.hr = session.start_replay(target, settings, ring.Get(), qpc.QuadPart, a.buffer,
+                                  want_camera ? &camera : nullptr);
     if (FAILED(res.hr)) {
       res.state = start_failure_state(res.hr, session.warnings());
       session.abandon();

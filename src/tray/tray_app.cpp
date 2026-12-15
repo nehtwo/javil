@@ -886,7 +886,8 @@ int run_tray(bool autostart) {
     t.spawn_settings = t.settings;
     feed(t, ReplaySettingChanged{t.settings.replay});  // the controller starts with replay off
     set_polling(t, t.settings.replay);
-    if (startup_shows_intro(autostart, t.settings.skip_intro)) feed(t, StartupIntro{});  // by hand: the intro, then Settings
+    // By hand (and no SKIP INTRO): the intro, then Settings.
+    if (startup_shows_intro(autostart, t.settings.skip_intro)) feed(t, StartupIntro{});
     code = message_loop(t);
 
     set_polling(t, false);
