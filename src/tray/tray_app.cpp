@@ -7,7 +7,9 @@
 #include <array>
 #include <cstring>
 #include <cwchar>
+#include <mutex>
 #include <optional>
+#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -67,7 +69,9 @@ struct Tray {
   Hotkey draw_key{};  // the DRAW key this recording took (empty: none, or drawing off); a settings reload keeps it
   HeldHotkeys held{};  // what is registered under each action id (id = action index + 1)
   KeyCatcher caught;   // held keys RegisterHotKey refused (another app has them): the keyboard listener fires these
-  HHOOK key_hook = nullptr;  // WH_KEYBOARD_LL, installed only while `caught` has a key
+  std::mutex caught_mu;  // guards `caught`: the tray thread edits it, the listener thread reads it
+  std::thread hook_thread;  // owns the WH_KEYBOARD_LL hook; runs only while `caught` has a key
+  DWORD hook_tid = 0;
   std::wstring balloon_path;  // file selected when the last balloon is clicked; empty after a failure
   bool icon_added = false;
   std::wstring tip = idle_tooltip();  // kept for add_icon after an Explorer restart
@@ -225,8 +229,8 @@ UINT current_mods() {
   return m;
 }
 
-// Runs on the tray's own thread, for every key press on the desktop: it must stay quick. It never swallows a key, so
-// the app that holds the combination still sees it.
+// Runs on the listener thread, for every key press on the desktop: it must stay quick. It never swallows a key, so
+// the app that holds the combination still sees it. It only takes the short catcher lock, never waits for the tray.
 LRESULT CALLBACK key_hook_proc(int code, WPARAM wp, LPARAM lp) {
   Tray* t = g_tray;
   if (code == HC_ACTION && t && t->msg_wnd) {
@@ -234,20 +238,49 @@ LRESULT CALLBACK key_hook_proc(int code, WPARAM wp, LPARAM lp) {
     const bool down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
     const bool up = wp == WM_KEYUP || wp == WM_SYSKEYUP;
     if (down || up) {
-      const int id = t->caught.on_key(k->vkCode, down ? current_mods() : 0, down);
+      const UINT mods = down ? current_mods() : 0;
+      int id = 0;
+      {
+        std::lock_guard<std::mutex> lock(t->caught_mu);
+        id = t->caught.on_key(k->vkCode, mods, down);
+      }
       if (id) PostMessageW(t->msg_wnd, WM_HOTKEY, static_cast<WPARAM>(id), MAKELPARAM(0, k->vkCode));
     }
   }
   return CallNextHookEx(nullptr, code, wp, lp);
 }
 
+// The listener thread: installs the hook, pumps messages until WM_QUIT, removes the hook. A low-level hook is called
+// on its installing thread, so keeping that thread free of the tray's blocking work keeps every key press prompt.
+void key_hook_thread(HINSTANCE inst, HANDLE ready, DWORD* tid_out) {
+  MSG msg;
+  PeekMessageW(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);  // creates the queue, so WM_QUIT can reach it
+  *tid_out = GetCurrentThreadId();
+  HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, key_hook_proc, inst, 0);
+  SetEvent(ready);
+  if (!hook) return;
+  while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+  }
+  UnhookWindowsHookEx(hook);
+}
+
 // The listener exists only while some key is caught, so with every key registered normally javil has no hook.
 void sync_key_hook(Tray& t) {
-  if (!t.caught.empty() && !t.key_hook) {
-    t.key_hook = SetWindowsHookExW(WH_KEYBOARD_LL, key_hook_proc, t.inst, 0);
-  } else if (t.caught.empty() && t.key_hook) {
-    UnhookWindowsHookEx(t.key_hook);
-    t.key_hook = nullptr;
+  bool want;
+  {
+    std::lock_guard<std::mutex> lock(t.caught_mu);
+    want = !t.caught.empty();
+  }
+  if (want && !t.hook_thread.joinable()) {
+    HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!ready) return;
+    t.hook_thread = std::thread(key_hook_thread, t.inst, ready, &t.hook_tid);
+    WaitForSingleObject(ready, 2000);  // the thread never waits on us
+    CloseHandle(ready);
+  } else if (!want && t.hook_thread.joinable()) {
+    PostThreadMessageW(t.hook_tid, WM_QUIT, 0, 0);
+    t.hook_thread.join();
+    t.hook_tid = 0;
   }
 }
 
@@ -255,14 +288,21 @@ HotkeyOps hotkey_ops(Tray& t) {
   return {[&t](HotkeyAction a, Hotkey h) {
             const int id = static_cast<int>(a) + 1;
             if (RegisterHotKey(t.msg_wnd, id, h.mods | MOD_NOREPEAT, h.vk)) return true;
-            t.caught.add(id, h);  // another app holds it: catch it with the listener instead
+            {
+              std::lock_guard<std::mutex> lock(t.caught_mu);
+              t.caught.add(id, h);
+            }
+            // another app holds it: catch it with the listener instead
             sync_key_hook(t);
             return true;
           },
           [&t](HotkeyAction a) {
             const int id = static_cast<int>(a) + 1;
             UnregisterHotKey(t.msg_wnd, id);
-            t.caught.remove(id);
+            {
+              std::lock_guard<std::mutex> lock(t.caught_mu);
+              t.caught.remove(id);
+            }
             sync_key_hook(t);
           }};
 }
