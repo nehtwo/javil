@@ -12,7 +12,7 @@ C:\> JAVIL.EXE
 Idle cost: no CPU time, about 1.5 MB of private bytes. Recording cost: measured below. Editing: not included.
 ```
 
-Latest version: [1.7.0](https://github.com/nehtwo/javil/releases/tag/v1.7.0)
+Latest version: [1.8.0](https://github.com/nehtwo/javil/releases/tag/v1.8.0)
 
 javil is one portable `.exe` of about 1.5 MB. It has no installer, no runtime to install, no network access and no
 telemetry. It draws its own interface in the QRush style: three flat colours per theme, dithering, IBM Plex Mono,
