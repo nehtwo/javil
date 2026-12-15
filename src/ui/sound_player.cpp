@@ -28,8 +28,10 @@ void play_sound_async(Sound sound, int volume) {
   // only after kSlots newer plays, each of which purged the one before it.
   static std::vector<uint8_t>* const slots = new std::vector<uint8_t>[kSlots];
   static size_t next = 0;
-  PlaySoundW(nullptr, nullptr, SND_PURGE);
+  static bool started = false;  // winmm is touched only once a sound has been started: an OFF slider loads nothing
+  if (started) PlaySoundW(nullptr, nullptr, SND_PURGE);
   if (volume <= 0) return;
+  started = true;
   std::vector<uint8_t>& wav = slots[next];
   next = (next + 1) % kSlots;
   wav = wav_for(sound, volume);

@@ -91,15 +91,17 @@ struct PopupPlacement {
   RectI rect;
   int rows = 0;  // rows that fit
 };
-// A list under its button: 24 px rows inside a 2 px border, wide enough for the widest row, moved left to stay
-// inside the cards and cut to the rows that fit above the window's bottom edge.
+// A list under its button (over it when there is no room below): 24 px rows inside a 2 px border, wide enough for the
+// widest row, moved left to stay inside the cards and cut to the rows that fit inside the content; the list popup
+// scrolls through the rest.
 PopupPlacement list_popup_under(const SettingsLayout& l, RectI button, int rows, size_t widest_chars);
 // The encoder list over its button: the button is the last row, so the list opens upward, 4 px above it.
 PopupPlacement encoder_popup(const SettingsLayout& l, int rows, size_t widest_chars);
-// The position list under POSITION: a 2 px border round a 240 x 135 preview of the corners, then 4 rows of 24.
-RectI position_popup(const SettingsLayout& l);
+// The position list at POSITION: a 2 px border round a 240 x 135 preview of the corners, then 4 rows of 24. Like every
+// popup it opens under its button, else over it, and is cut to the rows that fit the content (PopupPlacement::rows).
+PopupPlacement position_popup(const SettingsLayout& l);
 // The test preview under [ TEST ], its right edge at the content edge: a 2 px border round a 240 px wide preview at
-// the aspect, then a 16 px status line.
+// the aspect, then a 16 px status line; over the button when there is no room below, else kept inside the content.
 RectI camera_test_popup(const SettingsLayout& l, CameraAspect a);
 
 }  // namespace javil

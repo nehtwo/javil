@@ -60,7 +60,11 @@ Settings default_settings();
 std::optional<ResolutionCap> resolution_from_key(std::wstring_view key);
 // The settings window's sound sliders, in order: RECORD START, RECORD STOP, REPLAY SAVED, SCREENSHOT, GIF.
 inline constexpr int kSoundSliderCount = 5;
+inline constexpr int kSoundSliderReplaySaved = 2;
 int& sound_slider_volume(Settings& s, int slider);
+// One slider's volume as it is in the ini now (a process that is already running asks again when it plays, so a change
+// needs no restart); `fallback` when the key is missing or unreadable.
+int read_sound_volume(const std::wstring& ini_path, int slider, int fallback);
 Sound sound_slider_sound(int slider);  // the sound a slider previews (GIF: the start sound)
 // The volume (0-100) set for a sound.
 int sound_volume_for(const Settings& s, Sound sound);

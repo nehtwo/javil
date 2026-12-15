@@ -244,6 +244,7 @@ ListPopup make_popup(const SettingsView& v, const ViewMetrics& m) {
   if (v.popup == PopupKind::Position) r.t = position_screen(r).b - kSettingsBorder;
   lp.rect = m.content(r);
   lp.hover_row = v.popup_hover;
+  lp.top = v.popup_top;
   return lp;
 }
 
@@ -398,7 +399,7 @@ void replay_scroll(SettingsView& v, int delta) {
 
 PopupPlacement settings_popup(const SettingsView& v) {
   if (v.popup == PopupKind::None) return {};
-  if (v.popup == PopupKind::Position) return {position_popup(v.layout), 4};
+  if (v.popup == PopupKind::Position) return position_popup(v.layout);
   if (v.popup == PopupKind::CameraTest) return {camera_test_popup(v.layout, v.s.camera_aspect), 0};
   if (v.popup == PopupKind::Encoder) return encoder_popup(v.layout, kEncoderCount, kEncoderLabelChars);
   size_t widest = v.popup_note.size();

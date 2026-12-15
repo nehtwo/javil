@@ -1,6 +1,7 @@
 #include "core/resolution.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace javil {
 
@@ -14,6 +15,18 @@ int cap_height(ResolutionCap cap) {
     case ResolutionCap::Original: break;
   }
   return 0;
+}
+
+std::optional<int> migrated_bitrate_mbps(std::wstring_view key, ResolutionCap cap, int fps, Size monitor) {
+  double bpp;
+  if (key == L"standard") bpp = 0.12;
+  else if (key == L"high") bpp = 0.20;
+  else if (key == L"max") bpp = 0.32;
+  else return std::nullopt;
+  Size size{int(std::lround(cap_height(cap) * 16.0 / 9.0)), cap_height(cap)};  // 854 x 480 for 480
+  if (cap == ResolutionCap::Original) size = monitor.w > 0 && monitor.h > 0 ? monitor : Size{1920, 1080};
+  const double mbps = double(size.w) * double(size.h) * double(fps) * bpp / 1e6;
+  return clamp_bitrate_mbps(int(std::lround(std::min(mbps, 1000.0))));
 }
 
 static int even_min2(int v) { return std::max(2, v & ~1); }

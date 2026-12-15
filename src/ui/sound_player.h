@@ -9,7 +9,7 @@ namespace javil {
 void play_sound_sync(Sound sound, int volume);
 
 // Starts `sound` and returns at once; a newer call stops the one still playing. Call from one thread only (the UI's).
-// Volume 0 plays nothing but still stops the one playing.
+// Volume 0 plays nothing but still stops the one playing; nothing in winmm is called until a sound has been started.
 void play_sound_async(Sound sound, int volume);
 
 }  // namespace javil

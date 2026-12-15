@@ -61,7 +61,7 @@ struct VideoSession::Impl {
   // going on without it meanwhile. All of it on the pacing thread, which alone touches the camera once running.
   bool camera_retry = false, camera_waiting = false;
   std::wstring camera_link;
-  int camera_w = 0, camera_h = 0, camera_failures = 0;
+  int camera_w = 0, camera_h = 0, camera_failures = 0, camera_reopens = 0;  // reopens: of this run, never reset
   uint64_t camera_retry_at = 0;
   int64_t video_end_tick = 0;  // the tick after the last one written; the pacing thread's, read after the join
   std::atomic<bool> running{false};  // start() succeeded: enable_marks and set_marks reach the compositor
@@ -142,6 +142,7 @@ struct VideoSession::Impl {
     if (camera_waiting) {
       if (now < camera_retry_at) return;
       camera_waiting = false;
+      ++camera_reopens;
       camera_frame = {};  // the new start counts its frames from 1 again
       camera->start(camera_link, camera_w, camera_h);
       return;
@@ -149,6 +150,10 @@ struct VideoSession::Impl {
     if (FAILED(camera->status())) {
       camera->stop();
       compositor.hide_camera();
+      if (!camera_may_reopen(camera_reopens)) {  // it keeps failing: the replay goes on without it, light off
+        camera = nullptr;
+        return;
+      }
       camera_retry_at = now + camera_retry_delay_ms(++camera_failures);
       camera_waiting = true;
       return;

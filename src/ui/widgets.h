@@ -77,6 +77,7 @@ struct ListPopup : Widget {
   int selected = 0;    // the current choice (-1: none)
   int hover_row = -1;  // under the pointer or keyboard; while set, it is the inverted row instead of `selected`
   std::wstring note;   // optional last row in `dither`, never selectable (e.g. an empty-list message)
+  int top = 0;         // the first row drawn: a list taller than its rect scrolls
   int row_height(float scale) const;
   // Row index under the point, or -1 (the note row is never hit).
   int hit_test(int x, int y, float scale) const;

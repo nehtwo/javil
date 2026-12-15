@@ -263,13 +263,38 @@ std::vector<RectI> settings_controls(const SettingsLayout& l) {
   return v;
 }
 
+namespace {
+
+// Where a popup next to a button goes: under it, else over it, else wherever it has more room, always inside the
+// content (below the title strip, above the bottom border). `fixed` is its height without rows, `rows` the rows it
+// wants of kPopupRow each. Returns its top and the rows that fit (0 when even the fixed part is cut short, which only
+// a tiny window does; the popup is then moved to stay inside).
+struct VSlot {
+  int t = 0, n = 0;
+};
+VSlot place_popup(const SettingsLayout& l, RectI button, int fixed, int rows) {
+  const int top = kSettingsTitleBottom, bottom = l.height - kSettingsBorder;
+  const int below_t = button.b + 4, above_b = button.t - 4;
+  // rows that fit on each side; negative when not even the fixed part does
+  auto fits = [&](int room) { return room < fixed ? -1 : (room - fixed) / kPopupRow; };
+  const int fit_below = fits(bottom - below_t), fit_above = fits(above_b - top);
+  VSlot s;
+  const bool below = fit_below >= rows || (fit_above < rows && fit_below >= fit_above);
+  const int n = std::max(0, std::min(rows, below ? fit_below : fit_above));
+  const int h = fixed + n * kPopupRow;
+  s.n = n;
+  s.t = below ? below_t : above_b - h;
+  s.t = std::max(top, std::min(s.t, bottom - h));
+  return s;
+}
+
+}  // namespace
+
 PopupPlacement list_popup_under(const SettingsLayout& l, RectI button, int rows, size_t widest_chars) {
   const int w = std::min(std::max(button.w(), body_text_w(widest_chars) + 16 + 4), kCardR - kCardL);
   const int left = std::max(kCardL, std::min(button.l, kCardR - w));
-  const int t = button.b + 4;
-  const int fit = (l.height - kSettingsBorder - t - 4) / kPopupRow;
-  const int n = std::clamp(rows, 0, std::max(fit, 0));
-  return {{left, t, left + w, t + n * kPopupRow + 4}, n};
+  const VSlot s = place_popup(l, button, 4, std::max(rows, 0));
+  return {{left, s.t, left + w, s.t + s.n * kPopupRow + 4}, s.n};
 }
 
 PopupPlacement encoder_popup(const SettingsLayout& l, int rows, size_t widest_chars) {
@@ -281,17 +306,18 @@ PopupPlacement encoder_popup(const SettingsLayout& l, int rows, size_t widest_ch
   return {{left, b - n * kPopupRow - 4, left + w, b}, n};
 }
 
-RectI position_popup(const SettingsLayout& l) {
-  const int w = 240 + 2 * kSettingsBorder, h = 2 * kSettingsBorder + 135 + 4 * kPopupRow;
+PopupPlacement position_popup(const SettingsLayout& l) {
+  const int w = 240 + 2 * kSettingsBorder, fixed = 2 * kSettingsBorder + 135;
   const int left = std::max(kCardL, std::min(l.camera_pos.l, kCardR - w));
-  const int t = l.camera_pos.b + 4;
-  return {left, t, left + w, t + h};
+  const VSlot s = place_popup(l, l.camera_pos, fixed, 4);
+  return {{left, s.t, left + w, s.t + fixed + s.n * kPopupRow}, s.n};
 }
 
 RectI camera_test_popup(const SettingsLayout& l, CameraAspect a) {
   const int ph = a == CameraAspect::Wide ? 135 : a == CameraAspect::Standard ? 180 : 240;
-  const int t = l.camera_test.b + 4;
-  return {kContentR - (240 + 2 * kSettingsBorder), t, kContentR, t + 2 * kSettingsBorder + ph + 16};
+  const int h = 2 * kSettingsBorder + ph + 16;
+  const VSlot s = place_popup(l, l.camera_test, h, 0);
+  return {kContentR - (240 + 2 * kSettingsBorder), s.t, kContentR, s.t + h};
 }
 
 }  // namespace javil

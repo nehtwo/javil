@@ -75,3 +75,19 @@ TEST(list_hover_row_takes_the_inversion) {
   CHECK_EQ(list_inverted_row(2, 0), 0);   // hover wins, so only one row is ever inverted
   CHECK_EQ(list_inverted_row(-1, -1), -1);
 }
+
+TEST(list_scroll_keeps_the_row_in_view) {
+  // 20 rows, 5 visible
+  CHECK_EQ(list_top_for(0, 3, 5, 20), 0);   // already in view
+  CHECK_EQ(list_top_for(0, 7, 5, 20), 3);   // below: the row becomes the last visible
+  CHECK_EQ(list_top_for(10, 4, 5, 20), 4);  // above: the row becomes the first visible
+  CHECK_EQ(list_top_for(0, 99, 5, 20), 15); // past the end is clamped
+  CHECK_EQ(list_top_for(7, 2, 30, 20), 0);  // everything fits: no scroll
+  CHECK_EQ(list_clamp_top(-3, 5, 20), 0);
+  CHECK_EQ(list_clamp_top(40, 5, 20), 15);
+  CHECK_EQ(list_clamp_top(2, 0, 20), 0);    // nothing visible
+  for (int row = 0; row < 20; ++row) {      // every row can be brought into view
+    const int top = list_top_for(0, row, 5, 20);
+    CHECK(row >= top && row < top + 5);
+  }
+}

@@ -325,6 +325,8 @@ bool media_foundation_present() {
 }
 
 int run_recorder(CaptureMode initial) {
+  // Tells the screenshot and GIF process to keep their sounds out of this recording (see kRecorderMutexName).
+  const HANDLE running = CreateMutexW(nullptr, FALSE, kRecorderMutexName);
   // An STA, as winrt::init_apartment(single_threaded) would make; WGC delivers frames on its own threads.
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
   int rc;
@@ -334,6 +336,7 @@ int run_recorder(CaptureMode initial) {
     if (link.self) DestroyWindow(link.self);
   }
   CoUninitialize();
+  if (running) CloseHandle(running);
   return rc;
 }
 

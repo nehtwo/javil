@@ -51,8 +51,8 @@ bool tracked_game_dropped(const std::vector<std::wstring>& added, const std::vec
                           std::wstring_view exe, bool in_library);
 
 // The replay process reads these at its start (length, mic, fps, bitrate, resolution cap, mic device, save folder,
-// replay-saved sound volume, and the replay webcam on/off and, while on, its camera settings): a reload restarts it
-// only when one of them changed.
+// and the replay webcam on/off and, while on, its camera settings): a reload restarts it only when one of them
+// changed. The replay-saved sound volume is not one: the process reads it again when the sound plays.
 bool replay_settings_differ(const Settings& a, const Settings& b);
 
 // A replay save's temporary file, left when the process was killed mid-save:

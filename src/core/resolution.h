@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 #include "core/settings.h"
@@ -30,6 +31,10 @@ struct EncodeChoice {
 inline constexpr int kMaxEncodeWidth = 4096;
 
 int cap_height(ResolutionCap cap);  // 0 for Original
+// The bitrate an old "quality" key (standard, high, max) meant at this cap and frame rate, so an upgrade keeps it: the
+// old 0.12 / 0.20 / 0.32 bits per pixel over the cap's 16:9 size (`monitor` for Original; 1920 x 1080 when it is
+// unknown), rounded to 5 Mbps within 5..100. nullopt for any other key.
+std::optional<int> migrated_bitrate_mbps(std::wstring_view quality_key, ResolutionCap cap, int fps, Size monitor);
 Size output_size(Size src, ResolutionCap cap);
 // The choice after `current` when the encoder refuses it: the next lower height cap (and never wider than
 // kMaxEncodeWidth), else the width alone brought down to kMaxEncodeWidth, else the next lower frame rate. Every step

@@ -39,6 +39,19 @@ using Microsoft::WRL::ComPtr;
 namespace javil {
 namespace {
 
+// A video recording is running (its process holds kRecorderMutexName): the screenshot and GIF sounds would be captured
+// with system sound, so they are skipped.
+bool recording_running() {
+  const HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, kRecorderMutexName);
+  if (!m) return false;
+  CloseHandle(m);
+  return true;
+}
+
+void play_shot_sound(Sound sound, int volume) {
+  if (volume > 0 && !recording_running()) play_sound_async(sound, volume);
+}
+
 constexpr UINT_PTR kAnimTimer = 1;   // ~60 fps while a menu unrolls
 constexpr UINT_PTR kCaretTimer = 2;  // 500 ms caret blink while typing
 constexpr UINT_PTR kToastTimer = 3;  // hides a "SAVED" style note
@@ -571,7 +584,7 @@ void finish_recording(Shot& s, GifRecorder::End why) {
     s.grab = std::move(fresh);
     s.screen.Reset();
   }
-  play_sound_async(Sound::GifStop, s.volume_gif);
+  play_shot_sound(Sound::GifStop, s.volume_gif);
   const int n = s.clip.count();
   s.gb = GifBarState{n, 0, 0, n - 1, false, s.set.gif_quality};
   begin_editing(s, s.sel);
@@ -666,7 +679,7 @@ void begin_editing(Shot& s, RectI sel) {
   s.ui.gif = s.gif;
   if (!s.gif) {
     s.area.set(sel);  // resized and moved from here on, in the editor
-    play_sound_async(Sound::Screenshot, s.volume_screenshot);
+    play_shot_sound(Sound::Screenshot, s.volume_screenshot);
   }
   lay_out_toolbar(s);
   redraw(s);
@@ -704,7 +717,7 @@ void start_recording(Shot& s, RectI sel) {
     set_toast(s, L"COULDN'T START RECORDING");
     return;
   }
-  play_sound_async(Sound::GifStart, s.volume_gif);  // a GIF has no sound track: it can't end up in the clip
+  play_shot_sound(Sound::GifStart, s.volume_gif);  // a GIF has no sound track: it can't end up in the clip
 }
 
 void enter_editing(Shot& s, RectI sel) {

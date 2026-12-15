@@ -110,3 +110,11 @@ TEST(camera_retry_delay_backs_off_to_a_minute) {
   CHECK_EQ(camera_retry_delay_ms(1000000), uint64_t(60000));  // capped
   CHECK_EQ(camera_retry_delay_ms(-5), uint64_t(10000));
 }
+
+TEST(camera_reopens_are_limited_per_run) {
+  CHECK(camera_may_reopen(0));
+  CHECK(camera_may_reopen(4));
+  CHECK(!camera_may_reopen(5));  // the fifth reopen failed: no sixth
+  CHECK(!camera_may_reopen(50));
+  CHECK_EQ(kCameraMaxReopens, 5);
+}

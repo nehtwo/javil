@@ -237,9 +237,9 @@ TEST(settings_bitrate_ini) {
   CHECK_EQ(load_settings(tmp).bitrate_mbps, 100);
   javil_test::write_file(tmp, L"[recording]\nbitrate=60\nquality=max\n");
   CHECK_EQ(load_settings(tmp).bitrate_mbps, 60);  // the new key wins
-  javil_test::write_file(tmp, L"[recording]\nbitrate=lots\nquality=high\n");
+  javil_test::write_file(tmp, L"[recording]\nresolution=1080\nfps=60\nbitrate=lots\nquality=high\n");
   CHECK_EQ(load_settings(tmp).bitrate_mbps, 25);  // unreadable bitrate: the old key still counts
-  javil_test::write_file(tmp, L"[recording]\nbitrate=\nquality=max\n");
+  javil_test::write_file(tmp, L"[recording]\nresolution=1080\nfps=60\nbitrate=\nquality=max\n");
   CHECK_EQ(load_settings(tmp).bitrate_mbps, 40);
   javil_test::write_file(tmp, L"[recording]\nbitrate=lots\n");
   CHECK_EQ(load_settings(tmp).bitrate_mbps, 15);
@@ -248,16 +248,26 @@ TEST(settings_bitrate_ini) {
 
 TEST(settings_migrate_quality_to_bitrate) {
   auto tmp = javil_test::tmp_path(L"migrate.ini");
-  javil_test::write_file(tmp, L"[recording]\nquality=high\n");
+  // the old formula at 1080p60: 0.12, 0.20 and 0.32 bits per pixel
+  const wchar_t* head = L"[recording]\nresolution=1080\nfps=60\n";
+  javil_test::write_file(tmp, std::wstring(head) + L"quality=high\n");
   CHECK_EQ(load_settings(tmp).bitrate_mbps, 25);
-  javil_test::write_file(tmp, L"[recording]\nquality=max\n");
+  javil_test::write_file(tmp, std::wstring(head) + L"quality=max\n");
   CHECK_EQ(load_settings(tmp).bitrate_mbps, 40);
-  javil_test::write_file(tmp, L"[recording]\nquality=standard\n");
+  javil_test::write_file(tmp, std::wstring(head) + L"quality=standard\n");
   CHECK_EQ(load_settings(tmp).bitrate_mbps, 15);
-  javil_test::write_file(tmp, L"[recording]\nquality=ultra\n");
+  javil_test::write_file(tmp, std::wstring(head) + L"quality=ultra\n");
   CHECK_EQ(load_settings(tmp).bitrate_mbps, 15);
+  // upgraders keep what they had: 1440p at 120 fps on max was clamped to 100
+  javil_test::write_file(tmp, L"[recording]\nresolution=1440\nfps=120\nquality=max\n");
+  CHECK_EQ(load_settings(tmp).bitrate_mbps, 100);
+  javil_test::write_file(tmp, L"[recording]\nresolution=2160\nfps=60\nquality=standard\n");
+  CHECK_EQ(load_settings(tmp).bitrate_mbps, 60);
+  // an unreadable bitrate falls back to quality
+  javil_test::write_file(tmp, std::wstring(head) + L"bitrate=lots\nquality=high\n");
+  CHECK_EQ(load_settings(tmp).bitrate_mbps, 25);
   // Saving writes only bitrate and drops the old key.
-  javil_test::write_file(tmp, L"[recording]\nquality=max\n");
+  javil_test::write_file(tmp, std::wstring(head) + L"quality=max\n");
   CHECK(save_settings(tmp, load_settings(tmp)));
   wchar_t buf[32] = {};
   GetPrivateProfileStringW(L"recording", L"quality", L"gone", buf, 32, tmp.c_str());
@@ -401,11 +411,15 @@ TEST(settings_sounds_migrate_the_old_chime) {
   auto tmp = javil_test::tmp_path(L"chime.ini");
   javil_test::write_file(tmp, L"[general]\nchime=1\nchime_volume=30\n");
   auto r = load_settings(tmp);
-  CHECK_EQ(r.sound_record_stop, 30);  // the chime played when a recording was saved
+  CHECK_EQ(r.sound_record_stop, 30);  // the chime played when a recording was saved ...
+  CHECK_EQ(r.sound_replay_saved, 30);  // ... and when a replay was
   CHECK_EQ(r.sound_record_start, 60);
   CHECK_EQ(r.sound_gif, 60);
   javil_test::write_file(tmp, L"[general]\nchime=0\nchime_volume=30\n");
   CHECK_EQ(load_settings(tmp).sound_record_stop, 60);  // it was off: the defaults
+  CHECK_EQ(load_settings(tmp).sound_replay_saved, 60);
+  javil_test::write_file(tmp, L"[general]\nchime_volume=30\n");
+  CHECK_EQ(load_settings(tmp).sound_replay_saved, 60);  // no chime key: the defaults
   javil_test::write_file(tmp, L"[general]\nchime=1\nchime_volume=30\n[sounds]\nrecord_stop=20\n");
   CHECK_EQ(load_settings(tmp).sound_record_stop, 20);  // the new key wins
   // Saving drops the old keys, and the migrated value stays.
@@ -416,6 +430,19 @@ TEST(settings_sounds_migrate_the_old_chime) {
   GetPrivateProfileStringW(L"general", L"chime", L"gone", buf, 16, tmp.c_str());
   CHECK(std::wstring(buf) == L"gone");
   CHECK_EQ(load_settings(tmp).sound_record_stop, 30);
+  DeleteFileW(tmp.c_str());
+}
+
+TEST(settings_reads_one_sound_volume_on_demand) {
+  auto tmp = javil_test::tmp_path(L"soundnow.ini");
+  javil_test::write_file(tmp, L"[sounds]\nreplay_saved=30\nscreenshot=lots\n");
+  CHECK_EQ(read_sound_volume(tmp, kSoundSliderReplaySaved, 60), 30);
+  CHECK_EQ(read_sound_volume(tmp, 3, 55), 55);   // unreadable: the fallback
+  CHECK_EQ(read_sound_volume(tmp, 0, 60), 60);   // missing
+  CHECK_EQ(read_sound_volume(tmp, 9, 7), 7);     // no such slider
+  javil_test::write_file(tmp, L"[sounds]\nreplay_saved=0\n");
+  CHECK_EQ(read_sound_volume(tmp, kSoundSliderReplaySaved, 60), 0);  // turned off since the replay started
+  CHECK_EQ(read_sound_volume(L"X:\\no\\such.ini", 2, 40), 40);
   DeleteFileW(tmp.c_str());
 }
 

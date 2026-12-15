@@ -136,7 +136,7 @@ int ListPopup::row_height(float scale) const { return S(24, scale); }
 int ListPopup::hit_test(int x, int y, float scale) const {
   const int bd = S(2, scale);
   if (!contains(x, y) || y < rect.t + bd) return -1;
-  const int i = (y - rect.t - bd) / row_height(scale);
+  const int i = top + (y - rect.t - bd) / row_height(scale);
   return i < int(rows.size()) ? i : -1;
 }
 
@@ -146,8 +146,9 @@ void ListPopup::paint(Gfx& g, const Palette& pal, float scale) {
   g.frame(rect, pal.highlight, bd);
   const int inv = list_inverted_row(selected, hover_row);
   const int n = int(rows.size()) + (note.empty() ? 0 : 1);
-  for (int i = 0; i < n; ++i) {
-    const RectI row{rect.l + bd, rect.t + bd + i * rh, rect.r - bd, rect.t + bd + (i + 1) * rh};
+  for (int i = top; i < n; ++i) {
+    const int k = i - top;
+    const RectI row{rect.l + bd, rect.t + bd + k * rh, rect.r - bd, rect.t + bd + (k + 1) * rh};
     if (row.b > rect.b - bd) break;
     const RectI text_r{row.l + S(8, scale), row.t, row.r - S(8, scale), row.b};
     if (i == int(rows.size())) {

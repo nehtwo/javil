@@ -154,7 +154,10 @@ struct SaveJob {
   std::wstring save_dir;  // Settings' save folder (empty: the default one)
   int minutes = 0;
   EncodeChoice choice{{0, 0}, 0};
-  int sound_volume = 0;  // the replay-saved sound after a good save; 0: none
+  // The replay-saved sound after a good save: the volume read from this ini when it plays (so a change in Settings needs
+  // no restart), `sound_volume` when the key is missing. An empty ini: no sound (test mode).
+  std::wstring sound_ini;
+  int sound_volume = 0;
 };
 
 struct SaveOutcome {
@@ -223,6 +226,7 @@ class Saver {
     wait();
     ResetEvent(done_);
     busy_ = true;
+    sound_ini_ = job.sound_ini;
     sound_volume_ = job.sound_volume;
     thread_ = std::thread([this, job = std::move(job)] {
       const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -236,8 +240,12 @@ class Saver {
     wait();
     busy_ = false;
     ResetEvent(done_);
-    if (outcome_.msg.ok && sound_volume_ > 0)
-      sounds_.emplace_back([v = sound_volume_] { play_sound_sync(Sound::ReplaySaved, v); });
+    // Not once a stop has been asked: the tray stops the replay to start a recording, whose capture the jingle could
+    // otherwise get into.
+    if (outcome_.msg.ok && !sound_ini_.empty() && !g_requests.stop) {
+      const int v = read_sound_volume(sound_ini_, kSoundSliderReplaySaved, sound_volume_);
+      if (v > 0) sounds_.emplace_back([v] { play_sound_sync(Sound::ReplaySaved, v); });
+    }
     return outcome_;
   }
   // Waits for a running save to finish.
@@ -250,7 +258,8 @@ class Saver {
   std::thread thread_;
   std::vector<std::thread> sounds_;  // joined by the destructor
   bool busy_ = false;     // the loop's thread only
-  int sound_volume_ = 0;  // of the running save
+  std::wstring sound_ini_;
+  int sound_volume_ = 0;  // of the running save: what the sound plays at when the ini has no value
   SaveOutcome outcome_;   // written by the worker before done_ is set
 };
 
@@ -319,8 +328,9 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
         res.save = o;
       }
     };
-    const int sound = a.link ? settings.sound_replay_saved : 0;  // never in test mode
-    const SaveJob job_base{ring.Get(), a.buffer, a.out, settings.save_dir, minutes, session.choice(), sound};
+    const bool sound = a.link != nullptr;  // never in test mode
+    const SaveJob job_base{ring.Get(), a.buffer, a.out, settings.save_dir, minutes, session.choice(),
+                           sound ? settings_path() : std::wstring(), sound ? settings.sound_replay_saved : 0};
 
     const HANDLE waits[] = {game, session.ended_event(), session.window_lost_event(), saver.done()};
     bool framed = false, save_asked = false;

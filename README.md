@@ -322,7 +322,12 @@ GIFs there an hour later.
 
 Open Settings from the tray menu (or launch `javil.exe` a second time). Changes save instantly.
 
-Every section folds. Click a section's title (or Tab to it and press Enter or Space) to open or close it: `[-]` means open, `[+]` folded. RECORDING and AUDIO start open, the rest folded. javil remembers what you open.
+Every section folds. Click a section's title (or Tab to it and press Enter or Space) to open or close it: `[-]` means
+open, `[+]` folded. RECORDING and AUDIO start open, the rest folded. javil remembers what you open.
+
+A drop-down list opens under its button, or over it when there is no room, and scrolls with the mouse wheel or the Up
+and Down keys when it has more rows than fit. On a slider, Left and Right change the value and Up and Down move to
+the next control.
 
 - **Resolution:** Original (default), 2160p, 1440p, 1080p, 720p, 480p. This caps the output height, keeps the aspect
   ratio and never upscales.
@@ -331,7 +336,8 @@ Every section folds. Click a section's title (or Tab to it and press Enter or Sp
   whatever the size or frame rate. Drag it, or press Left and Right while it has focus. A line under it shows the
   figure live, for example `25 MBPS · ABOUT 190 MB A MINUTE · GOOD FOR MOST GAMES` (video only, so a little more with
   sound). It is an average, so still screens use less. Higher keeps fast games sharper, with bigger files. Instant
-  replay uses the same bitrate. Older settings files that chose Standard, High or Max become 15, 25 or 40 Mbps.
+  replay uses the same bitrate. Older settings files that chose Standard, High or Max keep the bitrate they had: it is worked out once from the old
+  formula at your resolution and frame rate (for Original, your main monitor's size), rounded to 5 Mbps.
 - **Drawing while recording:** **DRAWING WHILE RECORDING** (on by default) puts **[ DRAW ]** on the REC bar and holds
   the DRAW ON SCREEN key during video recordings (see [Drawing while recording](#drawing-while-recording)). Turn it off,
   for games for example, and recordings show no `[ DRAW ]`, the key is not taken and nothing extra is drawn. It
@@ -357,14 +363,17 @@ Every section folds. Click a section's title (or Tab to it and press Enter or Sp
 - **Save to:** the folder for clips.
 - **Start with Windows:** off by default.
 - **Skip intro:** off by default. When on, starting javil by hand shows no intro and does not open Settings; open
-  Settings from the tray icon.
+  Settings from the tray menu, or start `javil.exe` again.
 - **Sounds:** short 90s PC style sounds, generated in code (no audio files), so you know what happened without
   looking. RECORD START and RECORD STOP are a bright two note ding, rising and then the same ding lower and falling.
   REPLAY SAVED is a small rising jingle. SCREENSHOT is a camera shutter. GIF is a click and a film wind whirr when
   the recording starts, and the same in reverse when it stops. Each has its own slider from OFF (0) to 100 in steps
   of 10, default 60, and you hear the sound when you let go of the slider or step it with the arrow keys. The start
   sound finishes before the recording begins and the stop sound plays after the file is saved, so neither is in the
-  video, even with ALL SYSTEM SOUNDS. If you had turned on the old save chime, its volume becomes RECORD STOP.
+  video, even with ALL SYSTEM SOUNDS. While a video recording runs, the screenshot and GIF sounds stay silent, and
+  the REPLAY SAVED jingle is skipped when replay was stopped to make way for a recording, so none of them can get
+  into it. REPLAY SAVED changes apply at once, without restarting replay. If you had turned on the old save chime,
+  its volume becomes RECORD STOP and REPLAY SAVED.
 - **Encoder:** hidden until you click **[ ADVANCED ]** under the cards, so it isn't changed by accident. Its
   drop-down has GPU (HARDWARE), the default, and CPU (SOFTWARE). GPU uses the graphics card's H.264 encoder (NVENC on
   NVIDIA, AMF on AMD, Quick Sync on Intel) and switches to the software encoder by itself if the card refuses. CPU
@@ -409,7 +418,7 @@ Tick **WEBCAM IN REPLAYS** (off by default) to draw your webcam into replays too
 you set under CAMERA, even if WEBCAM is off. Replay keeps running when the game loses focus, until the game closes (or
 replay stops), so the camera, and its light, stay on until then, and it records you while the game is in the
 background. It is never shown on screen during replay. If the camera can't be opened, or stops working, replay goes on
-without it and tries again after 10 seconds, then 30, then every minute. While a replay holds the camera, Settings'
+without it and tries again after 10 seconds, then 30, then every minute, up to 5 times in a game. While a replay holds the camera, Settings'
 camera **TEST** may say it is in use.
 
 The buffer lives in `%LOCALAPPDATA%\javil\replay\` and is deleted when replay stops. Settings shows the disk use (for
@@ -473,7 +482,7 @@ alongside `javil.exe` (see `docs/gpu-test-checklist.md`).
 | `javil.exe --gif` | Records a GIF, as Alt+Shift+G does. Run again while recording, it stops the recording. |
 | `javil.exe --autostart` | Starts the tray without the intro, as Windows does at sign-in when Start with Windows is on. |
 | `javil.exe --record <region\|desktop\|window\|screen>` | Runs the picker and records, as a hotkey does. |
-| `javil.exe --record <mode> --target <spec> --seconds <n> --out <file.mp4> [--fps <n>] [--res <original\|2160\|1440\|1080\|720\|480>] [--quality <standard\|high\|max>] [--software] [--mic] [--system] [--app <exe>] [--app-pid <pid>]` | Records without the picker or any window. `<spec>` is `monitor:<i>`, `rect:<l>,<t>,<r>,<b>` or `window:<hex hwnd>`. `--quality` sets the bitrate for this run: standard, high or max are 15, 25 or 40 Mbps. `--software` uses the CPU encoder for this run, as the CPU (SOFTWARE) setting does. Prints `saved=<path> out=<W>x<H> fps=<n> warnings=<hex> audio=<0\|1> encoder=<gpu\|cpu>` (the encoder that ran), or `failed hr=<hex> warnings=<hex>` (exit code 3); exit code 5 means Media Foundation is missing. |
+| `javil.exe --record <mode> --target <spec> --seconds <n> --out <file.mp4> [--fps <n>] [--res <original\|2160\|1440\|1080\|720\|480>] [--quality <standard\|high\|max>] [--bitrate <mbps>] [--software] [--mic] [--system] [--app <exe>] [--app-pid <pid>]` | Records without the picker or any window. `<spec>` is `monitor:<i>`, `rect:<l>,<t>,<r>,<b>` or `window:<hex hwnd>`. `--quality` sets the bitrate for this run: standard, high or max are 15, 25 or 40 Mbps. `--bitrate <mbps>` sets it directly (5 to 100, in steps of 5). `--software` uses the CPU encoder for this run, as the CPU (SOFTWARE) setting does. Prints `saved=<path> out=<W>x<H> fps=<n> warnings=<hex> audio=<0\|1> encoder=<gpu\|cpu>` (the encoder that ran), or `failed hr=<hex> warnings=<hex>` (exit code 3); exit code 5 means Media Foundation is missing. |
 | `javil.exe --record-gif <file.gif> --target rect:<l>,<t>,<r>,<b> --seconds <n> [--low]` | Records a GIF of that area without the editor and writes it at HIGH (or LOW). Prints `saved=<path> frames=<n> written=<n> out=<W>x<H> fps=<n> ...`, or `failed...` (exit code 3). |
 | `javil.exe --pick <mode> [--out <file>] [--capturable]` | Runs the picker only and prints what was picked. `--capturable` lets screenshots show the overlay. |
 | `javil.exe --render-test <file.png> --theme <key> --scale <f>` | Draws the widget sampler into a PNG. |

@@ -202,7 +202,8 @@ TEST(settings_camera_controls_are_listed) {
 TEST(settings_camera_popups_inside_window) {
   const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
   const RectI win{kSettingsBorder, kSettingsTitleBottom, kSettingsW - 2, kSettingsH - 2};
-  const RectI pp = position_popup(l);
+  const RectI pp = position_popup(l).rect;
+  CHECK_EQ(position_popup(l).rows, 4);
   CHECK(inside(pp, win));
   CHECK_EQ(pp.t, l.camera_pos.b + 4);
   CHECK_EQ(pp.w(), 240 + 4);
@@ -513,4 +514,36 @@ TEST(settings_layout_popups_use_the_current_height) {
   const PopupPlacement p = list_popup_under(l, l.picker, 100, 20);
   CHECK(p.rect.b <= l.height - kSettingsBorder);
   CHECK(p.rows < 100);
+}
+
+// Every fold state: each popup stays inside the content, and a list shows at least one row, so scrolling reaches
+// every row.
+TEST(settings_popups_fit_every_fold_mask) {
+  for (uint32_t mask = 0; mask < (1u << kCardCount); ++mask) {
+    const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars, mask);
+    const RectI content{0, kSettingsTitleBottom, kSettingsW, l.height - kSettingsBorder};
+    auto in_content = [&](RectI r) { return r.t >= content.t && r.b <= content.b && r.l >= 14 && r.r <= 430; };
+    for (RectI button : {l.mic_device, l.picker, l.camera_device, l.camera_res}) {
+      if (button.w() <= 0) continue;  // folded
+      for (int rows : {1, 3, 20, 60}) {
+        const PopupPlacement p = list_popup_under(l, button, rows, kPickerLabelChars);
+        CHECK(in_content(p.rect));
+        CHECK(p.rows >= 1 && p.rows <= rows);
+        CHECK_EQ(p.rect.h(), p.rows * 24 + 4);
+        // it opens under the button, or over it; it never covers it unless nothing else fits
+        CHECK(p.rect.t >= button.b || p.rect.b <= button.t);
+      }
+    }
+    if (l.camera_pos.w() > 0) {
+      const PopupPlacement pp = position_popup(l);
+      CHECK(in_content(pp.rect));
+      CHECK(pp.rows >= 1 && pp.rows <= 4);
+      CHECK(pp.rect.t >= l.camera_pos.b || pp.rect.b <= l.camera_pos.t);
+      for (CameraAspect a : {CameraAspect::Wide, CameraAspect::Standard, CameraAspect::Square}) {
+        const RectI tp = camera_test_popup(l, a);
+        CHECK(in_content(grow(tp, 0)));
+      }
+    }
+    if (l.encoder.w() > 0) CHECK(in_content(encoder_popup(l, 6, kEncoderLabelChars).rect));
+  }
 }

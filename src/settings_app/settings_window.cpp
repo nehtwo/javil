@@ -64,7 +64,7 @@ struct App {
   int dragging = -1;  // the slider (kCtlBitrate or a kCtlSound0 + n) that has the mouse, or -1
   int drag_start_value = 0;
   bool tracking_leave = false;
-  bool length_pending = false;  // replay_minutes changed and is not saved yet (kStepTimer)
+  bool save_pending = false;  // a stepped value (replay minutes, bitrate, a volume) is not saved yet (kStepTimer)
   int wheel_rest = 0;
   MicTest mic;
   LPARAM mic_tag = 0;      // the running test's number; messages from an earlier one are ignored
@@ -132,7 +132,7 @@ void scroll_to_focus(App& a) { scroll_into_view(a, focus_rect(a.v, a.v.focus)); 
 
 // save_settings, then the tray reloads, then [ SAVED ] for 1.5 s.
 void commit(App& a) {
-  a.length_pending = false;  // the save below holds the pending length too
+  a.save_pending = false;  // the save below holds the pending length too
   KillTimer(a.hwnd, kStepTimer);
   if (save_settings(a.ini, a.v.s)) {
     if (HWND tray = find_tray()) PostMessageW(tray, WM_JAVIL_RELOAD, 0, 0);
@@ -316,10 +316,19 @@ void close_popup(App& a) {
   a.v.popup_note.clear();
   a.v.popup_selected = -1;
   a.v.popup_hover = -1;
+  a.v.popup_top = 0;
   a.list_mics.clear();
   a.list_cams.clear();
   a.list_sizes.clear();
   redraw(a);
+}
+
+// Rows in the open list, its note included, and how many show: the rest scroll.
+int popup_total(const SettingsView& v) { return int(v.popup_rows.size()) + (v.popup_note.empty() ? 0 : 1); }
+
+// Brings row `row` of the open list into view.
+void popup_show_row(SettingsView& v, int row) {
+  v.popup_top = list_top_for(v.popup_top, row, settings_popup(v).rows, popup_total(v));
 }
 
 // The open popup and the button above it, to scroll into view together.
@@ -391,9 +400,13 @@ void open_list(App& a, PopupKind kind) {
   v.popup_note = std::move(note);
   v.popup_selected = sel;
   v.popup_hover = v.popup_rows.empty() ? -1 : std::max(0, sel);
+  v.popup_top = 0;
+  popup_show_row(v, v.popup_hover);
   if (kind == PopupKind::Position) {
     scroll_into_view(a, popup_with_button(v, v.layout.camera_pos));
     start_camera(a);
+  } else {
+    scroll_into_view(a, settings_popup(v).rect);
   }
   redraw(a);
 }
@@ -594,14 +607,19 @@ void add_game(App& a) {
   commit(a);
 }
 
+// A run of steps (replay minutes, bitrate, a volume) is saved once, 500 ms after the last: each save reloads the tray,
+// and the tray restarts the replay for a changed length or bitrate.
+void save_soon(App& a) {
+  a.save_pending = true;
+  SetTimer(a.hwnd, kStepTimer, 500, nullptr);
+  redraw(a);
+}
+
 // The stepper or a radio set the length; the estimate follows when painting.
-// The tray restarts the replay when the length changes, so a run of steps is saved once, 500 ms after the last.
 void set_replay_minutes(App& a, int minutes) {
   if (minutes == a.v.s.replay_minutes) return;
   a.v.s.replay_minutes = minutes;
-  a.length_pending = true;
-  SetTimer(a.hwnd, kStepTimer, 500, nullptr);
-  redraw(a);
+  save_soon(a);
 }
 
 void remove_game(App& a, int visible_row) {
@@ -872,7 +890,7 @@ void move_focus(App& a, bool back) {
   redraw(a);
 }
 
-// Arrow keys: move within a radio group or the slider; elsewhere Up/Down move focus.
+// Arrow keys: Left/Right move within a radio group or change a slider; Up/Down move focus on a slider and elsewhere.
 void arrow(App& a, int delta, bool vertical) {
   Settings& s = a.v.s;
   if (is_sound_slider(a.v.focus)) {  // Left/Right step the volume and play it; Up/Down move on
@@ -883,7 +901,7 @@ void arrow(App& a, int delta, bool vertical) {
       const int value = slider_step(vol, delta, 0, 100, 10);
       if (value != vol) {
         vol = value;
-        commit(a);
+        save_soon(a);
         preview_sound(a, a.v.focus);
       }
     }
@@ -899,10 +917,14 @@ void arrow(App& a, int delta, bool vertical) {
       break;
     }
     case kCtlBitrate: {
+      if (vertical) {
+        move_focus(a, delta < 0);
+        break;
+      }
       const int value = slider_step(s.bitrate_mbps, delta, kBitrateMinMbps, kBitrateMaxMbps, kBitrateStepMbps);
       if (value != s.bitrate_mbps) {
         s.bitrate_mbps = value;
-        commit(a);
+        save_soon(a);
       }
       break;
     }
@@ -933,11 +955,12 @@ void arrow(App& a, int delta, bool vertical) {
 
 void on_keydown(App& a, UINT vk) {
   if (a.v.popup != PopupKind::None) {
-    // Only the rows that fit are reachable; a list of just a note has none.
-    const int rows = std::min(int(a.v.popup_rows.size()), settings_popup(a.v).rows);
+    // Every row is reachable (the list scrolls); a list of just a note has none.
+    const int rows = int(a.v.popup_rows.size());
     if (vk == VK_UP || vk == VK_DOWN) {
       if (rows > 0) {
         a.v.popup_hover = radio_move(std::max(a.v.popup_hover, 0), rows, vk == VK_UP ? -1 : 1);
+        popup_show_row(a.v, a.v.popup_hover);
         redraw(a);
       }
     } else if (vk == VK_RETURN || vk == VK_SPACE) {
@@ -1031,6 +1054,18 @@ bool over(const App& a, RectI design, int x, int y) {
 
 void on_wheel(App& a, int delta, int x, int y) {
   const SettingsLayout& l = a.v.layout;
+  if (a.v.popup != PopupKind::None) {  // an open list takes the wheel: it scrolls its rows, or nothing
+    a.wheel_rest += delta;
+    const int notches = a.wheel_rest / WHEEL_DELTA;
+    a.wheel_rest -= notches * WHEEL_DELTA;
+    const int total = popup_total(a.v), visible = settings_popup(a.v).rows;
+    const int top = list_clamp_top(a.v.popup_top - notches, visible, total);
+    if (a.v.popup != PopupKind::CameraTest && notches && top != a.v.popup_top) {
+      a.v.popup_top = top;
+      redraw(a);
+    }
+    return;
+  }
   const bool stepper = a.v.replay_custom && over(a, {l.replay_step_minus.l, l.replay_step_minus.t,
                                                      l.replay_step_plus.r, l.replay_step_plus.b}, x, y);
   const bool list = int(a.v.replay_rows.size()) > kReplayListRows && over(a, l.replay_list, x, y);
@@ -1167,7 +1202,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         camera_tick(a);
       } else if (wp == kStepTimer) {
         KillTimer(hwnd, kStepTimer);
-        if (a.length_pending) commit(a);
+        if (a.save_pending) commit(a);
       } else if (wp == kSavedTimer) {
         KillTimer(hwnd, kSavedTimer);
         a.v.saved_visible = false;
@@ -1203,8 +1238,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     }
     case WM_DESTROY:
-      if (a.length_pending) {  // flush the last length step; commit() would repaint a dying window
-        a.length_pending = false;
+      if (a.save_pending) {  // flush the last length step; commit() would repaint a dying window
+        a.save_pending = false;
         if (save_settings(a.ini, a.v.s))
           if (HWND tray = find_tray()) PostMessageW(tray, WM_JAVIL_RELOAD, 0, 0);
       }

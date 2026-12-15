@@ -1,6 +1,7 @@
 #include "core/settings.h"
 
 #include "core/replay_logic.h"
+#include "core/resolution.h"
 
 #include <windows.h>
 #include <shlobj.h>
@@ -139,6 +140,13 @@ int& sound_slider_volume(Settings& s, int slider) {
   }
 }
 
+int read_sound_volume(const std::wstring& p, int slider, int fallback) {
+  if (slider < 0 || slider >= kSoundSliderCount) return fallback;
+  if (auto v = read_raw(p, L"sounds", kSoundKeys[slider]))
+    if (auto n = parse_int(*v)) return clamp_sound_volume(*n);
+  return fallback;
+}
+
 Sound sound_slider_sound(int slider) {
   constexpr Sound k[kSoundSliderCount] = {Sound::RecordStart, Sound::RecordStop, Sound::ReplaySaved, Sound::Screenshot,
                                           Sound::GifStart};
@@ -247,7 +255,9 @@ Settings load_settings(const std::wstring& p) {
   }
   if (migrate_quality) {  // before the slider: standard, high or max
     if (auto q = read_raw(p, L"recording", L"quality")) {
-      if (auto n = bitrate_from_quality_key(*q)) s.bitrate_mbps = *n;
+      // The old formula at the saved resolution and frame rate; "original" asks the primary monitor.
+      const Size monitor{GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+      if (auto n = migrated_bitrate_mbps(*q, s.resolution, s.fps, monitor)) s.bitrate_mbps = *n;
     }
   }
   if (auto v = read_raw(p, L"recording", L"encoder")) {
@@ -299,12 +309,13 @@ Settings load_settings(const std::wstring& p) {
   if (auto v = read_raw(p, L"general", L"save_dir")) s.save_dir = *v;
   s.start_with_windows = read_bool(p, L"general", L"start_with_windows", s.start_with_windows);
   s.skip_intro = read_bool(p, L"general", L"skip_intro", s.skip_intro);
-  // Sounds. An ini from before them had a save chime: its volume becomes RECORD STOP's, when it was on.
+  // Sounds. An ini from before them had a save chime: its volume becomes RECORD STOP's and REPLAY SAVED's, when it was on.
   if (read_bool(p, L"general", L"chime", false)) {
     int old = 60;
     if (auto v = read_raw(p, L"general", L"chime_volume"))
       if (auto n = parse_int(*v)) old = clamp_sound_volume(*n);
     s.sound_record_stop = old;
+    s.sound_replay_saved = old;  // it also played after a replay was saved
   }
   for (int i = 0; i < kSoundSliderCount; ++i) {
     if (auto v = read_raw(p, L"sounds", kSoundKeys[i]))

@@ -75,3 +75,23 @@ TEST(align16_rounds_down_and_stays_even) {
   CHECK(align16_down({1280, 720}) == Size{1280, 720});  // already aligned
   CHECK(align16_down({10, 30}) == Size{10, 16});         // below 16 a side keeps its own even size
 }
+
+TEST(migrated_bitrate_follows_the_old_formula) {
+  const Size mon{2560, 1440};
+  // standard 0.12, high 0.20, max 0.32 bits per pixel, rounded to 5 Mbps, 5..100
+  CHECK_EQ(*migrated_bitrate_mbps(L"max", ResolutionCap::P1440, 120, mon), 100);   // 141 Mbps, clamped
+  CHECK_EQ(*migrated_bitrate_mbps(L"standard", ResolutionCap::P1080, 60, mon), 15);  // 14.9
+  CHECK_EQ(*migrated_bitrate_mbps(L"high", ResolutionCap::P1080, 60, mon), 25);      // 24.9
+  CHECK_EQ(*migrated_bitrate_mbps(L"max", ResolutionCap::P1080, 60, mon), 40);       // 39.8
+  CHECK_EQ(*migrated_bitrate_mbps(L"standard", ResolutionCap::P2160, 60, mon), 60);  // 59.7
+  CHECK_EQ(*migrated_bitrate_mbps(L"high", ResolutionCap::P2160, 60, mon), 100);     // 99.5
+  CHECK_EQ(*migrated_bitrate_mbps(L"standard", ResolutionCap::P1440, 60, mon), 25);  // 26.5
+  CHECK_EQ(*migrated_bitrate_mbps(L"standard", ResolutionCap::P720, 30, mon), 5);    // 3.3, floor of the range
+  CHECK_EQ(*migrated_bitrate_mbps(L"max", ResolutionCap::P720, 30, mon), 10);        // 8.8
+  CHECK_EQ(*migrated_bitrate_mbps(L"high", ResolutionCap::P480, 30, mon), 5);        // 2.5 -> 5
+  // Original uses the monitor's size
+  CHECK_EQ(*migrated_bitrate_mbps(L"standard", ResolutionCap::Original, 60, {1920, 1080}), 15);
+  CHECK_EQ(*migrated_bitrate_mbps(L"standard", ResolutionCap::Original, 60, {0, 0}), 15);  // unknown: 1920 x 1080
+  CHECK(!migrated_bitrate_mbps(L"ultra", ResolutionCap::P1080, 60, mon).has_value());
+  CHECK(!migrated_bitrate_mbps(L"", ResolutionCap::P1080, 60, mon).has_value());
+}

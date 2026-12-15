@@ -46,6 +46,7 @@ struct SettingsView {
   int popup_selected = -1;
   std::wstring popup_note;
   int popup_hover = -1;
+  int popup_top = 0;  // first row shown when the list has more rows than fit
   std::wstring mic_name;  // friendly name of s.mic_device, looked up when Settings opens and on a pick; empty: default
   CameraState camera_state = CameraState::Off;  // TEST / position preview
   CameraFrame camera_frame;                     // newest frame shown

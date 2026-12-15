@@ -38,6 +38,10 @@ bool camera_stale(uint64_t last_frame_ms, uint64_t now_ms);
 // How long a replay waits before opening a failed or stalled camera again, after `failures` failures in a row: 10 s,
 // then 30 s, then 60 s for every later one.
 uint64_t camera_retry_delay_ms(int failures);
+// A replay opens a failed camera again at most this many times in one run; after that it goes on without it.
+inline constexpr int kCameraMaxReopens = 5;
+// Whether a camera that has been reopened `reopens` times may be reopened once more.
+bool camera_may_reopen(int reopens);
 // Whether a locked 2D buffer of `len` bytes holds every byte read from it: rows [top, bottom), bytes [l_byte, r_byte)
 // of each, row y starting at `scan0 + pitch * y` (offsets from the buffer's start; a negative pitch is bottom-up).
 bool camera_rows_fit(int64_t scan0, int64_t pitch, int top, int bottom, int64_t l_byte, int64_t r_byte, int64_t len);

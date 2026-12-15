@@ -17,6 +17,11 @@ int focus_next(int current, int count, bool shift);                // wraps
 // The one ListPopup row drawn inverted: the hovered row, else the selected one (-1: none).
 int list_inverted_row(int selected, int hover);
 
+// A list that shows `visible` of `total` rows from row `top`: `top` kept in range, or moved the least that brings `row`
+// into view.
+int list_clamp_top(int top, int visible, int total);
+int list_top_for(int top, int row, int visible, int total);
+
 struct KeyBoxState {
   enum Phase { Idle, Listening };
   Phase phase = Idle;

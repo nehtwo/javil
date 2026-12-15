@@ -1,5 +1,6 @@
 #include "core/widgets_logic.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace javil {
@@ -26,6 +27,18 @@ int slider_step(int value, int delta, int min_value, int max_value, int step) {
 int focus_next(int current, int count, bool shift) { return radio_move(current, count, shift ? -1 : 1); }
 
 int list_inverted_row(int selected, int hover) { return hover >= 0 ? hover : selected; }
+
+int list_clamp_top(int top, int visible, int total) {
+  if (visible <= 0) return 0;
+  return std::clamp(top, 0, std::max(total - visible, 0));
+}
+
+int list_top_for(int top, int row, int visible, int total) {
+  if (visible <= 0) return 0;
+  if (row < top) top = row;
+  else if (row >= top + visible) top = row - visible + 1;
+  return list_clamp_top(top, visible, total);
+}
 
 bool caret_visible_at(uint64_t ms, bool animate) { return !animate || (ms / 500) % 2 == 0; }
 

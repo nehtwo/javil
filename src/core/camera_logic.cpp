@@ -128,6 +128,8 @@ uint64_t camera_retry_delay_ms(int failures) {
   return failures == 2 ? 30000 : 60000;
 }
 
+bool camera_may_reopen(int reopens) { return reopens < kCameraMaxReopens; }
+
 bool camera_rows_fit(int64_t scan0, int64_t pitch, int top, int bottom, int64_t l_byte, int64_t r_byte, int64_t len) {
   if (top < 0 || bottom <= top || l_byte < 0 || r_byte <= l_byte || len <= 0) return false;
   // Linear in y: the lowest and highest addresses read are at the first and last row (swapped when bottom-up).

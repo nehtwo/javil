@@ -16,6 +16,9 @@ inline constexpr wchar_t kReplayClass[] = L"javil.replay";  // the instant repla
 inline constexpr wchar_t kMutexName[] = L"Local\\javil.single-instance";
 // Held by a replay process (--replay, --replay-test) for its whole run: one buffer user at a time.
 inline constexpr wchar_t kReplayMutexName[] = L"Local\\javil.replay";
+// Created by the recorder process (--record) for as long as it lives. The screenshot and GIF process look for it before a
+// sound and stay silent while it exists, so their sounds can never reach a recording's audio.
+inline constexpr wchar_t kRecorderMutexName[] = L"Local\\javil.recorder";
 
 inline constexpr UINT WM_JAVIL_STOP = WM_APP + 1;           // tray -> recorder; a second --gif -> the GIF window
 inline constexpr UINT WM_JAVIL_RELOAD = WM_APP + 2;         // settings -> tray
