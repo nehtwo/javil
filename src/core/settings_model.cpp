@@ -1,6 +1,7 @@
 #include "core/settings_model.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cwctype>
 
 #include "core/ipc.h"
@@ -139,12 +140,22 @@ std::wstring_view encoder_label(VideoEncoder e) {
   return e == VideoEncoder::Cpu ? L"CPU (SOFTWARE)" : L"GPU (HARDWARE)";
 }
 
-std::wstring_view quality_label(Quality q) {
-  switch (q) {
-    case Quality::High: return L"HIGH";
-    case Quality::Max: return L"MAX";
-    default: return L"STANDARD";
-  }
+int bitrate_mb_per_minute(int mbps) {
+  const double mb = double(mbps) * 60.0 / 8.0;
+  return mb >= 100.0 ? int(std::lround(mb / 10.0)) * 10 : int(std::lround(mb / 5.0)) * 5;
+}
+
+const wchar_t* bitrate_band(int mbps) {
+  if (mbps <= 10) return L"DESKTOP AND SLIDES";
+  if (mbps <= 20) return L"EVERYDAY RECORDING";
+  if (mbps <= 35) return L"GOOD FOR MOST GAMES";
+  if (mbps <= 60) return L"FAST GAMES";
+  return L"NEAR LOSSLESS";
+}
+
+std::wstring bitrate_info_text(int mbps) {
+  return std::to_wstring(mbps) + L" MBPS \u00b7 ABOUT " + std::to_wstring(bitrate_mb_per_minute(mbps)) +
+         L" MB A MINUTE \u00b7 " + bitrate_band(mbps);
 }
 
 std::vector<ReplayGameRow> replay_game_rows(const GameRules& rules, const std::vector<std::wstring>& seen,

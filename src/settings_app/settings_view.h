@@ -19,7 +19,7 @@ namespace javil {
 enum SettingsCtl : int {
   kCtlRes,
   kCtlFps,
-  kCtlQuality,
+  kCtlBitrate,
   kCtlDrawing,
   kCtlMic,
   kCtlMicTest,

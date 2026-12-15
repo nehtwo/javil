@@ -471,10 +471,7 @@ RunResult run(const RunArgs& a) {
   const RECT wr = frame_bounds(hwnd);
   const CaptureTarget target{CaptureMode::Window, {wr.left, wr.top, wr.right, wr.bottom},
                              uint64_t(reinterpret_cast<uintptr_t>(hwnd)), a.pid, {}};
-  // The size the encoder is asked for (it only ever steps down from it), so the estimate is never short.
-  const RectI even = even_rect(target.rect);
-  const Size out = output_size({even.w(), even.h()}, settings.resolution);
-  const uint64_t estimate = replay_estimate_bytes(out, settings.fps, settings.quality, minutes);
+  const uint64_t estimate = replay_estimate_bytes(settings.bitrate_mbps, minutes);
 
   if (a.buffer.empty() || !ensure_dir(a.buffer)) {
     CloseHandle(game);

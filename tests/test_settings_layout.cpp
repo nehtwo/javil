@@ -65,13 +65,17 @@ TEST(settings_layout_fps_radios) {
   CHECK_EQ(l.fps[0].l, l.res[0].l);
 }
 
-TEST(settings_layout_quality_radios) {
+TEST(settings_layout_bitrate_slider) {
   const SettingsLayout l = settings_layout(kAllFps, 21);
-  CHECK_EQ(l.quality[0].l, l.res[0].l);
-  CHECK_EQ(l.quality[0].t, l.fps[0].b);  // the row under the frame rates
-  CHECK_EQ(l.quality_label.t, l.quality[0].t);
-  CHECK_EQ(l.quality[0].w(), body_text_w(8 + 4) + 8);  // "( ) STANDARD" plus the 4 px insets
-  for (size_t i = 1; i < l.quality.size(); ++i) CHECK(l.quality[i].l >= l.quality[i - 1].r + 8);
+  CHECK_EQ(l.bitrate.l, l.res[0].l);
+  CHECK_EQ(l.bitrate.t, l.fps[0].b);  // the row under the frame rates
+  CHECK_EQ(l.bitrate_label.t, l.bitrate.t);
+  CHECK(l.bitrate.l >= l.bitrate_label.r);
+  CHECK(l.bitrate.w() >= 160);
+  CHECK(l.bitrate_info.t >= l.bitrate.b);  // the info line is under the slider
+  CHECK(l.bitrate_info.w() >= small_text_w(kBitrateInfoChars));
+  CHECK(inside(grow(l.bitrate, kFocusMargin), inner(l.cards[0].frame)));
+  CHECK(inside(l.bitrate_info, inner(l.cards[0].frame)));
 }
 
 TEST(settings_layout_text_widths) {
@@ -228,7 +232,7 @@ TEST(settings_layout_drawing_tick_box) {
   const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
   const RectI in = inner(l.cards[0].frame);
   CHECK(inside(grow(l.drawing, kFocusMargin), in));
-  CHECK(l.drawing.t >= l.quality[0].b);
+  CHECK(l.drawing.t >= l.bitrate_info.b);
   CHECK_EQ(l.drawing.w(), body_text_w(23 + 4) + 8);  // "DRAWING WHILE RECORDING"
   CHECK_EQ(l.drawing.l, l.mic.l);                     // tick boxes share one left edge
   CHECK_EQ(l.drawing.h(), l.camera_on_screen.h());
@@ -241,7 +245,7 @@ TEST(settings_layout_drawing_tick_box) {
 
 TEST(settings_layout_all_inside_for_the_new_height) {
   const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
-  CHECK_EQ(kSettingsH, 1179);
+  CHECK_EQ(kSettingsH, 1199);
   const RectI win{kSettingsBorder, kSettingsTitleBottom, kSettingsW - kSettingsBorder, kSettingsH - kSettingsBorder};
   for (RectI r : settings_controls(l)) CHECK(inside(grow(r, kFocusMargin), win));
   CHECK(inside(l.cards[5].frame, win));

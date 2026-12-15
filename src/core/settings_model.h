@@ -68,9 +68,12 @@ ResolutionCap resolution_at(int i);
 int resolution_index(ResolutionCap cap);
 std::wstring_view resolution_label(ResolutionCap cap);
 
-// Quality radios in display order: STANDARD HIGH MAX (index == int(Quality)).
-inline constexpr int kQualityCount = 3;
-std::wstring_view quality_label(Quality q);
+// The BITRATE slider's info line, e.g. "25 MBPS . ABOUT 190 MB A MINUTE . GOOD FOR MOST GAMES" (a middle dot).
+// Video only. At most kBitrateInfoChars characters, the width of one 12 px line.
+inline constexpr size_t kBitrateInfoChars = 55;
+int bitrate_mb_per_minute(int mbps);  // mbps * 60 / 8, to the nearest 5 below 100 and the nearest 10 from 100 up
+const wchar_t* bitrate_band(int mbps);
+std::wstring bitrate_info_text(int mbps);
 
 // The encoder drop-down's rows, in VideoEncoder order: GPU (HARDWARE), CPU (SOFTWARE).
 inline constexpr int kEncoderCount = 2;

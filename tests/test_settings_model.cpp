@@ -136,10 +136,35 @@ TEST(exe_names_normalised) {
         std::vector<std::wstring>{L"discord.exe", L"firefox.exe", L"spotify.exe"});
 }
 
-TEST(quality_radio_order) {
-  CHECK_EQ(std::wstring(quality_label(Quality(0))), std::wstring(L"STANDARD"));
-  CHECK_EQ(std::wstring(quality_label(Quality(1))), std::wstring(L"HIGH"));
-  CHECK_EQ(std::wstring(quality_label(Quality(kQualityCount - 1))), std::wstring(L"MAX"));
+TEST(bitrate_mb_per_minute) {
+  CHECK_EQ(bitrate_mb_per_minute(5), 40);    // 37.5, nearest 5
+  CHECK_EQ(bitrate_mb_per_minute(10), 75);
+  CHECK_EQ(bitrate_mb_per_minute(15), 110);  // 112.5, nearest 10 from 100 up
+  CHECK_EQ(bitrate_mb_per_minute(25), 190);  // 187.5
+  CHECK_EQ(bitrate_mb_per_minute(40), 300);
+  CHECK_EQ(bitrate_mb_per_minute(100), 750);
+}
+
+TEST(bitrate_bands) {
+  CHECK(std::wstring(bitrate_band(5)) == L"DESKTOP AND SLIDES");
+  CHECK(std::wstring(bitrate_band(10)) == L"DESKTOP AND SLIDES");
+  CHECK(std::wstring(bitrate_band(15)) == L"EVERYDAY RECORDING");
+  CHECK(std::wstring(bitrate_band(20)) == L"EVERYDAY RECORDING");
+  CHECK(std::wstring(bitrate_band(25)) == L"GOOD FOR MOST GAMES");
+  CHECK(std::wstring(bitrate_band(35)) == L"GOOD FOR MOST GAMES");
+  CHECK(std::wstring(bitrate_band(40)) == L"FAST GAMES");
+  CHECK(std::wstring(bitrate_band(60)) == L"FAST GAMES");
+  CHECK(std::wstring(bitrate_band(65)) == L"NEAR LOSSLESS");
+  CHECK(std::wstring(bitrate_band(100)) == L"NEAR LOSSLESS");
+}
+
+TEST(bitrate_info_text) {
+  CHECK(bitrate_info_text(25) == L"25 MBPS \u00b7 ABOUT 190 MB A MINUTE \u00b7 GOOD FOR MOST GAMES");
+  CHECK(bitrate_info_text(5) == L"5 MBPS \u00b7 ABOUT 40 MB A MINUTE \u00b7 DESKTOP AND SLIDES");
+  for (int m = kBitrateMinMbps; m <= kBitrateMaxMbps; m += kBitrateStepMbps) {
+    CHECK(bitrate_info_text(m).size() <= kBitrateInfoChars);
+    CHECK(bitrate_info_text(m).find(L"ABOUT") != std::wstring::npos);
+  }
 }
 
 TEST(resolution_radio_order) {

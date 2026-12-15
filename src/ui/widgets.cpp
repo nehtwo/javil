@@ -114,7 +114,7 @@ void KeyBox::paint(Gfx& g, const Palette& pal, float scale) {
 
 int Slider::value_at(int x, float scale) const {
   const int half = S(8, scale);
-  return slider_value_from_x(x, rect.l + half, rect.r - half);
+  return slider_value_from_x(x, rect.l + half, rect.r - half, min_value, max_value, step);
 }
 
 void Slider::paint(Gfx& g, const Palette& pal, float scale) {
@@ -124,7 +124,8 @@ void Slider::paint(Gfx& g, const Palette& pal, float scale) {
   const int thumb = S(16, scale), track_h = S(12, scale);
   const int top = (rect.t + rect.b - track_h) / 2;
   g.frame({rect.l, top, rect.r, top + track_h}, fg, S(2, scale));
-  const int x = rect.l + int(std::lround(double(rect.w() - thumb) * double(value) / 100.0));
+  const int span = std::max(max_value - min_value, 1);
+  const int x = rect.l + int(std::lround(double(rect.w() - thumb) * double(value - min_value) / double(span)));
   const int ty = (rect.t + rect.b - thumb) / 2;
   g.fill({x, ty, x + thumb, ty + thumb}, fg);
   if (focus) paint_focus(g, pal, scale);

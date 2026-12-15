@@ -122,7 +122,7 @@ TEST(replay_watch_settings_the_replay_reads) {
   CHECK(changed([](Settings& s) { s.replay_minutes = 20; }));
   CHECK(changed([](Settings& s) { s.replay_mic = !s.replay_mic; }));
   CHECK(changed([](Settings& s) { s.fps = 30; }));
-  CHECK(changed([](Settings& s) { s.quality = Quality::Max; }));
+  CHECK(changed([](Settings& s) { s.bitrate_mbps = 40; }));
   CHECK(changed([](Settings& s) { s.resolution = ResolutionCap::P720; }));
   CHECK(changed([](Settings& s) { s.mic_device = L"device"; }));
   CHECK(changed([](Settings& s) { s.save_dir = L"X:\\clips"; }));

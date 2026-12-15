@@ -7,7 +7,7 @@ TEST(settings_defaults) {
   auto s = default_settings();
   CHECK(s.resolution == ResolutionCap::Original);
   CHECK_EQ(s.fps, 60);
-  CHECK(s.quality == Quality::Standard);
+  CHECK_EQ(s.bitrate_mbps, 15);
   CHECK(s.encoder == VideoEncoder::Gpu);
   CHECK(!s.mic && !s.app_sound && !s.system_sound);
   CHECK(s.theme == ThemeId::Monochrome);
@@ -71,7 +71,7 @@ TEST(settings_roundtrip) {
   auto s = default_settings();
   s.resolution = ResolutionCap::P720;
   s.fps = 120;
-  s.quality = Quality::Max;
+  s.bitrate_mbps = 40;
   s.encoder = VideoEncoder::Cpu;
   s.mic = true;
   set_app_sound(s, true);
@@ -85,7 +85,7 @@ TEST(settings_roundtrip) {
   auto r = load_settings(tmp);
   CHECK(r.resolution == ResolutionCap::P720);
   CHECK_EQ(r.fps, 120);
-  CHECK(r.quality == Quality::Max);
+  CHECK_EQ(r.bitrate_mbps, 40);
   CHECK(r.encoder == VideoEncoder::Cpu);
   CHECK(r.mic && r.app_sound && !r.system_sound);
   CHECK(r.app_exe == L"spotify.exe");
@@ -130,12 +130,12 @@ TEST(settings_creates_parent_folder) {
 TEST(settings_garbage_falls_back_per_key) {
   auto tmp = javil_test::tmp_path(L"garbage.ini");
   javil_test::write_file(tmp,
-                         L"[recording]\nfps=77\nresolution=8k\nquality=ultra\nencoder=fpga\n[general]\ntheme=pink\nchime_volume=900\nchime=yes\n"
+                         L"[recording]\nfps=77\nresolution=8k\nquality=ultra\nbitrate=lots\nencoder=fpga\n[general]\ntheme=pink\nchime_volume=900\nchime=yes\n"
                          L"[keys]\nregion=ALT+BANANA\n");
   auto r = load_settings(tmp);
   CHECK_EQ(r.fps, 60);
   CHECK(r.resolution == ResolutionCap::Original);
-  CHECK(r.quality == Quality::Standard);
+  CHECK_EQ(r.bitrate_mbps, 15);
   CHECK(r.encoder == VideoEncoder::Gpu);
   CHECK(r.theme == ThemeId::Monochrome);
   CHECK_EQ(r.chime_volume, 100);
@@ -193,11 +193,58 @@ TEST(settings_encoder_keys) {
   CHECK(!encoder_from_key(L"GPU").has_value());
 }
 
-TEST(settings_quality_keys) {
-  for (Quality q : {Quality::Standard, Quality::High, Quality::Max}) CHECK(quality_from_key(quality_key(q)) == q);
-  CHECK(quality_key(Quality::High) == L"high");
-  CHECK(!quality_from_key(L"HIGH").has_value());
-  CHECK(!quality_from_key(L"").has_value());
+TEST(bitrate_clamps_and_snaps) {
+  CHECK_EQ(clamp_bitrate_mbps(15), 15);
+  CHECK_EQ(clamp_bitrate_mbps(0), 5);
+  CHECK_EQ(clamp_bitrate_mbps(-40), 5);
+  CHECK_EQ(clamp_bitrate_mbps(3), 5);
+  CHECK_EQ(clamp_bitrate_mbps(7), 5);
+  CHECK_EQ(clamp_bitrate_mbps(8), 10);
+  CHECK_EQ(clamp_bitrate_mbps(22), 20);
+  CHECK_EQ(clamp_bitrate_mbps(23), 25);
+  CHECK_EQ(clamp_bitrate_mbps(100), 100);
+  CHECK_EQ(clamp_bitrate_mbps(103), 100);
+  CHECK_EQ(clamp_bitrate_mbps(5000), 100);
+}
+
+TEST(bitrate_from_old_quality_keys) {
+  CHECK_EQ(*bitrate_from_quality_key(L"standard"), 15);
+  CHECK_EQ(*bitrate_from_quality_key(L"high"), 25);
+  CHECK_EQ(*bitrate_from_quality_key(L"max"), 40);
+  CHECK(!bitrate_from_quality_key(L"HIGH").has_value());
+  CHECK(!bitrate_from_quality_key(L"").has_value());
+}
+
+TEST(settings_bitrate_ini) {
+  auto tmp = javil_test::tmp_path(L"bitrate.ini");
+  javil_test::write_file(tmp, L"[recording]\nbitrate=27\n");
+  CHECK_EQ(load_settings(tmp).bitrate_mbps, 25);  // snapped
+  javil_test::write_file(tmp, L"[recording]\nbitrate=500\n");
+  CHECK_EQ(load_settings(tmp).bitrate_mbps, 100);
+  javil_test::write_file(tmp, L"[recording]\nbitrate=60\nquality=max\n");
+  CHECK_EQ(load_settings(tmp).bitrate_mbps, 60);  // the new key wins
+  DeleteFileW(tmp.c_str());
+}
+
+TEST(settings_migrate_quality_to_bitrate) {
+  auto tmp = javil_test::tmp_path(L"migrate.ini");
+  javil_test::write_file(tmp, L"[recording]\nquality=high\n");
+  CHECK_EQ(load_settings(tmp).bitrate_mbps, 25);
+  javil_test::write_file(tmp, L"[recording]\nquality=max\n");
+  CHECK_EQ(load_settings(tmp).bitrate_mbps, 40);
+  javil_test::write_file(tmp, L"[recording]\nquality=standard\n");
+  CHECK_EQ(load_settings(tmp).bitrate_mbps, 15);
+  javil_test::write_file(tmp, L"[recording]\nquality=ultra\n");
+  CHECK_EQ(load_settings(tmp).bitrate_mbps, 15);
+  // Saving writes only bitrate and drops the old key.
+  javil_test::write_file(tmp, L"[recording]\nquality=max\n");
+  CHECK(save_settings(tmp, load_settings(tmp)));
+  wchar_t buf[32] = {};
+  GetPrivateProfileStringW(L"recording", L"quality", L"gone", buf, 32, tmp.c_str());
+  CHECK(std::wstring(buf) == L"gone");
+  GetPrivateProfileStringW(L"recording", L"bitrate", L"", buf, 32, tmp.c_str());
+  CHECK(std::wstring(buf) == L"40");
+  DeleteFileW(tmp.c_str());
 }
 
 TEST(settings_camera_round_trip) {

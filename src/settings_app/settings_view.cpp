@@ -95,11 +95,13 @@ std::vector<Placed> content_widgets(const SettingsView& v, const ViewMetrics& m)
     r.selected = i == fps_sel;
     r.focus = r.selected && v.focus == kCtlFps;
   }
-  for (int i = 0; i < kQualityCount; ++i) {
-    Radio& r = add<Radio>(out, {kCtlQuality, i}, m.content(l.quality[size_t(i)]));
-    r.label = quality_label(Quality(i));
-    r.selected = v.s.quality == Quality(i);
-    r.focus = r.selected && v.focus == kCtlQuality;
+  {
+    Slider& sl = add<Slider>(out, {kCtlBitrate, 0}, m.content(l.bitrate));
+    sl.min_value = kBitrateMinMbps;
+    sl.max_value = kBitrateMaxMbps;
+    sl.step = kBitrateStepMbps;
+    sl.value = v.s.bitrate_mbps;
+    sl.focus = v.focus == kCtlBitrate;
   }
   auto check = [&](int ctl, RectI rect, const wchar_t* label, bool on) {
     Checkbox& c = add<Checkbox>(out, {ctl, 0}, m.content(rect));
@@ -370,9 +372,8 @@ int replay_minutes_selected(const SettingsView& v) {
 }
 
 std::wstring replay_estimate_text(const SettingsView& v) {
-  const Size out = replay_estimate_size(v.s.resolution, v.replay_screen);
   return replay_estimate_label(
-      replay_estimate_bytes(out, v.s.fps, v.s.quality, clamp_replay_minutes(v.s.replay_minutes)));
+      replay_estimate_bytes(v.s.bitrate_mbps, clamp_replay_minutes(v.s.replay_minutes)));
 }
 
 void rebuild_replay_rows(SettingsView& v) {
@@ -432,7 +433,6 @@ RectI focus_rect(const SettingsView& v, int ctl) {
     const int i = fps_selected(v);
     return l.fps[size_t(i < 0 ? 0 : i)];
   }
-  if (ctl == kCtlQuality) return l.quality[size_t(v.s.quality)];
   if (ctl == kCtlReplayMinutes) return l.replay_minutes[size_t(replay_minutes_selected(v))];
   if (ctl == kCtlReplayList) {
     const int i = v.replay_sel - v.replay_top;
@@ -464,6 +464,7 @@ RectI focus_rect(const SettingsView& v, int ctl) {
     case kCtlChange: return l.change;
     case kCtlAutostart: return l.autostart;
     case kCtlChime: return l.chime;
+    case kCtlBitrate: return l.bitrate;
     case kCtlVolume: return l.volume;
     case kCtlAdvanced: return l.advanced;
     case kCtlEncoder: return l.encoder;
@@ -494,7 +495,7 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
   const int pad = m.S(2);
   auto plate = [&](RectI r) { g.fill({r.l - pad, r.t - pad, r.r + pad, r.b + pad}, pal.base); };
   plate(m.content(l.header));
-  for (RectI r : {l.res_label, l.fps_label, l.quality_label, l.camera_res_label, l.camera_aspect_label,
+  for (RectI r : {l.res_label, l.fps_label, l.bitrate_label, l.bitrate_info, l.camera_res_label, l.camera_aspect_label,
                   l.camera_size_label, l.camera_pos_label, l.theme_label, l.save_label, l.save_path,
                   l.replay_minutes_label, l.replay_estimate, l.replay_games_label, l.replay_list_body})
     plate(m.content(r));
@@ -528,7 +529,7 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
   }
   g.text(L"RESOLUTION", m.content(l.res_label), pal.highlight, body);
   g.text(L"FRAME RATE", m.content(l.fps_label), pal.highlight, body);
-  g.text(L"QUALITY", m.content(l.quality_label), pal.highlight, body);
+  g.text(L"BITRATE", m.content(l.bitrate_label), pal.highlight, body);
   g.text(L"RESOLUTION", m.content(l.camera_res_label), pal.highlight, body);
   g.text(L"ASPECT", m.content(l.camera_aspect_label), pal.highlight, body);
   g.text(L"SIZE", m.content(l.camera_size_label), pal.highlight, body);
@@ -545,6 +546,7 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
     plate({km.l, km.t, std::min(km.r, km.l + g.measure(key_line, tag_st).w), km.b});
     g.text(key_line, km, pal.highlight, tag_st);
   }
+  g.text(bitrate_info_text(v.s.bitrate_mbps), m.content(l.bitrate_info), pal.highlight, {12.0f * sc, false, TextStyle::Left});
   g.text(L"MINUTES", m.content(l.replay_minutes_label), pal.highlight, body);
   g.text(L"GAMES", m.content(l.replay_games_label), pal.highlight, body);
   if (v.replay_custom)

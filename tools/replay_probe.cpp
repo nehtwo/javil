@@ -239,7 +239,7 @@ HRESULT run(Source& e, RingStream* ring, uint32_t seconds, uint32_t hold_at) {
   opt.allow_software = false;
   opt.gop_seconds = 1;
   bool stepped = false;
-  const javil::EncodeChoice want{{int(kW), int(kH)}, int(kFps), javil::Quality::Standard};
+  const javil::EncodeChoice want{{int(kW), int(kH)}, int(kFps), 15};
   HR(enc.open(e.gpu, target, want.out, want, true, opt, stepped));
   QWORD pos = ~QWORD(0);
   check(SUCCEEDED(ring->GetCurrentPosition(&pos)) && pos == 0, "stream still at 0 after open");
@@ -494,7 +494,7 @@ HRESULT check_stepdown(const std::wstring& dir, Source& e) {
     javil::video::EncoderOptions opt;
     opt.allow_software = false;
     opt.gop_seconds = 1;
-    const javil::EncodeChoice want{{8192, 4320}, int(kFps), javil::Quality::Standard};
+    const javil::EncodeChoice want{{8192, 4320}, int(kFps), 15};
     bool stepped = false;
     const HRESULT hr = enc.open(e.gpu, target, want.out, want, true, opt, stepped);
     if (SUCCEEDED(hr))
@@ -567,8 +567,7 @@ HRESULT probe() {
     else std::printf("idr_every=%u-%u frames (%zu gaps)\n", gaps.empty() ? 0 : lo, hi, gaps.size());
     if (kept_all > 0)
       std::printf("bytes_per_min=%llu estimate=%llu\n", static_cast<unsigned long long>(double(total) / kept_all * 60),
-                  static_cast<unsigned long long>(javil::replay_estimate_bytes({int(kW), int(kH)}, int(kFps),
-                                                                              javil::Quality::Standard, 1)));
+                  static_cast<unsigned long long>(javil::replay_estimate_bytes(15, 1)));
     ring->end_save();
     ring->delete_all();
     ring.Reset();
@@ -797,7 +796,7 @@ HRESULT big_run(Source& e, const std::wstring& dir) {
   javil::video::EncoderOptions opt;
   opt.allow_software = false;
   opt.gop_seconds = 1;
-  const javil::EncodeChoice want{{1920, 1080}, 60, javil::Quality::Max};
+  const javil::EncodeChoice want{{1920, 1080}, 60, 40};
   bool stepped = false;
   HR(enc.open(e.gpu, target, want.out, want, true, opt, stepped));
   const int fps = enc.choice().fps;

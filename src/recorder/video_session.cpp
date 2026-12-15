@@ -310,7 +310,7 @@ HRESULT VideoSession::Impl::begin(const CaptureTarget& target, const Settings& s
   s.mf.started = true;
   s.has_audio = s.audio.wait_open() == S_OK;
   bool stepped = false;
-  const EncodeChoice want{output_size(canvas, settings.resolution), settings.fps, settings.quality};
+  const EncodeChoice want{output_size(canvas, settings.resolution), settings.fps, settings.bitrate_mbps};
   if (FAILED(hr = s.encoder.open(s.gpu, file, canvas, want, s.has_audio, opt, stepped))) return hr;
   s.file_opened = true;
   if (stepped) s.warnings |= StepDown;

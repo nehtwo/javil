@@ -160,7 +160,7 @@ HRESULT Encoder::try_open(const EncoderTarget& target, int gop_seconds, EncodeCh
   DWORD stream = 0;
   if (FAILED(hr = MFCreateMediaType(&out)) || FAILED(hr = set_video_common(out.Get(), c))) return hr;
   out->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
-  out->SetUINT32(MF_MT_AVG_BITRATE, bitrate_for(c.out, c.fps, c.quality));
+  out->SetUINT32(MF_MT_AVG_BITRATE, uint32_t(c.bitrate_mbps) * 1000000u);
   out->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High);
   if (target.fragmented) {
     // The fragmented sink takes its stream types up front: video is stream 0, audio stream 1.
@@ -269,7 +269,7 @@ HRESULT Encoder::open(const Gpu& gpu, const EncoderTarget& target, Size src, Enc
     for (std::optional<EncodeChoice> c = want; c; c = next_step_down(src, *c)) {
       hr = attempt(*c, hardware);
       if (hardware && FAILED(hr) && is_encoder_capability_error(hr)) {
-        const EncodeChoice aligned{align16_down(c->out), c->fps, c->quality};
+        const EncodeChoice aligned{align16_down(c->out), c->fps, c->bitrate_mbps};
         if (!(aligned.out == c->out)) hr = attempt(aligned, hardware);
       }
       if (SUCCEEDED(hr)) {

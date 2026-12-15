@@ -14,8 +14,8 @@ inline constexpr int kReplayMinMinutes = 1, kReplayMaxMinutes = 60, kReplayDefau
 int clamp_replay_minutes(int m);  // outside 1-60 gives 10
 bool is_replay_preset(int m);     // 5, 10 or 20
 
-// Bytes on disk for `minutes` at this size, fps and quality: (video bitrate + 192 kbps of audio) / 8 per second.
-uint64_t replay_estimate_bytes(Size out, int fps, Quality q, int minutes);
+// Bytes on disk for `minutes` at this video bitrate: (bitrate + 192 kbps of audio) / 8 per second.
+uint64_t replay_estimate_bytes(int bitrate_mbps, int minutes);
 // "ABOUT 3.8 GB ON DISK" (GB = 1e9, one decimal); under 1 GB (as rounded to MB) "ABOUT 850 MB ON DISK" (MB = 1e6).
 std::wstring replay_estimate_label(uint64_t bytes);
 // The size Settings estimates with: the resolution cap applied to the primary screen (Original is the screen).

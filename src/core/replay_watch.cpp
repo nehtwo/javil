@@ -104,7 +104,7 @@ bool tracked_game_dropped(const std::vector<std::wstring>& added, const std::vec
 
 bool replay_settings_differ(const Settings& a, const Settings& b) {
   return a.replay_minutes != b.replay_minutes || a.replay_mic != b.replay_mic || a.fps != b.fps ||
-         a.quality != b.quality || a.resolution != b.resolution || a.mic_device != b.mic_device ||
+         a.bitrate_mbps != b.bitrate_mbps || a.resolution != b.resolution || a.mic_device != b.mic_device ||
          a.save_dir != b.save_dir || a.chime != b.chime || a.chime_volume != b.chime_volume;
 }
 

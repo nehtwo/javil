@@ -225,9 +225,9 @@ int run_record_headless(int argc, wchar_t** argv) {
     settings.resolution = *cap;
   }
   if (const wchar_t* quality = arg_value(argc, argv, L"--quality")) {
-    const auto q = quality_from_key(quality);
-    if (!q) return 1;
-    settings.quality = *q;
+    const auto mbps = bitrate_from_quality_key(quality);
+    if (!mbps) return 1;
+    settings.bitrate_mbps = *mbps;
   }
   const wchar_t* app_arg = arg_value(argc, argv, L"--app");
   const wchar_t* app_pid_arg = arg_value(argc, argv, L"--app-pid");

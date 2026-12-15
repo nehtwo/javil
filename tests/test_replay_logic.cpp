@@ -18,11 +18,12 @@ TEST(replay_minutes_clamp) {
   CHECK(!is_replay_preset(15) && !is_replay_preset(37));
 }
 
-TEST(replay_estimate_20min_1080p60) {
-  const Size hd{1920, 1080};
-  CHECK(within5(replay_estimate_bytes(hd, 60, Quality::Standard, 20), 2.2e9));
-  CHECK(within5(replay_estimate_bytes(hd, 60, Quality::High, 20), 3.7e9));
-  CHECK(within5(replay_estimate_bytes(hd, 60, Quality::Max, 20), 6.0e9));
+TEST(replay_estimate_from_mbps) {
+  CHECK(within5(replay_estimate_bytes(15, 20), 2.28e9));
+  CHECK(within5(replay_estimate_bytes(25, 20), 3.78e9));
+  CHECK(within5(replay_estimate_bytes(100, 20), 15.02e9));
+  CHECK_EQ(replay_estimate_bytes(15, 0), uint64_t(0));
+  CHECK_EQ(replay_estimate_bytes(40, 1), (uint64_t(40'000'000) + 192000) * 60 / 8);
 }
 
 TEST(replay_estimate_label_formats) {

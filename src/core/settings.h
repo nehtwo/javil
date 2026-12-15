@@ -12,8 +12,8 @@ namespace javil {
 
 enum class ResolutionCap { Original, P2160, P1440, P1080, P720, P480 };
 
-// Video bitrate preset: about 15, 25 and 40 Mbps at 1080p 60 fps (see bitrate_for).
-enum class Quality { Standard, High, Max };
+// Video bitrate in Mbps: 5 to 100 in steps of 5.
+inline constexpr int kBitrateMinMbps = 5, kBitrateMaxMbps = 100, kBitrateStepMbps = 5, kBitrateDefaultMbps = 15;
 
 // The H.264 encoder. Gpu: the graphics card's hardware encoder (NVENC, AMF or Quick Sync), falling back to the
 // Windows software encoder when it refuses. Cpu: the software encoder only, on the processor.
@@ -27,7 +27,7 @@ enum class CameraCorner { TopLeft, TopRight, BottomLeft, BottomRight };
 struct Settings {
   ResolutionCap resolution = ResolutionCap::Original;
   int fps = 60;
-  Quality quality = Quality::Standard;
+  int bitrate_mbps = kBitrateDefaultMbps;  // 5-100, multiples of 5; the video bitrate recordings and replay encode at
   VideoEncoder encoder = VideoEncoder::Gpu;
   std::wstring mic_device;  // empty: the Windows default microphone
   bool mic = false, app_sound = false, system_sound = false;
@@ -54,9 +54,10 @@ struct Settings {
 Settings default_settings();
 // "original", "2160", "1440", "1080", "720", "480" (the ini's resolution values).
 std::optional<ResolutionCap> resolution_from_key(std::wstring_view key);
-// "standard", "high", "max" (the ini's quality values, also --quality's).
-std::wstring_view quality_key(Quality q);
-std::optional<Quality> quality_from_key(std::wstring_view key);
+// The nearest multiple of 5 within 5..100.
+int clamp_bitrate_mbps(int mbps);
+// The old quality presets as a bitrate: "standard" 15, "high" 25, "max" 40 (old ini files, and --quality).
+std::optional<int> bitrate_from_quality_key(std::wstring_view key);
 // "gpu", "cpu" (the ini's encoder values).
 std::wstring_view encoder_key(VideoEncoder e);
 std::optional<VideoEncoder> encoder_from_key(std::wstring_view key);

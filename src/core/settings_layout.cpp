@@ -42,8 +42,8 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   const int top = kSettingsTitleBottom + kGutter;
   l.header = {kContentL, top, kContentL + 78, top + 31};
 
-  // RECORDING: resolution in three columns over two rows, then the frame rates, then the quality presets.
-  int y = card(l.cards[0], L"RECORDING", l.header.b + 12, 5 * kRow);
+  // RECORDING: resolution in three columns over two rows, then the frame rates, then the bitrate slider and its info line.
+  int y = card(l.cards[0], L"RECORDING", l.header.b + 12, 6 * kRow);
   const int opts = kContentL + body_text_w(12) + 3;  // after "RESOLUTION  "
   l.res_label = at(kContentL, y, body_text_w(10));
   l.fps_label = at(kContentL, y + 2 * kRow, body_text_w(10));
@@ -61,13 +61,10 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
     l.fps.push_back(r);
     x = r.r + 8;
   }
-  l.quality_label = at(kContentL, y + 3 * kRow, body_text_w(7));
-  x = opts;
-  for (int i = 0; i < kQualityCount; ++i) {
-    l.quality[size_t(i)] = at(x, y + 3 * kRow, mark_w(quality_label(Quality(i)).size()));
-    x = l.quality[size_t(i)].r + 8;
-  }
-  l.drawing = at(kCheckL, y + 4 * kRow, mark_w(23));  // DRAWING WHILE RECORDING
+  l.bitrate_label = at(kContentL, y + 3 * kRow, body_text_w(7));
+  l.bitrate = {opts, y + 3 * kRow, kContentR, y + 4 * kRow};
+  l.bitrate_info = at(kContentL, y + 4 * kRow, small_text_w(kBitrateInfoChars));
+  l.drawing = at(kCheckL, y + 5 * kRow, mark_w(23));  // DRAWING WHILE RECORDING
 
   // AUDIO.
   y = card(l.cards[1], L"AUDIO", l.cards[0].frame.b, 5 * kRow);
@@ -178,7 +175,7 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
 std::vector<RectI> settings_controls(const SettingsLayout& l) {
   std::vector<RectI> v(l.res.begin(), l.res.end());
   v.insert(v.end(), l.fps.begin(), l.fps.end());
-  v.insert(v.end(), l.quality.begin(), l.quality.end());
+  v.push_back(l.bitrate);
   v.push_back(l.drawing);
   for (RectI r : {l.mic, l.mic_test, l.mic_device, l.app_sound, l.picker, l.sys_sound}) v.push_back(r);
   for (RectI r : {l.replay, l.replay_mic, l.replay_add, l.replay_step_minus, l.replay_step_plus, l.replay_list_body})

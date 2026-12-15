@@ -26,7 +26,7 @@ Windows 11's Snipping Tool also records the screen and takes screenshots. How th
 |---|---|---|
 | Frame rate | 24, 30, 60 or 120 fps, your choice | No setting |
 | Resolution | Original, or capped at 2160p down to 480p | No setting |
-| Quality / bitrate | Standard, High or Max (about 15, 25 or 40 Mbps at 1080p 60 fps) | No setting |
+| Quality / bitrate | A BITRATE slider, 5 to 100 Mbps in steps of 5 (default 15) | No setting |
 | Recording areas | Region, full screen, window, or a region spanning several monitors | Region, full screen or window, one monitor at a time |
 | Window recording | Records the window itself, even if something covers it | Window mode sizes the selection to a window |
 | Audio | Microphone, all system sound, or just one app's sound | Microphone and/or all system sound |
@@ -322,9 +322,11 @@ Open Settings from the tray menu (or launch `javil.exe` a second time). Changes 
 - **Resolution:** Original (default), 2160p, 1440p, 1080p, 720p, 480p. This caps the output height, keeps the aspect
   ratio and never upscales.
 - **Frame rate:** 24, 30, 60 (default), 120. 120 is only offered when a monitor runs at 120 Hz or more.
-- **Quality:** Standard (default), High or Max: the H.264 video bitrate the encoder aims for. At 1080p and 60 fps
-  that is about 15, 25 and 40 Mbps; it scales with the output size and frame rate, between 4 and 100 Mbps. It is an
-  average, so still screens use less. High and Max keep fast games sharper, with bigger files.
+- **Bitrate:** a slider from 5 to 100 Mbps in steps of 5 (default 15): the H.264 video bitrate the encoder aims for,
+  whatever the size or frame rate. Drag it, or press Left and Right while it has focus. A line under it shows the
+  figure live, for example `25 MBPS · ABOUT 190 MB A MINUTE · GOOD FOR MOST GAMES` (video only, so a little more with
+  sound). It is an average, so still screens use less. Higher keeps fast games sharper, with bigger files. Instant
+  replay uses the same bitrate. Older settings files that chose Standard, High or Max become 15, 25 or 40 Mbps.
 - **Drawing while recording:** **DRAWING WHILE RECORDING** (on by default) puts **[ DRAW ]** on the REC bar and holds
   the DRAW ON SCREEN key during video recordings (see [Drawing while recording](#drawing-while-recording)). Turn it off,
   for games for example, and recordings show no `[ DRAW ]`, the key is not taken and nothing extra is drawn. It
@@ -391,7 +393,7 @@ Sound is the game's own sound, plus the microphone if **MIC IN REPLAYS** is on. 
 encoder.
 
 The buffer lives in `%LOCALAPPDATA%\javil\replay\` and is deleted when replay stops. Settings shows the disk use (for
-example about 3.8 GB for 20 minutes at High). Replay won't start without enough free disk space.
+example about 3.8 GB for 20 minutes at 25 Mbps). Replay won't start without enough free disk space.
 
 Anti-cheat: javil only reads which program is in front and waits for it to close. It never injects into, hooks or
 reads the memory of a game. Capture uses the same Windows screen capture as normal recordings.
@@ -450,7 +452,7 @@ alongside `javil.exe` (see `docs/gpu-test-checklist.md`).
 | `javil.exe --gif` | Records a GIF, as Alt+Shift+G does. Run again while recording, it stops the recording. |
 | `javil.exe --autostart` | Starts the tray without the intro, as Windows does at sign-in when Start with Windows is on. |
 | `javil.exe --record <region\|desktop\|window\|screen>` | Runs the picker and records, as a hotkey does. |
-| `javil.exe --record <mode> --target <spec> --seconds <n> --out <file.mp4> [--fps <n>] [--res <original\|2160\|1440\|1080\|720\|480>] [--quality <standard\|high\|max>] [--software] [--mic] [--system] [--app <exe>] [--app-pid <pid>]` | Records without the picker or any window. `<spec>` is `monitor:<i>`, `rect:<l>,<t>,<r>,<b>` or `window:<hex hwnd>`. `--software` uses the CPU encoder for this run, as the CPU (SOFTWARE) setting does. Prints `saved=<path> out=<W>x<H> fps=<n> warnings=<hex> audio=<0\|1> encoder=<gpu\|cpu>` (the encoder that ran), or `failed hr=<hex> warnings=<hex>` (exit code 3); exit code 5 means Media Foundation is missing. |
+| `javil.exe --record <mode> --target <spec> --seconds <n> --out <file.mp4> [--fps <n>] [--res <original\|2160\|1440\|1080\|720\|480>] [--quality <standard\|high\|max>] [--software] [--mic] [--system] [--app <exe>] [--app-pid <pid>]` | Records without the picker or any window. `<spec>` is `monitor:<i>`, `rect:<l>,<t>,<r>,<b>` or `window:<hex hwnd>`. `--quality` sets the bitrate for this run: standard, high or max are 15, 25 or 40 Mbps. `--software` uses the CPU encoder for this run, as the CPU (SOFTWARE) setting does. Prints `saved=<path> out=<W>x<H> fps=<n> warnings=<hex> audio=<0\|1> encoder=<gpu\|cpu>` (the encoder that ran), or `failed hr=<hex> warnings=<hex>` (exit code 3); exit code 5 means Media Foundation is missing. |
 | `javil.exe --record-gif <file.gif> --target rect:<l>,<t>,<r>,<b> --seconds <n> [--low]` | Records a GIF of that area without the editor and writes it at HIGH (or LOW). Prints `saved=<path> frames=<n> written=<n> out=<W>x<H> fps=<n> ...`, or `failed...` (exit code 3). |
 | `javil.exe --pick <mode> [--out <file>] [--capturable]` | Runs the picker only and prints what was picked. `--capturable` lets screenshots show the overlay. |
 | `javil.exe --render-test <file.png> --theme <key> --scale <f>` | Draws the widget sampler into a PNG. |

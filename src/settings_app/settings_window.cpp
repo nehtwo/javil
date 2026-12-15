@@ -58,8 +58,8 @@ struct App {
   std::wstring ini;
   KeyBoxState key_state;
   HHOOK listen_hook = nullptr;  // WH_KEYBOARD_LL, only while a key box listens
-  bool dragging = false;  // the volume slider has the mouse
-  int drag_start_volume = 0;
+  int dragging = -1;  // the slider (kCtlVolume or kCtlBitrate) that has the mouse, or -1
+  int drag_start_value = 0;
   bool tracking_leave = false;
   bool length_pending = false;  // replay_minutes changed and is not saved yet (kStepTimer)
   int wheel_rest = 0;
@@ -574,22 +574,37 @@ void remove_game(App& a, int visible_row) {
   commit(a);
 }
 
-// While dragging the volume slider: the value follows the pointer; it is saved once, on release (end_drag).
-void set_volume(App& a, int x) {
+// The slider a control stop is, with its range, and the setting it edits.
+Slider slider_for(App& a, int ctl) {
   Slider sl;
-  sl.rect = metrics(a).content(a.v.layout.volume);
-  const int value = sl.value_at(x, a.scale);
-  if (value == a.v.s.chime_volume) return;
-  a.v.s.chime_volume = value;
+  if (ctl == kCtlBitrate) {
+    sl.min_value = kBitrateMinMbps;
+    sl.max_value = kBitrateMaxMbps;
+    sl.step = kBitrateStepMbps;
+    sl.rect = metrics(a).content(a.v.layout.bitrate);
+  } else {
+    sl.rect = metrics(a).content(a.v.layout.volume);
+  }
+  return sl;
+}
+
+int& slider_value(App& a, int ctl) { return ctl == kCtlBitrate ? a.v.s.bitrate_mbps : a.v.s.chime_volume; }
+
+// While dragging a slider: the value follows the pointer; it is saved once, on release (end_drag).
+void set_slider(App& a, int ctl, int x) {
+  const int value = slider_for(a, ctl).value_at(x, a.scale);
+  if (value == slider_value(a, ctl)) return;
+  slider_value(a, ctl) = value;
   redraw(a);
 }
 
 // The button went up or the capture was lost: commit if the value moved. Runs once per drag.
 void end_drag(App& a) {
-  if (!a.dragging) return;
-  a.dragging = false;
-  if (GetCapture() == a.hwnd) ReleaseCapture();  // its WM_CAPTURECHANGED finds dragging already false
-  if (a.v.s.chime_volume != a.drag_start_volume) commit(a);
+  if (a.dragging < 0) return;
+  const int ctl = a.dragging;
+  a.dragging = -1;
+  if (GetCapture() == a.hwnd) ReleaseCapture();  // its WM_CAPTURECHANGED finds dragging already reset
+  if (slider_value(a, ctl) != a.drag_start_value) commit(a);
 }
 
 void stop_mic_test(App& a, MicTestState shown) {
@@ -656,10 +671,6 @@ void activate(App& a, CtlRef t, int x) {
       if (s.fps == a.v.fps_values[size_t(t.sub)]) return;
       s.fps = a.v.fps_values[size_t(t.sub)];
       break;
-    case kCtlQuality:
-      if (s.quality == Quality(t.sub)) return;
-      s.quality = Quality(t.sub);
-      break;
     case kCtlTheme:
       if (s.theme == ThemeId(t.sub)) return;
       s.theme = ThemeId(t.sub);
@@ -725,12 +736,13 @@ void activate(App& a, CtlRef t, int x) {
       return;
     case kCtlEncoder: open_list(a, PopupKind::Encoder); return;
     case kCtlChange: pick_folder(a); return;
+    case kCtlBitrate:
     case kCtlVolume:
       if (x >= 0) {
-        a.dragging = true;
-        a.drag_start_volume = a.v.s.chime_volume;
+        a.dragging = t.ctl;
+        a.drag_start_value = slider_value(a, t.ctl);
         SetCapture(a.hwnd);
-        set_volume(a, x);
+        set_slider(a, t.ctl, x);
       }
       return;
     case kCtlClose: DestroyWindow(a.hwnd); return;
@@ -766,7 +778,14 @@ void arrow(App& a, int delta, bool vertical) {
       activate(a, {kCtlFps, radio_move(cur, int(a.v.fps_values.size()), delta)}, -1);
       break;
     }
-    case kCtlQuality: activate(a, {kCtlQuality, radio_move(int(s.quality), kQualityCount, delta)}, -1); break;
+    case kCtlBitrate: {
+      const int value = slider_step(s.bitrate_mbps, delta, kBitrateMinMbps, kBitrateMaxMbps, kBitrateStepMbps);
+      if (value != s.bitrate_mbps) {
+        s.bitrate_mbps = value;
+        commit(a);
+      }
+      break;
+    }
     case kCtlTheme: activate(a, {kCtlTheme, radio_move(int(s.theme), 5, delta)}, -1); break;
     case kCtlCameraAspect:
       activate(a, {kCtlCameraAspect, radio_move(int(s.camera_aspect), 3, delta)}, -1);
@@ -787,7 +806,7 @@ void arrow(App& a, int delta, bool vertical) {
       }
       break;
     case kCtlVolume: {
-      const int value = std::clamp(s.chime_volume + 10 * delta, 0, 100);
+      const int value = slider_step(s.chime_volume, delta, 0, 100, 10);
       if (value != s.chime_volume) {
         s.chime_volume = value;
         commit(a);
@@ -822,7 +841,7 @@ void on_keydown(App& a, UINT vk) {
     case VK_TAB: move_focus(a, GetKeyState(VK_SHIFT) < 0); break;
     case VK_SPACE:
     case VK_RETURN:
-      if (a.v.focus != kCtlRes && a.v.focus != kCtlFps && a.v.focus != kCtlQuality && a.v.focus != kCtlTheme &&
+      if (a.v.focus != kCtlRes && a.v.focus != kCtlFps && a.v.focus != kCtlBitrate && a.v.focus != kCtlTheme &&
           a.v.focus != kCtlCameraAspect && a.v.focus != kCtlCameraSize && a.v.focus != kCtlVolume &&
           a.v.focus != kCtlReplayMinutes && a.v.focus != kCtlReplayList)
         activate(a, {a.v.focus, 0}, -1);
@@ -872,8 +891,8 @@ void on_mousemove(App& a, int x, int y) {
     TRACKMOUSEEVENT tme{sizeof tme, TME_LEAVE, a.hwnd, 0};
     a.tracking_leave = TrackMouseEvent(&tme) != FALSE;
   }
-  if (a.dragging) {
-    set_volume(a, x);
+  if (a.dragging >= 0) {
+    set_slider(a, a.dragging, x);
     return;
   }
   const ViewMetrics m = metrics(a);

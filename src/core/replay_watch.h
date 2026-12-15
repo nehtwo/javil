@@ -50,7 +50,7 @@ struct FrontEdge {
 bool tracked_game_dropped(const std::vector<std::wstring>& added, const std::vector<std::wstring>& excluded,
                           std::wstring_view exe, bool in_library);
 
-// The replay process reads these at its start (length, mic, fps, quality, resolution cap, mic device, save folder,
+// The replay process reads these at its start (length, mic, fps, bitrate, resolution cap, mic device, save folder,
 // chime and its volume): a reload restarts it only when one of them changed.
 bool replay_settings_differ(const Settings& a, const Settings& b);
 

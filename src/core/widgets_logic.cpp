@@ -9,11 +9,18 @@ int radio_move(int current, int count, int delta) {
   return ((current + delta) % count + count) % count;
 }
 
-int slider_value_from_x(int x, int track_l, int track_r) {
-  if (track_r <= track_l) return 0;
-  const double pct = 100.0 * double(x - track_l) / double(track_r - track_l);
-  const int snapped = int(std::lround(pct / 10.0)) * 10;
-  return snapped < 0 ? 0 : snapped > 100 ? 100 : snapped;
+int slider_value_from_x(int x, int track_l, int track_r, int min_value, int max_value, int step) {
+  if (track_r <= track_l) return min_value;
+  const double raw = double(max_value - min_value) * double(x - track_l) / double(track_r - track_l);
+  const int snapped = min_value + int(std::lround(raw / step)) * step;
+  return snapped < min_value ? min_value : snapped > max_value ? max_value : snapped;
+}
+
+int slider_value_from_x(int x, int track_l, int track_r) { return slider_value_from_x(x, track_l, track_r, 0, 100, 10); }
+
+int slider_step(int value, int delta, int min_value, int max_value, int step) {
+  const int v = value + delta * step;
+  return v < min_value ? min_value : v > max_value ? max_value : v;
 }
 
 int focus_next(int current, int count, bool shift) { return radio_move(current, count, shift ? -1 : 1); }

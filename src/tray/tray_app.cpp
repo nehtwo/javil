@@ -103,9 +103,7 @@ struct Tray {
 // How long a replay save may run: from the clip's estimated size at the settings the child started with.
 uint64_t save_limit_ms(const Tray& t) {
   const Settings& s = t.spawn_settings;
-  const Size primary{GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
-  const uint64_t estimate = replay_estimate_bytes(replay_estimate_size(s.resolution, primary), s.fps, s.quality,
-                                                  clamp_replay_minutes(s.replay_minutes));
+  const uint64_t estimate = replay_estimate_bytes(s.bitrate_mbps, clamp_replay_minutes(s.replay_minutes));
   return replay_save_limit_ms(s.replay_minutes, estimate);
 }
 

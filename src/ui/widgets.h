@@ -65,7 +65,8 @@ struct KeyBox : Widget {
 };
 
 struct Slider : Widget {
-  int value = 0;  // 0..100 in steps of 10
+  int min_value = 0, max_value = 100, step = 10;  // the volume slider's range; BITRATE sets 5..100 in 5s
+  int value = 0;  // min_value..max_value, a multiple of `step` from min_value
   // Value for a pointer at physical x.
   int value_at(int x, float scale) const;
   void paint(Gfx& g, const Palette& pal, float scale) override;

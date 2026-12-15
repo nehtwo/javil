@@ -16,6 +16,28 @@ TEST(slider_snaps) {
   CHECK_EQ(slider_value_from_x(0, 100, 200), 0);
 }
 
+TEST(slider_with_range_and_step) {
+  // 5..100 in steps of 5 over a 190 px track.
+  CHECK_EQ(slider_value_from_x(100, 100, 290, 5, 100, 5), 5);
+  CHECK_EQ(slider_value_from_x(290, 100, 290, 5, 100, 5), 100);
+  CHECK_EQ(slider_value_from_x(195, 100, 290, 5, 100, 5), 55);  // half way: 52.5 snaps to 55
+  CHECK_EQ(slider_value_from_x(-50, 100, 290, 5, 100, 5), 5);
+  CHECK_EQ(slider_value_from_x(9999, 100, 290, 5, 100, 5), 100);
+  CHECK_EQ(slider_value_from_x(100, 100, 100, 5, 100, 5), 5);  // empty track
+  CHECK_EQ(slider_value_from_x(120, 100, 290, 5, 100, 5), 15);  // 10.5% of 95 = 10 above min
+  // the three-argument form is still the 0..100 volume slider in tens
+  CHECK_EQ(slider_value_from_x(156, 100, 200), 60);
+}
+
+TEST(slider_keyboard_step) {
+  CHECK_EQ(slider_step(15, 1, 5, 100, 5), 20);
+  CHECK_EQ(slider_step(15, -1, 5, 100, 5), 10);
+  CHECK_EQ(slider_step(5, -1, 5, 100, 5), 5);
+  CHECK_EQ(slider_step(100, 1, 5, 100, 5), 100);
+  CHECK_EQ(slider_step(60, 1, 0, 100, 10), 70);
+  CHECK_EQ(slider_step(0, -1, 0, 100, 10), 0);
+}
+
 TEST(keybox_flow) {
   KeyBoxState s;
   s.phase = KeyBoxState::Listening;

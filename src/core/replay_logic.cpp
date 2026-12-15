@@ -15,8 +15,8 @@ int clamp_replay_minutes(int m) {
 
 bool is_replay_preset(int m) { return std::find(std::begin(kReplayPresets), std::end(kReplayPresets), m) != std::end(kReplayPresets); }
 
-uint64_t replay_estimate_bytes(Size out, int fps, Quality q, int minutes) {
-  const uint64_t bits = uint64_t(bitrate_for(out, fps, q)) + kAudioBitsPerSecond;
+uint64_t replay_estimate_bytes(int bitrate_mbps, int minutes) {
+  const uint64_t bits = uint64_t(std::max(bitrate_mbps, 0)) * 1'000'000ull + kAudioBitsPerSecond;
   return bits * 60 * uint64_t(std::max(minutes, 0)) / 8;
 }
 
