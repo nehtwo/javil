@@ -166,6 +166,10 @@ std::vector<Placed> content_widgets(const SettingsView& v, const ViewMetrics& m)
       plus.focus = v.focus == kCtlReplayPlus;
     }
     check(kCtlReplayMic, l.replay_mic, L"MIC IN REPLAYS", v.s.replay_mic);
+    check(kCtlReplayCamera, l.replay_camera, L"WEBCAM IN REPLAYS", v.s.replay_camera);
+    Button& refresh = add<Button>(out, {kCtlReplayRefresh, 0}, m.content(l.replay_refresh));
+    refresh.label = L"REFRESH";
+    refresh.focus = v.focus == kCtlReplayRefresh;
     Button& add_game = add<Button>(out, {kCtlReplayAdd, 0}, m.content(l.replay_add));
     add_game.label = L"ADD GAME";
     add_game.focus = v.focus == kCtlReplayAdd;
@@ -195,6 +199,7 @@ std::vector<Placed> content_widgets(const SettingsView& v, const ViewMetrics& m)
   change.label = L"CHANGE";
   change.focus = v.focus == kCtlChange;
   check(kCtlAutostart, l.autostart, L"START WITH WINDOWS", v.s.start_with_windows);
+  check(kCtlSkipIntro, l.skip_intro, L"SKIP INTRO", v.s.skip_intro);
   for (int i = 0; i < kSoundSliderCount; ++i) {
     Slider& sl = add<Slider>(out, {kCtlSound0 + i, 0}, m.content(l.sound[size_t(i)]));
     sl.min_value = 0;
@@ -364,7 +369,7 @@ int ctl_card(int ctl) {
   if (ctl >= kCtlFoldCamera && ctl <= kCtlCameraOnScreen) return kCardCamera;
   if (ctl >= kCtlFoldReplay && ctl <= kCtlReplayRemove) return kCardReplay;
   if (ctl >= kCtlFoldKeybinds && ctl < kCtlFoldGeneral) return kCardKeybinds;
-  if (ctl >= kCtlFoldGeneral && ctl <= kCtlAutostart) return kCardGeneral;
+  if (ctl >= kCtlFoldGeneral && ctl <= kCtlSkipIntro) return kCardGeneral;
   if (ctl >= kCtlFoldSounds && ctl <= kCtlSoundLast) return kCardSounds;
   return -1;
 }
@@ -482,6 +487,8 @@ RectI focus_rect(const SettingsView& v, int ctl) {
     case kCtlReplayMinus: return l.replay_step_minus;
     case kCtlReplayPlus: return l.replay_step_plus;
     case kCtlReplayMic: return l.replay_mic;
+    case kCtlReplayCamera: return l.replay_camera;
+    case kCtlReplayRefresh: return l.replay_refresh;
     case kCtlReplayAdd: return l.replay_add;
     case kCtlMic: return l.mic;
     case kCtlMicTest: return l.mic_test;
@@ -500,6 +507,7 @@ RectI focus_rect(const SettingsView& v, int ctl) {
     case kCtlTheme: return l.theme[size_t(v.s.theme)];
     case kCtlChange: return l.change;
     case kCtlAutostart: return l.autostart;
+    case kCtlSkipIntro: return l.skip_intro;
     case kCtlBitrate: return l.bitrate;
     case kCtlAdvanced: return l.advanced;
     case kCtlEncoder: return l.encoder;

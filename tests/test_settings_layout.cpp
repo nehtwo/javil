@@ -245,7 +245,7 @@ TEST(settings_layout_drawing_tick_box) {
 
 TEST(settings_layout_all_inside_for_the_new_height) {
   const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
-  CHECK_EQ(kSettingsH, 1322);
+  CHECK_EQ(kSettingsH, 1362);
   const RectI win{kSettingsBorder, kSettingsTitleBottom, kSettingsW - kSettingsBorder, kSettingsH - kSettingsBorder};
   for (RectI r : settings_controls(l)) CHECK(inside(grow(r, kFocusMargin), win));
   CHECK(inside(l.cards[6].frame, win));
@@ -270,9 +270,18 @@ TEST(settings_layout_replay_card_order) {
   CHECK(inside(grow(l.replay, kFocusMargin), in));
   CHECK(inside(grow(l.replay_mic, kFocusMargin), in));
   CHECK(inside(grow(l.replay_add, kFocusMargin), in));
+  CHECK(inside(grow(l.replay_camera, kFocusMargin), in));
+  CHECK(inside(grow(l.replay_refresh, kFocusMargin), in));
   CHECK(inside(l.replay_list, in));
   CHECK(l.replay.t < l.replay_minutes_label.t && l.replay_minutes_label.t < l.replay_step_minus.t);
-  CHECK(l.replay_step_minus.t < l.replay_mic.t && l.replay_mic.t < l.replay_games_label.t);
+  CHECK(l.replay_step_minus.t < l.replay_mic.t && l.replay_mic.t < l.replay_camera.t);
+  CHECK(l.replay_camera.t < l.replay_games_label.t);
+  CHECK_EQ(l.replay_camera.l, l.replay_mic.l);
+  CHECK_EQ(l.replay_camera.w(), body_text_w(17 + 4) + 8);
+  CHECK_EQ(l.replay_refresh.t, l.replay_add.t);  // [ REFRESH ] sits beside [ ADD GAME ], left of it
+  CHECK_EQ(l.replay_refresh.w(), body_text_w(7 + 4) + 8);
+  CHECK_EQ(l.replay_refresh.r + 8, l.replay_add.l);
+  CHECK(l.replay_games_label.r < l.replay_refresh.l);
   CHECK(l.replay_games_label.t < l.replay_list.t);
   CHECK_EQ(l.replay_games_label.t, l.replay_add.t);
   CHECK_EQ(l.replay_list.h(), 4 * 20);
@@ -318,6 +327,7 @@ TEST(settings_layout_replay_controls_do_not_overlap) {
   const auto controls = settings_controls(l);
   const auto has = [&](RectI r) { return std::find(controls.begin(), controls.end(), r) != controls.end(); };
   CHECK(has(l.replay) && has(l.replay_mic) && has(l.replay_add));
+  CHECK(has(l.replay_camera) && has(l.replay_refresh));
   for (RectI r : l.replay_minutes) CHECK(has(r));
   CHECK(has(l.replay_step_minus) && has(l.replay_step_plus) && has(l.replay_list_body));
   for (const ReplayRowRects& r : l.replay_rows) CHECK(has(r.remove));
@@ -332,7 +342,18 @@ TEST(settings_layout_replay_fits_window) {
   for (RectI r : settings_controls(l)) CHECK(inside(grow(r, kFocusMargin), win));
   for (const SettingsCard& c : l.cards) CHECK(inside(c.frame, win));
   CHECK(l.saved.b + 12 <= kSettingsH - kSettingsBorder);
-  CHECK(l.cards[3].frame.h() >= 24 + 9 * 20);
+  CHECK(l.cards[3].frame.h() >= 24 + 10 * 20);
+}
+
+TEST(settings_layout_general_has_skip_intro_under_autostart) {
+  const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
+  const RectI in = inner(l.cards[5].frame);
+  CHECK(inside(grow(l.skip_intro, kFocusMargin), in));
+  CHECK_EQ(l.skip_intro.l, l.autostart.l);
+  CHECK_EQ(l.skip_intro.t, l.autostart.t + 20);
+  CHECK_EQ(l.skip_intro.w(), body_text_w(10 + 4) + 8);
+  const auto controls = settings_controls(l);
+  CHECK(std::find(controls.begin(), controls.end(), l.skip_intro) != controls.end());
 }
 
 TEST(settings_layout_sounds_card) {
@@ -427,13 +448,13 @@ TEST(settings_layout_folded_cards_have_empty_rects) {
   CHECK(all_empty({c.camera, c.camera_device, c.camera_res, c.camera_test, c.camera_pos, c.camera_on_screen,
                    c.camera_aspect[0], c.camera_size[2]}));
   const SettingsLayout p = settings_layout(kAllFps, kPickerLabelChars, all_but(kCardReplay));
-  CHECK(all_empty({p.replay, p.replay_add, p.replay_mic, p.replay_list, p.replay_list_body, p.replay_minutes[3],
+  CHECK(all_empty({p.replay, p.replay_add, p.replay_refresh, p.replay_mic, p.replay_camera, p.replay_list, p.replay_list_body, p.replay_minutes[3],
                    p.replay_rows[0].row, p.replay_rows[3].remove, p.replay_estimate}));
   CHECK_EQ(p.replay_name_chars, size_t(0));
   const SettingsLayout k = settings_layout(kAllFps, kPickerLabelChars, all_but(kCardKeybinds));
   CHECK(all_empty({k.key_box[0], k.key_box[8], k.key_label[3], k.key_dots[3], k.key_message}));
   const SettingsLayout g = settings_layout(kAllFps, kPickerLabelChars, all_but(kCardGeneral));
-  CHECK(all_empty({g.theme[0], g.theme[4], g.save_label, g.save_path, g.change, g.autostart}));
+  CHECK(all_empty({g.theme[0], g.theme[4], g.save_label, g.save_path, g.change, g.autostart, g.skip_intro}));
   CHECK_EQ(g.save_path_chars, size_t(0));
   const SettingsLayout s = settings_layout(kAllFps, kPickerLabelChars, all_but(kCardSounds));
   CHECK(all_empty({s.sound[0], s.sound[4], s.sound_label[2], s.sound_value[1]}));

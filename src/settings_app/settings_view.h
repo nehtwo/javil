@@ -44,6 +44,8 @@ enum SettingsCtl : int {
   kCtlReplayMinus,    // the CUSTOM stepper, shown only for CUSTOM
   kCtlReplayPlus,
   kCtlReplayMic,
+  kCtlReplayCamera,
+  kCtlReplayRefresh,
   kCtlReplayAdd,
   kCtlReplayList,    // the game list: one stop, Up/Down pick a row
   kCtlReplayRemove,  // a row's [ X ] (sub = visible row); takes clicks only, never focus
@@ -53,6 +55,7 @@ enum SettingsCtl : int {
   kCtlTheme,
   kCtlChange,
   kCtlAutostart,
+  kCtlSkipIntro,
   kCtlFoldSounds,
   kCtlSound0,  // + slider index: RECORD START, RECORD STOP, REPLAY SAVED, SCREENSHOT, GIF
   kCtlSoundLast = kCtlSound0 + kSoundSliderCount - 1,

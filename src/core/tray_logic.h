@@ -101,6 +101,10 @@ struct ReplaySettingsReloaded {  // settings.ini was reloaded: the replay proces
   bool operator==(const ReplaySettingsReloaded&) const = default;
 };
 
+// Whether starting javil opens the intro and then Settings: a start by hand does, unless SKIP INTRO is on; the start at
+// sign-in (--autostart) never does.
+bool startup_shows_intro(bool autostart, bool skip_intro);
+
 using TrayEvent = std::variant<CaptureHotkey, StopHotkey, DrawHotkey, TrayLeftClick, MenuCapture, MenuStop, MenuSettings,
                                OpenSettingsRequest, StartupIntro, RecorderHello, RecordingStarted, RecorderResult,
                                RecorderExited, SettingsExited, GameFront, GameExited, GameLeftFront, SaveReplayHotkey, ReplayHello, ReplayState,

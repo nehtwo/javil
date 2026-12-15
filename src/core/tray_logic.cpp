@@ -52,6 +52,8 @@ std::wstring first_run_body(Hotkey region) {
   return s;
 }
 
+bool startup_shows_intro(bool autostart, bool skip_intro) { return !autostart && !skip_intro; }
+
 std::vector<TrayAction> TrayController::on(const TrayEvent& e) {
   if (auto* p = std::get_if<CaptureHotkey>(&e)) {
     if (p->action == HotkeyAction::SaveReplay) return save_replay();

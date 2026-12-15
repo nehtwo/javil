@@ -269,6 +269,17 @@ TEST(replay_rows_added_inside_a_library_counts_as_detected) {
   CHECK_EQ(s.replay_excluded.size(), size_t(1));  // excluded too, so the library does not bring it back
 }
 
+TEST(replay_rows_a_newly_seen_game_joins_on_the_next_build) {
+  const GameRules r = replay_rules();
+  std::vector<std::wstring> seen = {L"C:\\Steam\\steamapps\\common\\Alpha\\a.exe"};
+  CHECK_EQ(replay_game_rows(r, seen, {}, {}).size(), size_t(1));
+  seen.push_back(L"C:\\Steam\\steamapps\\common\\Bravo\\b.exe");  // the tray recognised it since the list was built
+  const auto rows = replay_game_rows(r, seen, {}, {});
+  CHECK_EQ(rows.size(), size_t(2));
+  CHECK(rows[0].name == L"Alpha" && rows[1].name == L"Bravo");
+  CHECK(rows[1].detected && !rows[1].added);
+}
+
 TEST(replay_remove_detected_excludes) {
   Settings s;
   ReplayGameRow row;

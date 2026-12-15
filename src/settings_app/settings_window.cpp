@@ -529,6 +529,24 @@ std::vector<std::wstring> read_seen_file() {
   return parse_seen(decode_seen_text(bytes));
 }
 
+// [ REFRESH ] and coming back to the window: the library folders are scanned again and replay_seen.txt is read again,
+// so a game installed or run since Settings opened shows. The selected game stays selected when it is still listed.
+void refresh_games(App& a) {
+  std::wstring keep;
+  if (a.v.replay_sel >= 0 && a.v.replay_sel < int(a.v.replay_rows.size()))
+    keep = normalize_exe(a.v.replay_rows[size_t(a.v.replay_sel)].path);
+  a.v.replay_rules = build_game_rules(a.v.s);
+  a.v.replay_seen = read_seen_file();
+  rebuild_replay_rows(a.v);
+  for (size_t i = 0; i < a.v.replay_rows.size(); ++i)
+    if (!keep.empty() && normalize_exe(a.v.replay_rows[i].path) == keep) {
+      a.v.replay_sel = int(i);
+      replay_select(a.v, 0);
+      break;
+    }
+  redraw(a);
+}
+
 // [ ADD GAME ]: the open dialog for a program, then it joins replay_games (and leaves replay_excluded).
 void add_game(App& a) {
   ComPtr<IFileOpenDialog> dlg;
@@ -747,6 +765,8 @@ void activate(App& a, CtlRef t, int x) {
       if (s.replay) probe_save_replay_key(a, s);
       break;
     case kCtlReplayMic: s.replay_mic = !s.replay_mic; break;
+    case kCtlReplayCamera: s.replay_camera = !s.replay_camera; break;
+    case kCtlReplayRefresh: refresh_games(a); return;
     case kCtlReplayMinutes:
       if (t.sub < 3) {
         a.v.replay_custom = false;
@@ -784,6 +804,7 @@ void activate(App& a, CtlRef t, int x) {
     case kCtlAppSound: set_app_sound(s, !s.app_sound); break;
     case kCtlSysSound: set_system_sound(s, !s.system_sound); break;
     case kCtlAutostart: s.start_with_windows = !s.start_with_windows; break;
+    case kCtlSkipIntro: s.skip_intro = !s.skip_intro; break;
     case kCtlPicker: open_list(a, PopupKind::App); return;
     case kCtlAdvanced:  // the encoder row takes its place, focused
       a.v.advanced = true;
@@ -1105,6 +1126,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (LOWORD(wp) == WA_INACTIVE) {
         stop_listening(a);
         close_popup(a);
+      } else {
+        refresh_games(a);  // about 7 ms: the library scan; a game installed or run meanwhile shows without a button press
       }
       break;  // DefWindowProc gives the window keyboard focus on activation
     case WM_TIMER:

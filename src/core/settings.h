@@ -37,6 +37,7 @@ struct Settings {
   ThemeId theme = ThemeId::Monochrome;
   std::wstring save_dir;  // empty: the default folder
   bool start_with_windows = false;
+  bool skip_intro = false;  // a manual start behaves like the start at sign-in: no intro, no Settings window
   // Volume of each action sound, 0-100 in steps of 10; 0 is off. GIF covers both the start and the end sound.
   int sound_record_start = 60, sound_record_stop = 60, sound_replay_saved = 60, sound_screenshot = 60, sound_gif = 60;
   bool drawing = true;  // drawing while recording as a whole: [ DRAW ], the DRAW key, the overlay and the marks
@@ -50,6 +51,7 @@ struct Settings {
   bool replay = false;           // instant replay: keep the last minutes of a recognised game
   int replay_minutes = 10;       // 1-60
   bool replay_mic = false;
+  bool replay_camera = false;  // the webcam in replays too: the camera_* settings, never the on-screen preview
   std::vector<std::wstring> replay_games, replay_excluded;  // full exe paths added by hand; full exe paths never recorded
 };
 

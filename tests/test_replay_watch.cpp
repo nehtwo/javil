@@ -175,3 +175,25 @@ TEST(replay_watch_delete_parts_leaves_other_files) {
   for (auto n : kept) DeleteFileW((dir + L"\\" + n).c_str());
   RemoveDirectoryW(dir.c_str());
 }
+
+TEST(replay_watch_camera_settings_matter_only_with_the_replay_camera_on) {
+  Settings off = default_settings();
+  Settings on = off;
+  on.replay_camera = true;
+  CHECK(replay_settings_differ(off, on));  // switching it on or off restarts the replay
+  CHECK(replay_settings_differ(on, off));
+  auto camera_changes = [](const Settings& base, auto edit) {
+    Settings s = base;
+    edit(s);
+    return replay_settings_differ(base, s);
+  };
+  CHECK(camera_changes(on, [](Settings& s) { s.camera_device = L"cam"; }));
+  CHECK(camera_changes(on, [](Settings& s) { s.camera_w = 640; }));
+  CHECK(camera_changes(on, [](Settings& s) { s.camera_h = 480; }));
+  CHECK(camera_changes(on, [](Settings& s) { s.camera_aspect = CameraAspect::Square; }));
+  CHECK(camera_changes(on, [](Settings& s) { s.camera_size = CameraSize::Large; }));
+  CHECK(camera_changes(on, [](Settings& s) { s.camera_corner = CameraCorner::TopLeft; }));
+  CHECK(!camera_changes(on, [](Settings& s) { s.camera_on_screen = !s.camera_on_screen; }));  // never shown in replays
+  CHECK(!camera_changes(off, [](Settings& s) { s.camera_device = L"cam"; }));  // unused while off
+  CHECK(!camera_changes(off, [](Settings& s) { s.camera_corner = CameraCorner::TopLeft; }));
+}

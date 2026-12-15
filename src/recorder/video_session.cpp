@@ -231,7 +231,7 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
 }
 
 HRESULT VideoSession::start_replay(const CaptureTarget& window, const Settings& settings, IMFByteStream* ring,
-                                   int64_t qpc_start, const std::wstring& buffer_dir) {
+                                   int64_t qpc_start, const std::wstring& buffer_dir, Camera* camera) {
   Impl& s = *impl_;
   if (window.mode != CaptureMode::Window || !ring) return E_INVALIDARG;
   s.replay = true;
@@ -247,7 +247,7 @@ HRESULT VideoSession::start_replay(const CaptureTarget& window, const Settings& 
   video::EncoderOptions opt;
   opt.allow_software = false;
   opt.gop_seconds = 1;  // one keyframe a second at the rate that opened
-  return s.begin(window, sound, target, opt, qpc_start, nullptr);
+  return s.begin(window, sound, target, opt, qpc_start, camera);
 }
 
 HRESULT VideoSession::Impl::begin(const CaptureTarget& target, const Settings& settings,

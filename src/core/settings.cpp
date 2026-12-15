@@ -25,6 +25,8 @@ constexpr int kFps[] = {24, 30, 60, 120};
 constexpr const wchar_t* kKeyNames[kHotkeyActionCount] = {L"region",     L"desktop_region", L"window",
                                                           L"full_screen", L"screenshot",     L"gif",
                                                           L"save_replay", L"stop",           L"draw"};
+constexpr const wchar_t* kSoundKeys[kSoundSliderCount] = {L"record_start", L"record_stop", L"replay_saved",
+                                                  L"screenshot", L"gif"};
 // Distinguishes "key absent" from "key present but empty".
 constexpr const wchar_t* kMissing = L"\x01<missing>\x01";
 
@@ -287,6 +289,7 @@ Settings load_settings(const std::wstring& p) {
     if (auto n = parse_int(*v)) s.replay_minutes = clamp_replay_minutes(*n);
   }
   s.replay_mic = read_bool(p, L"replay", L"replay_mic", s.replay_mic);
+  s.replay_camera = read_bool(p, L"replay", L"camera", s.replay_camera);
   if (auto v = read_raw(p, L"replay", L"replay_games")) s.replay_games = split_paths(*v);
   if (auto v = read_raw(p, L"replay", L"replay_excluded")) s.replay_excluded = split_paths(*v);
 
@@ -295,6 +298,7 @@ Settings load_settings(const std::wstring& p) {
   }
   if (auto v = read_raw(p, L"general", L"save_dir")) s.save_dir = *v;
   s.start_with_windows = read_bool(p, L"general", L"start_with_windows", s.start_with_windows);
+  s.skip_intro = read_bool(p, L"general", L"skip_intro", s.skip_intro);
   // Sounds. An ini from before them had a save chime: its volume becomes RECORD STOP's, when it was on.
   if (read_bool(p, L"general", L"chime", false)) {
     int old = 60;
@@ -302,8 +306,6 @@ Settings load_settings(const std::wstring& p) {
       if (auto n = parse_int(*v)) old = clamp_sound_volume(*n);
     s.sound_record_stop = old;
   }
-  static constexpr const wchar_t* kSoundKeys[kSoundSliderCount] = {L"record_start", L"record_stop", L"replay_saved",
-                                                                   L"screenshot", L"gif"};
   for (int i = 0; i < kSoundSliderCount; ++i) {
     if (auto v = read_raw(p, L"sounds", kSoundKeys[i]))
       if (auto n = parse_int(*v)) sound_slider_volume(s, i) = clamp_sound_volume(*n);
@@ -368,16 +370,16 @@ bool save_settings(const std::wstring& p, const Settings& s) {
   w(L"replay", L"replay", b(s.replay));
   w(L"replay", L"replay_minutes", std::to_wstring(clamp_replay_minutes(s.replay_minutes)));
   w(L"replay", L"replay_mic", b(s.replay_mic));
+  w(L"replay", L"camera", b(s.replay_camera));
   w(L"replay", L"replay_games", join_paths(s.replay_games));
   w(L"replay", L"replay_excluded", join_paths(s.replay_excluded));
 
   w(L"general", L"theme", std::wstring(theme_key(s.theme)));
   w(L"general", L"save_dir", s.save_dir);
   w(L"general", L"start_with_windows", b(s.start_with_windows));
+  w(L"general", L"skip_intro", b(s.skip_intro));
   WritePrivateProfileStringW(L"general", L"chime", nullptr, p.c_str());  // the old keys, if any
   WritePrivateProfileStringW(L"general", L"chime_volume", nullptr, p.c_str());
-  static constexpr const wchar_t* kSoundKeys[kSoundSliderCount] = {L"record_start", L"record_stop", L"replay_saved",
-                                                                   L"screenshot", L"gif"};
   const int vols[kSoundSliderCount] = {s.sound_record_start, s.sound_record_stop, s.sound_replay_saved,
                                        s.sound_screenshot, s.sound_gif};
   for (int i = 0; i < kSoundSliderCount; ++i) w(L"sounds", kSoundKeys[i], std::to_wstring(clamp_sound_volume(vols[i])));

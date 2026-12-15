@@ -435,3 +435,37 @@ TEST(settings_sound_slots_and_steps) {
   CHECK_EQ(clamp_sound_volume(55), 60);
   CHECK_EQ(clamp_sound_volume(999), 100);
 }
+
+TEST(settings_replay_camera_and_skip_intro_default_off) {
+  const auto s = default_settings();
+  CHECK(!s.replay_camera);
+  CHECK(!s.skip_intro);
+  auto tmp = javil_test::tmp_path(L"replay_cam_old.ini");
+  DeleteFileW(tmp.c_str());
+  WritePrivateProfileStringW(L"recording", L"fps", L"30", tmp.c_str());
+  const auto r = load_settings(tmp);
+  CHECK(!r.replay_camera && !r.skip_intro);  // an old ini has neither
+  DeleteFileW(tmp.c_str());
+}
+
+TEST(settings_replay_camera_and_skip_intro_round_trip) {
+  auto tmp = javil_test::tmp_path(L"replay_cam_rt.ini");
+  DeleteFileW(tmp.c_str());
+  auto s = default_settings();
+  s.replay_camera = true;
+  s.skip_intro = true;
+  CHECK(save_settings(tmp, s));
+  wchar_t buf[8] = {};
+  GetPrivateProfileStringW(L"replay", L"camera", L"", buf, 8, tmp.c_str());
+  CHECK(std::wstring(buf) == L"1");
+  GetPrivateProfileStringW(L"general", L"skip_intro", L"", buf, 8, tmp.c_str());
+  CHECK(std::wstring(buf) == L"1");
+  auto r = load_settings(tmp);
+  CHECK(r.replay_camera && r.skip_intro);
+  s.replay_camera = false;
+  s.skip_intro = false;
+  CHECK(save_settings(tmp, s));
+  r = load_settings(tmp);
+  CHECK(!r.replay_camera && !r.skip_intro);
+  DeleteFileW(tmp.c_str());
+}

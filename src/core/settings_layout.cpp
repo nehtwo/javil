@@ -46,7 +46,8 @@ void clear_camera(SettingsLayout& l) {
 }
 void clear_replay(SettingsLayout& l) {
   l.replay = l.replay_minutes_label = l.replay_step_minus = l.replay_step_value = l.replay_step_plus = {};
-  l.replay_estimate = l.replay_mic = l.replay_games_label = l.replay_add = l.replay_list = l.replay_list_body = {};
+  l.replay_estimate = l.replay_mic = l.replay_camera = l.replay_games_label = l.replay_add = l.replay_refresh = {};
+  l.replay_list = l.replay_list_body = {};
   l.replay_minutes.fill({});
   l.replay_rows.fill({});
   l.replay_name_chars = 0;
@@ -58,7 +59,7 @@ void clear_keybinds(SettingsLayout& l) {
   l.key_message = {};
 }
 void clear_general(SettingsLayout& l) {
-  l.theme_label = l.save_label = l.save_path = l.change = l.autostart = {};
+  l.theme_label = l.save_label = l.save_path = l.change = l.autostart = l.skip_intro = {};
   l.theme.fill({});
   l.save_path_chars = 0;
 }
@@ -146,7 +147,7 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   if (!open(kCardCamera)) clear_camera(l);
 
   // INSTANT REPLAY.
-  y = card(l.cards[3], L"INSTANT REPLAY", l.cards[2].frame.b, 9 * kRow, open(kCardReplay));
+  y = card(l.cards[3], L"INSTANT REPLAY", l.cards[2].frame.b, 10 * kRow, open(kCardReplay));
   l.replay = at(kCheckL, y, mark_w(14));  // INSTANT REPLAY
   l.replay_minutes_label = at(kContentL, y + kRow, body_text_w(7));
   const size_t minutes_chars[4] = {1, 2, 2, 6};  // 5 10 20 CUSTOM
@@ -160,9 +161,11 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   l.replay_step_plus = at(l.replay_step_value.r + 8, y + 2 * kRow, mark_w(1));  // "[ + ]"
   l.replay_estimate = at(kContentR - small_text_w(21), y + 2 * kRow, small_text_w(21));  // ABOUT 12.3 GB ON DISK
   l.replay_mic = at(kCheckL, y + 3 * kRow, mark_w(14));                                    // MIC IN REPLAYS
-  l.replay_games_label = at(kContentL, y + 4 * kRow, body_text_w(5));
-  l.replay_add = {kContentR - mark_w(8), y + 4 * kRow, kContentR, y + 5 * kRow};  // "[ ADD GAME ]"
-  l.replay_list = {kContentL, y + 5 * kRow, kContentR, y + (5 + kReplayListRows) * kRow};
+  l.replay_camera = at(kCheckL, y + 4 * kRow, mark_w(17));                                // WEBCAM IN REPLAYS
+  l.replay_games_label = at(kContentL, y + 5 * kRow, body_text_w(5));
+  l.replay_add = {kContentR - mark_w(8), y + 5 * kRow, kContentR, y + 6 * kRow};  // "[ ADD GAME ]"
+  l.replay_refresh = {l.replay_add.l - 8 - mark_w(7), y + 5 * kRow, l.replay_add.l - 8, y + 6 * kRow};  // "[ REFRESH ]"
+  l.replay_list = {kContentL, y + 6 * kRow, kContentR, y + (6 + kReplayListRows) * kRow};
   const int rm_l = kContentR - mark_w(1);  // [ X ]
   const int src_w = body_text_w(10);       // BATTLE.NET
   for (int i = 0; i < kReplayListRows; ++i) {
@@ -194,7 +197,7 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   if (!open(kCardKeybinds)) clear_keybinds(l);
 
   // GENERAL: theme radios in two columns, save folder, start with Windows.
-  y = card(l.cards[5], L"GENERAL", l.cards[4].frame.b, 5 * kRow, open(kCardGeneral));
+  y = card(l.cards[5], L"GENERAL", l.cards[4].frame.b, 6 * kRow, open(kCardGeneral));
   const int th = kContentL + body_text_w(8) + 5;  // after "SAVE TO "
   l.theme_label = at(kContentL, y, body_text_w(5));
   int tw[2] = {0, 0};
@@ -208,6 +211,7 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   l.save_path = {th, y + 3 * kRow, l.change.l - 8, y + 4 * kRow};
   l.save_path_chars = size_t((l.save_path.w() - 4) * 5 / 42);
   l.autostart = at(kCheckL, y + 4 * kRow, mark_w(18));  // START WITH WINDOWS
+  l.skip_intro = at(kCheckL, y + 5 * kRow, mark_w(10));  // SKIP INTRO
 
   if (!open(kCardGeneral)) clear_general(l);
 
@@ -241,7 +245,7 @@ std::vector<RectI> settings_controls(const SettingsLayout& l) {
   v.push_back(l.bitrate);
   v.push_back(l.drawing);
   for (RectI r : {l.mic, l.mic_test, l.mic_device, l.app_sound, l.picker, l.sys_sound}) v.push_back(r);
-  for (RectI r : {l.replay, l.replay_mic, l.replay_add, l.replay_step_minus, l.replay_step_plus, l.replay_list_body})
+  for (RectI r : {l.replay, l.replay_mic, l.replay_camera, l.replay_add, l.replay_refresh, l.replay_step_minus, l.replay_step_plus, l.replay_list_body})
     v.push_back(r);
   v.insert(v.end(), l.replay_minutes.begin(), l.replay_minutes.end());
   for (const ReplayRowRects& r : l.replay_rows) v.push_back(r.remove);
@@ -251,7 +255,7 @@ std::vector<RectI> settings_controls(const SettingsLayout& l) {
   v.insert(v.end(), l.camera_size.begin(), l.camera_size.end());
   v.insert(v.end(), l.key_box.begin(), l.key_box.end());
   v.insert(v.end(), l.theme.begin(), l.theme.end());
-  for (RectI r : {l.change, l.autostart}) v.push_back(r);
+  for (RectI r : {l.change, l.autostart, l.skip_intro}) v.push_back(r);
   v.insert(v.end(), l.sound.begin(), l.sound.end());
   std::erase_if(v, [](RectI r) { return r.w() <= 0 || r.h() <= 0; });  // folded cards
   return v;

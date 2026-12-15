@@ -522,3 +522,10 @@ TEST(tray_exit_during_a_save_notifies_failed) {
   d.on(ReplaySaved{saved_ok()});
   CHECK(!has(d.on(ReplayExited{}), NotifyReplayFailed{RecorderFailed}));
 }
+
+TEST(tray_startup_shows_the_intro_only_for_a_manual_start_without_skip_intro) {
+  CHECK(startup_shows_intro(false, false));
+  CHECK(!startup_shows_intro(true, false));  // started by Windows at sign-in
+  CHECK(!startup_shows_intro(false, true));  // SKIP INTRO
+  CHECK(!startup_shows_intro(true, true));
+}

@@ -102,10 +102,17 @@ bool tracked_game_dropped(const std::vector<std::wstring>& added, const std::vec
   return !in_library;
 }
 
+// The camera settings a replay reads (not camera_on_screen: replays never show the preview).
+static bool replay_camera_differs(const Settings& a, const Settings& b) {
+  return a.camera_device != b.camera_device || a.camera_w != b.camera_w || a.camera_h != b.camera_h ||
+         a.camera_aspect != b.camera_aspect || a.camera_size != b.camera_size || a.camera_corner != b.camera_corner;
+}
+
 bool replay_settings_differ(const Settings& a, const Settings& b) {
   return a.replay_minutes != b.replay_minutes || a.replay_mic != b.replay_mic || a.fps != b.fps ||
          a.bitrate_mbps != b.bitrate_mbps || a.resolution != b.resolution || a.mic_device != b.mic_device ||
-         a.save_dir != b.save_dir || a.sound_replay_saved != b.sound_replay_saved;
+         a.save_dir != b.save_dir || a.sound_replay_saved != b.sound_replay_saved || a.replay_camera != b.replay_camera ||
+         (a.replay_camera && replay_camera_differs(a, b));
 }
 
 bool is_replay_part_name(std::wstring_view n) {

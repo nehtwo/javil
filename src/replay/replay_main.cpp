@@ -25,6 +25,7 @@
 #include "core/selection.h"
 #include "core/session_logic.h"
 #include "core/settings.h"
+#include "media/camera.h"
 #include "recorder/recorder_main.h"  // media_foundation_present
 #include "recorder/video_session.h"
 #include "replay/joiner.h"
@@ -290,11 +291,18 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
   }
   Saver saver;
   {
+    // The webcam, when asked for and started by the tray (never in a test run, which reads the user's real settings).
+    // Declared before the session so it outlives it; a camera that cannot open or later fails is dropped by the
+    // session and the replay goes on without it. It is released (light off) as soon as the session has stopped, before
+    // the tray hears the replay let go: a recording that follows can then open it.
+    Camera camera;
+    const bool want_camera = settings.replay_camera && a.link;
+    if (want_camera) camera.start(settings.camera_device, settings.camera_w, settings.camera_h);
     VideoSession session;
     const ULONGLONG started = GetTickCount64();  // the 5 s for a first frame count from here
     LARGE_INTEGER qpc{};
     QueryPerformanceCounter(&qpc);
-    res.hr = session.start_replay(target, settings, ring.Get(), qpc.QuadPart, a.buffer);
+    res.hr = session.start_replay(target, settings, ring.Get(), qpc.QuadPart, a.buffer, want_camera ? &camera : nullptr);
     if (FAILED(res.hr)) {
       res.state = start_failure_state(res.hr, session.warnings());
       session.abandon();
@@ -408,6 +416,7 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
     // Stop capture and encoding. On a Stop the tray hears at once that it may record; a running save finishes (and is
     // reported) before the writer and the ring go.
     session.stop();
+    camera.stop();
     if (a.link && g_requests.stop) a.link->state(kReplayReleased);
     if (g_requests.save && res.state == 0 && !saver.busy() && !ring->failed()) {  // what was buffered until now
       g_requests.save = false;
