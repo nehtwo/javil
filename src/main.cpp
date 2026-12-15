@@ -2,6 +2,7 @@
 #include <dwmapi.h>
 #include <objbase.h>
 
+#include <cstdio>
 #include <cstdlib>
 #include <cwchar>
 #include <iterator>
@@ -238,13 +239,24 @@ int run_record_headless(int argc, wchar_t** argv) {
     settings.mic = has_arg(argc, argv, L"--mic");
     settings.system_sound = has_arg(argc, argv, L"--system");
     settings.app_sound = app_arg || app_pid_arg;
-    // --app may repeat, one program each; an empty name, or only --app-pid, means the recorded window's app.
+    // --app may repeat, one program each (a full path gives its file name); an empty name, or only --app-pid, means
+    // the recorded window's app.
     std::vector<std::wstring> apps;
-    for (int i = 1; i + 1 < argc; ++i)
-      if (std::wcscmp(argv[i], L"--app") == 0) apps.push_back(argv[i + 1][0] ? argv[i + 1] : kRecordedWindowApp);
+    for (int i = 1; i + 1 < argc; ++i) {
+      if (std::wcscmp(argv[i], L"--app") != 0) continue;
+      std::wstring name = argv[i + 1];
+      name.erase(0, name.find_last_of(L"\\/") == std::wstring::npos ? 0 : name.find_last_of(L"\\/") + 1);
+      apps.push_back(name.empty() ? std::wstring(kRecordedWindowApp) : name);
+    }
     settings.app_exes = clean_app_exes(apps);
+    if (apps.size() > kMaxAppExes)
+      std::fwprintf(stderr, L"javil: --app takes at most %zu different programs; only the first %zu are recorded\n",
+                    kMaxAppExes, kMaxAppExes);
     if (settings.app_exes.empty()) {
-      if (app_arg) return 1;  // names that cannot be file names
+      if (app_arg) {
+        std::fwprintf(stderr, L"javil: --app needs a program's file name, like spotify.exe\n");
+        return 1;
+      }
       settings.app_exes = {kRecordedWindowApp};
     }
   }

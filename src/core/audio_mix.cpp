@@ -108,52 +108,77 @@ uint32_t choose_app_pid(const std::vector<ProcessEntry>& procs, std::wstring_vie
 }
 
 namespace {
-// Is `pid` inside the process tree of `root` (a child, grandchild, ...; not the same process)?
+const ProcessEntry* find_proc(const std::vector<ProcessEntry>& procs, uint32_t pid) {
+  for (const ProcessEntry& p : procs)
+    if (p.pid == pid) return &p;
+  return nullptr;
+}
+
+// Is `pid` inside the process tree of `root` (a child, grandchild, ...; not the same process)? A parent link counts
+// only if the parent runs and was created before its child.
 bool in_tree(const std::vector<ProcessEntry>& procs, uint32_t pid, uint32_t root) {
-  for (int depth = 0; depth < 64; ++depth) {
-    auto it = std::find_if(procs.begin(), procs.end(), [&](const ProcessEntry& p) { return p.pid == pid; });
-    if (it == procs.end() || it->parent == 0 || it->parent == pid) return false;
-    pid = it->parent;
-    if (pid == root) return true;
+  const ProcessEntry* cur = find_proc(procs, pid);
+  for (int depth = 0; depth < 64 && cur; ++depth) {
+    const ProcessEntry* par = find_proc(procs, cur->parent);
+    if (!par || par == cur || cur->created == 0 || par->created == 0 || par->created >= cur->created) return false;
+    if (par->pid == root) return true;
+    cur = par;
   }
   return false;
+}
+
+bool same_instance(const LiveSource& s, const ProcessEntry& p) {
+  return s.pid == p.pid && (s.created == 0 || p.created == 0 || s.created == p.created);
 }
 }  // namespace
 
 AppPlan plan_app_sources(const std::vector<std::wstring>& entries, uint32_t window_pid,
                          const std::vector<ProcessEntry>& procs, const std::vector<uint32_t>& playing,
-                         const std::vector<uint32_t>& captured, const std::vector<bool>& done) {
-  struct Cand {
-    size_t entry;
-    uint32_t pid;
-  };
-  std::vector<Cand> cands;
-  for (size_t i = 0; i < entries.size(); ++i) {
-    if (i < done.size() && done[i]) continue;
-    uint32_t pid = 0;
-    if (entries[i] == kRecordedWindowApp) {
-      const bool alive = std::any_of(procs.begin(), procs.end(), [&](const ProcessEntry& p) { return p.pid == window_pid; });
-      if (window_pid != 0 && alive) pid = window_pid;
-    } else {
-      pid = choose_app_pid(procs, entries[i], playing);
-    }
-    if (pid != 0) cands.push_back({i, pid});
-  }
+                         const std::vector<LiveSource>& live, const std::vector<LiveSource>& tried) {
   AppPlan plan;
-  for (size_t j = 0; j < cands.size(); ++j) {
-    const uint32_t pid = cands[j].pid;
-    bool covered = false;
-    for (uint32_t c : captured)
-      if (c == pid || in_tree(procs, pid, c) || in_tree(procs, c, pid)) covered = true;
-    for (size_t k = 0; k < cands.size() && !covered; ++k) {
-      if (k == j) continue;
-      const uint32_t other = cands[k].pid;
-      if (other == pid ? k < j : in_tree(procs, pid, other)) covered = true;  // the same process: the first entry opens it
+  struct Res {
+    size_t entry;
+    const ProcessEntry* proc;
+  };
+  std::vector<Res> res;
+  for (size_t i = 0; i < entries.size(); ++i) {
+    const uint32_t pid = entries[i] == kRecordedWindowApp ? window_pid : choose_app_pid(procs, entries[i], playing);
+    const ProcessEntry* p = pid != 0 ? find_proc(procs, pid) : nullptr;  // pid 0 is the idle process, not a program
+    if (!p) continue;
+    plan.found = true;
+    if (std::none_of(res.begin(), res.end(), [&](const Res& r) { return r.proc->pid == p->pid; })) res.push_back({i, p});
+  }
+  // An instance whose source ended or failed is not tried again; its children may then be recorded themselves.
+  std::vector<Res> cand;
+  for (const Res& r : res)
+    if (std::none_of(tried.begin(), tried.end(), [&](const LiveSource& t) { return same_instance(t, *r.proc); }))
+      cand.push_back(r);
+  // The topmost chosen processes.
+  std::vector<Res> roots;
+  for (const Res& r : cand)
+    if (std::none_of(cand.begin(), cand.end(),
+                     [&](const Res& o) { return o.proc->pid != r.proc->pid && in_tree(procs, r.proc->pid, o.proc->pid); }))
+      roots.push_back(r);
+  auto live_of = [&](const ProcessEntry& p) -> const LiveSource* {
+    for (const LiveSource& l : live)
+      if (same_instance(l, p)) return &l;
+    return nullptr;
+  };
+  for (const Res& r : roots) {
+    if (live_of(*r.proc)) continue;
+    const bool covered = std::any_of(live.begin(), live.end(),
+                                     [&](const LiveSource& l) { return in_tree(procs, r.proc->pid, l.pid); });
+    if (!covered) plan.open.push_back({r.entry, r.proc->pid});
+  }
+  for (const LiveSource& l : live) {
+    const ProcessEntry* p = find_proc(procs, l.pid);
+    bool retire = !p || !same_instance(l, *p);  // the process is gone
+    for (const Res& r : roots) {
+      if (retire || r.proc->pid == l.pid) continue;
+      const LiveSource* parent = live_of(*r.proc);
+      if (parent && parent->ready && in_tree(procs, l.pid, r.proc->pid)) retire = true;
     }
-    if (covered)
-      plan.covered.push_back(cands[j].entry);
-    else
-      plan.open.push_back({cands[j].entry, pid});
+    if (retire) plan.retire.push_back(l.pid);
   }
   return plan;
 }

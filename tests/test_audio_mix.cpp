@@ -174,71 +174,97 @@ TEST(mix_source_joining_late) {
 }
 
 namespace {
+// game.exe 100 -> 101 -> helper.exe 102, and 103 (another helper.exe-named child of 100); chrome 400 -> 401.
+// Creation times grow with the pid here, so a parent is always older than its child.
 std::vector<ProcessEntry> tree() {
-  return {{100, 1, L"game.exe"},  {101, 100, L"game.exe"}, {102, 101, L"helper.exe"},
-          {200, 1, L"spotify.exe"}, {300, 1, L"vlc.exe"},  {400, 1, L"chrome.exe"}, {401, 400, L"chrome.exe"}};
+  return {{100, 1, L"game.exe", 10},    {101, 100, L"game.exe", 11},     {102, 101, L"helper.exe", 12},
+          {103, 100, L"sidekick.exe", 13}, {200, 1, L"spotify.exe", 20}, {300, 1, L"vlc.exe", 30},
+          {400, 1, L"chrome.exe", 40},  {401, 400, L"chrome.exe", 41}};
 }
+std::vector<uint32_t> pids(const AppPlan& p) {
+  std::vector<uint32_t> v;
+  for (const AppPick& k : p.open) v.push_back(k.pid);
+  return v;
+}
+using Pids = std::vector<uint32_t>;
 }  // namespace
 
 TEST(plan_app_sources_resolves_each_entry) {
-  const auto p = plan_app_sources({L"*", L"spotify.exe", L"vlc.exe"}, 100, tree(), {}, {}, {false, false, false});
-  CHECK_EQ(p.open.size(), 3u);
-  CHECK(p.open[0].entry == 0 && p.open[0].pid == 100u);  // the recorded window's app: the target pid
-  CHECK(p.open[1].entry == 1 && p.open[1].pid == 200u);
-  CHECK(p.open[2].entry == 2 && p.open[2].pid == 300u);
-  CHECK(p.covered.empty());
+  const auto p = plan_app_sources({L"*", L"spotify.exe", L"vlc.exe"}, 100, tree(), {}, {}, {});
+  CHECK((pids(p) == Pids{100, 200, 300}));
+  CHECK(p.open[1].entry == 1 && p.found && p.retire.empty());
 }
 
-TEST(plan_app_sources_not_running_stays_pending) {
-  const auto p = plan_app_sources({L"nope.exe", L"*"}, 0, tree(), {}, {}, {false, false});
-  CHECK(p.open.empty() && p.covered.empty());  // neither is running: both are tried again later
-  const auto q = plan_app_sources({L"*"}, 4242, tree(), {}, {}, {false});  // a window pid that is not a process
-  CHECK(q.open.empty());
+TEST(plan_app_sources_not_running_opens_nothing) {
+  auto p = plan_app_sources({L"nope.exe"}, 0, tree(), {}, {}, {});
+  CHECK(p.open.empty() && !p.found);
+  p = plan_app_sources({L"*"}, 0, tree(), {}, {}, {});  // no window process: never resolves
+  CHECK(p.open.empty() && !p.found);
+  std::vector<ProcessEntry> with_idle = tree();
+  with_idle.push_back({0, 0, L"System Idle Process", 1});
+  p = plan_app_sources({L"nope.exe", L"*"}, 0, with_idle, {}, {}, {});  // a miss is not the idle process (pid 0)
+  CHECK(p.open.empty() && !p.found);
+  p = plan_app_sources({L"*"}, 4242, tree(), {}, {}, {});  // the window's process is gone
+  CHECK(p.open.empty() && !p.found);
 }
 
-TEST(plan_app_sources_dedupes_same_pid_and_trees) {
-  // The window's app is the game, and the user also ticked game.exe: one source.
-  auto p = plan_app_sources({L"*", L"game.exe"}, 100, tree(), {}, {}, {false, false});
-  CHECK_EQ(p.open.size(), 1u);
-  CHECK(p.open[0].pid == 100u);
-  CHECK((p.covered == std::vector<size_t>{1}));
-  // helper.exe (pid 102) lives in the game's process tree, which process loopback records whole.
-  p = plan_app_sources({L"helper.exe", L"game.exe"}, 0, tree(), {}, {}, {false, false});
-  CHECK_EQ(p.open.size(), 1u);
-  CHECK(p.open[0].entry == 1 && p.open[0].pid == 100u);
-  CHECK((p.covered == std::vector<size_t>{0}));
-  // chrome.exe: the root of its tree is chosen (401's parent is a match).
-  p = plan_app_sources({L"chrome.exe"}, 0, tree(), {}, {}, {false});
-  CHECK(p.open.size() == 1 && p.open[0].pid == 400u);
+TEST(plan_app_sources_one_source_per_tree) {
+  // The window's app is the game and game.exe is ticked too; helper.exe and sidekick.exe live in its tree.
+  auto p = plan_app_sources({L"helper.exe", L"*", L"game.exe", L"sidekick.exe"}, 100, tree(), {}, {}, {});
+  CHECK((pids(p) == Pids{100}));
+  p = plan_app_sources({L"chrome.exe"}, 0, tree(), {}, {}, {});  // the root of the tree is chosen
+  CHECK((pids(p) == Pids{400}));
 }
 
-TEST(plan_app_sources_late_starters) {
-  // At the start only spotify was running.
-  std::vector<ProcessEntry> procs{{200, 1, L"spotify.exe"}};
-  std::vector<bool> done{false, false};
-  auto p = plan_app_sources({L"spotify.exe", L"vlc.exe"}, 0, procs, {}, {}, done);
-  CHECK(p.open.size() == 1 && p.open[0].entry == 0);
-  done[0] = true;
-  std::vector<uint32_t> captured{200};
-  // Later vlc starts; spotify is done and not asked again.
-  procs.push_back({300, 1, L"vlc.exe"});
-  p = plan_app_sources({L"spotify.exe", L"vlc.exe"}, 0, procs, {}, captured, done);
-  CHECK(p.open.size() == 1 && p.open[0].entry == 1 && p.open[0].pid == 300u);
-  CHECK(p.covered.empty());
-  done[1] = true;
-  captured.push_back(300);
-  p = plan_app_sources({L"spotify.exe", L"vlc.exe"}, 0, procs, {}, captured, done);
-  CHECK(p.open.empty() && p.covered.empty());  // nothing left to poll for
+TEST(plan_app_sources_same_result_whenever_programs_are_found) {
+  const std::vector<std::wstring> e{L"helper.exe", L"game.exe", L"sidekick.exe"};
+  // All found at the start: the game's tree is recorded once, whole.
+  CHECK((pids(plan_app_sources(e, 0, tree(), {}, {}, {})) == Pids{100}));
+  // The helper was found first and its source runs; then the game starts. The parent is opened, and the helper's
+  // source is stopped only once the parent's source records.
+  const auto step1 = plan_app_sources(e, 0, tree(), {}, {{102, 12, true}}, {});
+  CHECK((pids(step1) == Pids{100}));
+  CHECK(step1.retire.empty());
+  const auto opening = plan_app_sources(e, 0, tree(), {}, {{102, 12, true}, {100, 10, false}}, {});
+  CHECK(opening.open.empty() && opening.retire.empty());  // the parent is not recording yet: nothing is lost
+  const auto step2 = plan_app_sources(e, 0, tree(), {}, {{102, 12, true}, {100, 10, true}}, {});
+  CHECK(step2.open.empty());
+  CHECK((step2.retire == Pids{102}));
+  // The game was found first: the helper and the sidekick add nothing.
+  const auto other = plan_app_sources(e, 0, tree(), {}, {{100, 10, true}}, {});
+  CHECK(other.open.empty() && other.retire.empty());
 }
 
-TEST(plan_app_sources_late_child_of_captured_tree) {
-  // game is captured (pid 100); a program that turns out to be inside its tree is covered, not recorded twice.
-  std::vector<uint32_t> captured{100};
-  auto p = plan_app_sources({L"game.exe", L"helper.exe"}, 0, tree(), {}, captured, {true, false});
-  CHECK(p.open.empty());
-  CHECK((p.covered == std::vector<size_t>{1}));
-  // A new program that is the PARENT of a captured one would record it twice: skipped too.
-  p = plan_app_sources({L"helper.exe", L"game.exe"}, 0, tree(), {}, {102}, {true, false});
-  CHECK(p.open.empty());
-  CHECK((p.covered == std::vector<size_t>{1}));
+TEST(plan_app_sources_stale_parent_pid_is_no_ancestor) {
+  // spotify got pid 50, the pid of the launcher that started the game and exited; the game still names 50 as its
+  // parent but spotify is newer than the game.
+  std::vector<ProcessEntry> procs{{100, 50, L"game.exe", 10}, {50, 1, L"spotify.exe", 99}};
+  const auto p = plan_app_sources({L"game.exe", L"spotify.exe"}, 0, procs, {}, {{100, 10, true}}, {});
+  CHECK((pids(p) == Pids{50}));
+  CHECK(p.retire.empty());
+  // The same when both are looked for at once.
+  CHECK((pids(plan_app_sources({L"game.exe", L"spotify.exe"}, 0, procs, {}, {}, {})) == Pids{100, 50}));
+  // A child whose parent time is unknown is not taken for a child.
+  std::vector<ProcessEntry> unknown{{100, 1, L"a.exe", 0}, {101, 100, L"b.exe", 0}};
+  CHECK((pids(plan_app_sources({L"a.exe", L"b.exe"}, 0, unknown, {}, {}, {})) == Pids{100, 101}));
+}
+
+TEST(plan_app_sources_failed_parent_lets_children_record) {
+  // The game's source failed to open: it counts as covering nothing, so the helper is recorded on its own.
+  const auto p = plan_app_sources({L"game.exe", L"helper.exe"}, 0, tree(), {}, {}, {{100, 10, false}});
+  CHECK((pids(p) == Pids{102}));
+  // And an ended source is not opened again, while a restarted program (new creation time) is.
+  CHECK(plan_app_sources({L"vlc.exe"}, 0, tree(), {}, {}, {{300, 30, false}}).open.empty());
+  CHECK((pids(plan_app_sources({L"vlc.exe"}, 0, tree(), {}, {}, {{300, 29, false}})) == Pids{300}));
+}
+
+TEST(plan_app_sources_program_that_exits_and_returns) {
+  // spotify (pid 200) ran and exited; its source is retired. Started again as pid 210.
+  std::vector<ProcessEntry> procs{{210, 1, L"spotify.exe", 70}};
+  const auto p = plan_app_sources({L"spotify.exe"}, 0, procs, {}, {{200, 20, true}}, {});
+  CHECK((pids(p) == Pids{210}));
+  CHECK((p.retire == Pids{200}));
+  // Same pid reused by another instance counts as gone too.
+  const auto q = plan_app_sources({L"spotify.exe"}, 0, procs, {}, {{210, 5, true}}, {});
+  CHECK((q.retire == Pids{210}));
 }

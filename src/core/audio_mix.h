@@ -61,6 +61,7 @@ struct ProcessEntry {
   uint32_t pid;
   uint32_t parent;
   std::wstring exe;  // file name, as the snapshot reports it
+  uint64_t created = 0;  // creation time (FILETIME ticks); 0 when it could not be read
 };
 // The process to record for `exe` (a file name, matched case-insensitively): one in `playing` (pids with an active
 // audio session), else one whose parent is not also a match (the root of an app's process tree, which process
@@ -68,23 +69,29 @@ struct ProcessEntry {
 uint32_t choose_app_pid(const std::vector<ProcessEntry>& procs, std::wstring_view exe,
                         const std::vector<uint32_t>& playing);
 
-// APPLICATION SOUND with several programs. `entries` is Settings::app_exes (kRecordedWindowApp stands for the process
-// `window_pid`), `done[i]` says entry i needs nothing more (it has a source, or another source covers it). For the
-// entries not done: `open` lists the entries to give a process loopback source, each with its process; `covered`
-// lists the entries whose process is the same as, inside the process tree of, or the parent of one already
-// recorded (`captured`: pids with a source) or opened in this plan, so they add no source. Entries whose program is
-// not running are in neither: ask again later. Process loopback records a pid's whole tree, so recording two
-// processes of one tree would only play it twice.
+// APPLICATION SOUND with several programs. Process loopback records a pid and its whole process tree, so two
+// sources inside one tree would play it twice; the plan keeps one source per tree, the topmost chosen process.
+// A process counts as a child only when its parent is running and was created earlier (parent pids are not cleared
+// when a parent exits and can be reused).
+struct LiveSource {  // a source that is open or opening for `pid`
+  uint32_t pid;
+  uint64_t created = 0;
+  bool ready = false;  // it opened and records
+};
 struct AppPick {
-  size_t entry;
+  size_t entry;  // the first entry that resolved to this process
   uint32_t pid;
 };
 struct AppPlan {
-  std::vector<AppPick> open;
-  std::vector<size_t> covered;
+  std::vector<AppPick> open;     // processes to give a source
+  std::vector<uint32_t> retire;  // pids of live sources to stop: gone, or recorded by a ready source of a parent
+  bool found = false;            // some entry resolved to a running process
 };
+// `entries` is Settings::app_exes (kRecordedWindowApp stands for `window_pid`). `live` are the sources now running,
+// `tried` the process instances whose source ended or failed and must not be opened again. The plan is a function of
+// what runs now, so the same programs give the same sources whether they were found at the start or later.
 AppPlan plan_app_sources(const std::vector<std::wstring>& entries, uint32_t window_pid,
                          const std::vector<ProcessEntry>& procs, const std::vector<uint32_t>& playing,
-                         const std::vector<uint32_t>& captured, const std::vector<bool>& done);
+                         const std::vector<LiveSource>& live, const std::vector<LiveSource>& tried);
 
 }  // namespace javil

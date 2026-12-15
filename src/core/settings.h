@@ -25,6 +25,11 @@ enum class CameraAspect { Wide, Standard, Square };  // 16:9, 4:3, 1:1
 enum class CameraSize { Small, Medium, Large };
 enum class CameraCorner { TopLeft, TopRight, BottomLeft, BottomRight };
 
+// The most programs APPLICATION SOUND records at once, and the entry that means "the recorded window's app". It is
+// '*' because no file name can hold one.
+inline constexpr size_t kMaxAppExes = 8;
+inline constexpr wchar_t kRecordedWindowApp[] = L"*";
+
 struct Settings {
   ResolutionCap resolution = ResolutionCap::Original;
   int fps = 60;
@@ -34,7 +39,7 @@ struct Settings {
   bool mic = false, app_sound = false, system_sound = false;
   // APPLICATION SOUND: the programs whose sound is recorded, lower-case exe file names, at most kMaxAppExes. The entry
   // kRecordedWindowApp stands for the recorded window's own app. Empty: no programs (APPLICATION SOUND is off).
-  std::vector<std::wstring> app_exes{L"*"};
+  std::vector<std::wstring> app_exes{kRecordedWindowApp};
   std::array<Hotkey, kHotkeyActionCount> hotkeys{};
   ThemeId theme = ThemeId::Monochrome;
   std::wstring save_dir;  // empty: the default folder
@@ -96,10 +101,6 @@ bool save_settings(const std::wstring& ini_path, const Settings& s);
 // %APPDATA%\javil\settings.ini
 std::wstring settings_path();
 
-// The most programs APPLICATION SOUND records at once, and the entry that means "the recorded window's app". It is
-// '*' because no file name can hold one.
-inline constexpr size_t kMaxAppExes = 8;
-inline constexpr wchar_t kRecordedWindowApp[] = L"*";
 // `names` as app_exes holds them: trimmed, lower-case, empty and invalid entries (a path or a character no file name
 // can hold, other than the kRecordedWindowApp entry) dropped, duplicates removed, the first kMaxAppExes kept.
 std::vector<std::wstring> clean_app_exes(const std::vector<std::wstring>& names);

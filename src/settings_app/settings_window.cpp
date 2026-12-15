@@ -361,9 +361,13 @@ void open_list(App& a, PopupKind kind) {
   switch (kind) {
     case PopupKind::App:
       v.popup_ticked = s.app_exes;
-      v.popup_apps = app_picker_entries(apps_playing_sound(), v.popup_ticked);  // fixed while the popup is open
+      {
+        const std::vector<std::wstring> playing = apps_playing_sound();
+        v.popup_idle = playing.empty();
+        v.popup_apps = app_picker_entries(playing, v.popup_ticked);  // fixed while the popup is open
+      }
       rows = app_picker_rows(v.popup_apps, v.popup_ticked);
-      if (v.popup_apps.size() == 1) note = kNoAppsNote;  // only the recorded window's app
+      note = app_picker_note(!v.popup_idle, false);  // a last line always: the rows never move
       break;
     case PopupKind::Encoder:
       for (int i = 0; i < kEncoderCount; ++i) rows.emplace_back(encoder_label(VideoEncoder(i)));
@@ -449,8 +453,7 @@ void toggle_app(App& a, int row) {
   const AppToggle t = app_picker_toggle(v.popup_ticked, v.popup_apps[size_t(row)]);
   v.popup_ticked = t.ticked;
   v.popup_rows = app_picker_rows(v.popup_apps, v.popup_ticked);
-  if (t.refused) v.popup_note = kMaxAppsNote;
-  else v.popup_note = v.popup_apps.size() == 1 ? kNoAppsNote : L"";
+  v.popup_note = app_picker_note(!v.popup_idle, t.refused);
   popup_show_row(v, row);
   redraw(a);
 }

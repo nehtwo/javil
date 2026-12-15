@@ -178,6 +178,13 @@ TEST(app_picker_toggle_and_limit) {
   CHECK_EQ(t.ticked.size(), kMaxAppExes - 1);
 }
 
+TEST(app_picker_note_is_always_one_line) {
+  CHECK_EQ(std::wstring(app_picker_note(true, false)), std::wstring(kAppsHintNote));
+  CHECK_EQ(std::wstring(app_picker_note(false, false)), std::wstring(kNoAppsNote));
+  CHECK_EQ(std::wstring(app_picker_note(false, true)), std::wstring(kMaxAppsNote));
+  CHECK_EQ(std::wstring(app_picker_note(true, true)), std::wstring(kMaxAppsNote));
+}
+
 TEST(apply_app_choice_on_close) {
   auto s = default_settings();
   set_app_sound(s, true);

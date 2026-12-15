@@ -58,6 +58,9 @@ inline constexpr wchar_t kRecordedWindowsApp[] = L"RECORDED WINDOW'S APP";
 inline constexpr wchar_t kNoAppsNote[] = L"NO APPS PLAYING SOUND RIGHT NOW.";
 
 inline constexpr wchar_t kMaxAppsNote[] = L"UP TO 8 PROGRAMS.";
+inline constexpr wchar_t kAppsHintNote[] = L"TICK UP TO 8 PROGRAMS.";
+// The picker's last line, always there so the rows never move: the refusal, else the idle note, else the hint.
+const wchar_t* app_picker_note(bool any_playing, bool refused);
 
 // The picker's entries, fixed while it is open: kRecordedWindowApp first, then the ticked programs (playing or not)
 // sorted, then the other playing programs. `playing` is sorted and lower-case; `ticked` is Settings::app_exes.

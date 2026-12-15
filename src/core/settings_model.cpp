@@ -91,6 +91,10 @@ std::wstring device_label(const std::wstring& name, size_t max_chars) {
   return up + L"...";
 }
 
+const wchar_t* app_picker_note(bool any_playing, bool refused) {
+  return refused ? kMaxAppsNote : any_playing ? kAppsHintNote : kNoAppsNote;
+}
+
 namespace {
 // kRecordedWindowApp first, then sorted.
 void sort_app_entries(std::vector<std::wstring>& v) {

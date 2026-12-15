@@ -24,16 +24,17 @@ class AudioCapture {
   // the caller sets up video meanwhile. Each source pushes into mixer() as soon as it runs, with timeline frame 0 at
   // `qpc_start` (QueryPerformanceCounter units). APPLICATION SOUND opens one source for each program in
   // Settings::app_exes that is running (the entry kRecordedWindowApp is `target.pid`); a program that starts later
-  // is looked for every 2 s and joins from the timeline position of that moment. Two entries that resolve to one
-  // process, or to processes of one tree, are recorded once. Call once.
+  // is looked for every 2 s and joins from the timeline position of that moment, and one that ended and starts
+  // again is recorded again. Entries that resolve to one process or to one process tree are recorded once, by the
+  // topmost process; a source of a program inside that tree is stopped once the parent's source records. Call once.
   void open(const Settings& settings, const CaptureTarget& target, int64_t qpc_start);
   // Waits until every source has opened or failed, at most until 6 s after open(); a source still opening then is
   // given up on (AudioFailed). A source that cannot open is left out and sets its warning. S_OK when at least one
   // source runs or a chosen program is still to be waited for, S_FALSE when none does. Call once, after open().
   HRESULT wait_open();
   // Stops and joins every source thread and the late-starter thread, except one still opening (or given up on in
-  // wait_open()) or stuck: that one is
-  // detached (it shares ownership of its state) so a hung audio stack never blocks. Nothing pushes into mixer()
+  // wait_open()) or stuck: that one is detached (it shares ownership of its state) so a hung audio stack never
+  // blocks. Nothing pushes into mixer()
   // afterwards. Safe to call twice, and before wait_open().
   void stop();
   uint32_t warnings() const;  // Warning bits: MicBlocked, MicFallback, AudioFailed, and AppNotRunning when no chosen program ran during the recording

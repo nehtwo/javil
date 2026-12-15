@@ -40,6 +40,7 @@ struct SettingsView {
   bool advanced = false;
   PopupKind popup = PopupKind::None;
   std::vector<std::wstring> popup_apps;    // the app picker's entries (see app_picker_entries), fixed while it is open
+  bool popup_idle = true;  // nothing but ticked programs and the window entry is playing sound
   std::vector<std::wstring> popup_ticked;  // the ticked ones; stored in Settings::app_exes when it closes
   // The open list, taken when it opened (painting never asks the devices): its rows, the current choice's row (-1:
   // none) and a last, unselectable note line (NO CAMERA FOUND).
