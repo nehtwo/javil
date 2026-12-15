@@ -33,8 +33,6 @@ std::wstring replay_estimate_label(uint64_t bytes) {
   return buf;
 }
 
-Size replay_estimate_size(ResolutionCap cap, Size primary) { return output_size(primary, cap); }
-
 bool replay_start_space_ok(uint64_t free_bytes, uint64_t estimate) { return free_bytes >= 2 * estimate + 1000000000ull; }
 
 bool replay_save_space_ok(uint64_t buffer_free, uint64_t save_free, bool same_volume, uint64_t cut_bytes) {

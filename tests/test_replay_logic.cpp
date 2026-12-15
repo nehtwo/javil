@@ -37,13 +37,6 @@ TEST(replay_estimate_label_formats) {
   CHECK(replay_estimate_label(0) == L"ABOUT 0 MB ON DISK");
 }
 
-TEST(replay_estimate_size_caps_to_primary) {
-  const Size p4k{3840, 2160};
-  CHECK((replay_estimate_size(ResolutionCap::Original, p4k) == p4k));
-  CHECK((replay_estimate_size(ResolutionCap::P1080, p4k) == Size{1920, 1080}));
-  CHECK((replay_estimate_size(ResolutionCap::P2160, Size{1920, 1080}) == Size{1920, 1080}));  // never upscales
-}
-
 TEST(replay_space_checks) {
   const uint64_t est = 2000000000ull;
   CHECK(replay_start_space_ok(2 * est + 1000000000ull, est));

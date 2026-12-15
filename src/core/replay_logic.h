@@ -18,8 +18,6 @@ bool is_replay_preset(int m);     // 5, 10 or 20
 uint64_t replay_estimate_bytes(int bitrate_mbps, int minutes);
 // "ABOUT 3.8 GB ON DISK" (GB = 1e9, one decimal); under 1 GB (as rounded to MB) "ABOUT 850 MB ON DISK" (MB = 1e6).
 std::wstring replay_estimate_label(uint64_t bytes);
-// The size Settings estimates with: the resolution cap applied to the primary screen (Original is the screen).
-Size replay_estimate_size(ResolutionCap cap, Size primary);
 
 bool replay_start_space_ok(uint64_t free_bytes, uint64_t estimate);  // free >= 2 * estimate + 1 GB
 // A save writes the cut beside the buffer (which keeps growing, and the pacer stops at 200 MiB free) while the clip

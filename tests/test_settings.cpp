@@ -223,6 +223,12 @@ TEST(settings_bitrate_ini) {
   CHECK_EQ(load_settings(tmp).bitrate_mbps, 100);
   javil_test::write_file(tmp, L"[recording]\nbitrate=60\nquality=max\n");
   CHECK_EQ(load_settings(tmp).bitrate_mbps, 60);  // the new key wins
+  javil_test::write_file(tmp, L"[recording]\nbitrate=lots\nquality=high\n");
+  CHECK_EQ(load_settings(tmp).bitrate_mbps, 25);  // unreadable bitrate: the old key still counts
+  javil_test::write_file(tmp, L"[recording]\nbitrate=\nquality=max\n");
+  CHECK_EQ(load_settings(tmp).bitrate_mbps, 40);
+  javil_test::write_file(tmp, L"[recording]\nbitrate=lots\n");
+  CHECK_EQ(load_settings(tmp).bitrate_mbps, 15);
   DeleteFileW(tmp.c_str());
 }
 

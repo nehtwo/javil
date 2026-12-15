@@ -97,7 +97,6 @@ struct SettingsView {
   // INSTANT REPLAY. CUSTOM is view state: picked, or the saved length is not a preset when Settings opens; it stays
   // selected while the stepper lands on 5, 10 or 20.
   bool replay_custom = false;
-  Size replay_screen{1920, 1080};  // primary monitor, for the disk estimate
   GameRules replay_rules;          // library folders (added/excluded are taken from `s`)
   std::vector<std::wstring> replay_seen;
   std::vector<ReplayGameRow> replay_rows;  // the list, sorted; see rebuild_replay_rows

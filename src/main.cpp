@@ -199,7 +199,7 @@ std::optional<CaptureTarget> target_from_spec(CaptureMode mode, const TargetSpec
 }
 
 // Headless recording (testing and diagnostics): --record <mode> --target <spec> --seconds <n> --out <file>
-// [--fps <n>] [--res <original|2160|1440|1080|720|480>] [--quality <standard|high|max>] [--software] [--mic] [--system]
+// [--fps <n>] [--res <original|2160|1440|1080|720|480>] [--quality <standard|high|max>] [--bitrate <mbps>] [--software] [--mic] [--system]
 // [--app <exe>] [--app-pid <pid>]. Settings come from settings.ini; --fps, --res and --quality override them for this
 // run only, --software sets the CPU encoder, and so do the audio flags: when any of --mic, --system, --app, --app-pid
 // is given, exactly those sources are on (--app-pid stands in for the picked window's process). Prints
@@ -228,6 +228,9 @@ int run_record_headless(int argc, wchar_t** argv) {
     const auto mbps = bitrate_from_quality_key(quality);
     if (!mbps) return 1;
     settings.bitrate_mbps = *mbps;
+  }
+  if (const wchar_t* bitrate = arg_value(argc, argv, L"--bitrate")) {  // Mbps, snapped to 5..100 like the setting
+    settings.bitrate_mbps = clamp_bitrate_mbps(int(std::wcstol(bitrate, nullptr, 10)));
   }
   const wchar_t* app_arg = arg_value(argc, argv, L"--app");
   const wchar_t* app_pid_arg = arg_value(argc, argv, L"--app-pid");

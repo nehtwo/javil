@@ -206,10 +206,17 @@ Settings load_settings(const std::wstring& p) {
   if (auto v = read_raw(p, L"recording", L"fps")) {
     if (auto n = parse_int(*v); n && std::find(std::begin(kFps), std::end(kFps), *n) != std::end(kFps)) s.fps = *n;
   }
+  bool migrate_quality = false;
   if (auto v = read_raw(p, L"recording", L"bitrate")) {
     if (auto n = parse_int(*v)) s.bitrate_mbps = clamp_bitrate_mbps(*n);
-  } else if (auto q = read_raw(p, L"recording", L"quality")) {  // before the slider: standard, high or max
-    if (auto n = bitrate_from_quality_key(*q)) s.bitrate_mbps = *n;
+    else migrate_quality = true;  // unreadable: fall back to the old key, if any
+  } else {
+    migrate_quality = true;
+  }
+  if (migrate_quality) {  // before the slider: standard, high or max
+    if (auto q = read_raw(p, L"recording", L"quality")) {
+      if (auto n = bitrate_from_quality_key(*q)) s.bitrate_mbps = *n;
+    }
   }
   if (auto v = read_raw(p, L"recording", L"encoder")) {
     if (auto e = encoder_from_key(*v)) s.encoder = *e;

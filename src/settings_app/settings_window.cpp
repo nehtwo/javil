@@ -842,7 +842,7 @@ void on_keydown(App& a, UINT vk) {
     case VK_SPACE:
     case VK_RETURN:
       if (a.v.focus != kCtlRes && a.v.focus != kCtlFps && a.v.focus != kCtlBitrate && a.v.focus != kCtlTheme &&
-          a.v.focus != kCtlCameraAspect && a.v.focus != kCtlCameraSize && a.v.focus != kCtlVolume &&
+          a.v.focus != kCtlCameraAspect && a.v.focus != kCtlCameraSize && a.v.focus != kCtlVolume && a.v.focus != kCtlBitrate &&
           a.v.focus != kCtlReplayMinutes && a.v.focus != kCtlReplayList)
         activate(a, {a.v.focus, 0}, -1);
       break;
@@ -1126,7 +1126,6 @@ int run_window(App& a) {
   a.v.mic_name = mic_name_of(a.v.s.mic_device);  // once: painting never asks the devices
   // INSTANT REPLAY: CUSTOM unless the saved length is a preset; the seen games are read once (the tray owns the file).
   a.v.replay_custom = !is_replay_preset(a.v.s.replay_minutes);
-  a.v.replay_screen = {GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
   a.v.replay_rules = build_game_rules(a.v.s);
   a.v.replay_seen = read_seen_file();
   rebuild_replay_rows(a.v);
