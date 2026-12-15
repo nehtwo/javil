@@ -18,7 +18,7 @@ RebindVerdict decide_rebind(const std::array<Hotkey, kHotkeyActionCount>& keys, 
   if (!reply) return {true, L"JAVIL IS NOT RUNNING. KEY SAVED, ACTIVE ON NEXT START."};
   switch (*reply) {
     case kTryHotkeyOk: return {true, L""};
-    case kTryHotkeyInUse: return {false, L"IN USE BY ANOTHER APP. PICK ANOTHER."};
+    case kTryHotkeyInUse: return {true, L"ANOTHER APP ALSO USES THIS KEY. BOTH MAY REACT."};
     case kTryHotkeyNotAllowed: return {false, L"THAT KEY CAN'T BE A HOTKEY. PICK ANOTHER."};
   }
   return {false, L"JAVIL DID NOT ANSWER. KEY NOT SAVED. TRY AGAIN."};

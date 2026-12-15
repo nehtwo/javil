@@ -180,9 +180,8 @@ bool is_modifier_vk(UINT vk) {
 }
 
 bool hotkey_is_allowed(Hotkey h) {
-  if (h.empty() || is_modifier_vk(h.vk) || h.vk == VK_ESCAPE) return false;
-  if (h.mods == MOD_ALT && h.vk == VK_F4) return false;  // closes windows
-  return h.mods != 0 || h.vk == VK_SNAPSHOT;
+  if (h.empty() || is_modifier_vk(h.vk)) return false;
+  return !(h.mods == MOD_ALT && h.vk == VK_F4);  // Alt+F4 closes windows
 }
 
 std::optional<HotkeyAction> find_conflict(const std::array<Hotkey, kHotkeyActionCount>& keys, HotkeyAction self,

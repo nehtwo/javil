@@ -13,6 +13,7 @@
 
 #include "core/format.h"
 #include "core/hotkey.h"
+#include "core/hotkey_catch.h"
 #include "core/hotkey_registry.h"
 #include "core/ipc.h"
 #include "core/replay_buffer.h"
@@ -65,6 +66,8 @@ struct Tray {
   HWND recorder_wnd = nullptr;  // from the recorder's Hello
   Hotkey draw_key{};  // the DRAW key this recording took (empty: none, or drawing off); a settings reload keeps it
   HeldHotkeys held{};  // what is registered under each action id (id = action index + 1)
+  KeyCatcher caught;   // held keys RegisterHotKey refused (another app has them): the keyboard listener fires these
+  HHOOK key_hook = nullptr;  // WH_KEYBOARD_LL, installed only while `caught` has a key
   std::wstring balloon_path;  // file selected when the last balloon is clicked; empty after a failure
   bool icon_added = false;
   std::wstring tip = idle_tooltip();  // kept for add_icon after an Explorer restart
@@ -213,11 +216,55 @@ void show_balloon(Tray& t, const std::wstring& title, const std::wstring& body, 
   t.balloon_path = path;
 }
 
+UINT current_mods() {
+  UINT m = 0;
+  if (GetAsyncKeyState(VK_CONTROL) & 0x8000) m |= MOD_CONTROL;
+  if (GetAsyncKeyState(VK_MENU) & 0x8000) m |= MOD_ALT;
+  if (GetAsyncKeyState(VK_SHIFT) & 0x8000) m |= MOD_SHIFT;
+  if ((GetAsyncKeyState(VK_LWIN) & 0x8000) || (GetAsyncKeyState(VK_RWIN) & 0x8000)) m |= MOD_WIN;
+  return m;
+}
+
+// Runs on the tray's own thread, for every key press on the desktop: it must stay quick. It never swallows a key, so
+// the app that holds the combination still sees it.
+LRESULT CALLBACK key_hook_proc(int code, WPARAM wp, LPARAM lp) {
+  Tray* t = g_tray;
+  if (code == HC_ACTION && t && t->msg_wnd) {
+    const auto* k = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lp);
+    const bool down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
+    const bool up = wp == WM_KEYUP || wp == WM_SYSKEYUP;
+    if (down || up) {
+      const int id = t->caught.on_key(k->vkCode, down ? current_mods() : 0, down);
+      if (id) PostMessageW(t->msg_wnd, WM_HOTKEY, static_cast<WPARAM>(id), MAKELPARAM(0, k->vkCode));
+    }
+  }
+  return CallNextHookEx(nullptr, code, wp, lp);
+}
+
+// The listener exists only while some key is caught, so with every key registered normally javil has no hook.
+void sync_key_hook(Tray& t) {
+  if (!t.caught.empty() && !t.key_hook) {
+    t.key_hook = SetWindowsHookExW(WH_KEYBOARD_LL, key_hook_proc, t.inst, 0);
+  } else if (t.caught.empty() && t.key_hook) {
+    UnhookWindowsHookEx(t.key_hook);
+    t.key_hook = nullptr;
+  }
+}
+
 HotkeyOps hotkey_ops(Tray& t) {
   return {[&t](HotkeyAction a, Hotkey h) {
-            return RegisterHotKey(t.msg_wnd, static_cast<int>(a) + 1, h.mods | MOD_NOREPEAT, h.vk) != FALSE;
+            const int id = static_cast<int>(a) + 1;
+            if (RegisterHotKey(t.msg_wnd, id, h.mods | MOD_NOREPEAT, h.vk)) return true;
+            t.caught.add(id, h);  // another app holds it: catch it with the listener instead
+            sync_key_hook(t);
+            return true;
           },
-          [&t](HotkeyAction a) { UnregisterHotKey(t.msg_wnd, static_cast<int>(a) + 1); }};
+          [&t](HotkeyAction a) {
+            const int id = static_cast<int>(a) + 1;
+            UnregisterHotKey(t.msg_wnd, id);
+            t.caught.remove(id);
+            sync_key_hook(t);
+          }};
 }
 
 // Registers the bindings from settings: the capture keys always; Stop, and the DRAW key this recording took, only
@@ -810,6 +857,7 @@ int run_tray(bool autostart) {
     NOTIFYICONDATAW nid = icon_data(t);
     Shell_NotifyIconW(NIM_DELETE, &nid);
     t.held = rebind_hotkeys(t.held, {}, false, false, hotkey_ops(t));  // release everything
+    sync_key_hook(t);
   }
   if (t.replay) {  // past the quit deadline (a long save) or a failed wait: our own child only
     TerminateProcess(t.replay, 1);

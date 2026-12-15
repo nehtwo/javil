@@ -27,7 +27,10 @@ TEST(keybox_flow) {
   s.phase = KeyBoxState::Listening;
   CHECK(on_key(s, VK_BACK, 0).kind == KeyBoxOutcome::Clear);
   s.phase = KeyBoxState::Listening;
-  CHECK(on_key(s, 'Q', 0).kind == KeyBoxOutcome::None);  // not allowed, keep listening
+  CHECK(on_key(s, 'Q', 0).kind == KeyBoxOutcome::Propose);  // a single key is fine
+  s.phase = KeyBoxState::Listening;
+  CHECK(on_key(s, VK_F4, MOD_ALT).kind == KeyBoxOutcome::None);  // Alt+F4 is not allowed: keep listening
+  CHECK(s.phase == KeyBoxState::Listening);
 }
 
 TEST(focus_order) {

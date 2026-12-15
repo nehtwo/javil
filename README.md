@@ -192,10 +192,13 @@ The Stop and Draw on screen hotkeys are only held while a video recording runs (
 **DRAWING WHILE RECORDING** is on), so idle javil does not take Alt+Shift+S or Alt+Shift+P from other apps. Save replay is only registered while
 **INSTANT REPLAY** is on.
 
-If another app already owns a combination when javil starts, that one key does nothing and the others still work.
-Settings shows it: the key box is shaded and a line such as `RECORD WINDOW: IN USE BY ANOTHER APP. PICK ANOTHER.`
-appears under the keys. Click the box and press a different combination. When you pick a new combination that
-another app owns, Settings refuses it the same way and keeps the old one.
+Any key works as a hotkey except Alt+F4, which closes windows. That includes a single key with no modifier, such as F9
+or Insert. A single key is taken from every app for as long as javil holds it (always for the capture keys, only while
+recording for Stop and Draw), so pick one you can do without.
+
+If another app already holds a combination, javil still saves it and still reacts to it. It catches the key with a
+keyboard listener and lets the key through, so the other app may react too. Settings tells you with
+`ANOTHER APP ALSO USES THIS KEY. BOTH MAY REACT.` Pick a different combination if you want only one of them to act.
 
 ## Screenshots
 
@@ -415,8 +418,9 @@ Manager's Memory column shows a different measure (the private working set), so 
 
 How it stays small: the resident tray process only uses basic Windows APIs. Capture, encoding, the picker and the
 Settings window run in short-lived copies of the same `.exe` that exit when they finish. Nothing polls while idle,
-and the tray process uses no keyboard hook (hotkeys are registered with Windows; Settings uses a hook only while a
-key box waits for a new combination). `scripts\idle-check.ps1` checks these numbers.
+and the tray process uses no keyboard hook unless another app holds one of your hotkeys: hotkeys are registered with
+Windows, and only for a combination Windows refuses does the tray add a low-level keyboard listener, removed again
+when that hotkey is released or changed (Settings uses a hook only while a key box waits for a new combination). `scripts\idle-check.ps1` checks these numbers.
 
 These are one machine's numbers. Other GPUs will differ. See `docs/gpu-test-checklist.md` if you can test on AMD or
 Intel.

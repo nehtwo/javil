@@ -15,6 +15,7 @@ set(JAVIL_CORE_SOURCES
   src/core/theme.cpp
   src/core/dither.cpp
   src/core/hotkey.cpp
+  src/core/hotkey_catch.cpp
   src/core/mic_meter.cpp
   src/core/settings.cpp
   src/core/resolution.cpp
@@ -139,6 +140,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_os.cpp
   tests/test_theme.cpp
   tests/test_hotkey.cpp
+  tests/test_hotkey_catch.cpp
   tests/test_settings.cpp
   tests/test_resolution.cpp
   tests/test_camera_logic.cpp

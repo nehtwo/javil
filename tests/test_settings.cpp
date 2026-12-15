@@ -178,7 +178,7 @@ TEST(settings_disallowed_keys_fall_back_to_defaults) {  // a hand-edited ini can
   auto tmp = javil_test::tmp_path(L"badkeys.ini");
   javil_test::write_file(tmp, L"[keys]\nregion=A\nwindow=ALT+F4\ndesktop_region=CTRL+ALT+X\nfull_screen=PRTSC\nstop=\n");
   auto r = load_settings(tmp);
-  CHECK(hotkey_to_string(r.hotkeys[(int)HotkeyAction::Region]) == L"ALT+SHIFT+R");   // no modifier
+  CHECK(hotkey_to_string(r.hotkeys[(int)HotkeyAction::Region]) == L"A");            // a single key is allowed: kept
   CHECK(hotkey_to_string(r.hotkeys[(int)HotkeyAction::Window]) == L"ALT+SHIFT+W");   // Alt+F4
   CHECK(hotkey_to_string(r.hotkeys[(int)HotkeyAction::DesktopRegion]) == L"CTRL+ALT+X");  // allowed: kept
   CHECK(hotkey_to_string(r.hotkeys[(int)HotkeyAction::FullScreen]) == L"PRTSC");     // PrintScreen alone is allowed

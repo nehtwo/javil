@@ -83,7 +83,8 @@ TEST(hotkey_try_replies) {
   CHECK_EQ(try_hotkey_reply(held, msg(HotkeyAction::Window, R), taken), kTryHotkeyOk);  // own, other action
   CHECK_EQ(try_hotkey_reply(held, msg(HotkeyAction::Stop, X), free), kTryHotkeyOk);
   CHECK_EQ(try_hotkey_reply(held, msg(HotkeyAction::Stop, X), taken), kTryHotkeyInUse);
-  CHECK_EQ(try_hotkey_reply(held, msg(HotkeyAction::Region, Hotkey{0, VK_ESCAPE}), free), kTryHotkeyNotAllowed);
+  CHECK_EQ(try_hotkey_reply(held, msg(HotkeyAction::Region, Hotkey{MOD_ALT, VK_F4}), free), kTryHotkeyNotAllowed);
+  CHECK_EQ(try_hotkey_reply(held, msg(HotkeyAction::Region, Hotkey{0, VK_ESCAPE}), free), kTryHotkeyOk);
   CHECK_EQ(try_hotkey_reply(held, TryHotkeyMsg{9, AS, 'X'}, free), kTryHotkeyNotAllowed);
   CHECK_EQ(try_hotkey_reply(held, TryHotkeyMsg{0, 0x8000, 'X'}, free), kTryHotkeyNotAllowed);
 }

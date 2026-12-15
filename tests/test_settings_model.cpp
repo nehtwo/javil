@@ -43,8 +43,8 @@ TEST(rebind_replies) {
 
   FakeTray in_use{kTryHotkeyInUse};
   v = decide_rebind(default_keys(), HotkeyAction::Region, q, in_use.fn());
-  CHECK(!v.save);
-  CHECK_EQ(v.message, std::wstring(L"IN USE BY ANOTHER APP. PICK ANOTHER."));
+  CHECK(v.save);  // javil still takes the key: its listener catches it
+  CHECK_EQ(v.message, std::wstring(L"ANOTHER APP ALSO USES THIS KEY. BOTH MAY REACT."));
 
   FakeTray refused{kTryHotkeyNotAllowed};
   v = decide_rebind(default_keys(), HotkeyAction::Region, q, refused.fn());
@@ -82,7 +82,7 @@ TEST(rebind_messages_fit_the_slot) {
   // The key message slot is one 12 px line across the card: 55 characters.
   for (const wchar_t* m : {L"JAVIL IS NOT RUNNING. KEY SAVED, ACTIVE ON NEXT START.",
                            L"JAVIL DID NOT ANSWER. KEY NOT SAVED. TRY AGAIN.",
-                           L"THAT KEY CAN'T BE A HOTKEY. PICK ANOTHER.", L"IN USE BY ANOTHER APP. PICK ANOTHER."}) {
+                           L"THAT KEY CAN'T BE A HOTKEY. PICK ANOTHER.", L"ANOTHER APP ALSO USES THIS KEY. BOTH MAY REACT."}) {
     CHECK(std::wstring_view(m).size() <= kKeyMessageChars);
   }
   for (int a = 0; a < kHotkeyActionCount; ++a) {

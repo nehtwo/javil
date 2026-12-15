@@ -62,10 +62,13 @@ TEST(hotkey_punctuation_keys) {  // Ctrl+/ and the other non-letter keys survive
 
 TEST(hotkey_allowed) {
   CHECK(hotkey_is_allowed({MOD_ALT, 'R'}));
-  CHECK(!hotkey_is_allowed({0, 'R'}));               // needs a modifier
+  CHECK(hotkey_is_allowed({0, 'R'}));                // a single key is fine
+  CHECK(hotkey_is_allowed({0, VK_F9}));
+  CHECK(hotkey_is_allowed({0, VK_F4}));              // only Alt+F4 is reserved
+  CHECK(hotkey_is_allowed({0, VK_ESCAPE}));
   CHECK(hotkey_is_allowed({0, VK_SNAPSHOT}));        // PrintScreen alone is fine
   CHECK(!hotkey_is_allowed({MOD_SHIFT, VK_SHIFT}));  // modifier-only
-  CHECK(!hotkey_is_allowed({MOD_ALT, VK_ESCAPE}));
+  CHECK(hotkey_is_allowed({MOD_ALT, VK_ESCAPE}));
   CHECK(!hotkey_is_allowed({MOD_ALT, 0}));
   CHECK(!hotkey_is_allowed({MOD_ALT, VK_F4}));                   // Alt+F4 closes windows; never a hotkey
   CHECK(hotkey_is_allowed({MOD_ALT | MOD_SHIFT, VK_F4}));        // only exactly Alt+F4 is reserved
