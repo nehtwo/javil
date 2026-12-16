@@ -2,7 +2,7 @@
 // Drawing on screen while recording: the editor's tools over the recorded area, on whichever process records (the
 // recorder for videos, the GIF editor for GIFs). Two windows on the calling (UI) thread, both excluded from capture:
 //  - the overlay: a topmost layered window over the recorded area (in Window mode the window's
-//    DWMWA_EXTENDED_FRAME_BOUNDS, followed on a 33 ms tick). It shows the marks, the item being drawn, the text caret
+//    client area, captured_window_rect, followed on a 33 ms tick). It shows the marks, the item being drawn, the text caret
 //    and the eraser's ring. It appears the first time drawing turns on (a recording nobody draws on has no window
 //    over it) and stays from then on. Not drawing it is transparent to the mouse and never activates; drawing it
 //    takes the mouse and the keyboard over the whole area.

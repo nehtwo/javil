@@ -22,7 +22,7 @@ class CameraWindow {
 
   // Creates the window, hidden: topmost, layered (alpha 255), WS_EX_TRANSPARENT | WS_EX_NOACTIVATE |
   // WS_EX_TOOLWINDOW, excluded from capture. Placed at camera_rect(target size, ...) offset by the target's origin; in
-  // window mode at the window's DWMWA_EXTENDED_FRAME_BOUNDS, re-placed on each 33 ms tick. `cam` must outlive it.
+  // window mode at the window's client area (captured_window_rect), re-placed on each 33 ms tick. `cam` must outlive it.
   // COM (STA) must be initialised on this thread (it draws with Gfx).
   void create(const CaptureTarget& t, const Settings& s, const Camera& cam);
   // Starts the 33 ms tick. The window appears with the camera's first frame, and hides for good once the camera
