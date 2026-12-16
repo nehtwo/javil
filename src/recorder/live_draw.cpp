@@ -37,6 +37,7 @@
 #include "core/session_logic.h"
 #include "core/shot_model.h"
 #include "recorder/session_ui.h"  // kRecBarClass
+#include "recorder/window_rect.h"
 #include "shot/shot_render.h"
 #include "shot/shot_ui.h"
 #include "ui/gfx.h"
@@ -268,11 +269,10 @@ struct LiveDraw::Impl {
   RectI wanted() const {
     if (target.mode != CaptureMode::Window) return target.rect;
     const HWND w = reinterpret_cast<HWND>(target.hwnd);
-    RECT r{};
-    if (!IsWindow(w) || IsIconic(w) || FAILED(DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof r)))
-      return {0, 0, 0, 0};
-    const PointI o = drawing_origin(target, {r.left, r.top, r.right, r.bottom});
-    return {o.x, o.y, o.x + (r.right - r.left), o.y + (r.bottom - r.top)};
+    const RectI r = captured_window_rect(w);
+    if (r.w() <= 0 || r.h() <= 0) return {0, 0, 0, 0};
+    const PointI o = drawing_origin(target, r);
+    return {o.x, o.y, o.x + r.w(), o.y + r.h()};
   }
 
   void set_ex_style() {

@@ -4,7 +4,7 @@
 // transparent to the mouse across processes; WM_NCHITTEST answers HTTRANSPARENT as well. Placed in physical pixels
 // (the process is per-monitor DPI aware) over the rectangle the compositor draws the camera into:
 //  - Region, Desktop, FullScreen: camera_rect of even_rect(target.rect), the recorded canvas, at the target's origin.
-//  - Window: camera_rect of the window's DWMWA_EXTENDED_FRAME_BOUNDS (the captured content), read on each tick, so
+//  - Window: camera_rect of the window's client area (the captured content), read on each tick, so
 //    it follows the window as it moves or resizes.
 // A 33 ms timer polls the camera: a new frame is drawn (camera_crop of it, scaled to the whole window, linear like
 // the video), and the window moves only when its rectangle changed. It is shown and moved without changing its place
@@ -17,6 +17,7 @@
 #include "core/camera_logic.h"
 #include "core/selection.h"
 #include "media/camera.h"
+#include "recorder/window_rect.h"
 #include "ui/gfx.h"
 
 namespace javil {
@@ -56,10 +57,8 @@ struct CameraWindow::Impl {
     RectI content{};
     if (target.mode == CaptureMode::Window) {
       const HWND w = reinterpret_cast<HWND>(target.hwnd);
-      RECT r{};
-      if (!IsWindow(w) || IsIconic(w) || FAILED(DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof r)))
-        return {};
-      content = {r.left, r.top, r.right, r.bottom};
+      content = captured_window_rect(w);
+      if (content.w() <= 0 || content.h() <= 0) return {};
     } else {
       content = even_rect(target.rect);
     }

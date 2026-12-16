@@ -123,7 +123,7 @@ then starts quietly into the tray, like it does with Windows, and Settings does 
 |---|---|
 | Region | A rectangle you drag on one monitor. |
 | Desktop region | A rectangle you drag anywhere on the desktop, including across monitors. |
-| Window | One window, picked by clicking it. Keeps recording if the window is covered. |
+| Window | One window, picked by clicking it. Keeps recording if the window is covered. The title bar and border are left out. |
 | Full screen | One whole monitor, picked by clicking it. |
 
 In the picker, press **1** to **4** or click the mode bar to switch mode. **Esc** cancels. For a region, drag, then

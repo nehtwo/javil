@@ -51,8 +51,8 @@ class Compositor {
 
   // The part of `target` that a monitor at `monitor` shows.
   void copy_from_monitor(ID3D11Texture2D* frame, RectI monitor, RectI target);
-  // The window's content (top-left `content` px of the frame).
-  void copy_from_window(ID3D11Texture2D* frame, Size content);
+  // The window's client area: `crop` (frame px, from window_crop) of the frame, put at the canvas's top-left.
+  void copy_from_window(ID3D11Texture2D* frame, RectI crop);
   // The webcam overlay: a frame texture of the canvas's size and a Direct2D context on the same device. Until it
   // succeeds (and after drop_camera) blit reads the canvas alone.
   HRESULT enable_camera(const Gpu& gpu, CameraAspect a, CameraSize s, CameraCorner c);
@@ -151,7 +151,7 @@ class Capture {
   ~Capture();
   // Creates the capture items (no capture yet).
   HRESULT open(const CaptureTarget& target, const std::vector<MonitorInfo>& monitors);
-  // Window mode: the window's size when the recording starts (the item's size). Valid after open().
+  // Window mode: the size of the window's client area when the recording starts. Valid after open().
   Size window_size() const;
   // Starts the sessions. `on_closed` gets WindowClosed or MonitorLost, on the thread that called open() (the items'
   // Closed events arrive there, so it must pump messages), while the capture's mutex is held: keep it short and

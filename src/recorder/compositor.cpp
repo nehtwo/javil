@@ -156,13 +156,14 @@ void Compositor::copy_from_monitor(ID3D11Texture2D* frame, RectI monitor, RectI 
   ctx_->CopySubresourceRegion(canvas_.Get(), 0, UINT(c->dst.x), UINT(c->dst.y), 0, frame, 0, &box);
 }
 
-void Compositor::copy_from_window(ID3D11Texture2D* frame, Size content) {
+void Compositor::copy_from_window(ID3D11Texture2D* frame, RectI crop) {
   D3D11_TEXTURE2D_DESC fd{};
   frame->GetDesc(&fd);
-  const int w = std::min({content.w, int(fd.Width), alloc_.w});
-  const int h = std::min({content.h, int(fd.Height), alloc_.h});
+  const int l = std::max(crop.l, 0), t = std::max(crop.t, 0);
+  const int w = std::min({crop.r - l, int(fd.Width) - l, alloc_.w});
+  const int h = std::min({crop.b - t, int(fd.Height) - t, alloc_.h});
   if (w <= 0 || h <= 0) return;
-  const D3D11_BOX box{0, 0, 0, UINT(w), UINT(h), 1};
+  const D3D11_BOX box{UINT(l), UINT(t), 0, UINT(l + w), UINT(t + h), 1};
   std::lock_guard lock(mu_);
   ctx_->CopySubresourceRegion(canvas_.Get(), 0, 0, 0, 0, frame, 0, &box);
   content_ = {w, h};

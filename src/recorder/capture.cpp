@@ -10,6 +10,7 @@
 
 #include "core/format.h"
 #include "recorder/video_parts.h"
+#include "recorder/window_rect.h"
 
 namespace javil::video {
 
@@ -30,6 +31,7 @@ struct Capture::Shared {
   std::mutex mu;  // held while a frame is handled; stop() flips `stopped` under it
   bool stopped = false;
   bool window = false;
+  HWND hwnd = nullptr;  // window mode: whose client area is recorded
   RectI target{0, 0, 0, 0};
   std::vector<Source> sources;
   Compositor* compositor = nullptr;
@@ -47,8 +49,8 @@ struct Capture::Shared {
     auto access = frame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
     if (FAILED(access->GetInterface(IID_PPV_ARGS(&tex)))) return;
     const auto content = frame.ContentSize();
-    if (window)
-      compositor->copy_from_window(tex.Get(), {content.Width, content.Height});
+    if (window)  // the client area only, read now so a resize or a maximise is followed on the next frame
+      compositor->copy_from_window(tex.Get(), window_crop(hwnd, {content.Width, content.Height}));
     else
       compositor->copy_from_monitor(tex.Get(), s.bounds, target);
     frame.Close();
@@ -90,6 +92,7 @@ HRESULT Capture::open(const CaptureTarget& target, const std::vector<MonitorInfo
     Shared& sh = *shared_;
     sh.window = target.mode == CaptureMode::Window;
     sh.target = even_rect(target.rect);
+    sh.hwnd = reinterpret_cast<HWND>(target.hwnd);
     if (sh.window) {
       Shared::Source s;
       winrt::check_hresult(interop->CreateForWindow(reinterpret_cast<HWND>(target.hwnd),
@@ -116,7 +119,8 @@ HRESULT Capture::open(const CaptureTarget& target, const std::vector<MonitorInfo
 Size Capture::window_size() const {
   if (shared_->sources.empty()) return {0, 0};
   const auto s = shared_->sources[0].item.Size();
-  return {s.Width, s.Height};
+  const RectI crop = window_crop(shared_->hwnd, {s.Width, s.Height});
+  return {crop.w(), crop.h()};
 }
 
 HRESULT Capture::start(const Gpu& gpu, Compositor& compositor, std::function<void(uint32_t)> on_closed, int fps) {

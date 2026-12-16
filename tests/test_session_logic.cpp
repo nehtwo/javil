@@ -76,7 +76,7 @@ TEST(drawing_origin_is_the_target_top_left) {  // content pixel (0,0) on screen
   CHECK(drawing_origin({CaptureMode::Desktop, {-1920, 40, 1920, 1080}, 0, 0, {}}, none) == (PointI{-1920, 40}));
   CHECK(drawing_origin({CaptureMode::Screen, {0, -1080, 1920, 0}, 0, 0, {}}, none) == (PointI{0, -1080}));
 }
-TEST(drawing_origin_follows_the_window_in_window_mode) {  // its frame bounds now, not where it was picked
+TEST(drawing_origin_follows_the_window_in_window_mode) {  // its client area now, not where it was picked
   const CaptureTarget t{CaptureMode::Window, {10, 20, 410, 320}, 0x1234, 7, {}};
   CHECK(drawing_origin(t, {300, 200, 900, 700}) == (PointI{300, 200}));
   CHECK(drawing_origin(t, {-500, -30, 100, 400}) == (PointI{-500, -30}));

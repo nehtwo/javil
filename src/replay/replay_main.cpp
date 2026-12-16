@@ -28,6 +28,7 @@
 #include "media/camera.h"
 #include "recorder/recorder_main.h"  // media_foundation_present
 #include "recorder/video_session.h"
+#include "recorder/window_rect.h"
 #include "replay/joiner.h"
 #include "replay/ring_stream.h"
 #include "ui/sound_player.h"
@@ -480,8 +481,12 @@ RunResult run(const RunArgs& a) {
     res.hr = E_FAIL;
     return res;
   }
-  const RECT wr = frame_bounds(hwnd);
-  const CaptureTarget target{CaptureMode::Window, {wr.left, wr.top, wr.right, wr.bottom},
+  RectI wr = captured_window_rect(hwnd);
+  if (wr.w() <= 0 || wr.h() <= 0) {
+    const RECT fr = frame_bounds(hwnd);
+    wr = {fr.left, fr.top, fr.right, fr.bottom};
+  }
+  const CaptureTarget target{CaptureMode::Window, wr,
                              uint64_t(reinterpret_cast<uintptr_t>(hwnd)), a.pid, {}};
   const uint64_t estimate = replay_estimate_bytes(settings.bitrate_mbps, minutes);
 

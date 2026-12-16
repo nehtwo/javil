@@ -49,6 +49,7 @@ set(JAVIL_CORE_SOURCES
   src/core/annotator.cpp
   src/core/shot_toolbar.cpp
   src/core/gif_logic.cpp
+  src/core/client_crop.cpp
 )
 
 add_library(javil_core STATIC ${JAVIL_CORE_SOURCES})
@@ -108,6 +109,7 @@ add_executable(javil WIN32
   src/recorder/camera_window.cpp
   src/recorder/live_draw.cpp
   src/recorder/monitors.cpp
+  src/recorder/window_rect.cpp
   src/recorder/overlay.cpp
   src/recorder/capture.cpp
   src/recorder/compositor.cpp
@@ -177,6 +179,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_shot_toolbar.cpp
   tests/test_gif_logic.cpp
   tests/test_mic_meter.cpp
+  tests/test_client_crop.cpp
 )
 
 add_executable(javil_tests ${JAVIL_TEST_SOURCES})
