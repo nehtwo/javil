@@ -155,7 +155,7 @@ struct SaveJob {
   std::wstring save_dir;  // Settings' save folder (empty: the default one)
   int minutes = 0;
   EncodeChoice choice{{0, 0}, 0};
-  // The replay-saved sound after a good save: the volume read from this ini when it plays (so a change in Settings needs
+  // The replay-saved sound as the save starts: the volume read from this ini when it plays (so a change in Settings needs
   // no restart), `sound_volume` when the key is missing. An empty ini: no sound (test mode).
   std::wstring sound_ini;
   int sound_volume = 0;
@@ -207,8 +207,9 @@ SaveOutcome save_clip(const SaveJob& job) {
 }
 
 // One save at a time on its own thread; done() is signalled when its outcome is ready, and the thread ends right after.
-// The sound of a good save plays on a thread of its own (take() starts it), so it never holds up the next save; the
-// destructor waits for every sound, so the process never exits mid-sound.
+// The sound plays the moment a save starts (start() starts it, on a thread of its own), not when the clip is written:
+// the save keeps only what was buffered before it began, so the sound is never in that clip. The destructor waits for
+// every sound, so the process never exits mid-sound.
 class Saver {
  public:
   Saver() = default;
@@ -227,8 +228,12 @@ class Saver {
     wait();
     ResetEvent(done_);
     busy_ = true;
-    sound_ini_ = job.sound_ini;
-    sound_volume_ = job.sound_volume;
+    // Not once a stop has been asked: the tray stops the replay to start a recording, whose capture the jingle could
+    // otherwise get into.
+    if (!job.sound_ini.empty() && !g_requests.stop) {
+      const int v = read_sound_volume(job.sound_ini, kSoundSliderReplaySaved, job.sound_volume);
+      if (v > 0) sounds_.emplace_back([v] { play_sound_sync(Sound::ReplaySaved, v); });
+    }
     thread_ = std::thread([this, job = std::move(job)] {
       const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
       outcome_ = save_clip(job);
@@ -236,17 +241,11 @@ class Saver {
       SetEvent(done_);  // outcome_ is not touched again
     });
   }
-  // After done() is signalled (or wait()): the outcome. A good save's sound starts here.
+  // After done() is signalled (or wait()): the outcome.
   SaveOutcome take() {
     wait();
     busy_ = false;
     ResetEvent(done_);
-    // Not once a stop has been asked: the tray stops the replay to start a recording, whose capture the jingle could
-    // otherwise get into.
-    if (outcome_.msg.ok && !sound_ini_.empty() && !g_requests.stop) {
-      const int v = read_sound_volume(sound_ini_, kSoundSliderReplaySaved, sound_volume_);
-      if (v > 0) sounds_.emplace_back([v] { play_sound_sync(Sound::ReplaySaved, v); });
-    }
     return outcome_;
   }
   // Waits for a running save to finish.
@@ -258,10 +257,8 @@ class Saver {
   HANDLE done_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   std::thread thread_;
   std::vector<std::thread> sounds_;  // joined by the destructor
-  bool busy_ = false;     // the loop's thread only
-  std::wstring sound_ini_;
-  int sound_volume_ = 0;  // of the running save: what the sound plays at when the ini has no value
-  SaveOutcome outcome_;   // written by the worker before done_ is set
+  bool busy_ = false;    // the loop's thread only
+  SaveOutcome outcome_;  // written by the worker before done_ is set
 };
 
 // --- The run -----------------------------------------------------------------------------------------------------

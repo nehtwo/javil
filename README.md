@@ -376,7 +376,8 @@ the next control.
   Settings from the tray menu, or start `javil.exe` again.
 - **Sounds:** short 90s PC style sounds, generated in code (no audio files), so you know what happened without
   looking. RECORD START and RECORD STOP are a bright two note ding, rising and then the same ding lower and falling.
-  REPLAY SAVED is a small rising jingle. SCREENSHOT is a camera shutter. GIF is a click and a film wind whirr when
+  REPLAY SAVED is a small rising jingle, played the moment you press SAVE REPLAY (the clip keeps only what came
+  before, so the jingle is never in it). SCREENSHOT is a camera shutter. GIF is a click and a film wind whirr when
   the recording starts, and the same in reverse when it stops. Each has its own slider from OFF (0) to 100 in steps
   of 10, default 60, and you hear the sound when you let go of the slider or step it with the arrow keys. The start
   sound finishes before the recording begins and the stop sound plays after the file is saved, so neither is in the
