@@ -272,13 +272,10 @@ void AudioCapture::Impl::refresh_apps(bool is_late) {
         SetEvent(s->stop_ev);
       }
   for (const AppPick& pick : plan.open) {
-    int slot = -1;  // a slot no running source uses
-    for (int k = 0; k < int(kMaxAppExes) && slot < 0; ++k) {
-      const int cand = kAppSlot0 + k;
-      if (std::none_of(app_srcs.begin(), app_srcs.end(), [&](const auto& s) { return s->slot == cand && !s->finished; }))
-        slot = cand;
-    }
-    if (slot < 0) break;  // all busy (a stopped source is still leaving): the next round
+    if (pick.entry >= kMaxAppExes) continue;
+    const int slot = kAppSlot0 + int(pick.entry);  // a program keeps its entry's slot (and so its track)
+    if (std::any_of(app_srcs.begin(), app_srcs.end(), [&](const auto& s) { return s->slot == slot && !s->finished; }))
+      continue;  // that slot's last source is still leaving: the next round
     auto src = std::make_shared<Source>();
     src->kind = AudioSource::App;
     src->slot = slot;

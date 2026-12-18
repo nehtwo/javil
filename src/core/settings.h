@@ -37,6 +37,7 @@ struct Settings {
   VideoEncoder encoder = VideoEncoder::Gpu;
   std::wstring mic_device;  // empty: the Windows default microphone
   bool mic = false, app_sound = false, system_sound = false;
+  bool separate_tracks = false;  // recordings carry the mix as track 1, then one track per sound source
   // APPLICATION SOUND: the programs whose sound is recorded, lower-case exe file names, at most kMaxAppExes. The entry
   // kRecordedWindowApp stands for the recorded window's own app. Empty: no programs (APPLICATION SOUND is off).
   std::vector<std::wstring> app_exes{kRecordedWindowApp};

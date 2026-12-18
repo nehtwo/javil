@@ -475,6 +475,23 @@ TEST(settings_replay_camera_and_skip_intro_default_off) {
   DeleteFileW(tmp.c_str());
 }
 
+TEST(settings_separate_tracks_round_trip) {
+  auto tmp = javil_test::tmp_path(L"separate_tracks_rt.ini");
+  DeleteFileW(tmp.c_str());
+  auto s = default_settings();
+  CHECK(!s.separate_tracks);
+  s.separate_tracks = true;
+  CHECK(save_settings(tmp, s));
+  wchar_t buf[8] = {};
+  GetPrivateProfileStringW(L"audio", L"separate_tracks", L"", buf, 8, tmp.c_str());
+  CHECK(std::wstring(buf) == L"1");
+  CHECK(load_settings(tmp).separate_tracks);
+  s.separate_tracks = false;
+  CHECK(save_settings(tmp, s));
+  CHECK(!load_settings(tmp).separate_tracks);
+  DeleteFileW(tmp.c_str());
+}
+
 TEST(settings_replay_camera_and_skip_intro_round_trip) {
   auto tmp = javil_test::tmp_path(L"replay_cam_rt.ini");
   DeleteFileW(tmp.c_str());
