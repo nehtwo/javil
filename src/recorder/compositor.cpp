@@ -46,15 +46,30 @@ HRESULT bitmap_on(ID2D1DeviceContext* dc, ID3D11Texture2D* tex, D2D1_BITMAP_OPTI
 
 }  // namespace
 
+static HRESULT create_device(IDXGIAdapter1* adapter, Gpu& gpu) {
+  const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1,
+                                      D3D_FEATURE_LEVEL_10_0};
+  return D3D11CreateDevice(adapter, adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr,
+                           D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, levels,
+                           UINT(std::size(levels)), D3D11_SDK_VERSION, &gpu.device, nullptr, &gpu.context);
+}
+
 HRESULT create_gpu(HMONITOR monitor, Gpu& gpu) {
   // Multi-adapter desktops: everything runs on the adapter of the first monitor; WGC copies across if needed.
   const ComPtr<IDXGIAdapter1> adapter = adapter_for(monitor);
-  const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1,
-                                      D3D_FEATURE_LEVEL_10_0};
-  HRESULT hr = D3D11CreateDevice(adapter.Get(), adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE,
-                                 nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
-                                 levels, UINT(std::size(levels)), D3D11_SDK_VERSION, &gpu.device, nullptr,
-                                 &gpu.context);
+  HRESULT hr = create_device(adapter.Get(), gpu);
+  // A monitor's adapter without video support (a basic display adapter, as in a VM with a shared GPU): the first
+  // other hardware adapter that has it.
+  ComPtr<IDXGIFactory1> factory;
+  if (FAILED(hr) && SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) {
+    ComPtr<IDXGIAdapter1> other;
+    for (UINT a = 0; FAILED(hr) && SUCCEEDED(factory->EnumAdapters1(a, &other)); ++a) {
+      DXGI_ADAPTER_DESC1 desc{};
+      if (FAILED(other->GetDesc1(&desc)) || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) continue;
+      if (adapter && other.Get() == adapter.Get()) continue;
+      if (SUCCEEDED(create_device(other.Get(), gpu))) hr = S_OK;
+    }
+  }
   if (FAILED(hr)) return hr;
   ComPtr<ID3D11Multithread> mt;
   if (FAILED(hr = gpu.context.As(&mt))) return hr;
