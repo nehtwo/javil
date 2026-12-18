@@ -9,16 +9,21 @@ uint64_t ReplayPiece::video_total() const {
   for (uint64_t d : video_dur) t += d;
   return t;
 }
-uint64_t ReplayPiece::audio_total() const {
-  uint64_t t = 0;
-  for (uint64_t d : audio_dur) t += d;
+static void add_tracks(std::vector<uint64_t>& total, const std::vector<uint64_t>& d) {
+  if (total.size() < d.size()) total.resize(d.size(), 0);
+  for (size_t i = 0; i < d.size(); ++i) total[i] += d[i];
+}
+
+std::vector<uint64_t> ReplayPiece::audio_total() const {
+  std::vector<uint64_t> t;
+  for (const auto& d : audio_dur) add_tracks(t, d);
   return t;
 }
 
 ReplayRing::ReplayRing(uint32_t video_timescale, uint64_t keep_video_units, uint64_t piece_video_units)
     : timescale_(video_timescale), keep_(keep_video_units), piece_(piece_video_units) {}
 
-bool ReplayRing::add_fragment(uint64_t offset, uint64_t bytes, uint64_t video_dur, uint64_t audio_dur) {
+bool ReplayRing::add_fragment(uint64_t offset, uint64_t bytes, uint64_t video_dur, const std::vector<uint64_t>& audio_dur) {
   bool opened = pieces_.empty() || pieces_.back().video_total() >= piece_;
   if (opened) {
     pieces_.emplace_back();
@@ -42,7 +47,7 @@ std::vector<ReplayPiece> ReplayRing::evict() {
   while (pieces_.size() > 1 && rest >= keep_) {
     ReplayPiece& oldest = pieces_.front();
     evicted_video_ += oldest.video_total();
-    evicted_audio_ += oldest.audio_total();
+    add_tracks(evicted_audio_, oldest.audio_total());
     out.push_back(std::move(oldest));
     pieces_.pop_front();
     // The new oldest no longer counts as "the rest".
@@ -57,7 +62,7 @@ std::optional<ReplayPiece> ReplayRing::evict_oldest() {
   ReplayPiece oldest = std::move(pieces_.front());
   pieces_.pop_front();
   evicted_video_ += oldest.video_total();
-  evicted_audio_ += oldest.audio_total();
+  add_tracks(evicted_audio_, oldest.audio_total());
   return oldest;
 }
 
@@ -77,7 +82,7 @@ void ReplayRing::drop_last_fragment() {
 void ReplayRing::hold(bool on) { held_ = on; }
 
 ReplayCut plan_cut(const ReplayRing& ring, uint64_t want_video_units, uint64_t stream_video_before_first_piece,
-                   uint64_t stream_audio_before_first_piece) {
+                   const std::vector<uint64_t>& stream_audio_before_first_piece) {
   ReplayCut cut;
   const auto& pieces = ring.pieces();
   if (pieces.empty() || pieces.back().frag_offset.empty()) return cut;
@@ -109,7 +114,7 @@ ReplayCut plan_cut(const ReplayRing& ring, uint64_t want_video_units, uint64_t s
     size_t n = pi == sp ? sf : p.video_dur.size();
     for (size_t fi = 0; fi < n; ++fi) {
       cut.skipped_video += p.video_dur[fi];
-      cut.skipped_audio += p.audio_dur[fi];
+      add_tracks(cut.skipped_audio, p.audio_dur[fi]);
     }
   }
   return cut;

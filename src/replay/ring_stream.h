@@ -29,7 +29,8 @@ struct Snapshot {
   uint64_t header_bytes = 0;
   std::vector<std::wstring> piece_paths;  // piece_paths[i] is ring.pieces()[i]
   ReplayRing ring{1, 0, 0};               // empty until the header is complete
-  uint32_t video_track_id = 0, audio_track_id = 0;  // audio 0 when there is no sound track
+  uint32_t video_track_id = 0;
+  std::vector<uint32_t> audio_track_ids;             // every sound track, ascending; empty when there is no sound
   std::map<uint32_t, uint32_t> timescales;           // track id -> timescale
 };
 
@@ -101,7 +102,8 @@ class RingStream
   uint32_t next_piece_ = 0;
   int holds_ = 0;               // begin_save() calls not yet ended
   bool delete_pending_ = false; // delete_all() while held
-  uint32_t video_id_ = 0, audio_id_ = 0;
+  uint32_t video_id_ = 0;
+  std::vector<uint32_t> audio_ids_;  // every soun track, ascending id
   std::map<uint32_t, uint32_t> timescales_;
   HRESULT error_ = S_OK;
   bool closed_ = false;

@@ -189,8 +189,8 @@ HRESULT scan_keyframes(const std::wstring& cut_path, LONGLONG skip_video, std::v
 // Source Reader (native types, no decoder) -> MP4 Sink Writer (same types, no encoder), starting at the IDR at stream
 // time `start_at` (skip added). Every COM object is released on return, so both files can be deleted or renamed
 // afterwards.
-HRESULT remux(const std::wstring& cut_path, const std::wstring& part_path, LONGLONG skip_video, LONGLONG skip_audio,
-              bool want_audio, LONGLONG start_at, int64_t& video_end) {
+HRESULT remux(const std::wstring& cut_path, const std::wstring& part_path, LONGLONG skip_video,
+              const std::vector<LONGLONG>& skip_audio, LONGLONG start_at, int64_t& video_end) {
   HRESULT hr;
   ComPtr<IMFAttributes> ra;
   if (FAILED(hr = MFCreateAttributes(&ra, 1))) return hr;
@@ -208,26 +208,31 @@ HRESULT remux(const std::wstring& cut_path, const std::wstring& part_path, LONGL
   if (FAILED(hr = MFCreateSinkWriterFromURL(part_path.c_str(), nullptr, wa.Get(), &writer))) return hr;
 
   std::vector<Track> tracks;
-  tracks.reserve(2);
-  bool have_video = false, have_audio = false;
+  bool have_video = false;
+  size_t audio_streams = 0;  // audio streams met so far, in reader order (= ascending track id)
   for (DWORD i = 0;; ++i) {
     ComPtr<IMFMediaType> type;
     if (FAILED(reader->GetNativeMediaType(i, 0, &type))) break;
     GUID major{};
     type->GetMajorType(&major);
     const bool video = major == MFMediaType_Video;
-    if (video ? have_video : (major != MFMediaType_Audio || have_audio || !want_audio)) continue;
-    (video ? have_video : have_audio) = true;
+    if (video ? have_video : major != MFMediaType_Audio) continue;
+    LONGLONG skip = skip_video;
+    if (video) {
+      have_video = true;
+    } else {
+      if (audio_streams >= skip_audio.size()) continue;  // a stream with no skip: not a track of this cut
+      skip = skip_audio[audio_streams++];
+    }
     Track t;
     t.in = i;
     t.video = video;
-    t.skip = video ? skip_video : skip_audio;
+    t.skip = skip;
     if (FAILED(hr = reader->SetStreamSelection(i, TRUE))) return hr;
     if (FAILED(hr = reader->SetCurrentMediaType(i, nullptr, type.Get()))) return hr;
     if (FAILED(hr = writer->AddStream(type.Get(), &t.out))) return hr;
     if (FAILED(hr = writer->SetInputMediaType(t.out, type.Get(), nullptr))) return hr;
     tracks.push_back(t);
-    if (tracks.size() == 2) break;
   }
   if (!have_video) return kBadData;
   if (FAILED(hr = writer->BeginWriting())) return hr;
@@ -306,10 +311,17 @@ JoinResult join(const Snapshot& snap, uint64_t want_video_units, uint64_t target
   const ReplayCut cut = plan_cut(snap.ring, want_video_units, snap.ring.evicted_video(), snap.ring.evicted_audio());
   if (cut.end_offset <= cut.start_offset) return {refused, 0, 0};
   const auto vts = snap.timescales.find(snap.video_track_id);
-  const auto ats = snap.timescales.find(snap.audio_track_id);
-  const bool audio = snap.audio_track_id != 0;
-  if (vts == snap.timescales.end() || vts->second == 0 || (audio && (ats == snap.timescales.end() || ats->second == 0)))
-    return {FAILED(snap.error) ? snap.error : E_FAIL, 0, 0};
+  std::vector<LONGLONG> skip_audio;  // per sound track, ascending track id (= the cut's reader order)
+  bool timescales_ok = vts != snap.timescales.end() && vts->second != 0;
+  for (size_t i = 0; i < snap.audio_track_ids.size(); ++i) {
+    const auto ats = snap.timescales.find(snap.audio_track_ids[i]);
+    if (ats == snap.timescales.end() || ats->second == 0) {
+      timescales_ok = false;
+      break;
+    }
+    skip_audio.push_back(to_hns(i < cut.skipped_audio.size() ? cut.skipped_audio[i] : 0, ats->second));
+  }
+  if (!timescales_ok) return {FAILED(snap.error) ? snap.error : E_FAIL, 0, 0};
 
   // The cut goes beside the buffer and the clip (about the cut's size) to the save folder, both at once: room on both
   // drives, or on the one drive for both, so a short drive fails only this save and the buffer carries on.
@@ -341,8 +353,7 @@ JoinResult join(const Snapshot& snap, uint64_t want_video_units, uint64_t target
   const int64_t start_at = clip_start(idrs, end, target);
   if (SUCCEEDED(hr) && start_at < 0) hr = kBadData;  // no keyframe in the cut
   if (SUCCEEDED(hr))
-    hr = remux(cut_path, part_path, skip_video, audio ? to_hns(cut.skipped_audio, ats->second) : 0, audio, start_at,
-               video_end);
+    hr = remux(cut_path, part_path, skip_video, skip_audio, start_at, video_end);
   DeleteFileW(cut_path.c_str());
   uint64_t bytes = 0;
   if (SUCCEEDED(hr)) {

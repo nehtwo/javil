@@ -141,7 +141,7 @@ HRESULT RingStream::finish_header() {
   timescales_ = fmp4::track_timescales(header_.data(), header_.size());
   for (const auto& [id, handler] : fmp4::track_handlers(header_.data(), header_.size())) {
     if (handler == fcc("vide") && !video_id_) video_id_ = id;
-    else if (handler == fcc("soun") && !audio_id_) audio_id_ = id;
+    else if (handler == fcc("soun")) audio_ids_.push_back(id);
   }
   if (!video_id_) return E_UNEXPECTED;
   const auto ts = timescales_.find(video_id_);
@@ -169,10 +169,15 @@ HRESULT RingStream::add_fragment(const uint8_t* moof, uint64_t moof_size, uint64
   const uint64_t bytes = moof_size + mdat_size;
   const auto frag = fmp4::parse_moof(moof, size_t(bytes), offset);
   if (!frag) return E_UNEXPECTED;
-  uint64_t video = 0, audio = 0;
+  uint64_t video = 0;
+  std::vector<uint64_t> audio(audio_ids_.size(), 0);  // a track with no trun in this fragment counts 0
   for (const fmp4::TrackRun& t : frag->tracks) {
-    if (t.track_id == video_id_) video += t.duration;
-    else if (t.track_id == audio_id_) audio += t.duration;
+    if (t.track_id == video_id_) {
+      video += t.duration;
+      continue;
+    }
+    for (size_t i = 0; i < audio_ids_.size(); ++i)
+      if (t.track_id == audio_ids_[i]) audio[i] += t.duration;
   }
   HRESULT hr = S_OK;
   if (ring_->add_fragment(offset, bytes, video, audio)) {
@@ -335,7 +340,7 @@ Snapshot RingStream::begin_save() {
   s.header_path = header_path();
   s.header_bytes = header_bytes_;
   s.video_track_id = video_id_;
-  s.audio_track_id = audio_id_;
+  s.audio_track_ids = audio_ids_;
   s.timescales = timescales_;
   if (ring_) {
     ring_->hold(true);
