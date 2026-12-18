@@ -31,6 +31,19 @@ settings.ini
 javil-*.mp4
 javil-*.gif
 javil-*.png
+# Any video or audio file: recordings and test clips never go in the repo
+*.mp4
+*.m4a
+*.mkv
+*.mov
+*.avi
+*.webm
+*.gif
+*.wav
+*.mp3
+*.aac
+*.flac
+*.ogg
 recordings/
 screenshots/
 captures/
