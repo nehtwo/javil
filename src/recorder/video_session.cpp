@@ -14,6 +14,7 @@
 #include "core/audio_mix.h"
 #include "core/camera_logic.h"
 #include "core/format.h"
+#include "core/replay_logic.h"
 #include "core/session_logic.h"
 #include "core/video_logic.h"
 #include "media/camera.h"
@@ -282,11 +283,7 @@ HRESULT VideoSession::start_replay(const CaptureTarget& window, const Settings& 
   s.replay = true;
   s.replay_pid = window.pid;
   s.folder = buffer_dir;
-  Settings sound = settings;
-  sound.app_sound = true;  // the game's own sound, by its pid
-  sound.app_exes = {kRecordedWindowApp};
-  sound.system_sound = false;
-  sound.mic = settings.replay_mic;
+  const Settings sound = replay_sound_settings(settings, false);
   video::EncoderTarget target;
   target.fragmented = ring;
   video::EncoderOptions opt;

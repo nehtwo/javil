@@ -87,3 +87,40 @@ TEST(replay_tooltip_never_splits_a_surrogate_pair) {
   const wchar_t pl = p[p.size() - 4];
   CHECK(!(pl >= 0xD800 && pl <= 0xDBFF));
 }
+
+TEST(replay_sound_games_records_the_window_app) {
+  Settings s = default_settings();
+  s.app_sound = false;
+  s.system_sound = true;
+  s.mic = false;
+  s.replay_mic = true;
+  s.separate_tracks = true;
+  s.fps = 45;
+  const Settings r = replay_sound_settings(s, false);
+  CHECK(r.app_sound);
+  CHECK(r.app_exes == std::vector<std::wstring>{kRecordedWindowApp});
+  CHECK(!r.system_sound);
+  CHECK(r.mic);
+  CHECK(r.separate_tracks);
+  CHECK_EQ(r.fps, 45);
+}
+
+TEST(replay_sound_desktop_records_system_sound) {
+  Settings s = default_settings();
+  s.app_sound = true;
+  s.app_exes = {L"game.exe"};
+  s.system_sound = false;
+  s.mic = true;
+  s.replay_mic = false;
+  s.separate_tracks = true;
+  s.fps = 45;
+  const Settings r = replay_sound_settings(s, true);
+  CHECK(!r.app_sound);
+  CHECK(r.app_exes.empty());
+  CHECK(r.system_sound);
+  CHECK(!r.mic);
+  CHECK(r.separate_tracks);
+  CHECK_EQ(r.fps, 45);
+  s.replay_mic = true;
+  CHECK(replay_sound_settings(s, true).mic);
+}

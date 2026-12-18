@@ -55,6 +55,15 @@ std::wstring fit_tip(const std::wstring& prefix, std::wstring_view game) {
 }
 }  // namespace
 
+Settings replay_sound_settings(const Settings& s, bool desktop) {
+  Settings out = s;
+  out.app_sound = !desktop;
+  out.app_exes = desktop ? std::vector<std::wstring>{} : std::vector<std::wstring>{kRecordedWindowApp};
+  out.system_sound = desktop;
+  out.mic = s.replay_mic;
+  return out;
+}
+
 std::wstring replay_tooltip_on(std::wstring_view game) { return fit_tip(L"REPLAY ON \u2014 ", game); }
 
 std::wstring replay_tooltip_cant_capture(std::wstring_view game) { return fit_tip(L"REPLAY CAN'T CAPTURE ", game); }

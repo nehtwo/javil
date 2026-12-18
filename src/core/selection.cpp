@@ -54,6 +54,12 @@ std::optional<size_t> monitor_at(PointI p, std::span<const MonitorInfo> mons) {
   return std::nullopt;
 }
 
+std::optional<size_t> primary_monitor(std::span<const MonitorInfo> mons) {
+  for (size_t i = 0; i < mons.size(); ++i)
+    if (mons[i].bounds.l == 0 && mons[i].bounds.t == 0) return i;
+  return std::nullopt;
+}
+
 RectI desktop_bounds(std::span<const MonitorInfo> mons) {
   if (mons.empty()) return {0, 0, 0, 0};
   RectI u = mons[0].bounds;

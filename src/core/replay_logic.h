@@ -25,6 +25,10 @@ bool replay_start_space_ok(uint64_t free_bytes, uint64_t estimate);  // free >= 
 // drive holding both needs the sum (`save_free` is then ignored).
 bool replay_save_space_ok(uint64_t buffer_free, uint64_t save_free, bool same_volume, uint64_t cut_bytes);
 
+// The settings a replay session records with. GAMES: the game window's own sound (by its pid), no system sound.
+// DESKTOP: all system sound, no per-app sound. Both: the microphone only with replay_mic; the rest is copied.
+Settings replay_sound_settings(const Settings& s, bool desktop);
+
 // "REPLAY ON — <game>", cut with "..." so it fits the tray tooltip (127 characters).
 std::wstring replay_tooltip_on(std::wstring_view game);
 // "REPLAY CAN'T CAPTURE <game>", cut the same way (never in the middle of a surrogate pair).

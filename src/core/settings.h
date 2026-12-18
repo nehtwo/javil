@@ -59,6 +59,7 @@ struct Settings {
   bool replay = false;           // instant replay: keep the last minutes of a recognised game
   int replay_minutes = 10;       // 1-60
   bool replay_mic = false;
+  bool replay_desktop = false;  // replay the main monitor and all system sound instead of a recognised game
   bool replay_camera = false;  // the webcam in replays too: the camera_* settings, never the on-screen preview
   std::vector<std::wstring> replay_games, replay_excluded;  // full exe paths added by hand; full exe paths never recorded
 };

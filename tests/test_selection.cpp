@@ -60,3 +60,11 @@ TEST(rect_helpers) {
   CHECK(intersect(a, b) == RectI{5, 0, 10, 6});
   CHECK(unite(a, b) == RectI{0, -5, 20, 10});
 }
+
+TEST(primary_monitor_is_at_origin) {
+  const std::vector<MonitorInfo> two{{{100, 0, 1100, 800}, 1, 60, false}, {{0, 0, 100, 800}, 2, 60, false}};
+  CHECK(primary_monitor(two) == size_t(1));
+  CHECK(!primary_monitor(std::vector<MonitorInfo>{}).has_value());
+  const std::vector<MonitorInfo> none{{{100, 0, 1100, 800}, 1, 60, false}, {{-500, 10, 0, 800}, 2, 60, false}};
+  CHECK(!primary_monitor(none).has_value());
+}

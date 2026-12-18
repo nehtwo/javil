@@ -325,6 +325,7 @@ Settings load_settings(const std::wstring& p) {
     if (auto n = parse_int(*v)) s.replay_minutes = clamp_replay_minutes(*n);
   }
   s.replay_mic = read_bool(p, L"replay", L"replay_mic", s.replay_mic);
+  s.replay_desktop = read_bool(p, L"replay", L"desktop", s.replay_desktop);
   s.replay_camera = read_bool(p, L"replay", L"camera", s.replay_camera);
   if (auto v = read_raw(p, L"replay", L"replay_games")) s.replay_games = split_paths(*v);
   if (auto v = read_raw(p, L"replay", L"replay_excluded")) s.replay_excluded = split_paths(*v);
@@ -409,6 +410,7 @@ bool save_settings(const std::wstring& p, const Settings& s) {
   w(L"replay", L"replay", b(s.replay));
   w(L"replay", L"replay_minutes", std::to_wstring(clamp_replay_minutes(s.replay_minutes)));
   w(L"replay", L"replay_mic", b(s.replay_mic));
+  w(L"replay", L"desktop", b(s.replay_desktop));
   w(L"replay", L"camera", b(s.replay_camera));
   w(L"replay", L"replay_games", join_paths(s.replay_games));
   w(L"replay", L"replay_excluded", join_paths(s.replay_excluded));

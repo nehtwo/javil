@@ -41,6 +41,7 @@ RectI normalize(PointI a, PointI b);
 std::optional<size_t> monitor_at(PointI p, std::span<const MonitorInfo> mons);
 RectI desktop_bounds(std::span<const MonitorInfo> mons);
 RectI region_for_drag(PointI start, PointI now, CaptureMode mode, std::span<const MonitorInfo> mons);
+std::optional<size_t> primary_monitor(std::span<const MonitorInfo> mons);  // the one whose bounds start at (0,0)
 std::vector<size_t> monitors_touching(RectI r, std::span<const MonitorInfo> mons);
 RectI even_rect(RectI r);
 bool is_usable_region(RectI r);

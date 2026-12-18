@@ -578,3 +578,20 @@ TEST(clean_app_exes_rules) {
          std::vector<std::wstring>{L"foo.exe", kRecordedWindowApp}));
   CHECK(clean_app_exes({}).empty());
 }
+
+TEST(settings_replay_desktop_round_trip) {
+  auto tmp = javil_test::tmp_path(L"replay_desktop_rt.ini");
+  DeleteFileW(tmp.c_str());
+  auto s = default_settings();
+  CHECK(!s.replay_desktop);
+  s.replay_desktop = true;
+  CHECK(save_settings(tmp, s));
+  wchar_t buf[8] = {};
+  GetPrivateProfileStringW(L"replay", L"desktop", L"", buf, 8, tmp.c_str());
+  CHECK(std::wstring(buf) == L"1");
+  CHECK(load_settings(tmp).replay_desktop);
+  s.replay_desktop = false;
+  CHECK(save_settings(tmp, s));
+  CHECK(!load_settings(tmp).replay_desktop);
+  DeleteFileW(tmp.c_str());
+}
