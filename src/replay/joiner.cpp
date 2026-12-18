@@ -225,7 +225,11 @@ HRESULT remux(const std::wstring& cut_path, const std::wstring& part_path, LONGL
     if (major == MFMediaType_Video || major == MFMediaType_Audio)
       natives.push_back({i, type, major == MFMediaType_Video});
   }
-  std::reverse(natives.begin(), natives.end());
+  // The reader's order is undocumented, so read it from where the video sits: last means reversed (as seen), first
+  // means moov order already; video anywhere else, or none, is an order we cannot map to tracks.
+  if (natives.empty()) return E_FAIL;
+  if (natives.back().video) std::reverse(natives.begin(), natives.end());
+  else if (!natives.front().video) return E_FAIL;
   std::vector<Track> tracks;
   bool have_video = false;
   size_t audio_streams = 0;  // audio streams met so far, in moov order
