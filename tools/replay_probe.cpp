@@ -21,6 +21,8 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -228,10 +230,29 @@ bool idr_gaps(const Snapshot& s, std::vector<uint32_t>& gaps) {
   return true;
 }
 
+// Audio for frame `f` of every track: one track silent (a single track), else a 440 Hz tone whose amplitude doubles with
+// the track (0.1, 0.2, 0.4), so each track is told apart by its level. A track past 1 starts `late_samples` late.
+HRESULT write_tracks(javil::video::Encoder& enc, uint32_t f, int audio_tracks, int64_t late_samples) {
+  constexpr uint32_t per = kRate / kFps;
+  std::vector<float> buf(size_t(per) * 2);
+  for (int t = 0; t < audio_tracks; ++t) {
+    const int64_t first = int64_t(f) * per;
+    if (t == 2 && first < late_samples) continue;  // no samples yet: its traf has a tfhd but no trun
+    for (uint32_t i = 0; i < per; ++i) {
+      const double ph = 6.283185307179586 * 440.0 * double(first + int64_t(i)) / double(kRate);
+      const float v = audio_tracks > 1 ? float(0.1 * double(1 << t) * std::sin(ph)) : 0.0f;
+      buf[size_t(i) * 2] = buf[size_t(i) * 2 + 1] = v;
+    }
+    HR(enc.write_audio(size_t(t), first, buf));
+  }
+  return S_OK;
+}
+
 // Runs `seconds` of content into `ring` through the product Encoder (fragmented sink, hardware only, GOP = fps). At
 // `hold_at` seconds (if > 0) takes a snapshot, keeps writing for 10 s while held, checks no snapshot file went away,
 // then ends the save and checks eviction caught up.
-HRESULT run(Source& e, RingStream* ring, uint32_t seconds, uint32_t hold_at, int audio_tracks = 1) {
+HRESULT run(Source& e, RingStream* ring, uint32_t seconds, uint32_t hold_at, int audio_tracks = 1,
+            int64_t late_samples = 0) {
   javil::video::Encoder enc;
   javil::video::EncoderTarget target;
   target.fragmented = ring;
@@ -246,11 +267,6 @@ HRESULT run(Source& e, RingStream* ring, uint32_t seconds, uint32_t hold_at, int
   if (pos == 0) std::printf("pos_after_open=0 ok\n");
   check(!stepped && enc.hardware() && enc.audio_streams().size() == size_t(audio_tracks) && !enc.audio_refused(),
         "encoder: hardware, no step down, every audio track kept");
-  constexpr UINT32 kAudioPerFrame = kRate / kFps;
-  // Track 0 silent; every further track a different constant level, so the tracks are told apart.
-  std::vector<std::vector<float>> levels;
-  for (int t = 0; t < audio_tracks; ++t) levels.emplace_back(size_t(kAudioPerFrame) * 2, 0.1f * float(t));
-
   const uint32_t frames = seconds * kFps;
   Snapshot held;
   bool holding = false;
@@ -280,7 +296,7 @@ HRESULT run(Source& e, RingStream* ring, uint32_t seconds, uint32_t hold_at, int
     s->SetSampleTime(LONGLONG(f) * 10'000'000 / kFps);
     s->SetSampleDuration(10'000'000 / kFps);
     HR(enc.writer()->WriteSample(0, s.Get()));  // the fragmented sink's video stream is 0
-    for (int t = 0; t < audio_tracks; ++t) HR(enc.write_audio(size_t(t), int64_t(f) * kAudioPerFrame, levels[size_t(t)]));
+    HR(write_tracks(enc, f, audio_tracks, late_samples));
   }
   if (holding) ring->end_save();
   // No finalize: replay never finalizes (it would seek back). Release the writer and the sink.
@@ -783,21 +799,107 @@ HRESULT stream_spans(const std::wstring& path, std::vector<StreamSpan>& spans) {
   return S_OK;
 }
 
-// Three audio tracks (the mix and two sources) through a 3-track encoder into the ring, saved: the clip must hold one
-// video and three audio streams, each audio one within one AAC frame (1024 samples at 48 kHz) of the video.
+// What one sound trak holds, decoded alone.
+struct TrakInfo {
+  double rms = 0;
+  LONGLONG first = -1, end = 0;
+};
+
+// Every sound trak of the file in MOOV order (the Source Reader lists them in reverse, which would hide a wrong
+// order): the file is copied with every other soun handler renamed, so the reader finds just that trak, which is
+// decoded to float and measured.
+HRESULT decode_traks(const std::wstring& path, const std::wstring& tmp, std::vector<TrakInfo>& out) {
+  const std::vector<uint8_t> bytes = read_file(path);
+  size_t lo = 0, hi = 0;
+  for (const auto& b : javil::fmp4::top_level_boxes(bytes.data(), bytes.size()))
+    if (b.type == fcc("moov")) lo = size_t(b.offset), hi = size_t(b.offset + b.size);
+  std::vector<size_t> soun;  // offset of each soun handler type, in file order
+  for (size_t i = lo; i + 16 <= hi; ++i)
+    if (std::memcmp(&bytes[i], "hdlr", 4) == 0 && std::memcmp(&bytes[i + 12], "soun", 4) == 0) soun.push_back(i + 12);
+  for (size_t k = 0; k < soun.size(); ++k) {
+    std::vector<uint8_t> copy = bytes;
+    for (size_t j = 0; j < soun.size(); ++j)
+      if (j != k) std::memcpy(&copy[soun[j]], "zzzz", 4);
+    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return HRESULT_FROM_WIN32(GetLastError());
+    DWORD wrote = 0;
+    WriteFile(h, copy.data(), DWORD(copy.size()), &wrote, nullptr);
+    CloseHandle(h);
+    TrakInfo ti;
+    {
+      ComPtr<IMFSourceReader> r;
+      HR(MFCreateSourceReaderFromURL(tmp.c_str(), nullptr, &r));
+      r->SetStreamSelection(DWORD(MF_SOURCE_READER_ALL_STREAMS), FALSE);
+      r->SetStreamSelection(DWORD(MF_SOURCE_READER_FIRST_AUDIO_STREAM), TRUE);
+      ComPtr<IMFMediaType> want;
+      HR(MFCreateMediaType(&want));
+      want->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+      want->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_Float);
+      HR(r->SetCurrentMediaType(DWORD(MF_SOURCE_READER_FIRST_AUDIO_STREAM), nullptr, want.Get()));
+      double sum = 0;
+      uint64_t n = 0;
+      for (;;) {
+        DWORD si = 0, flags = 0;
+        LONGLONG ts = 0;
+        ComPtr<IMFSample> s;
+        HR(r->ReadSample(DWORD(MF_SOURCE_READER_FIRST_AUDIO_STREAM), 0, &si, &flags, &ts, &s));
+        if (flags & (MF_SOURCE_READERF_ENDOFSTREAM | MF_SOURCE_READERF_ERROR)) break;
+        if (!s) continue;
+        LONGLONG dur = 0;
+        s->GetSampleDuration(&dur);
+        if (ti.first < 0) ti.first = ts;
+        ti.end = std::max(ti.end, ts + dur);
+        ComPtr<IMFMediaBuffer> buf;
+        HR(s->ConvertToContiguousBuffer(&buf));
+        BYTE* p = nullptr;
+        DWORD len = 0;
+        HR(buf->Lock(&p, nullptr, &len));
+        const float* f = reinterpret_cast<const float*>(p);
+        for (size_t i = 0; i < len / sizeof(float); ++i) sum += double(f[i]) * double(f[i]);
+        n += len / sizeof(float);
+        buf->Unlock();
+      }
+      ti.rms = n ? std::sqrt(sum / double(n)) : 0;
+    }
+    DeleteFileW(tmp.c_str());
+    out.push_back(ti);
+  }
+  return S_OK;
+}
+
+// The three tones (amplitude 0.1, 0.2, 0.4) must come back in that order in the moov, the mix first, and each trak must
+// end with the video (within two AAC frames of 1024 samples), i.e. each track got its own skip. The sink does not keep a
+// gap at a track's head, so the late third track holds 2 s less sound and ends `third_short` before the video.
+void check_track_order(const std::wstring& clip, const std::wstring& tmp, const char* label, LONGLONG video_end,
+                       LONGLONG third_short = 0) {
+  std::vector<TrakInfo> t;
+  const HRESULT hr = decode_traks(clip, tmp, t);
+  bool ok = SUCCEEDED(hr) && t.size() == 3;
+  const double want[3] = {0.1 / std::sqrt(2.0), 0.2 / std::sqrt(2.0), 0.4 / std::sqrt(2.0)};
+  const LONGLONG slack = 2 * 1024LL * 10'000'000 / kRate;
+  for (size_t i = 0; ok && i < 3; ++i)
+    if (std::fabs(t[i].rms - want[i]) > 0.25 * want[i] || t[i].first > slack ||
+        (video_end > 0 && std::llabs(t[i].end - (video_end - (i == 2 ? third_short : 0))) > slack))
+      ok = false;
+  for (size_t i = 0; i < t.size(); ++i)
+    std::printf("%s: moov trak %zu rms=%.4f first_ms=%lld end_ms=%lld video_end_ms=%lld\n", label, i, t[i].rms,
+                static_cast<long long>(t[i].first / 10'000), static_cast<long long>(t[i].end / 10'000),
+                static_cast<long long>(video_end / 10'000));
+  std::printf("%s: sound traks in moov order mix first, each ends with the video %s\n", label, ok ? "ok" : "FAIL");
+  if (!ok) g_ok = false;
+}
+
+// Three audio tracks (the mix and two sources, the last one 2 s late so its first fragments have no trun and its
+// skip differs) through a 3-track encoder into the ring, saved after history was evicted: the clip must hold one video
+// and three audio traks in moov order, each audio within two AAC frames of its expected length, with the right tone each.
 HRESULT check_three_tracks(Source& e, const std::wstring& dir) {
   ComPtr<RingStream> ring;
   HR(javil::replay::create_ring_stream(dir, 20.0, 10.0, ~uint64_t(0), ring));
-  HR(run(e, ring.Get(), 25, 0, 3));
+  HR(run(e, ring.Get(), 45, 0, 3, 2 * int64_t(kRate)));
   const Snapshot s = ring->begin_save();
   check(s.audio_track_ids.size() == 3, "ring stream sees three sound tracks");
-  const uint32_t vts = s.ring.video_timescale();
-  for (const auto& p : s.ring.pieces()) {
-    const auto t = p.audio_total();
-    std::printf("three tracks: piece video=%llu audio", static_cast<unsigned long long>(p.video_total()));
-    for (uint64_t d : t) std::printf(" %llu", static_cast<unsigned long long>(d));
-    std::printf("\n");
-  }
+  check(s.ring.evicted_audio().size() == 3 && s.ring.evicted_audio()[2] != s.ring.evicted_audio()[0],
+        "the late track has its own evicted total");
   const std::wstring out = dir + L"\\clip3.mp4";
   const auto res = javil::replay::join(s, ~uint64_t(0), ~uint64_t(0), dir, out);
   ring->end_save();
@@ -805,26 +907,66 @@ HRESULT check_three_tracks(Source& e, const std::wstring& dir) {
   HRESULT hr = SUCCEEDED(res.hr) ? stream_spans(out, spans) : res.hr;
   size_t videos = 0, audios = 0;
   bool ok = SUCCEEDED(hr);
-  LONGLONG vdur = 0;
+  LONGLONG vdur = 0, vend = 0;
   for (const auto& sp : spans)
-    if (sp.video) ++videos, vdur = sp.end - sp.first;
+    if (sp.video) ++videos, vdur = sp.end - sp.first, vend = sp.end;
   const LONGLONG frame = 1024LL * 10'000'000 / kRate + 1;
-  for (const auto& sp : spans) {
-    if (sp.video) continue;
-    ++audios;
-    const LONGLONG d = sp.end - sp.first, diff = d > vdur ? d - vdur : vdur - d;
-    if (diff > frame) ok = false;
-    std::printf("three tracks: audio stream %zu duration_ms=%lld video_ms=%lld\n", audios,
-                static_cast<long long>(d / 10'000), static_cast<long long>(vdur / 10'000));
+  std::vector<LONGLONG> durs;
+  for (const auto& sp : spans)
+    if (!sp.video) durs.push_back(sp.end - sp.first);
+  std::sort(durs.begin(), durs.end());
+  audios = durs.size();
+  const LONGLONG kLate = 2 * 10'000'000;
+  for (size_t i = 0; i < durs.size(); ++i) {
+    const LONGLONG want = i == 0 ? vdur - kLate : vdur;  // the late track holds 2 s less sound
+    if (std::llabs(durs[i] - want) > 2 * frame) ok = false;
   }
-  ok = ok && videos == 1 && audios == 3 && vts > 0;
-  std::printf("three audio tracks: hr=0x%08lx video=%zu audio=%zu each within one AAC frame of the video %s\n",
+  ok = ok && videos == 1 && audios == 3;
+  std::printf("three audio tracks: hr=0x%08lx video=%zu audio=%zu each within two AAC frames of its expected length %s\n",
               static_cast<unsigned long>(hr), videos, audios, ok ? "ok" : "FAIL");
   if (!ok) g_ok = false;
+  if (SUCCEEDED(res.hr)) check_track_order(out, dir + L"\\trak.mp4", "saved clip", vend, 2 * 10'000'000);
   DeleteFileW(out.c_str());
   ring->delete_all();
   ring.Reset();
   check(count_files(dir) == 0, "three tracks: directory empty afterwards");
+  return S_OK;
+}
+
+// The plain recorder's writer (mix added first, then the stems): the moov must hold the tones in the same order.
+HRESULT check_plain_order(Source& e, const std::wstring& dir) {
+  const std::wstring path = dir + L"\\plain3.mp4";
+  {
+    javil::video::Encoder enc;
+    javil::video::EncoderTarget target;
+    target.path = path;
+    javil::video::EncoderOptions opt;
+    opt.allow_software = false;
+    bool stepped = false;
+    const javil::EncodeChoice want{{int(kW), int(kH)}, int(kFps), 15};
+    HR(enc.open(e.gpu, target, want.out, want, 3, opt, stepped));
+    check(enc.audio_streams().size() == 3 && !enc.audio_refused(), "plain encoder keeps three audio tracks");
+    std::vector<ComPtr<ID3D11Texture2D>> pool;
+    HR(make_pool(e, enc.choice().out, 4, false, pool));
+    for (uint32_t f = 0; f < 5 * kFps; ++f) {
+      ComPtr<IMFMediaBuffer> buf;
+      HR(MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D), pool[f % pool.size()].Get(), 0, FALSE, &buf));
+      ComPtr<IMF2DBuffer> b2;
+      DWORD len = 0;
+      if (SUCCEEDED(buf.As(&b2))) b2->GetContiguousLength(&len);
+      buf->SetCurrentLength(len);
+      ComPtr<IMFSample> smp;
+      HR(MFCreateSample(&smp));
+      smp->AddBuffer(buf.Get());
+      smp->SetSampleTime(LONGLONG(f) * 10'000'000 / kFps);
+      smp->SetSampleDuration(10'000'000 / kFps);
+      HR(enc.writer()->WriteSample(0, smp.Get()));
+      HR(write_tracks(enc, f, 3, 0));
+    }
+    HR(enc.finalize());
+  }
+  check_track_order(path, dir + L"\\trak.mp4", "plain recording", 0);
+  DeleteFileW(path.c_str());
   return S_OK;
 }
 
@@ -867,6 +1009,7 @@ HRESULT save_probe() {
   HR(save_run(e, dir, 31, 10.0, 0, 19000, 22000, true, "all kept after 31s"));
   HR(failed_save(e, dir));
   HR(check_three_tracks(e, dir));
+  HR(check_plain_order(e, dir));
   RemoveDirectoryW(dir.c_str());
   check(!exists(dir), "probe directory removed");
   return S_OK;

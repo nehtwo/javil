@@ -5,6 +5,7 @@
 #include <mfidl.h>
 #include <mfreadwrite.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <deque>
 #include <vector>
@@ -207,31 +208,44 @@ HRESULT remux(const std::wstring& cut_path, const std::wstring& part_path, LONGL
   ComPtr<IMFSinkWriter> writer;
   if (FAILED(hr = MFCreateSinkWriterFromURL(part_path.c_str(), nullptr, wa.Get(), &writer))) return hr;
 
-  std::vector<Track> tracks;
-  bool have_video = false;
-  size_t audio_streams = 0;  // audio streams met so far, in reader order (= ascending track id)
+  // The Source Reader lists the traks of the MPEG-4 file in REVERSE moov order (the last trak is index 0), and the moov
+  // lists them by ascending track id: video, then the sound tracks mix first. Walking the reader streams backwards
+  // gives the moov order, so audio stream k there takes skip_audio[k] and is added to the clip in that order.
+  struct Native {
+    DWORD index;
+    ComPtr<IMFMediaType> type;
+    bool video;
+  };
+  std::vector<Native> natives;
   for (DWORD i = 0;; ++i) {
     ComPtr<IMFMediaType> type;
     if (FAILED(reader->GetNativeMediaType(i, 0, &type))) break;
     GUID major{};
     type->GetMajorType(&major);
-    const bool video = major == MFMediaType_Video;
-    if (video ? have_video : major != MFMediaType_Audio) continue;
+    if (major == MFMediaType_Video || major == MFMediaType_Audio)
+      natives.push_back({i, type, major == MFMediaType_Video});
+  }
+  std::reverse(natives.begin(), natives.end());
+  std::vector<Track> tracks;
+  bool have_video = false;
+  size_t audio_streams = 0;  // audio streams met so far, in moov order
+  for (const Native& n : natives) {
     LONGLONG skip = skip_video;
-    if (video) {
+    if (n.video) {
+      if (have_video) continue;
       have_video = true;
     } else {
       if (audio_streams >= skip_audio.size()) continue;  // a stream with no skip: not a track of this cut
       skip = skip_audio[audio_streams++];
     }
     Track t;
-    t.in = i;
-    t.video = video;
+    t.in = n.index;
+    t.video = n.video;
     t.skip = skip;
-    if (FAILED(hr = reader->SetStreamSelection(i, TRUE))) return hr;
-    if (FAILED(hr = reader->SetCurrentMediaType(i, nullptr, type.Get()))) return hr;
-    if (FAILED(hr = writer->AddStream(type.Get(), &t.out))) return hr;
-    if (FAILED(hr = writer->SetInputMediaType(t.out, type.Get(), nullptr))) return hr;
+    if (FAILED(hr = reader->SetStreamSelection(n.index, TRUE))) return hr;
+    if (FAILED(hr = reader->SetCurrentMediaType(n.index, nullptr, n.type.Get()))) return hr;
+    if (FAILED(hr = writer->AddStream(n.type.Get(), &t.out))) return hr;
+    if (FAILED(hr = writer->SetInputMediaType(t.out, n.type.Get(), nullptr))) return hr;
     tracks.push_back(t);
   }
   if (!have_video) return kBadData;
@@ -311,7 +325,7 @@ JoinResult join(const Snapshot& snap, uint64_t want_video_units, uint64_t target
   const ReplayCut cut = plan_cut(snap.ring, want_video_units, snap.ring.evicted_video(), snap.ring.evicted_audio());
   if (cut.end_offset <= cut.start_offset) return {refused, 0, 0};
   const auto vts = snap.timescales.find(snap.video_track_id);
-  std::vector<LONGLONG> skip_audio;  // per sound track, ascending track id (= the cut's reader order)
+  std::vector<LONGLONG> skip_audio;  // per sound track, ascending track id (= moov order, the reverse of the reader's)
   bool timescales_ok = vts != snap.timescales.end() && vts->second != 0;
   for (size_t i = 0; i < snap.audio_track_ids.size(); ++i) {
     const auto ats = snap.timescales.find(snap.audio_track_ids[i]);
