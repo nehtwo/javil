@@ -82,6 +82,25 @@ HRESULT create_gpu(HMONITOR monitor, Gpu& gpu) {
   return S_OK;
 }
 
+namespace {
+// The device lock, always taken before mu_ wherever mu_ is held around device calls. The capture callback can run with
+// the device lock already held (seen on Windows 10) and then waits for mu_: taking mu_ first would deadlock against it.
+class DeviceLock {
+ public:
+  explicit DeviceLock(ID3D11Multithread* mt) : mt_(mt) {
+    if (mt_) mt_->Enter();
+  }
+  ~DeviceLock() {
+    if (mt_) mt_->Leave();
+  }
+  DeviceLock(const DeviceLock&) = delete;
+  DeviceLock& operator=(const DeviceLock&) = delete;
+
+ private:
+  ID3D11Multithread* mt_;
+};
+}  // namespace
+
 HRESULT Compositor::init(const Gpu& gpu, Size canvas, Size out, bool window_mode, Size window_alloc) {
   ctx_ = gpu.context;
   out_ = out;
@@ -89,7 +108,8 @@ HRESULT Compositor::init(const Gpu& gpu, Size canvas, Size out, bool window_mode
   content_ = canvas;
   alloc_ = window_mode ? Size{std::max(canvas.w, window_alloc.w), std::max(canvas.h, window_alloc.h)} : canvas;
   HRESULT hr;
-  if (FAILED(hr = gpu.device.As(&vdev_)) || FAILED(hr = gpu.context.As(&vctx_))) return hr;
+  if (FAILED(hr = gpu.device.As(&vdev_)) || FAILED(hr = gpu.context.As(&vctx_)) || FAILED(hr = gpu.context.As(&mt_)))
+    return hr;
 
   D3D11_TEXTURE2D_DESC td{};
   td.Width = UINT(alloc_.w);
@@ -167,6 +187,7 @@ void Compositor::copy_from_monitor(ID3D11Texture2D* frame, RectI monitor, RectI 
   const auto c = monitor_copy(monitor, target, {int(fd.Width), int(fd.Height)});
   if (!c) return;
   const D3D11_BOX box{UINT(c->src.l), UINT(c->src.t), 0, UINT(c->src.r), UINT(c->src.b), 1};
+  const DeviceLock device(mt_.Get());
   std::lock_guard lock(mu_);
   ctx_->CopySubresourceRegion(canvas_.Get(), 0, UINT(c->dst.x), UINT(c->dst.y), 0, frame, 0, &box);
 }
@@ -179,6 +200,7 @@ void Compositor::copy_from_window(ID3D11Texture2D* frame, RectI crop) {
   const int h = std::min({crop.b - t, int(fd.Height) - t, alloc_.h});
   if (w <= 0 || h <= 0) return;
   const D3D11_BOX box{UINT(l), UINT(t), 0, UINT(l + w), UINT(t + h), 1};
+  const DeviceLock device(mt_.Get());
   std::lock_guard lock(mu_);
   ctx_->CopySubresourceRegion(canvas_.Get(), 0, 0, 0, 0, frame, 0, &box);
   content_ = {w, h};
@@ -232,6 +254,7 @@ void Compositor::release_frame() {
 }
 
 HRESULT Compositor::enable_camera(const Gpu& gpu, CameraAspect a, CameraSize s, CameraCorner c) {
+  const DeviceLock device(mt_.Get());
   std::lock_guard lock(mu_);
   if (HRESULT hr = ensure_frame(gpu); FAILED(hr)) return hr;
   cam_aspect_ = a;
@@ -243,6 +266,7 @@ HRESULT Compositor::enable_camera(const Gpu& gpu, CameraAspect a, CameraSize s, 
 
 void Compositor::update_camera(const CameraFrame& f) {
   if (f.w <= 0 || f.h <= 0 || f.px.size() < size_t(f.w) * size_t(f.h)) return;
+  const DeviceLock device(mt_.Get());
   std::lock_guard lock(mu_);
   if (!camera_) return;
   if (!cam_tex_ || cam_px_.w != f.w || cam_px_.h != f.h) {
@@ -269,6 +293,7 @@ void Compositor::update_camera(const CameraFrame& f) {
 }
 
 void Compositor::hide_camera() {
+  const DeviceLock device(mt_.Get());
   std::lock_guard lock(mu_);
   cam_bmp_.Reset();
   cam_tex_.Reset();
@@ -276,6 +301,7 @@ void Compositor::hide_camera() {
 }
 
 void Compositor::drop_camera() {
+  const DeviceLock device(mt_.Get());
   std::lock_guard lock(mu_);
   camera_ = false;
   cam_bmp_.Reset();
@@ -285,6 +311,7 @@ void Compositor::drop_camera() {
 }
 
 HRESULT Compositor::enable_marks(const Gpu& gpu) {
+  const DeviceLock device(mt_.Get());
   std::lock_guard lock(mu_);
   if (marks_failed_) return E_FAIL;
   if (marks_) return S_OK;
@@ -402,6 +429,7 @@ HRESULT Compositor::compose(bool cam, RectI r, RectI c, bool marks) {
 HRESULT Compositor::blit(ID3D11VideoProcessorOutputView* out) {
   Released released;  // snapshots this frame lets go of: freed after mu_ is unlocked
   std::shared_ptr<const MarksSnapshot> marks;
+  const DeviceLock device(mt_.Get());
   std::lock_guard lock(mu_);
   ID3D11VideoProcessorInputView* input = input_.Get();
   RectI r{}, c{};
@@ -448,6 +476,7 @@ HRESULT Compositor::blit(ID3D11VideoProcessorOutputView* out) {
 HRESULT Compositor::read_back(ComPtr<ID3D11Texture2D>& staging, std::vector<uint32_t>& out, Size& content) {
   Released released;  // freed after mu_ is unlocked
   std::shared_ptr<const MarksSnapshot> marks;
+  const DeviceLock device(mt_.Get());
   std::lock_guard lock(mu_);
   if (!staging) {
     D3D11_TEXTURE2D_DESC td{};
