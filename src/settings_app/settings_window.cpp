@@ -861,6 +861,7 @@ void activate(App& a, CtlRef t, int x) {
     case kCtlCameraOnScreen: s.camera_on_screen = !s.camera_on_screen; break;
     case kCtlAppSound: set_app_sound(s, !s.app_sound); break;
     case kCtlSysSound: set_system_sound(s, !s.system_sound); break;
+    case kCtlSeparateTracks: s.separate_tracks = !s.separate_tracks; break;
     case kCtlAutostart: s.start_with_windows = !s.start_with_windows; break;
     case kCtlSkipIntro: s.skip_intro = !s.skip_intro; break;
     case kCtlPicker: open_list(a, PopupKind::App); return;

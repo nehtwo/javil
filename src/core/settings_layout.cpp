@@ -37,7 +37,7 @@ void clear_recording(SettingsLayout& l) {
   l.fps.clear();
 }
 void clear_audio(SettingsLayout& l) {
-  l.mic = l.app_sound = l.picker = l.sys_sound = l.mic_device = l.mic_test = l.mic_meter = {};
+  l.mic = l.app_sound = l.picker = l.sys_sound = l.separate = l.mic_device = l.mic_test = l.mic_meter = {};
 }
 void clear_camera(SettingsLayout& l) {
   l.camera = l.camera_device = l.camera_res_label = l.camera_res = l.camera_test = {};
@@ -112,7 +112,7 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   if (!open(kCardRecording)) clear_recording(l);
 
   // AUDIO.
-  y = card(l.cards[1], L"AUDIO", l.cards[0].frame.b, 5 * kRow, open(kCardAudio));
+  y = card(l.cards[1], L"AUDIO", l.cards[0].frame.b, 6 * kRow, open(kCardAudio));
   // Checkboxes start 4 px left of the content edge so their text (after the widget's 4 px inset) lines up with the
   // row labels; the picker's "[" lines up with the checkbox label text.
   l.mic = at(kCheckL, y, mark_w(10));                // MICROPHONE
@@ -122,6 +122,7 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   l.app_sound = at(kCheckL, y + 2 * kRow, mark_w(17));   // APPLICATION SOUND
   l.picker = at(kCheckL + 34, y + 3 * kRow, body_text_w(picker_label_chars + 4) + 8);
   l.sys_sound = at(kCheckL, y + 4 * kRow, mark_w(17));  // ALL SYSTEM SOUNDS
+  l.separate = at(kCheckL, y + 5 * kRow, mark_w(15));  // SEPARATE TRACKS
 
   if (!open(kCardAudio)) clear_audio(l);
 

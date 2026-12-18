@@ -23,6 +23,7 @@ enum SettingsCtl : int {
   kCtlAppSound,
   kCtlPicker,
   kCtlSysSound,
+  kCtlSeparateTracks,
   kCtlFoldCamera,
   kCtlCamera,
   kCtlCameraDevice,

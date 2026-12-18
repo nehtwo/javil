@@ -36,6 +36,7 @@ TEST(ctl_every_stop_belongs_to_a_card_or_is_below_them) {
   CHECK_EQ(ctl_card(kCtlReplayCamera), int(kCardReplay));
   CHECK_EQ(ctl_card(kCtlReplayRefresh), int(kCardReplay));
   CHECK_EQ(ctl_card(kCtlSkipIntro), int(kCardGeneral));
+  CHECK_EQ(ctl_card(kCtlSeparateTracks), int(kCardAudio));
   CHECK_EQ(ctl_card(kCtlKey0 + kHotkeyActionCount - 1), int(kCardKeybinds));
   CHECK_EQ(ctl_card(kCtlSound0), int(kCardSounds));
   CHECK_EQ(fold_card(kCtlMic), -1);

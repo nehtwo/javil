@@ -346,6 +346,8 @@ the next control.
   applies from the next recording.
 - **Audio:** Microphone, Application Sound (the audio of the programs you tick) and All System Sounds. All are off
   by default. Everything is mixed into one AAC track.
+  With SEPARATE TRACKS ticked, track 1 is still the full mix and each sound source (Microphone, system sound, or
+  each ticked program) gets its own track after it, for editors; this works in recordings and instant replay clips.
   The button next to Application Sound opens a list of programs with tick boxes: **RECORDED WINDOW'S APP** (ticked
   by default), the programs playing sound right now, and any program you ticked earlier that is quiet at the moment.
   Click a row or press Space to tick it; the list stays open. Enter, Esc or a click outside closes it, and the choice

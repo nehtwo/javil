@@ -246,7 +246,7 @@ TEST(settings_layout_drawing_tick_box) {
 
 TEST(settings_layout_all_inside_for_the_new_height) {
   const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
-  CHECK_EQ(kSettingsH, 1362);
+  CHECK_EQ(kSettingsH, 1382);
   const RectI win{kSettingsBorder, kSettingsTitleBottom, kSettingsW - kSettingsBorder, kSettingsH - kSettingsBorder};
   for (RectI r : settings_controls(l)) CHECK(inside(grow(r, kFocusMargin), win));
   CHECK(inside(l.cards[6].frame, win));
@@ -444,7 +444,7 @@ TEST(settings_layout_folded_cards_have_empty_rects) {
   CHECK(r.fps.empty());
   CHECK(all_empty({r.res_label, r.fps_label, r.bitrate_label, r.bitrate, r.bitrate_info, r.drawing, r.res[0], r.res[8]}));
   const SettingsLayout a = settings_layout(kAllFps, kPickerLabelChars, all_but(kCardAudio));
-  CHECK(all_empty({a.mic, a.mic_test, a.mic_meter, a.mic_device, a.app_sound, a.picker, a.sys_sound}));
+  CHECK(all_empty({a.mic, a.mic_test, a.mic_meter, a.mic_device, a.app_sound, a.picker, a.sys_sound, a.separate}));
   const SettingsLayout c = settings_layout(kAllFps, kPickerLabelChars, all_but(kCardCamera));
   CHECK(all_empty({c.camera, c.camera_device, c.camera_res, c.camera_test, c.camera_pos, c.camera_on_screen,
                    c.camera_aspect[0], c.camera_size[2]}));
@@ -546,4 +546,13 @@ TEST(settings_popups_fit_every_fold_mask) {
     }
     if (l.encoder.w() > 0) CHECK(in_content(encoder_popup(l, 6, kEncoderLabelChars).rect));
   }
+}
+
+TEST(audio_card_has_separate_tracks) {
+  const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
+  CHECK(l.separate.w() > 0 && l.separate.h() > 0);
+  CHECK(l.separate.t >= l.sys_sound.b);
+  CHECK(l.separate.t > l.sys_sound.t);
+  CHECK(l.separate.b <= l.cards[1].frame.b);
+  CHECK(l.separate.t >= l.cards[1].frame.t);
 }

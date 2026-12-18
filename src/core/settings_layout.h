@@ -15,7 +15,7 @@ namespace javil {
 
 inline constexpr int kSettingsW = 444;
 // The window's height with every card open: the most it ever needs. Folded cards make it shorter (SettingsLayout::height).
-inline constexpr int kSettingsH = 1362;
+inline constexpr int kSettingsH = 1382;
 inline constexpr int kSettingsBorder = 2, kSettingsTitleBottom = 26;  // title strip is y 2..26
 inline constexpr int kFocusMargin = 4;                               // the focus outline paints 4 px outside a rect
 inline constexpr size_t kPickerLabelChars = 38;                      // longest app picker label
@@ -48,7 +48,7 @@ struct SettingsLayout {
   std::vector<RectI> fps;
   RectI bitrate_label, bitrate, bitrate_info;  // BITRATE and its slider, then the info line under the slider
   RectI drawing;  // [ ] DRAWING WHILE RECORDING, under the bitrate info line
-  RectI mic, app_sound, picker, sys_sound;
+  RectI mic, app_sound, picker, sys_sound, separate;
   RectI mic_device;           // the chosen microphone, under MICROPHONE
   RectI mic_test, mic_meter;  // "[ TEST ]" / "[ STOP ]" after MICROPHONE, then its level bar (or what went wrong)
   // CAMERA: [ ] WEBCAM and its device; RESOLUTION and [ TEST ]; ASPECT and SIZE radios; POSITION; show-me checkbox.

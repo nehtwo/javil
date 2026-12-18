@@ -44,6 +44,7 @@ std::vector<CtlRect> control_rects(const SettingsLayout& l, bool replay_custom, 
   one(kCtlAppSound, l.app_sound);
   one(kCtlPicker, l.picker);
   one(kCtlSysSound, l.sys_sound);
+  one(kCtlSeparateTracks, l.separate);
   one(kCtlCamera, l.camera);
   one(kCtlCameraDevice, l.camera_device);
   one(kCtlCameraRes, l.camera_res);

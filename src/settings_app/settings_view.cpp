@@ -127,6 +127,7 @@ std::vector<Placed> content_widgets(const SettingsView& v, const ViewMetrics& m)
   picker.focus = v.focus == kCtlPicker;
   picker.pressed = v.popup == PopupKind::App;
   check(kCtlSysSound, l.sys_sound, L"ALL SYSTEM SOUNDS", v.s.system_sound);
+  check(kCtlSeparateTracks, l.separate, L"SEPARATE TRACKS", v.s.separate_tracks);
   check(kCtlCamera, l.camera, L"WEBCAM", v.s.camera);
   drop(kCtlCameraDevice, l.camera_device, field_label(camera_choice_label(v.s), kCameraDeviceChars), PopupKind::Camera);
   drop(kCtlCameraRes, l.camera_res, camera_res_label(v.s.camera_w, v.s.camera_h), PopupKind::CameraRes);
@@ -458,6 +459,7 @@ RectI focus_rect(const SettingsView& v, int ctl) {
     case kCtlAppSound: return l.app_sound;
     case kCtlPicker: return l.picker;
     case kCtlSysSound: return l.sys_sound;
+    case kCtlSeparateTracks: return l.separate;
     case kCtlCamera: return l.camera;
     case kCtlCameraDevice: return l.camera_device;
     case kCtlCameraRes: return l.camera_res;
