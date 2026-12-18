@@ -246,7 +246,7 @@ std::vector<RectI> settings_controls(const SettingsLayout& l) {
   v.insert(v.end(), l.fps.begin(), l.fps.end());
   v.push_back(l.bitrate);
   v.push_back(l.drawing);
-  for (RectI r : {l.mic, l.mic_test, l.mic_device, l.app_sound, l.picker, l.sys_sound}) v.push_back(r);
+  for (RectI r : {l.mic, l.mic_test, l.mic_device, l.app_sound, l.picker, l.sys_sound, l.separate}) v.push_back(r);
   for (RectI r : {l.replay, l.replay_mic, l.replay_camera, l.replay_add, l.replay_refresh, l.replay_step_minus,
                   l.replay_step_plus, l.replay_list_body})
     v.push_back(r);

@@ -48,7 +48,14 @@ int64_t place_packet(int64_t stamped, int64_t expected, bool discontinuity) {
   return expected;  // jitter
 }
 
-AudioMixer::AudioMixer(int sources, int64_t start) : position_(start), queued_(size_t(std::max(sources, 0))) {}
+AudioMixer::AudioMixer(int sources, int64_t start) : position_(start), queued_(size_t(std::max(sources, 0))) {
+  for (size_t i = 0; i < queued_.size(); ++i) keys_.push_back(int(i));
+}
+
+void AudioMixer::set_stem_key(int slot, int key) {
+  std::lock_guard lock(mu_);
+  if (slot >= 0 && size_t(slot) < keys_.size()) keys_[size_t(slot)] = key;
+}
 
 void AudioMixer::push(int src, int64_t start_frame, const float* stereo, size_t frames) {
   std::lock_guard lock(mu_);
@@ -90,10 +97,13 @@ size_t AudioMixer::pull(int64_t up_to, std::vector<float>& out, const std::vecto
   for (size_t k = 0; k < stems.size(); ++k) {
     std::vector<float>& s = stem_out[k];
     s.assign(n * 2, 0.0f);
-    if (stems[k] < 0 || size_t(stems[k]) >= queued_.size()) continue;
-    const std::vector<float>& q = queued_[size_t(stems[k])];
-    const size_t take = std::min(q.size(), n * 2);
-    for (size_t i = 0; i < take; ++i) s[i] = std::clamp(q[i], -1.0f, 1.0f);
+    for (size_t src = 0; src < queued_.size(); ++src) {
+      if (keys_[src] != stems[k]) continue;
+      const std::vector<float>& q = queued_[src];
+      const size_t take = std::min(q.size(), n * 2);
+      for (size_t i = 0; i < take; ++i) s[i] += q[i];
+    }
+    for (float& v : s) v = std::clamp(v, -1.0f, 1.0f);
   }
   for (std::vector<float>& q : queued_) {
     const size_t take = std::min(q.size(), n * 2);

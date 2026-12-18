@@ -273,6 +273,14 @@ HRESULT Encoder::open(const Gpu& gpu, const EncoderTarget& target, Size src, Enc
       // Audio or video? Once, the same choice without audio tells.
       begin_retried = true;
       clean();
+      if (audio > 1) {  // with separate tracks the extra streams may be what the writer refused: the mix alone first
+        const HRESULT one = try_open(target, opt.gop_seconds, c, hardware, 1, refused);
+        if (SUCCEEDED(one)) {
+          audio = 1;
+          return one;
+        }
+        clean();
+      }
       const HRESULT without = try_open(target, opt.gop_seconds, c, hardware, 0, refused);
       if (SUCCEEDED(without)) {
         audio_refused_ = true;

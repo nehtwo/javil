@@ -230,6 +230,9 @@ bool idr_gaps(const Snapshot& s, std::vector<uint32_t>& gaps) {
   return true;
 }
 
+// Tone amplitude of track `t` of `n`: 0.1, 0.2, 0.4 for three, 0.05 * (t + 1) for more.
+double track_amplitude(int t, int n) { return n <= 3 ? 0.1 * double(1 << t) : 0.05 * double(t + 1); }
+
 // Audio for frame `f` of every track: one track silent (a single track), else a 440 Hz tone whose amplitude doubles with
 // the track (0.1, 0.2, 0.4), so each track is told apart by its level. A track past 1 starts `late_samples` late.
 HRESULT write_tracks(javil::video::Encoder& enc, uint32_t f, int audio_tracks, int64_t late_samples) {
@@ -240,7 +243,7 @@ HRESULT write_tracks(javil::video::Encoder& enc, uint32_t f, int audio_tracks, i
     if (t == 2 && first < late_samples) continue;  // no samples yet: its traf has a tfhd but no trun
     for (uint32_t i = 0; i < per; ++i) {
       const double ph = 6.283185307179586 * 440.0 * double(first + int64_t(i)) / double(kRate);
-      const float v = audio_tracks > 1 ? float(0.1 * double(1 << t) * std::sin(ph)) : 0.0f;
+      const float v = audio_tracks > 1 ? float(track_amplitude(t, audio_tracks) * std::sin(ph)) : 0.0f;
       buf[size_t(i) * 2] = buf[size_t(i) * 2 + 1] = v;
     }
     HR(enc.write_audio(size_t(t), first, buf));
@@ -871,14 +874,14 @@ HRESULT decode_traks(const std::wstring& path, const std::wstring& tmp, std::vec
 // end with the video (within two AAC frames of 1024 samples), i.e. each track got its own skip. The sink does not keep a
 // gap at a track's head, so the late third track holds 2 s less sound and ends `third_short` before the video.
 void check_track_order(const std::wstring& clip, const std::wstring& tmp, const char* label, LONGLONG video_end,
-                       LONGLONG third_short = 0) {
+                       LONGLONG third_short = 0, int n = 3) {
   std::vector<TrakInfo> t;
   const HRESULT hr = decode_traks(clip, tmp, t);
-  bool ok = SUCCEEDED(hr) && t.size() == 3;
-  const double want[3] = {0.1 / std::sqrt(2.0), 0.2 / std::sqrt(2.0), 0.4 / std::sqrt(2.0)};
+  bool ok = SUCCEEDED(hr) && t.size() == size_t(n);
   const LONGLONG slack = 2 * 1024LL * 10'000'000 / kRate;
-  for (size_t i = 0; ok && i < 3; ++i)
-    if (std::fabs(t[i].rms - want[i]) > 0.25 * want[i] || t[i].first > slack ||
+  for (size_t i = 0; ok && i < size_t(n); ++i)
+    if (const double want = track_amplitude(int(i), n) / std::sqrt(2.0);
+        std::fabs(t[i].rms - want) > 0.25 * want || t[i].first > slack ||
         (video_end > 0 && std::llabs(t[i].end - (video_end - (i == 2 ? third_short : 0))) > slack))
       ok = false;
   for (size_t i = 0; i < t.size(); ++i)
@@ -930,6 +933,66 @@ HRESULT check_three_tracks(Source& e, const std::wstring& dir) {
   ring->delete_all();
   ring.Reset();
   check(count_files(dir) == 0, "three tracks: directory empty afterwards");
+  return S_OK;
+}
+
+// Ten audio tracks (the most the separate-tracks setting makes: the mix, Mic, System and seven programs) through the
+// fragmented writer into the ring and the plain writer: ten sound traks in moov order, mix first, each with its own
+// tone and ending with the video.
+HRESULT check_ten_tracks(Source& e, const std::wstring& dir) {
+  ComPtr<RingStream> ring;
+  HR(javil::replay::create_ring_stream(dir, 20.0, 10.0, ~uint64_t(0), ring));
+  HR(run(e, ring.Get(), 8, 0, 10));
+  const Snapshot s = ring->begin_save();
+  check(s.audio_track_ids.size() == 10, "ring stream sees ten sound tracks");
+  const std::wstring out = dir + L"\\clip10.mp4";
+  const auto res = javil::replay::join(s, ~uint64_t(0), ~uint64_t(0), dir, out);
+  ring->end_save();
+  std::vector<StreamSpan> spans;
+  HRESULT hr = SUCCEEDED(res.hr) ? stream_spans(out, spans) : res.hr;
+  LONGLONG vend = 0;
+  for (const auto& sp : spans)
+    if (sp.video) vend = sp.end;
+  std::printf("ten audio tracks (fragmented): join hr=0x%08lx\n", static_cast<unsigned long>(hr));
+  check(SUCCEEDED(hr), "ten tracks: clip joined");
+  if (SUCCEEDED(hr)) check_track_order(out, dir + L"\\trak.mp4", "ten-track clip", vend, 0, 10);
+  DeleteFileW(out.c_str());
+  ring->delete_all();
+  ring.Reset();
+  check(count_files(dir) == 0, "ten tracks: directory empty afterwards");
+
+  const std::wstring path = dir + L"\\plain10.mp4";
+  {
+    javil::video::Encoder enc;
+    javil::video::EncoderTarget target;
+    target.path = path;
+    javil::video::EncoderOptions opt;
+    opt.allow_software = false;
+    bool stepped = false;
+    const javil::EncodeChoice want{{int(kW), int(kH)}, int(kFps), 15};
+    HR(enc.open(e.gpu, target, want.out, want, 10, opt, stepped));
+    check(enc.audio_streams().size() == 10 && !enc.audio_refused(), "plain encoder keeps ten audio tracks");
+    std::vector<ComPtr<ID3D11Texture2D>> pool;
+    HR(make_pool(e, enc.choice().out, 4, false, pool));
+    for (uint32_t f = 0; f < 5 * kFps; ++f) {
+      ComPtr<IMFMediaBuffer> buf;
+      HR(MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D), pool[f % pool.size()].Get(), 0, FALSE, &buf));
+      ComPtr<IMF2DBuffer> b2;
+      DWORD len = 0;
+      if (SUCCEEDED(buf.As(&b2))) b2->GetContiguousLength(&len);
+      buf->SetCurrentLength(len);
+      ComPtr<IMFSample> smp;
+      HR(MFCreateSample(&smp));
+      smp->AddBuffer(buf.Get());
+      smp->SetSampleTime(LONGLONG(f) * 10'000'000 / kFps);
+      smp->SetSampleDuration(10'000'000 / kFps);
+      HR(enc.writer()->WriteSample(0, smp.Get()));
+      HR(write_tracks(enc, f, 10, 0));
+    }
+    HR(enc.finalize());
+  }
+  check_track_order(path, dir + L"\\trak.mp4", "plain 10-track recording", 0, 0, 10);
+  DeleteFileW(path.c_str());
   return S_OK;
 }
 
@@ -1010,6 +1073,7 @@ HRESULT save_probe() {
   HR(failed_save(e, dir));
   HR(check_three_tracks(e, dir));
   HR(check_plain_order(e, dir));
+  HR(check_ten_tracks(e, dir));
   RemoveDirectoryW(dir.c_str());
   check(!exists(dir), "probe directory removed");
   return S_OK;

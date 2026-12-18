@@ -291,3 +291,28 @@ TEST(mix_pull_with_stems) {
   CHECK(out[0] == 0.25f && out[4] == 0.75f);
   CHECK(st[0][0] == 0.25f && st[1][4] == 0.0f && st[2][0] == 0.0f && st[2][4] == 0.5f);
 }
+
+TEST(mix_stem_sums_slots_with_one_key) {
+  // Two instances of one program: two free slots, both tagged with entry 0's key; they sum into one stem.
+  AudioMixer m(kAudioSlots); std::vector<float> a(20, 0.25f), b(20, 0.5f), c(20, 0.75f), out; std::vector<std::vector<float>> st;
+  m.set_stem_key(kAppSlot0 + 3, kAppSlot0);
+  m.set_stem_key(kAppSlot0 + 4, kAppSlot0);
+  m.push(kAppSlot0 + 3, 0, a.data(), 10); m.push(kAppSlot0 + 4, 0, b.data(), 10); m.push(kMicSlot, 0, c.data(), 10);
+  CHECK_EQ(m.pull(10, out, {kMicSlot, kAppSlot0}, st), 10u);
+  CHECK(st[0][0] == 0.75f);
+  CHECK(st[1][0] == 0.75f && st[1][19] == 0.75f);  // 0.25 + 0.5
+  CHECK(out[0] == 1.0f);                           // the mix is clamped
+  // The sum is clamped like the mix.
+  m.push(kAppSlot0 + 3, 10, c.data(), 10); m.push(kAppSlot0 + 4, 10, c.data(), 10);
+  CHECK_EQ(m.pull(20, out, {kAppSlot0}, st), 10u);
+  CHECK(st[0][0] == 1.0f);
+}
+TEST(mix_stem_without_live_slot_is_silence) {
+  AudioMixer m(kAudioSlots); std::vector<float> a(20, 0.25f), out; std::vector<std::vector<float>> st;
+  m.set_stem_key(kAppSlot0 + 2, kAppSlot0 + 1);  // a slot tagged for entry 1; entry 0 has nothing
+  m.push(kAppSlot0 + 2, 0, a.data(), 10);
+  CHECK_EQ(m.pull(10, out, {kAppSlot0, kAppSlot0 + 1}, st), 10u);
+  CHECK_EQ(st[0].size(), 20u);
+  CHECK(st[0][0] == 0.0f && st[0][19] == 0.0f);
+  CHECK(st[1][0] == 0.25f);
+}

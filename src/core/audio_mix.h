@@ -36,7 +36,9 @@ int64_t place_packet(int64_t stamped, int64_t expected, bool discontinuity);
 // Mixer slots: the microphone, all system sound, then one for each APPLICATION SOUND entry (up to 8, Settings'
 // kMaxAppExes).
 enum AudioSlot : int { kMicSlot, kSystemSlot, kAppSlot0, kAudioSlots = kAppSlot0 + 8 };
-// The mixer slot of each audio track after the mix, in file order (Mic, System, then the app entries). Empty when
+// The stem key of each audio track after the mix, in file order (Mic, System, then the app entries). A key is the
+// slot a source normally has (kMicSlot, kSystemSlot, kAppSlot0 + entry); program sources take any free app slot and
+// are tagged with their entry's key (set_stem_key), so a stem sums every slot tagged with its key. Empty when
 // `separate` is off or fewer than two tracks would result. `app_entries` is capped at 8.
 std::vector<int> stem_slots(bool separate, bool mic, bool system, bool app, size_t app_entries);
 
@@ -51,15 +53,18 @@ class AudioMixer {
   // Replaces `out` with the mixed frames [position(), up_to) and returns their count (0 when up_to <= position()).
   // Missing data is silence; the sum is clamped to [-1, 1].
   size_t pull(int64_t up_to, std::vector<float>& out);
-  // As above, and `stem_out[k]` gets slot `stems[k]`'s own frames for the same span (silence where missing, clamped),
-  // each the size of `out`.
+  // As above, and `stem_out[k]` gets the sum of the slots tagged with key `stems[k]` for the same span (silence
+  // where there is none, clamped), each the size of `out`.
   size_t pull(int64_t up_to, std::vector<float>& out, const std::vector<int>& stems,
               std::vector<std::vector<float>>& stem_out);
   int64_t position() const;
+  // Tags `slot` with stem key `key` (default: the slot's own number). Frames queued before the call are tagged too.
+  void set_stem_key(int slot, int key);
 
  private:
   mutable std::mutex mu_;
   int64_t position_;
+  std::vector<int> keys_;                   // per source: its stem key
   std::vector<std::vector<float>> queued_;  // per source: interleaved frames from position_ on
 };
 

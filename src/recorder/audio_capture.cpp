@@ -273,9 +273,13 @@ void AudioCapture::Impl::refresh_apps(bool is_late) {
       }
   for (const AppPick& pick : plan.open) {
     if (pick.entry >= kMaxAppExes) continue;
-    const int slot = kAppSlot0 + int(pick.entry);  // a program keeps its entry's slot (and so its track)
-    if (std::any_of(app_srcs.begin(), app_srcs.end(), [&](const auto& s) { return s->slot == slot && !s->finished; }))
-      continue;  // that slot's last source is still leaving: the next round
+    // Any free app slot: a program may have several sources (two instances), all on its entry's track.
+    int slot = -1;
+    for (int cand = kAppSlot0; cand < kAudioSlots && slot < 0; ++cand)
+      if (std::none_of(app_srcs.begin(), app_srcs.end(), [&](const auto& s) { return s->slot == cand && !s->finished; }))
+        slot = cand;
+    if (slot < 0) continue;  // every slot is taken: the next round
+    mixer.set_stem_key(slot, kAppSlot0 + int(pick.entry));  // the entry's track
     auto src = std::make_shared<Source>();
     src->kind = AudioSource::App;
     src->slot = slot;
