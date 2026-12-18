@@ -47,6 +47,7 @@ constexpr int kCutExtraSeconds = 5;           // the cut asks for this much more
 constexpr ULONGLONG kFirstFrameMs = 5000;     // no frame by then: the game cannot be captured
 constexpr ULONGLONG kWindowSearchMs = 10000;  // a closed window: look this long for the process's next one
 constexpr DWORD kPollMs = 250;
+constexpr ULONGLONG kPrimaryCheckMs = 2000;  // desktop: how often to check the main monitor is still the one recorded
 constexpr DWORD kOtherReplayMs = 5000;  // how long to wait for another replay process to let go of the buffer
 constexpr UINT kSendTimeoutMs = 2000;
 
@@ -334,12 +335,18 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
     const SaveJob job_base{ring.Get(), a.buffer, a.out, settings.save_dir, minutes, session.choice(),
                            sound ? settings_path() : std::wstring(), sound ? settings.sound_replay_saved : 0};
 
-    // Desktop: no game to wait for, so the first wait slot is left out (`first` maps a wait index to the game-mode one).
+    // Desktop: no game to wait for, so the first wait slot is left out (replay_wait_slot maps the result back).
     const HANDLE all_waits[] = {game, session.ended_event(), session.window_lost_event(), saver.done()};
     const DWORD first = game ? 0 : 1;
     const HANDLE* waits = all_waits + first;
     const DWORD wait_count = DWORD(std::size(all_waits)) - first;
     bool framed = false, save_asked = false;
+    ULONGLONG last_primary_check = GetTickCount64();
+    uint64_t recorded_monitor = 0;  // desktop: the monitor being recorded
+    if (a.desktop && !target.monitors.empty()) {
+      const std::vector<MonitorInfo> mons = enumerate_monitors(false);
+      if (target.monitors[0] < mons.size()) recorded_monitor = mons[target.monitors[0]].id;
+    }
     ULONGLONG lost_deadline = 0, last_search = 0;  // lost_deadline != 0: looking for the game's next window
     for (;;) {
       if (g_requests.stop) break;
@@ -347,17 +354,16 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
         g_requests.save = false;
         if (!saver.busy()) saver.start(job_base);  // pressed again while saving: ignored
       }
-      DWORD r = MsgWaitForMultipleObjectsEx(wait_count, waits, kPollMs, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-      const bool is_msg = r == WAIT_OBJECT_0 + wait_count;
-      if (r >= WAIT_OBJECT_0 && r < WAIT_OBJECT_0 + wait_count) r += first;  // as if the game's slot were there
-      if (r == WAIT_OBJECT_0) {  // the game exited
+      const DWORD r = MsgWaitForMultipleObjectsEx(wait_count, waits, kPollMs, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+      const int slot = replay_wait_slot(r - WAIT_OBJECT_0, game != nullptr);
+      if (slot == 0) {  // the game exited
         if (!a.link && !res.saved) {
           res.state = kReplayFailed;
           res.hr = E_ABORT;
         }
         break;
       }
-      if (r == WAIT_OBJECT_0 + 1) {  // a frame or sound write failed, or the disk ran low
+      if (slot == 1) {  // a frame or sound write failed, or the disk ran low
         res.state = (session.warnings() & DiskFull) ? kReplayDiskFull : kReplayFailed;
         res.hr = E_FAIL;
         break;
@@ -366,15 +372,15 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
       // minimised or hidden window is not closed: WGC just sends no frames, the last one repeats meanwhile, and the
       // capture resumes on the same window when it shows again (a game that hides its window for good and opens
       // another is not followed; the first frame of a minimised start counts against the 5 s below).
-      if (r == WAIT_OBJECT_0 + 2) {
+      if (slot == 2) {
         ResetEvent(session.window_lost_event());
         if (!lost_deadline) lost_deadline = GetTickCount64() + kWindowSearchMs;
       }
-      if (r == WAIT_OBJECT_0 + 3) {
+      if (slot == 3) {
         report(saver.take());
         if (!a.link) break;  // test: one save, then stop
       }
-      if (is_msg) {
+      if (slot == kReplayWaitMessage) {
         MSG msg;
         bool quit = false;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -409,10 +415,11 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
       if (lost_deadline && now - last_search >= kPollMs) {
         last_search = now;
         if (a.desktop) {  // the main monitor changed or went away: take the main monitor again
-          if (SUCCEEDED(session.retarget_primary())) {
+          const HRESULT rh = session.retarget_primary();
+          if (SUCCEEDED(rh)) {
             lost_deadline = 0;
-          } else if (now >= lost_deadline) {  // none came back (or at another size): the tray's failure rules apply
-            res.state = kReplayFailed;
+          } else if (rh == VideoSession::kResized || now >= lost_deadline) {  // not a failure: the tray restarts it
+            res.state = kReplayMonitorChanged;
             res.hr = E_FAIL;
             break;
           }
@@ -425,6 +432,17 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
             res.hr = E_FAIL;
             break;
           }
+        }
+      }
+      // Another monitor became the main one: no lost event for that, so look now and then.
+      if (a.desktop && !a.monitor && now - last_primary_check >= kPrimaryCheckMs) {
+        last_primary_check = now;
+        const std::vector<MonitorInfo> mons = enumerate_monitors(false);
+        const std::optional<size_t> p = primary_monitor(mons);
+        if (p && mons[*p].id != recorded_monitor) {
+          res.state = kReplayMonitorChanged;
+          res.hr = E_FAIL;
+          break;
         }
       }
       if (a.save_after >= 0 && !save_asked && double(now - started) >= a.save_after * 1000.0) {

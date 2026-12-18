@@ -602,3 +602,15 @@ TEST(a_failed_exit_of_the_old_mode_child_does_not_count) {
   c.on(ReplayState{kReplayFailed});
   CHECK(has(c.on(ReplayExited{}), SpawnReplay{0, true}));  // only one failure counted
 }
+
+TEST(desktop_monitor_change_respawns_without_counting_a_failure) {
+  auto c = desktop_running();
+  for (int i = 0; i < 3; ++i) {
+    c.on(ReplayState{kReplayMonitorChanged});
+    CHECK(has(c.on(ReplayExited{}), SpawnReplay{0, true}));
+    CHECK(!c.replay_blocked());
+  }
+  // failed_count_ is untouched: the first real failure after them still gets its respawn.
+  c.on(ReplayState{kReplayFailed}); CHECK(has(c.on(ReplayExited{}), SpawnReplay{0, true}));
+  c.on(ReplayState{kReplayFailed}); CHECK(!has(c.on(ReplayExited{}), SpawnReplay{0, true}));
+}

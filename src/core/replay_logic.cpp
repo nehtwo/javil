@@ -64,6 +64,13 @@ Settings replay_sound_settings(const Settings& s, bool desktop) {
   return out;
 }
 
+int replay_wait_slot(uint32_t signalled, bool has_game) {
+  const uint32_t first = has_game ? 0 : 1, count = uint32_t(kReplayWaitSlots) - first;
+  if (signalled < count) return int(signalled + first);
+  if (signalled == count) return kReplayWaitMessage;
+  return -1;
+}
+
 std::optional<ReplayArg> parse_replay_arg(std::wstring_view arg) {
   if (arg == L"desktop") return ReplayArg{true, 0};
   if (arg.empty() || arg.size() > 10) return std::nullopt;

@@ -62,9 +62,10 @@ class VideoSession {
   // old capture stays stopped and the last frame keeps repeating.
   HRESULT retarget(HWND hwnd);
   // Desktop replay only (start_replay with `desktop`): stops the monitor capture and starts a new one on the main
-  // monitor as it is now. Fails when there is none or its size is not the one the replay was made for; the old capture
-  // stays stopped and the last frame keeps repeating.
+  // monitor as it is now. Fails when there is none, or with kResized when its size is not the one the replay was made for;
+  // the old capture stays stopped and the last frame keeps repeating.
   HRESULT retarget_primary();
+  static constexpr HRESULT kResized = HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
   // Replay only: signalled (manual reset) when the captured window closes; retarget() resets it.
   HANDLE window_lost_event() const;
   // The current capture has delivered a frame.

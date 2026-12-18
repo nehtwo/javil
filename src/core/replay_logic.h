@@ -30,6 +30,13 @@ bool replay_save_space_ok(uint64_t buffer_free, uint64_t save_free, bool same_vo
 // DESKTOP: all system sound, no per-app sound. Both: the microphone only with replay_mic; the rest is copied.
 Settings replay_sound_settings(const Settings& s, bool desktop);
 
+// The replay loop waits on {game, ended, window lost, save done} (the game slot left out in desktop mode) and then on
+// the message queue. Maps what MsgWaitForMultipleObjectsEx returned (minus WAIT_OBJECT_0) to a slot of the full
+// four-slot list (0 game, 1 ended, 2 lost, 3 save done), kReplayWaitMessage for the queue, or -1 for anything else
+// (timeout, failure).
+inline constexpr int kReplayWaitSlots = 4, kReplayWaitMessage = kReplayWaitSlots;
+int replay_wait_slot(uint32_t signalled, bool has_game);
+
 // The argument after `--replay`: "desktop" (the main monitor, no game) or a game's process id (decimal, not 0).
 struct ReplayArg {
   bool desktop = false;

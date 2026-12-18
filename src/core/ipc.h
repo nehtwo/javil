@@ -62,6 +62,9 @@ inline constexpr uint32_t kReplayFailed = 5;       // any other failure (encoder
 // After a Stop: capture and encoding have stopped (a recording can start now); a running save still finishes and
 // sends kCopyReplaySaved before the process exits.
 inline constexpr uint32_t kReplayReleased = 6;
+// Desktop replay only, sent just before it exits: the main monitor changed (another one became main, or it was lost
+// or resized and none came back). Not a failure: the tray just starts a new replay.
+inline constexpr uint32_t kReplayMonitorChanged = 7;
 struct ReplayStateMsg {
   uint32_t state;
 };

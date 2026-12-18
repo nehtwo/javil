@@ -264,6 +264,10 @@ std::vector<TrayAction> TrayController::replay_state(uint32_t state) {
       tooltip_failure_ = true;
       break;
     }
+    case kReplayMonitorChanged:  // not a failure: it exits and try_start respawns it
+      last_state_ = state;
+      child_running_ = false;
+      break;
     case kReplayReleased:
       if (released_) return {};
       released_ = true;

@@ -282,7 +282,7 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
 HRESULT VideoSession::start_replay(const CaptureTarget& window, const Settings& settings, IMFByteStream* ring,
                                    int64_t qpc_start, const std::wstring& buffer_dir, Camera* camera, bool desktop) {
   Impl& s = *impl_;
-  if (!ring || (window.mode == CaptureMode::Window) == desktop || window.monitors.size() != (desktop ? 1u : 0u))
+  if (!ring || window.mode != (desktop ? CaptureMode::Screen : CaptureMode::Window) || window.monitors.size() != (desktop ? 1u : 0u))
     return E_INVALIDARG;
   s.replay = true;
   s.replay_desktop = desktop;
@@ -455,8 +455,9 @@ HRESULT VideoSession::retarget_primary() {
   const std::optional<size_t> p = primary_monitor(monitors);
   // The canvas and the encoder were made for the old size: a monitor of another size ends the replay (the tray starts
   // a new one at the new size).
-  if (!p || monitors[*p].bounds.w() != s.replay_rect.w() || monitors[*p].bounds.h() != s.replay_rect.h())
-    return E_INVALIDARG;
+  if (!p) return E_FAIL;
+  if (monitors[*p].bounds.w() != s.replay_rect.w() || monitors[*p].bounds.h() != s.replay_rect.h())
+    return kResized;
   auto next = std::make_unique<video::Capture>();
   const CaptureTarget t{CaptureMode::Screen, monitors[*p].bounds, 0, 0, {*p}};
   HRESULT hr = next->open(t, monitors);

@@ -141,3 +141,16 @@ TEST(replay_arg_parse) {
   CHECK(!parse_replay_arg(L"Desktop"));
   CHECK(!parse_replay_arg(L"desktop1"));
 }
+
+TEST(replay_wait_slot_maps_both_modes) {
+  // With a game: objects 0-3 are slots 0-3, the queue is 4.
+  for (uint32_t i = 0; i < 4; ++i) CHECK_EQ(replay_wait_slot(i, true), int(i));
+  CHECK_EQ(replay_wait_slot(4, true), kReplayWaitMessage);
+  CHECK_EQ(replay_wait_slot(5, true), -1);
+  // Desktop: objects 0-2 are slots 1-3, the queue (index 3) is still the message, never "save done".
+  for (uint32_t i = 0; i < 3; ++i) CHECK_EQ(replay_wait_slot(i, false), int(i + 1));
+  CHECK_EQ(replay_wait_slot(3, false), kReplayWaitMessage);
+  CHECK_EQ(replay_wait_slot(4, false), -1);
+  CHECK_EQ(replay_wait_slot(258, false), -1);  // WAIT_TIMEOUT
+  CHECK_EQ(replay_wait_slot(0xFFFFFFFFu, true), -1);  // WAIT_FAILED
+}
