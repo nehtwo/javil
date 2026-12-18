@@ -293,7 +293,7 @@ uint32_t start_failure_state(HRESULT hr, uint32_t warnings) {
 // Capture, encode and keep the ring until a stop; the buffer folder exists and is empty. Saves on request. Returns
 // with the session stopped, the save joined and reported, the writer abandoned and the ring's files deleted.
 void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const CaptureTarget& target, int minutes,
-                 uint64_t estimate, RunResult& res) {
+                 uint64_t estimate, uint64_t monitor_id, RunResult& res) {
   ComPtr<RingStream> ring;
   res.hr = replay::create_ring_stream(a.buffer, double(minutes) * 60.0 + kSlackSeconds, kPieceSeconds, 2 * estimate,
                                       ring);
@@ -342,11 +342,7 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
     const DWORD wait_count = DWORD(std::size(all_waits)) - first;
     bool framed = false, save_asked = false;
     ULONGLONG last_primary_check = GetTickCount64();
-    uint64_t recorded_monitor = 0;  // desktop: the monitor being recorded
-    if (a.desktop && !target.monitors.empty()) {
-      const std::vector<MonitorInfo> mons = enumerate_monitors(false);
-      if (target.monitors[0] < mons.size()) recorded_monitor = mons[target.monitors[0]].id;
-    }
+    uint64_t recorded_monitor = monitor_id;  // desktop: the monitor being recorded
     ULONGLONG lost_deadline = 0, last_search = 0;  // lost_deadline != 0: looking for the game's next window
     for (;;) {
       if (g_requests.stop) break;
@@ -418,6 +414,8 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
           const HRESULT rh = session.retarget_primary();
           if (SUCCEEDED(rh)) {
             lost_deadline = 0;
+            const std::vector<MonitorInfo> mons = enumerate_monitors(false);  // the new main monitor is the recorded one
+            if (const std::optional<size_t> p = primary_monitor(mons)) recorded_monitor = mons[*p].id;
           } else if (rh == VideoSession::kResized || now >= lost_deadline) {  // not a failure: the tray restarts it
             res.state = kReplayMonitorChanged;
             res.hr = E_FAIL;
@@ -504,6 +502,7 @@ RunResult run(const RunArgs& a) {
   // Anti-cheat safety: waiting on the process and nothing more.
   HANDLE game = nullptr;  // desktop: none
   CaptureTarget target{CaptureMode::Screen, {0, 0, 0, 0}, 0, 0, {}};
+  uint64_t monitor_id = 0;  // desktop: the id of the monitor captured
   if (a.desktop) {
     const std::vector<MonitorInfo> mons = enumerate_monitors(false);
     const std::optional<size_t> i = a.monitor ? (*a.monitor < mons.size() ? a.monitor : std::nullopt)
@@ -515,6 +514,7 @@ RunResult run(const RunArgs& a) {
     }
     target.rect = mons[*i].bounds;
     target.monitors = {*i};
+    monitor_id = mons[*i].id;
   } else {
     game = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, a.pid);
     if (!game) {
@@ -554,7 +554,7 @@ RunResult run(const RunArgs& a) {
     res.state = kReplayFailed;
   } else {
     // Media Foundation stays up until the ring and the joiner's objects are released.
-    keep_replay(a, settings, game, target, minutes, estimate, res);
+    keep_replay(a, settings, game, target, minutes, estimate, monitor_id, res);
     MFShutdown();
   }
   empty_buffer(a.buffer);  // crash-proofing aside, the ring has deleted its files already
