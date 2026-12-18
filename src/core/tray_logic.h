@@ -216,6 +216,10 @@ class TrayController {
  public:
   std::vector<TrayAction> on(const TrayEvent& e);
   bool recorder_running() const { return recorder_running_; }
+  // Replay is on but a block (no GPU encoder, cant capture, disk full, repeated failures) keeps it from starting.
+  bool replay_blocked() const {
+    return replay_on_ && (nogpu_blocked_ || cant_blocked_ || disk_blocked_ || failed_count_ >= 2);
+  }
   bool recording() const { return recording_; }
   bool replay_child() const { return child_; }  // a replay process exists (also while it stops)
   bool save_in_flight() const { return save_in_flight_; }

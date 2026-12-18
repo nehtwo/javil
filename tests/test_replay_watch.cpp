@@ -95,6 +95,8 @@ TEST(replay_watch_notification_copy) {
   CHECK(no_replay_body(true, true) == L"Nothing is buffered yet.");
   CHECK(no_replay_body(true, false, true) == L"Instant replay is starting.");
   CHECK(no_replay_body(false, false, true) == no_replay_body(false));
+  CHECK(no_replay_body(true, false, true, true) == L"Instant replay stopped. Change a setting or restart javil to try again.");
+  CHECK(no_replay_body(true, false, false, true) == no_replay_body(true));
   CHECK(replay_failed_title(RecorderFailed | DiskFull) == L"NOT ENOUGH DISK SPACE");
   CHECK(replay_failed_title(RecorderFailed | WriteFailed) == L"REPLAY NOT SAVED");
   CHECK(replay_failed_title(RecorderFailed | SaveFailed) == L"REPLAY NOT SAVED");

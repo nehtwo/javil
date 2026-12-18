@@ -574,3 +574,31 @@ TEST(desktop_replay_failure_respawns_once) {
   c.on(ReplayState{kReplayFailed}); CHECK(has(c.on(ReplayExited{}), SpawnReplay{0, true}));
   c.on(ReplayState{kReplayFailed}); CHECK(!has(c.on(ReplayExited{}), SpawnReplay{0, true}));
 }
+TEST(desktop_blocked_by_disk_full_starts_after_a_settings_save) {
+  auto c = desktop_running();
+  c.on(ReplayState{kReplayDiskFull}); c.on(ReplayExited{});
+  CHECK(c.replay_blocked());
+  CHECK(has(c.on(ReplaySettingsReloaded{true}), SpawnReplay{0, true}));
+  CHECK(!c.replay_blocked());
+}
+TEST(desktop_blocked_by_failures_starts_after_off_and_on) {
+  auto c = desktop_running();
+  c.on(ReplayState{kReplayFailed}); c.on(ReplayExited{});
+  c.on(ReplayState{kReplayFailed}); c.on(ReplayExited{});
+  CHECK(c.replay_blocked());
+  c.on(ReplaySettingChanged{false, true});
+  CHECK(has(c.on(ReplaySettingChanged{true, true}), SpawnReplay{0, true}));
+}
+TEST(games_blocks_are_not_cleared_by_a_settings_save) {
+  auto c = replay_running();
+  c.on(ReplayState{kReplayDiskFull}); c.on(ReplayExited{});
+  CHECK(!has(c.on(ReplaySettingsReloaded{false}), SpawnReplay{100, false}));
+}
+TEST(a_failed_exit_of_the_old_mode_child_does_not_count) {
+  auto c = replay_running();
+  c.on(ReplaySettingsReloaded{true});  // stopping the game child
+  c.on(ReplayState{kReplayFailed});
+  CHECK(has(c.on(ReplayExited{}), SpawnReplay{0, true}));
+  c.on(ReplayState{kReplayFailed});
+  CHECK(has(c.on(ReplayExited{}), SpawnReplay{0, true}));  // only one failure counted
+}

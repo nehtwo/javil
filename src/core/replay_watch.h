@@ -78,7 +78,8 @@ uint64_t replay_save_limit_ms(int replay_minutes, uint64_t estimate_bytes);
 
 std::wstring replay_saved_title();  // REPLAY SAVED
 std::wstring no_replay_title();     // NO REPLAY RUNNING
-std::wstring no_replay_body(bool replay_on, bool nothing_buffered = false, bool desktop = false);
+std::wstring no_replay_body(bool replay_on, bool nothing_buffered = false, bool desktop = false,
+                           bool blocked = false);
 // A failed save: DiskFull -> NOT ENOUGH DISK SPACE, else REPLAY NOT SAVED.
 std::wstring replay_failed_title(uint32_t warnings);
 std::wstring replay_failed_body(uint32_t warnings);

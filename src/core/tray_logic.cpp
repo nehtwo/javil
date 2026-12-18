@@ -128,6 +128,7 @@ std::vector<TrayAction> TrayController::on(const TrayEvent& e) {
       return out;
     }
     nogpu_blocked_ = false;
+    if (desktop_) cant_blocked_ = disk_blocked_ = false, failed_count_ = 0;  // a new try
     if (child_ && child_desktop_ != desktop_) return stop_child();  // ReplayExited starts it in the new mode
     return try_start();  // with a child still on its way out, ReplayExited starts again
   }
@@ -135,6 +136,7 @@ std::vector<TrayAction> TrayController::on(const TrayEvent& e) {
   if (auto* p = std::get_if<ReplaySettingsReloaded>(&e)) {
     set_desktop(p->desktop);
     nogpu_blocked_ = false;
+    if (desktop_) cant_blocked_ = disk_blocked_ = false, failed_count_ = 0;  // a Settings save is a new try
     if (!replay_on_) return {};
     if (!child_) return try_start();
     return stop_child();  // ReplayExited starts it again
@@ -318,15 +320,16 @@ std::vector<TrayAction> TrayController::replay_exited() {
   if (save_in_flight_) out.push_back(NotifyReplayFailed{RecorderFailed});  // it ended without a word on the save
   uint32_t state = last_state_;
   if (!state && !stopping_) state = kReplayFailed;  // an unexpected exit with no word
-  if (state == kReplayCantCapture) {
+  const bool stale = child_desktop_ != desktop_;  // started in the old mode: its failures don't count in the new one
+  if (state == kReplayCantCapture && !stale) {
     cant_blocked_ = true;
     cant_pid_ = child_pid_;
   } else if (state == kReplayNoGpu) {
     nogpu_blocked_ = true;
-  } else if (state == kReplayDiskFull) {
+  } else if (state == kReplayDiskFull && !stale) {
     disk_blocked_ = true;
     disk_pid_ = child_pid_;
-  } else if (state == kReplayFailed) {
+  } else if (state == kReplayFailed && !stale) {
     ++failed_count_;
     if (last_state_ == 0) {
       set_tooltip(out, L"REPLAY OFF");
