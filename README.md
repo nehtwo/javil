@@ -78,7 +78,9 @@ side by side.
 
 ## Requirements
 
-- Windows 11. Per-app audio capture needs it. On older Windows, javil shows one message and exits.
+- Windows 10 version 2004 or later (22H2 is the latest), or Windows 11. On older Windows, javil shows one message
+  and exits. On Windows 10, Windows draws a yellow border around what is being recorded; it is on the screen only,
+  never in the recording.
 - A GPU with a hardware H.264 encoder is recommended. Without one, javil uses the Windows software encoder, which
   works and uses more CPU.
 
