@@ -95,6 +95,9 @@ struct ReplaySettingChanged {  // the replay switch changed
   bool desktop = false;  // DESKTOP mode: no game is needed
   bool operator==(const ReplaySettingChanged&) const = default;
 };
+struct DesktopRetry {  // the screen may be capturable again (display change, unlock, a timer): clears a desktop cant-capture block
+  bool operator==(const DesktopRetry&) const = default;
+};
 struct ReplaySaveTimeout {  // a save outlived replay_save_limit_ms
   bool operator==(const ReplaySaveTimeout&) const = default;
 };
@@ -111,7 +114,7 @@ using TrayEvent = std::variant<CaptureHotkey, StopHotkey, DrawHotkey, TrayLeftCl
                                OpenSettingsRequest, StartupIntro, RecorderHello, RecordingStarted, RecorderResult,
                                RecorderExited, SettingsExited, GameFront, GameExited, GameLeftFront, SaveReplayHotkey, ReplayHello, ReplayState,
                                ReplaySaved, ReplayExited, ReplayStopTimeout, GifExited, ReplaySettingChanged,
-                               ReplaySettingsReloaded, ReplaySaveTimeout>;
+                               ReplaySettingsReloaded, ReplaySaveTimeout, DesktopRetry>;
 
 // Actions the tray process carries out.
 struct SpawnRecorder {
@@ -220,6 +223,8 @@ class TrayController {
   bool replay_blocked() const {
     return replay_on_ && (nogpu_blocked_ || cant_blocked_ || disk_blocked_ || failed_count_ >= 2);
   }
+  // DESKTOP replay is on and blocked because the main monitor could not be captured (the tray retries it).
+  bool desktop_cant_blocked() const { return replay_on_ && desktop_ && cant_blocked_; }
   bool recording() const { return recording_; }
   bool replay_child() const { return child_; }  // a replay process exists (also while it stops)
   bool save_in_flight() const { return save_in_flight_; }

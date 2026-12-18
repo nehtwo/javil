@@ -133,6 +133,11 @@ std::vector<TrayAction> TrayController::on(const TrayEvent& e) {
     return try_start();  // with a child still on its way out, ReplayExited starts again
   }
   if (std::holds_alternative<ReplaySaveTimeout>(e)) return save_timeout();
+  if (std::holds_alternative<DesktopRetry>(e)) {  // only the cant-capture block, only in DESKTOP mode
+    if (!desktop_cant_blocked()) return {};
+    cant_blocked_ = false;
+    return try_start();
+  }
   if (auto* p = std::get_if<ReplaySettingsReloaded>(&e)) {
     set_desktop(p->desktop);
     nogpu_blocked_ = false;

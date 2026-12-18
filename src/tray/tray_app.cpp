@@ -2,6 +2,7 @@
 
 #include <imm.h>
 #include <shellapi.h>
+#include <wtsapi32.h>
 #include <windowsx.h>
 
 #include <array>
@@ -41,7 +42,9 @@ constexpr int kScratchHotkeyId = 0x100;
 constexpr UINT_PTR kPollTimerId = 1;
 constexpr UINT_PTR kReplayStopTimerId = 2;
 constexpr UINT_PTR kReplaySaveTimerId = 3;  // a save's time limit (quit_wait_ms with a save in flight)
+constexpr UINT_PTR kDesktopRetryTimerId = 4;  // retries a desktop replay that could not capture the main monitor
 constexpr UINT kPollMs = 3000;
+constexpr UINT kDesktopRetryMs = 60000;
 constexpr UINT kReplayStopMs = 3000;
 // The kTrayClass window is message-only, and message-only windows never get broadcasts such as TaskbarCreated,
 // so a never-shown top-level window owns the notify icon and the menu.
@@ -91,6 +94,7 @@ struct Tray {
   std::wstring game_path;             // its exe, checked against the lists on reload
   bool game_in_library = false;       // it lay under a library folder when it was tracked
   bool polling = false;               // the poll timer is set
+  bool retrying = false;              // the desktop retry timer is set
   FrontEdge front;
   GameRules rules;
   bool rules_built = false;
@@ -409,6 +413,18 @@ std::optional<TrayEvent> apply(Tray& t, const TrayAction& a) {
       a);
 }
 
+// The retry timer runs only while the controller reports a desktop cant-capture block.
+void sync_retry_timer(Tray& t) {
+  const bool want = t.ctl.desktop_cant_blocked();
+  if (want == t.retrying) return;
+  if (want) {
+    t.retrying = SetTimer(t.msg_wnd, kDesktopRetryTimerId, kDesktopRetryMs, nullptr) != 0;
+  } else {
+    KillTimer(t.msg_wnd, kDesktopRetryTimerId);
+    t.retrying = false;
+  }
+}
+
 void feed(Tray& t, const TrayEvent& e) {
   if (std::holds_alternative<RecorderExited>(e)) t.recorder_wnd = nullptr;
   std::vector<TrayEvent> follow_ups;
@@ -416,6 +432,7 @@ void feed(Tray& t, const TrayEvent& e) {
     if (auto next = apply(t, a)) follow_ups.push_back(*next);
   }
   for (const TrayEvent& next : follow_ups) feed(t, next);
+  sync_retry_timer(t);
 }
 
 void rebuild_rules(Tray& t) {
@@ -693,6 +710,8 @@ LRESULT CALLBACK msg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
       if (wp == kPollTimerId) {
         poll_game(*t);
+      } else if (wp == kDesktopRetryTimerId) {
+        feed(*t, DesktopRetry{});
       } else if (wp == kReplayStopTimerId) {
         KillTimer(hwnd, kReplayStopTimerId);  // one shot
         feed(*t, ReplayStopTimeout{});
@@ -715,7 +734,7 @@ LRESULT CALLBACK msg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-// kShellClass (hidden top-level): only TaskbarCreated and the notify icon's callback.
+// kShellClass (hidden top-level): TaskbarCreated, the notify icon's callback, and the broadcasts a desktop replay retries on.
 LRESULT CALLBACK shell_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   Tray* t = g_tray;
   if (!t) return DefWindowProcW(hwnd, msg, wp, lp);
@@ -724,6 +743,12 @@ LRESULT CALLBACK shell_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return 0;
   }
   switch (msg) {
+    case WM_DISPLAYCHANGE:  // top-level windows only: a monitor came or went, or the screen woke
+      feed(*t, DesktopRetry{});
+      return 0;
+    case WM_WTSSESSION_CHANGE:
+      if (wp == WTS_SESSION_UNLOCK) feed(*t, DesktopRetry{});
+      return 0;
     case WM_TRAY_CALLBACK:
       switch (LOWORD(lp)) {  // NOTIFYICON_VERSION_4: event in LOWORD(lParam), anchor point in wParam
         case NIN_SELECT:
@@ -754,6 +779,7 @@ bool create_windows(Tray& t) {
   t.msg_wnd = CreateWindowExW(0, kTrayClass, L"javil", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, t.inst, nullptr);
   t.shell_wnd =
       CreateWindowExW(WS_EX_TOOLWINDOW, kShellClass, L"javil", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, t.inst, nullptr);
+  if (t.shell_wnd) WTSRegisterSessionNotification(t.shell_wnd, NOTIFY_FOR_THIS_SESSION);  // unlock retries a desktop replay
   return t.msg_wnd && t.shell_wnd;
 }
 
@@ -895,6 +921,8 @@ int run_tray(bool autostart) {
     code = message_loop(t);
 
     set_polling(t, false);
+    if (t.shell_wnd) WTSUnRegisterSessionNotification(t.shell_wnd);
+    KillTimer(t.msg_wnd, kDesktopRetryTimerId);
     KillTimer(t.msg_wnd, kReplayStopTimerId);
     KillTimer(t.msg_wnd, kReplaySaveTimerId);
     NOTIFYICONDATAW nid = icon_data(t);

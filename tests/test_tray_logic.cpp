@@ -614,3 +614,48 @@ TEST(desktop_monitor_change_respawns_without_counting_a_failure) {
   c.on(ReplayState{kReplayFailed}); CHECK(has(c.on(ReplayExited{}), SpawnReplay{0, true}));
   c.on(ReplayState{kReplayFailed}); CHECK(!has(c.on(ReplayExited{}), SpawnReplay{0, true}));
 }
+
+// A desktop CantCapture block (no main monitor yet, locked screen) clears on a retry event.
+TEST(desktop_cant_capture_block_clears_on_a_retry) {
+  auto c = desktop_running();
+  c.on(ReplayState{kReplayCantCapture});
+  c.on(ReplayExited{});
+  CHECK(c.replay_blocked());
+  CHECK(c.desktop_cant_blocked());
+  CHECK(c.on(DesktopRetry{}) == std::vector<TrayAction>{SpawnReplay{0, true}});
+  CHECK(!c.replay_blocked());
+  CHECK(!c.desktop_cant_blocked());
+}
+TEST(desktop_retry_leaves_the_other_blocks) {
+  auto c = desktop_running();
+  c.on(ReplayState{kReplayDiskFull}); c.on(ReplayExited{});
+  CHECK(!c.desktop_cant_blocked());
+  CHECK(c.on(DesktopRetry{}).empty());
+  CHECK(c.replay_blocked());
+  auto n = desktop_running();
+  n.on(ReplayState{kReplayNoGpu}); n.on(ReplayExited{});
+  CHECK(n.on(DesktopRetry{}).empty());
+  CHECK(n.replay_blocked());
+  auto f = desktop_running();
+  f.on(ReplayState{kReplayFailed}); f.on(ReplayExited{});
+  f.on(ReplayState{kReplayFailed}); f.on(ReplayExited{});
+  CHECK(f.on(DesktopRetry{}).empty());
+  CHECK(f.replay_blocked());
+}
+TEST(desktop_retry_does_nothing_in_games_mode_or_when_unblocked) {
+  auto c = replay_running();
+  c.on(ReplayState{kReplayCantCapture}); c.on(ReplayExited{});
+  CHECK(!c.desktop_cant_blocked());
+  CHECK(c.on(DesktopRetry{}).empty());
+  CHECK(c.replay_blocked());  // GAMES: only a new focus clears it
+  auto d = desktop_running();
+  CHECK(d.on(DesktopRetry{}).empty());  // running, not blocked
+}
+TEST(desktop_retry_with_a_recording_waits_for_it) {
+  auto c = desktop_running();
+  c.on(ReplayState{kReplayCantCapture});
+  c.on(ReplayExited{});
+  c.on(CaptureHotkey{HotkeyAction::Region});  // child already gone: the recorder starts
+  CHECK(c.on(DesktopRetry{}).empty());        // not started while recording; the block is cleared
+  CHECK(has(c.on(RecorderExited{}), SpawnReplay{0, true}));
+}
