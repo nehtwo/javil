@@ -21,7 +21,8 @@ int run_gif();
 // --record-gif (testing): records `rect` (virtual-desktop px) as a GIF for `seconds` (or until it stops by itself) and
 // writes it at quality q, without the editor. Returns `saved=<path> frames=<n> ...` or `failed...`. COM (STA) is the
 // caller's.
-std::wstring record_gif_file(const std::wstring& path, RectI rect, double seconds, GifQuality q);
+std::wstring record_gif_file(const std::wstring& path, RectI rect, double seconds, GifQuality q,
+                             const std::wstring& settings_ini = {});
 
 // With `gif`, the GIF editor over a made-up recording.
 bool render_shot_png(const std::wstring& path, ThemeId theme, float scale, const std::wstring& tool, bool gif = false);

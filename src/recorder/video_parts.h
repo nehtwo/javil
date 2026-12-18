@@ -191,11 +191,12 @@ class Encoder {
   // (is_encoder_capability_error), the same choice is retried at align16_down of its size, then the choice steps
   // down (next_step_down from `src`); any other hardware failure goes straight to the software encoder at `want`,
   // which steps down on any failure. `stepped` is set when the result is a step down from `want` (an aligned `want`
-  // is not one). With `audio_tracks` (0 = no sound; track 0 is the mix), every
-  // writer also gets that many AAC streams (48 kHz stereo, 192 kbps, fed 16-bit PCM). If the writer refuses any of those streams, the
-  // same choice is opened again without it and audio stays off (audio_refused()). The first time BeginWriting fails
-  // with audio on, the same choice is also tried once without audio: if that works, audio was the cause
-  // (audio_refused()); if not, stepping down goes on with audio. A fragmented stream cannot be rewound: once a
+  // is not one). With `audio_tracks` (0 = no sound; track 0 is the mix), every writer also gets that many AAC
+  // streams (48 kHz stereo, 192 kbps, fed 16-bit PCM). If the writer refuses any of those streams, the same choice
+  // is opened again with the mix alone (when there were more tracks; audio_streams() then has one entry and the
+  // sound is kept), and if that is refused too, without sound: audio stays off (audio_refused()). The first time
+  // BeginWriting fails with audio on, the same choice is also tried once without audio: if that works, audio was the
+  // cause (audio_refused()); if not, stepping down goes on with audio. A fragmented stream cannot be rewound: once a
   // refused writer has put bytes into it, the choices that follow fail with MF_E_INVALIDREQUEST.
   HRESULT open(const Gpu& gpu, const EncoderTarget& target, Size src, EncodeChoice want, int audio_tracks,
                const EncoderOptions& opt, bool& stepped);

@@ -1320,7 +1320,8 @@ int run_editor(bool gif) {
 int run_shot() { return run_editor(false); }
 int run_gif() { return run_editor(true); }
 
-std::wstring record_gif_file(const std::wstring& path, RectI rect, double seconds, GifQuality q) {
+std::wstring record_gif_file(const std::wstring& path, RectI rect, double seconds, GifQuality q,
+                             const std::wstring& settings_ini) {
   const RectI r = even_rect(rect);
   const std::vector<MonitorInfo> mons = enumerate_monitors(false);
   const CaptureTarget target{CaptureMode::Region, r, 0, 0, monitors_touching(r, mons)};
@@ -1329,7 +1330,7 @@ std::wstring record_gif_file(const std::wstring& path, RectI rect, double second
                               nullptr);
   GifClip clip;
   GifRecorder rec;
-  const HRESULT hr = rec.start(target, load_settings(settings_path()).theme, clip, sink, kMsgGifDone);
+  const HRESULT hr = rec.start(target, load_settings(settings_ini.empty() ? settings_path() : settings_ini).theme, clip, sink, kMsgGifDone);
   if (FAILED(hr)) {
     if (sink) DestroyWindow(sink);
     wchar_t buf[64];

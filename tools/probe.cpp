@@ -1,4 +1,5 @@
-// javil_probe <file>: one line `video=<W>x<H> fps=<n> duration_ms=<d> audio=<0|1> channels=<c> rate=<r> audio_tracks=<n>`.
+// javil_probe <file>: one line `video=<W>x<H> fps=<n> duration_ms=<d> audio=<0|1> channels=<c> rate=<r>
+// audio_tracks=<n>`.
 // javil_probe <file> --frame <ms> <png>: also saves the decoded frame at <ms> as a PNG (for checking a recording).
 // javil_probe <file> --audio-rms [bucket_ms]: also decodes the sound and prints `audio_first_ms=.. audio_end_ms=..
 // video_end_ms=.. audio_frames=..`, then `rms <start_ms> <value>` per bucket (default 1000 ms).
@@ -285,8 +286,8 @@ int run(int argc, wchar_t** argv) {
     return 1;
   }
   reader.Reset();
-  std::printf("video=%ux%u fps=%u duration_ms=%lld audio=%d channels=%u rate=%u audio_tracks=%d\n", info.w, info.h, info.fps,
-              info.duration_ms, info.audio ? 1 : 0, info.channels, info.rate, info.audio_tracks);
+  std::printf("video=%ux%u fps=%u duration_ms=%lld audio=%d channels=%u rate=%u audio_tracks=%d\n", info.w, info.h,
+              info.fps, info.duration_ms, info.audio ? 1 : 0, info.channels, info.rate, info.audio_tracks);
   if (rms) {
     if (!info.audio) {
       std::fwprintf(stderr, L"no audio stream in %ls\n", argv[1]);

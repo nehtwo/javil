@@ -102,9 +102,11 @@ int run_render_shot(int argc, wchar_t** argv) {
 }
 
 bool write_line(const wchar_t* path, const std::wstring& line);
+std::wstring full_path(const wchar_t* arg);
+std::wstring settings_ini(int argc, wchar_t** argv);
 
 // Headless GIF recording (testing and diagnostics): --record-gif <out.gif> --target rect:<l>,<t>,<r>,<b>
-// --seconds <n> [--low]. Prints `saved=<path> frames=<n> written=<n> out=<W>x<H> fps=<n> ...` and exits 0, or
+// --seconds <n> [--low] [--settings <ini>]. Prints `saved=<path> frames=<n> written=<n> out=<W>x<H> fps=<n> ...` and exits 0, or
 // `failed...` and exits 3.
 int run_record_gif(int argc, wchar_t** argv) {
   const wchar_t* out = arg_value(argc, argv, L"--record-gif");
@@ -116,7 +118,8 @@ int run_record_gif(int argc, wchar_t** argv) {
   if (!spec || spec->kind != TargetSpec::Kind::Rect || !(seconds > 0 && seconds <= 60)) return 1;
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
   const std::wstring line = record_gif_file(out, spec->rect, seconds,
-                                            has_arg(argc, argv, L"--low") ? GifQuality::Low : GifQuality::High);
+                                            has_arg(argc, argv, L"--low") ? GifQuality::Low : GifQuality::High,
+                                            settings_ini(argc, argv));
   CoUninitialize();
   write_line(nullptr, line + L"\n");
   return line.rfind(L"saved=", 0) == 0 ? 0 : 3;
@@ -200,8 +203,11 @@ std::optional<CaptureTarget> target_from_spec(CaptureMode mode, const TargetSpec
 }
 
 // Headless recording (testing and diagnostics): --record <mode> --target <spec> --seconds <n> --out <file>
-// [--fps <n>] [--res <original|2160|1440|1080|720|480>] [--quality <standard|high|max>] [--bitrate <mbps>] [--software] [--mic] [--system]
-// [--app <exe>] [--app-pid <pid>]. Settings come from settings.ini; --fps, --res and --quality override them for this
+// [--fps <n>] [--res <original|2160|1440|1080|720|480>] [--quality <standard|high|max>] [--bitrate <mbps>]
+// [--software] [--mic] [--system]
+// [--app <exe>] [--app-pid <pid>] [--settings <ini>]. Settings come from settings.ini, or from the file given with
+// --settings (read only; a missing or empty file means the defaults, which is how tests avoid the user's own sound
+// settings); --fps, --res and --quality override them for this
 // run only, --software sets the CPU encoder, and so do the audio flags: when any of --mic, --system, --app, --app-pid
 // is given, exactly those sources are on (--app-pid stands in for the picked window's process). Prints
 // `saved=<path> out=<W>x<H> fps=<n> warnings=<hex> audio=<0|1> encoder=<gpu|cpu>` to the parent's console and exits 0 once the file is saved. A start that fails prints `failed hr=<hex> warnings=<hex>` and
@@ -215,7 +221,7 @@ int run_record_headless(int argc, wchar_t** argv) {
   const auto spec = parse_target_spec(spec_arg);
   const double seconds = std::wcstod(seconds_arg, nullptr);
   if (!spec || !(seconds > 0 && seconds <= 24 * 3600)) return 1;
-  Settings settings = load_settings(settings_path());
+  Settings settings = load_settings(settings_ini(argc, argv));
   if (const wchar_t* fps = arg_value(argc, argv, L"--fps")) {
     settings.fps = int(std::wcstol(fps, nullptr, 10));
     if (settings.fps < 1 || settings.fps > 240) return 1;
@@ -332,10 +338,16 @@ std::wstring full_path(const wchar_t* arg) {
   return n == 0 || n >= std::size(full) ? std::wstring() : std::wstring(full, n);
 }
 
+// The settings file of a headless run: the --settings argument, else the user's settings.ini.
+std::wstring settings_ini(int argc, wchar_t** argv) {
+  const wchar_t* p = arg_value(argc, argv, L"--settings");
+  return p ? full_path(p) : settings_path();
+}
+
 // Headless instant replay (testing): --replay-test --pid <pid> --minutes <n> --buffer <dir> --save-after <s>
-// --out <file>. Captures the process's window into a buffer in <dir> (never the tray's), saves the last <n> minutes to
-// <file> after <s> seconds and stops. Settings come from settings.ini (never written). Prints `saved=<path> ms=<n>
-// bytes=<n>` and exits 0, or `failed state=<n> hr=<hex>` and exits 3.
+// --out <file> [--settings <ini>]. Captures the process's window into a buffer in <dir> (never the tray's), saves
+// the last <n> minutes to <file> after <s> seconds and stops. Settings come from settings.ini or the --settings file
+// (never written). Prints `saved=<path> ms=<n> bytes=<n>` and exits 0, or `failed state=<n> hr=<hex>` and exits 3.
 int run_replay_headless(int argc, wchar_t** argv) {
   const wchar_t* pid_arg = arg_value(argc, argv, L"--pid");
   const wchar_t* minutes_arg = arg_value(argc, argv, L"--minutes");
@@ -349,6 +361,7 @@ int run_replay_headless(int argc, wchar_t** argv) {
   a.save_after = std::wcstod(save_arg, nullptr);
   a.buffer = full_path(buffer_arg);
   a.out = full_path(out_arg);
+  a.settings = settings_ini(argc, argv);
   if (a.pid == 0 || a.minutes < 1 || a.minutes > 60 || !(a.save_after >= 0 && a.save_after <= 4 * 3600) ||
       a.buffer.empty() || a.out.empty())
     return 1;

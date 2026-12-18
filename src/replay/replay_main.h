@@ -20,6 +20,7 @@ struct ReplayTestArgs {
   std::wstring buffer;
   double save_after = 0;  // seconds
   std::wstring out;
+  std::wstring settings;  // the settings file to read; empty: settings.ini
 };
 // Returns `saved=<path> ms=<n> bytes=<n>` (rc 0) or `failed state=<n> hr=<hex>` (rc 3): state is a kReplay* value,
 // or 0 when the replay ran and the save itself failed.

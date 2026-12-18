@@ -268,6 +268,7 @@ struct RunArgs {
   int minutes = 0;          // 0: Settings' replay_minutes
   std::wstring buffer;      // the buffer folder
   std::wstring out;         // test: the clip's path; empty: the save folder
+  std::wstring settings;    // test: the settings file to read; empty: settings.ini
   double save_after = -1;   // test: save after this many seconds, then stop (< 0: only on WM_JAVIL_SAVE_REPLAY)
   TrayLink* link = nullptr;  // null in test mode
 };
@@ -440,7 +441,7 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
 // Everything but COM and the tray link: settings, the game, the window, the buffer, the run, and the buffer gone.
 RunResult run(const RunArgs& a) {
   RunResult res;
-  const Settings settings = load_settings(settings_path());  // read only
+  const Settings settings = load_settings(a.settings.empty() ? settings_path() : a.settings);  // read only
   const int minutes = clamp_replay_minutes(a.minutes > 0 ? a.minutes : settings.replay_minutes);
   if (!media_foundation_present()) {
     res.state = kReplayFailed;
@@ -557,6 +558,7 @@ std::wstring run_replay_test(const ReplayTestArgs& args, int& rc) {
   a.minutes = args.minutes;
   a.buffer = args.buffer;
   a.out = args.out;
+  a.settings = args.settings;
   a.save_after = args.save_after;
   const RunResult res = run(a);
   CoUninitialize();

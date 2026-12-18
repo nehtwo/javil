@@ -163,7 +163,7 @@ HRESULT Encoder::try_open(const EncoderTarget& target, int gop_seconds, EncodeCh
   out->SetUINT32(MF_MT_AVG_BITRATE, uint32_t(c.bitrate_mbps) * 1000000u);
   out->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High);
   if (target.fragmented) {
-    // The fragmented sink takes its stream types up front: video is stream 0, audio stream 1.
+    // The fragmented sink takes its stream types up front: video is stream 0, the audio tracks follow.
     ComPtr<IMFMediaType> audio_out;
     if (audio > 0) {
       if (FAILED(hr = MFCreateMediaType(&audio_out)) || FAILED(hr = set_audio_common(audio_out.Get(), MFAudioFormat_AAC)))
@@ -256,11 +256,19 @@ HRESULT Encoder::open(const Gpu& gpu, const EncoderTarget& target, Size src, Enc
   const auto attempt = [&](EncodeChoice c, bool hardware) {
     Refused refused = Refused::Nothing;
     HRESULT r = try_open(target, opt.gop_seconds, c, hardware, audio, refused);
-    if (refused == Refused::AudioStream) {  // the audio stream, not the video: the same writer without it, no audio
+    if (refused == Refused::AudioStream) {  // the audio streams, not the video
       clean();
-      audio = 0;
-      audio_refused_ = true;
-      r = try_open(target, opt.gop_seconds, c, hardware, 0, refused);
+      // With separate tracks the extra streams may be what was refused: the mix alone first, which keeps the sound.
+      if (audio > 1) {
+        audio = 1;
+        r = try_open(target, opt.gop_seconds, c, hardware, 1, refused);
+      }
+      if (refused == Refused::AudioStream) {  // even one stream: the same writer without sound
+        clean();
+        audio = 0;
+        audio_refused_ = true;
+        r = try_open(target, opt.gop_seconds, c, hardware, 0, refused);
+      }
     } else if (refused == Refused::BeginWriting && audio > 0 && !begin_retried) {
       // Audio or video? Once, the same choice without audio tells.
       begin_retried = true;
