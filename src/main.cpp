@@ -313,7 +313,7 @@ int run_record_headless(int argc, wchar_t** argv) {
       if (session.saved()) {
         const EncodeChoice c = session.choice();
         write_line(nullptr, format_record_result(path, c.out, c.fps, session.warnings(),
-                                                  session.audio_stream_index() != DWORD(-1)) +
+                                                  session.audio_track_count() > 0) +
                                 L" encoder=" + (session.hardware_encoder() ? L"gpu" : L"cpu") + L"\r\n");
         rc = 0;
       } else {

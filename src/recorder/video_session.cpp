@@ -54,7 +54,9 @@ struct VideoSession::Impl {
   video::Encoder encoder;
   AudioCapture audio;
   bool has_audio = false;  // the file has an audio stream
+  std::vector<int> stems;  // mixer slots with a track of their own after the mix; set at begin()
   std::vector<float> mix;  // the pacing thread's scratch
+  std::vector<std::vector<float>> stem_frames;
   Camera* camera = nullptr;  // drawn into the video while set; the pacing thread's once started
   CameraFrame camera_frame;  // the pacing thread's scratch
   // Replay only: a camera that fails or stalls is closed and opened again later (camera_retry_delay_ms), the video
@@ -114,8 +116,12 @@ struct VideoSession::Impl {
   HRESULT write_audio_until(int64_t up_to) {
     AudioMixer& m = audio.mixer();
     const int64_t first = m.position();
-    if (m.pull(up_to, mix) == 0) return S_OK;
-    return encoder.write_audio(first, mix);
+    if (m.pull(up_to, mix, stems, stem_frames) == 0) return S_OK;
+    const size_t have = encoder.audio_streams().size();  // fewer than asked when audio was refused: write what exists
+    HRESULT hr = have > 0 ? encoder.write_audio(0, first, mix) : S_OK;
+    for (size_t k = 0; k < stems.size() && SUCCEEDED(hr) && k + 1 < have; ++k)
+      hr = encoder.write_audio(k + 1, first, stem_frames[k]);
+    return hr;
   }
 
   // Before each frame: the camera's newest frame into the compositor, or, once it has failed, no camera.
@@ -348,16 +354,18 @@ HRESULT VideoSession::Impl::begin(const CaptureTarget& target, const Settings& s
   if (FAILED(hr = MFStartup(MF_VERSION, MFSTARTUP_LITE))) return hr;
   s.mf.started = true;
   s.has_audio = s.audio.wait_open() == S_OK;
+  s.stems = stem_slots(settings.separate_tracks, settings.mic, settings.system_sound, settings.app_sound,
+                       settings.app_exes.size());
   bool stepped = false;
   const EncodeChoice want{output_size(canvas, settings.resolution), settings.fps, settings.bitrate_mbps};
-  if (FAILED(hr = s.encoder.open(s.gpu, file, canvas, want, s.has_audio, opt, stepped))) return hr;
+  if (FAILED(hr = s.encoder.open(s.gpu, file, canvas, want, s.has_audio ? 1 + int(s.stems.size()) : 0, opt, stepped))) return hr;
   s.file_opened = true;
   if (stepped) s.warnings |= StepDown;
   if (s.encoder.audio_refused()) {  // recorded without sound
     s.warnings |= AudioFailed;
     s.audio.stop();
   }
-  s.has_audio = s.encoder.audio_stream() != DWORD(-1);
+  s.has_audio = !s.encoder.audio_streams().empty();
   s.choice = s.encoder.choice();
   s.hardware = s.encoder.hardware();
 
@@ -457,7 +465,7 @@ uint32_t VideoSession::warnings() const {
 }
 EncodeChoice VideoSession::choice() const { return impl_->choice; }
 bool VideoSession::hardware_encoder() const { return impl_->hardware; }
-DWORD VideoSession::audio_stream_index() const { return impl_->encoder.audio_stream(); }
+size_t VideoSession::audio_track_count() const { return impl_->encoder.audio_streams().size(); }
 bool VideoSession::saved() const { return impl_->saved; }
 int64_t VideoSession::duration_ms() const { return clip_duration_ms(impl_->video_end_tick, impl_->choice.fps); }
 bool VideoSession::ended_by_source() const { return impl_->ended; }

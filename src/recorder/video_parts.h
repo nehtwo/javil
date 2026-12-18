@@ -191,18 +191,18 @@ class Encoder {
   // (is_encoder_capability_error), the same choice is retried at align16_down of its size, then the choice steps
   // down (next_step_down from `src`); any other hardware failure goes straight to the software encoder at `want`,
   // which steps down on any failure. `stepped` is set when the result is a step down from `want` (an aligned `want`
-  // is not one). With `audio`, every
-  // writer also gets an AAC stream (48 kHz stereo, 192 kbps, fed 16-bit PCM). If the writer refuses that stream, the
+  // is not one). With `audio_tracks` (0 = no sound; track 0 is the mix), every
+  // writer also gets that many AAC streams (48 kHz stereo, 192 kbps, fed 16-bit PCM). If the writer refuses any of those streams, the
   // same choice is opened again without it and audio stays off (audio_refused()). The first time BeginWriting fails
   // with audio on, the same choice is also tried once without audio: if that works, audio was the cause
   // (audio_refused()); if not, stepping down goes on with audio. A fragmented stream cannot be rewound: once a
   // refused writer has put bytes into it, the choices that follow fail with MF_E_INVALIDREQUEST.
-  HRESULT open(const Gpu& gpu, const EncoderTarget& target, Size src, EncodeChoice want, bool audio,
+  HRESULT open(const Gpu& gpu, const EncoderTarget& target, Size src, EncodeChoice want, int audio_tracks,
                const EncoderOptions& opt, bool& stepped);
   EncodeChoice choice() const { return choice_; }
   bool hardware() const { return hardware_; }  // the open writer uses a hardware encoder
   IMFSinkWriter* writer() const { return writer_.Get(); }
-  DWORD audio_stream() const { return audio_stream_; }  // (DWORD)-1 without audio
+  const std::vector<DWORD>& audio_streams() const { return audio_streams_; }  // empty without audio
   bool audio_refused() const { return audio_refused_; }
   // NV12 frames: the pool starts at kMinFrames and grows to kMaxFrames while the encoder holds on to more.
   static constexpr size_t kMinFrames = 3;
@@ -210,9 +210,9 @@ class Encoder {
   // Renders the canvas into a free NV12 frame and writes it at tick `tick`. S_FALSE: every frame was still held by
   // the encoder after waiting up to `wait_ms`, so the tick was skipped.
   HRESULT write(Compositor& compositor, int64_t tick, DWORD wait_ms);
-  // Writes interleaved stereo float frames starting at timeline frame `first_frame` (kMixRate) to the audio stream,
+  // Writes interleaved stereo float frames starting at timeline frame `first_frame` (kMixRate) to audio track `track` (0 = the mix),
   // as 16-bit PCM. Call from one thread at a time (the pacing thread, then stop() after joining it).
-  HRESULT write_audio(int64_t first_frame, const std::vector<float>& stereo);
+  HRESULT write_audio(size_t track, int64_t first_frame, const std::vector<float>& stereo);
   HRESULT finalize();
   // Releases the writer without finalizing.
   void abandon();
@@ -222,7 +222,7 @@ class Encoder {
  private:
   // Which step refused a writer.
   enum class Refused { Nothing, Video, AudioStream, BeginWriting };
-  HRESULT try_open(const EncoderTarget& target, int gop_seconds, EncodeChoice c, bool hardware, bool audio,
+  HRESULT try_open(const EncoderTarget& target, int gop_seconds, EncodeChoice c, bool hardware, int audio,
                    Refused& refused);
   HRESULT add_slot(Compositor& compositor);
 
@@ -232,7 +232,7 @@ class Encoder {
   ComPtr<IMFSinkWriter> writer_;
   ComPtr<IMFMediaSink> sink_;  // fragmented target only; shut down by abandon()
   DWORD stream_ = 0;
-  DWORD audio_stream_ = DWORD(-1);
+  std::vector<DWORD> audio_streams_;
   bool audio_refused_ = false;
   bool hardware_ = false;
   std::vector<int16_t> pcm_;  // write_audio's scratch

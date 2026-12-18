@@ -240,11 +240,11 @@ HRESULT run(Source& e, RingStream* ring, uint32_t seconds, uint32_t hold_at) {
   opt.gop_seconds = 1;
   bool stepped = false;
   const javil::EncodeChoice want{{int(kW), int(kH)}, int(kFps), 15};
-  HR(enc.open(e.gpu, target, want.out, want, true, opt, stepped));
+  HR(enc.open(e.gpu, target, want.out, want, 1, opt, stepped));
   QWORD pos = ~QWORD(0);
   check(SUCCEEDED(ring->GetCurrentPosition(&pos)) && pos == 0, "stream still at 0 after open");
   if (pos == 0) std::printf("pos_after_open=0 ok\n");
-  check(!stepped && enc.hardware() && enc.audio_stream() != DWORD(-1) && !enc.audio_refused(),
+  check(!stepped && enc.hardware() && !enc.audio_streams().empty() && !enc.audio_refused(),
         "encoder: hardware, no step down, audio kept");
   constexpr UINT32 kAudioPerFrame = kRate / kFps;
   const std::vector<float> silence(size_t(kAudioPerFrame) * 2, 0.0f);
@@ -278,7 +278,7 @@ HRESULT run(Source& e, RingStream* ring, uint32_t seconds, uint32_t hold_at) {
     s->SetSampleTime(LONGLONG(f) * 10'000'000 / kFps);
     s->SetSampleDuration(10'000'000 / kFps);
     HR(enc.writer()->WriteSample(0, s.Get()));  // the fragmented sink's video stream is 0
-    HR(enc.write_audio(int64_t(f) * kAudioPerFrame, silence));
+    HR(enc.write_audio(0, int64_t(f) * kAudioPerFrame, silence));
   }
   if (holding) ring->end_save();
   // No finalize: replay never finalizes (it would seek back). Release the writer and the sink.
@@ -479,7 +479,7 @@ HRESULT write_pooled(javil::video::Encoder& enc, const std::vector<ComPtr<ID3D11
   const uint32_t per_frame = kRate / uint32_t(fps);
   static const std::vector<float> silence(size_t(kRate) * 2, 0.0f);
   const std::vector<float> part(silence.begin(), silence.begin() + ptrdiff_t(per_frame) * 2);
-  return enc.write_audio(int64_t(f) * per_frame, part);
+  return enc.write_audio(0, int64_t(f) * per_frame, part);
 }
 
 HRESULT check_stepdown(const std::wstring& dir, Source& e) {
@@ -496,7 +496,7 @@ HRESULT check_stepdown(const std::wstring& dir, Source& e) {
     opt.gop_seconds = 1;
     const javil::EncodeChoice want{{8192, 4320}, int(kFps), 15};
     bool stepped = false;
-    const HRESULT hr = enc.open(e.gpu, target, want.out, want, true, opt, stepped);
+    const HRESULT hr = enc.open(e.gpu, target, want.out, want, 1, opt, stepped);
     if (SUCCEEDED(hr))
       std::printf("stepdown stepped=%d choice=%dx%d ok\n", stepped ? 1 : 0, enc.choice().out.w, enc.choice().out.h);
     else
@@ -798,7 +798,7 @@ HRESULT big_run(Source& e, const std::wstring& dir) {
   opt.gop_seconds = 1;
   const javil::EncodeChoice want{{1920, 1080}, 60, 40};
   bool stepped = false;
-  HR(enc.open(e.gpu, target, want.out, want, true, opt, stepped));
+  HR(enc.open(e.gpu, target, want.out, want, 1, opt, stepped));
   const int fps = enc.choice().fps;
   std::vector<ComPtr<ID3D11Texture2D>> pool;
   HR(make_pool(e, enc.choice().out, 24, true, pool));

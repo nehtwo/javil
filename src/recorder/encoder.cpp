@@ -131,7 +131,7 @@ void Encoder::abandon() {
   slots_.clear();
 }
 
-HRESULT Encoder::try_open(const EncoderTarget& target, int gop_seconds, EncodeChoice c, bool hardware, bool audio,
+HRESULT Encoder::try_open(const EncoderTarget& target, int gop_seconds, EncodeChoice c, bool hardware, int audio,
                           Refused& refused) {
   refused = Refused::Video;
   writer_.Reset();
@@ -165,7 +165,7 @@ HRESULT Encoder::try_open(const EncoderTarget& target, int gop_seconds, EncodeCh
   if (target.fragmented) {
     // The fragmented sink takes its stream types up front: video is stream 0, audio stream 1.
     ComPtr<IMFMediaType> audio_out;
-    if (audio) {
+    if (audio > 0) {
       if (FAILED(hr = MFCreateMediaType(&audio_out)) || FAILED(hr = set_audio_common(audio_out.Get(), MFAudioFormat_AAC)))
         return hr;
       if (FAILED(hr = audio_out->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24000))) return hr;
@@ -173,8 +173,16 @@ HRESULT Encoder::try_open(const EncoderTarget& target, int gop_seconds, EncodeCh
     ComPtr<IMFMediaSink>& sink = guard.sink;
     if (FAILED(hr = MFCreateFMPEG4MediaSink(target.fragmented, out.Get(), audio_out.Get(), &sink))) {
       // Video or audio refused the sink: told apart like a BeginWriting failure, by one try without audio.
-      if (audio) refused = Refused::BeginWriting;
+      if (audio > 0) refused = Refused::BeginWriting;
       return hr;
+    }
+    // The sink made stream sinks 1 (video) and 2 (audio); ids 3 and up carry the tracks after the first.
+    for (int k = 1; k < audio; ++k) {
+      ComPtr<IMFStreamSink> extra;
+      if (FAILED(hr = sink->AddStreamSink(DWORD(2 + k), audio_out.Get(), &extra))) {
+        refused = Refused::AudioStream;
+        return hr;
+      }
     }
     if (FAILED(hr = MFCreateSinkWriterFromMediaSink(sink.Get(), attrs.Get(), &w))) return hr;
   } else {
@@ -186,22 +194,24 @@ HRESULT Encoder::try_open(const EncoderTarget& target, int gop_seconds, EncodeCh
   if (FAILED(hr = MFCreateMediaType(&in)) || FAILED(hr = set_video_common(in.Get(), c))) return hr;
   in->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
   if (FAILED(hr = w->SetInputMediaType(stream, in.Get(), nullptr))) return hr;
-  DWORD audio_stream = DWORD(-1);
-  if (audio) {
+  std::vector<DWORD> audio_streams;
+  for (int t = 0; t < audio; ++t) {
+    DWORD as = DWORD(-1);
     if (target.fragmented) {
-      audio_stream = 1;
+      as = DWORD(1 + t);  // the writer numbers the sink's streams in order: video, then each audio stream
       ComPtr<IMFMediaType> pcm;
       if (FAILED(hr = MFCreateMediaType(&pcm)) || FAILED(hr = set_audio_common(pcm.Get(), MFAudioFormat_PCM)) ||
           FAILED(hr = pcm->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 4)) ||
           FAILED(hr = pcm->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, kMixRate * 4)) ||
-          FAILED(hr = w->SetInputMediaType(audio_stream, pcm.Get(), nullptr))) {
+          FAILED(hr = w->SetInputMediaType(as, pcm.Get(), nullptr))) {
         refused = Refused::AudioStream;
         return hr;
       }
-    } else if (FAILED(hr = add_audio_stream(w.Get(), audio_stream))) {
+    } else if (FAILED(hr = add_audio_stream(w.Get(), as))) {
       refused = Refused::AudioStream;
       return hr;
     }
+    audio_streams.push_back(as);
   }
   if (gop_seconds > 0 && c.fps > 0) {  // a keyframe every gop_seconds at this choice's rate; a refusal keeps its own
     ComPtr<ICodecAPI> api;
@@ -226,12 +236,12 @@ HRESULT Encoder::try_open(const EncoderTarget& target, int gop_seconds, EncodeCh
   sink_ = std::move(guard.sink);
   writer_ = std::move(w);
   stream_ = stream;
-  audio_stream_ = audio_stream;
+  audio_streams_ = std::move(audio_streams);
   choice_ = c;
   return S_OK;
 }
 
-HRESULT Encoder::open(const Gpu& gpu, const EncoderTarget& target, Size src, EncodeChoice want, bool audio,
+HRESULT Encoder::open(const Gpu& gpu, const EncoderTarget& target, Size src, EncodeChoice want, int audio,
                       const EncoderOptions& opt, bool& stepped) {
   device_ = gpu.device;
   HRESULT hr = MFCreateDXGIDeviceManager(&reset_token_, &manager_);
@@ -248,14 +258,14 @@ HRESULT Encoder::open(const Gpu& gpu, const EncoderTarget& target, Size src, Enc
     HRESULT r = try_open(target, opt.gop_seconds, c, hardware, audio, refused);
     if (refused == Refused::AudioStream) {  // the audio stream, not the video: the same writer without it, no audio
       clean();
-      audio = false;
+      audio = 0;
       audio_refused_ = true;
-      r = try_open(target, opt.gop_seconds, c, hardware, false, refused);
-    } else if (refused == Refused::BeginWriting && audio && !begin_retried) {
+      r = try_open(target, opt.gop_seconds, c, hardware, 0, refused);
+    } else if (refused == Refused::BeginWriting && audio > 0 && !begin_retried) {
       // Audio or video? Once, the same choice without audio tells.
       begin_retried = true;
       clean();
-      const HRESULT without = try_open(target, opt.gop_seconds, c, hardware, false, refused);
+      const HRESULT without = try_open(target, opt.gop_seconds, c, hardware, 0, refused);
       if (SUCCEEDED(without)) {
         audio_refused_ = true;
         r = without;
@@ -362,8 +372,8 @@ HRESULT Encoder::write(Compositor& compositor, int64_t tick, DWORD wait_ms) {
   return writer_->WriteSample(stream_, sample.Get());
 }
 
-HRESULT Encoder::write_audio(int64_t first_frame, const std::vector<float>& stereo) {
-  if (!writer_ || audio_stream_ == DWORD(-1)) return E_UNEXPECTED;
+HRESULT Encoder::write_audio(size_t track, int64_t first_frame, const std::vector<float>& stereo) {
+  if (!writer_ || track >= audio_streams_.size()) return E_UNEXPECTED;
   const size_t frames = stereo.size() / 2;
   if (frames == 0) return S_OK;
   pcm_.resize(frames * 2);
@@ -384,7 +394,7 @@ HRESULT Encoder::write_audio(int64_t first_frame, const std::vector<float>& ster
   if (FAILED(hr = sample->SetSampleTime(start)) ||
       FAILED(hr = sample->SetSampleDuration(frames_to_100ns(first_frame + int64_t(frames)) - start)))
     return hr;
-  return writer_->WriteSample(audio_stream_, sample.Get());
+  return writer_->WriteSample(audio_streams_[track], sample.Get());
 }
 
 HRESULT Encoder::finalize() {

@@ -88,7 +88,7 @@ class VideoSession {
   EncodeChoice choice() const;
   // The video goes through a hardware encoder (false: the software one, by setting or as the fallback).
   bool hardware_encoder() const;
-  DWORD audio_stream_index() const;  // (DWORD)-1 when the file has no audio stream
+  size_t audio_track_count() const;  // audio tracks in the file; 0 when it has no sound
   // The recording ended on its own: the window closed, a monitor went away, the disk is full or a write failed.
   bool ended_by_source() const;
   // Signalled when ended_by_source() becomes true; owned by the session.
