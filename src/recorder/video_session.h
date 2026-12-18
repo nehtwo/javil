@@ -54,9 +54,11 @@ class VideoSession {
   // stops it after stop(). A closed window does not end it: window_lost_event() is signalled, and the pacing thread
   // keeps writing the last frame until retarget(). `buffer_dir` is the drive the low-disk check watches. stop() never
   // finalizes; abandon() then releases the writer. Same threading rules as start().
-  // With `desktop`, `window` is instead a Screen target of one monitor and the sound is all system sound (no game's).
+  // With `desktop`, `window` is instead a Screen target of one monitor and the sound is all system sound (no game's),
+  // except that of the process tree `exclude_pid` (the tray: javil's own sounds stay out; 0: nothing is left out).
   HRESULT start_replay(const CaptureTarget& window, const Settings& settings, IMFByteStream* ring, int64_t qpc_start,
-                       const std::wstring& buffer_dir, Camera* camera = nullptr, bool desktop = false);
+                       const std::wstring& buffer_dir, Camera* camera = nullptr, bool desktop = false,
+                       uint32_t exclude_pid = 0);
   // Replay only, on the thread that called start_replay: stops the window capture and starts a new one on `hwnd` into
   // the same compositor (the canvas keeps its size; the new window's content is letterboxed into it). On failure the
   // old capture stays stopped and the last frame keeps repeating.

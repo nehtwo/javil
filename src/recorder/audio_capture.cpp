@@ -136,12 +136,14 @@ class ActivateHandler final : public IActivateAudioInterfaceCompletionHandler, p
   HANDLE done_;
 };
 
-// An IAudioClient that records `pid` and its child processes.
-HRESULT activate_process_loopback(uint32_t pid, ComPtr<IAudioClient>& client) {
+// An IAudioClient that records `pid` and its child processes, or (exclude) every program but those; the latter follows
+// the default playback device.
+HRESULT activate_process_loopback(uint32_t pid, bool exclude, ComPtr<IAudioClient>& client) {
   AUDIOCLIENT_ACTIVATION_PARAMS params{};
   params.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
   params.ProcessLoopbackParams.TargetProcessId = pid;
-  params.ProcessLoopbackParams.ProcessLoopbackMode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
+  params.ProcessLoopbackParams.ProcessLoopbackMode = exclude ? PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE
+                                                              : PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
   PROPVARIANT pv{};  // points at `params`: never PropVariantClear it
   pv.vt = VT_BLOB;
   pv.blob.cbSize = sizeof params;
@@ -200,6 +202,7 @@ struct AudioCapture::Impl : std::enable_shared_from_this<AudioCapture::Impl> {
   int64_t qpc_freq = 1;
   int64_t start_100ns = 0;
   std::wstring mic_device;  // Settings::mic_device
+  uint32_t exclude_pid = 0;  // system sound without this process tree (0: the whole endpoint)
   std::vector<std::shared_ptr<Source>> sources;  // opened at the start
   ULONGLONG open_deadline = 0;                    // GetTickCount64
   bool running = false;
@@ -318,8 +321,13 @@ HRESULT AudioCapture::Impl::open(Source& src, HANDLE packet, ComPtr<IAudioClient
   HRESULT hr;
   DWORD flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
   if (src.kind == AudioSource::App) {
-    if (FAILED(hr = activate_process_loopback(src.pid, client))) return hr;
+    if (FAILED(hr = activate_process_loopback(src.pid, false, client))) return hr;
     flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;  // our fixed format, no conversion flags
+  } else if (src.kind == AudioSource::System && exclude_pid != 0 &&
+             SUCCEEDED(activate_process_loopback(exclude_pid, true, client))) {
+    // All system sound except javil's own (a desktop replay's own sounds stay out of its clips), following the
+    // default device as it changes. Where this is not available the plain endpoint loopback below is used.
+    flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
   } else {
     ComPtr<IMMDevice> device;
     const bool mic = src.kind == AudioSource::Mic;
@@ -414,8 +422,10 @@ AudioCapture::AudioCapture() : impl_(std::make_shared<Impl>()) {}
 
 AudioCapture::~AudioCapture() { stop(); }
 
-void AudioCapture::open(const Settings& settings, const CaptureTarget& target, int64_t qpc_start) {
+void AudioCapture::open(const Settings& settings, const CaptureTarget& target, int64_t qpc_start,
+                        uint32_t exclude_pid) {
   Impl& s = *impl_;
+  s.exclude_pid = exclude_pid;
   LARGE_INTEGER f{};
   QueryPerformanceFrequency(&f);
   s.qpc_freq = f.QuadPart;

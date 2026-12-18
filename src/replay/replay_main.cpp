@@ -275,6 +275,7 @@ struct RunArgs {
   std::wstring settings;    // test: the settings file to read; empty: settings.ini
   double save_after = -1;   // test: save after this many seconds, then stop (< 0: only on WM_JAVIL_SAVE_REPLAY)
   TrayLink* link = nullptr;  // null in test mode
+  uint32_t tray_pid = 0;     // desktop: the tray's process, whose sounds (and its children's) the clip leaves out
 };
 
 struct RunResult {
@@ -314,7 +315,7 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
     LARGE_INTEGER qpc{};
     QueryPerformanceCounter(&qpc);
     res.hr = session.start_replay(target, settings, ring.Get(), qpc.QuadPart, a.buffer,
-                                  want_camera ? &camera : nullptr, a.desktop);
+                                  want_camera ? &camera : nullptr, a.desktop, a.tray_pid);
     if (FAILED(res.hr)) {
       res.state = start_failure_state(res.hr, session.warnings());
       session.abandon();
@@ -587,6 +588,9 @@ int run_replay(uint32_t pid, bool desktop) {
       a.desktop = desktop;
       a.buffer = default_buffer_dir();
       a.link = &link;
+      DWORD tray_pid = 0;
+      if (link.tray) GetWindowThreadProcessId(link.tray, &tray_pid);
+      a.tray_pid = tray_pid;
       const RunResult res = run(a);
       if (res.state != 0) {
         link.state(res.state);

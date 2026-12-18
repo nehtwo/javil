@@ -27,7 +27,9 @@ class AudioCapture {
   // is looked for every 2 s and joins from the timeline position of that moment, and one that ended and starts
   // again is recorded again. Entries that resolve to one process or to one process tree are recorded once, by the
   // topmost process; a source of a program inside that tree is stopped once the parent's source records. Call once.
-  void open(const Settings& settings, const CaptureTarget& target, int64_t qpc_start);
+  // SYSTEM SOUND with `exclude_pid` records every program except that process tree (and follows the default playback
+  // device); without it, or where that is not available, it is the default playback endpoint's loopback.
+  void open(const Settings& settings, const CaptureTarget& target, int64_t qpc_start, uint32_t exclude_pid = 0);
   // Waits until every source has opened or failed, at most until 6 s after open(); a source still opening then is
   // given up on (AudioFailed). A source that cannot open is left out and sets its warning. S_OK when at least one
   // source runs or a chosen program is still to be waited for, S_FALSE when none does. Call once, after open().

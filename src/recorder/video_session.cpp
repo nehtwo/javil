@@ -85,6 +85,7 @@ struct VideoSession::Impl {
   bool replay = false;
   bool file_opened = false;  // the encoder opened its output (a normal recording's file exists)
   uint32_t replay_pid = 0;
+  uint32_t audio_exclude_pid = 0;  // replay desktop: system sound without this process tree
   bool replay_desktop = false;  // a replay of the main monitor (no game window)
   RectI replay_rect{};          // desktop replay: the monitor rect the canvas was made for
   HANDLE window_lost = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -280,12 +281,14 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
 }
 
 HRESULT VideoSession::start_replay(const CaptureTarget& window, const Settings& settings, IMFByteStream* ring,
-                                   int64_t qpc_start, const std::wstring& buffer_dir, Camera* camera, bool desktop) {
+                                   int64_t qpc_start, const std::wstring& buffer_dir, Camera* camera, bool desktop,
+                                   uint32_t exclude_pid) {
   Impl& s = *impl_;
   if (!ring || window.mode != (desktop ? CaptureMode::Screen : CaptureMode::Window) || window.monitors.size() != (desktop ? 1u : 0u))
     return E_INVALIDARG;
   s.replay = true;
   s.replay_desktop = desktop;
+  s.audio_exclude_pid = desktop ? exclude_pid : 0;
   s.replay_rect = even_rect(window.rect);
   s.replay_pid = window.pid;
   s.folder = buffer_dir;
@@ -316,7 +319,7 @@ HRESULT VideoSession::Impl::begin(const CaptureTarget& target, const Settings& s
   // Sound first, so the timeline from qpc_start is real sound. The sources open while the GPU, capture and Media
   // Foundation are set up below; only the encoder waits for them (it needs to know whether there is sound), so a
   // slow or hung audio device never delays those steps. Stopped again if anything below fails.
-  s.audio.open(settings, target, start);
+  s.audio.open(settings, target, start, s.audio_exclude_pid);
   bool started = false;
   struct StopAudioUnlessStarted {
     AudioCapture& audio;
