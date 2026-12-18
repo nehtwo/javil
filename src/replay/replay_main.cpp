@@ -12,6 +12,7 @@
 
 #include <cwchar>
 #include <iterator>
+#include <optional>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -264,7 +265,9 @@ class Saver {
 // --- The run -----------------------------------------------------------------------------------------------------
 
 struct RunArgs {
-  uint32_t pid = 0;
+  uint32_t pid = 0;         // 0 in desktop mode
+  bool desktop = false;     // the main monitor (or `monitor`), no game
+  std::optional<size_t> monitor;  // test, desktop: this monitor instead of the main one
   int minutes = 0;          // 0: Settings' replay_minutes
   std::wstring buffer;      // the buffer folder
   std::wstring out;         // test: the clip's path; empty: the save folder
@@ -310,7 +313,7 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
     LARGE_INTEGER qpc{};
     QueryPerformanceCounter(&qpc);
     res.hr = session.start_replay(target, settings, ring.Get(), qpc.QuadPart, a.buffer,
-                                  want_camera ? &camera : nullptr);
+                                  want_camera ? &camera : nullptr, a.desktop);
     if (FAILED(res.hr)) {
       res.state = start_failure_state(res.hr, session.warnings());
       session.abandon();
@@ -331,7 +334,11 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
     const SaveJob job_base{ring.Get(), a.buffer, a.out, settings.save_dir, minutes, session.choice(),
                            sound ? settings_path() : std::wstring(), sound ? settings.sound_replay_saved : 0};
 
-    const HANDLE waits[] = {game, session.ended_event(), session.window_lost_event(), saver.done()};
+    // Desktop: no game to wait for, so the first wait slot is left out (`first` maps a wait index to the game-mode one).
+    const HANDLE all_waits[] = {game, session.ended_event(), session.window_lost_event(), saver.done()};
+    const DWORD first = game ? 0 : 1;
+    const HANDLE* waits = all_waits + first;
+    const DWORD wait_count = DWORD(std::size(all_waits)) - first;
     bool framed = false, save_asked = false;
     ULONGLONG lost_deadline = 0, last_search = 0;  // lost_deadline != 0: looking for the game's next window
     for (;;) {
@@ -340,8 +347,9 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
         g_requests.save = false;
         if (!saver.busy()) saver.start(job_base);  // pressed again while saving: ignored
       }
-      const DWORD r = MsgWaitForMultipleObjectsEx(DWORD(std::size(waits)), waits, kPollMs, QS_ALLINPUT,
-                                                  MWMO_INPUTAVAILABLE);
+      DWORD r = MsgWaitForMultipleObjectsEx(wait_count, waits, kPollMs, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+      const bool is_msg = r == WAIT_OBJECT_0 + wait_count;
+      if (r >= WAIT_OBJECT_0 && r < WAIT_OBJECT_0 + wait_count) r += first;  // as if the game's slot were there
       if (r == WAIT_OBJECT_0) {  // the game exited
         if (!a.link && !res.saved) {
           res.state = kReplayFailed;
@@ -366,7 +374,7 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
         report(saver.take());
         if (!a.link) break;  // test: one save, then stop
       }
-      if (r == WAIT_OBJECT_0 + DWORD(std::size(waits))) {
+      if (is_msg) {
         MSG msg;
         bool quit = false;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -400,13 +408,23 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
       }
       if (lost_deadline && now - last_search >= kPollMs) {
         last_search = now;
-        const HWND next = largest_window(a.pid);
-        if (next && SUCCEEDED(session.retarget(next))) {
-          lost_deadline = 0;
-        } else if (now >= lost_deadline) {  // no window came back: stop for this game
-          res.state = kReplayCantCapture;
-          res.hr = E_FAIL;
-          break;
+        if (a.desktop) {  // the main monitor changed or went away: take the main monitor again
+          if (SUCCEEDED(session.retarget_primary())) {
+            lost_deadline = 0;
+          } else if (now >= lost_deadline) {  // none came back (or at another size): the tray's failure rules apply
+            res.state = kReplayFailed;
+            res.hr = E_FAIL;
+            break;
+          }
+        } else {
+          const HWND next = largest_window(a.pid);
+          if (next && SUCCEEDED(session.retarget(next))) {
+            lost_deadline = 0;
+          } else if (now >= lost_deadline) {  // no window came back: stop for this game
+            res.state = kReplayCantCapture;
+            res.hr = E_FAIL;
+            break;
+          }
         }
       }
       if (a.save_after >= 0 && !save_asked && double(now - started) >= a.save_after * 1000.0) {
@@ -466,30 +484,44 @@ RunResult run(const RunArgs& a) {
     }
   } release_one{one};
   // Anti-cheat safety: waiting on the process and nothing more.
-  const HANDLE game = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, a.pid);
-  if (!game) {
-    res.state = kReplayFailed;
-    res.hr = HRESULT_FROM_WIN32(GetLastError());
-    return res;
+  HANDLE game = nullptr;  // desktop: none
+  CaptureTarget target{CaptureMode::Screen, {0, 0, 0, 0}, 0, 0, {}};
+  if (a.desktop) {
+    const std::vector<MonitorInfo> mons = enumerate_monitors(false);
+    const std::optional<size_t> i = a.monitor ? (*a.monitor < mons.size() ? a.monitor : std::nullopt)
+                                              : primary_monitor(mons);
+    if (!i) {
+      res.state = kReplayCantCapture;
+      res.hr = E_FAIL;
+      return res;
+    }
+    target.rect = mons[*i].bounds;
+    target.monitors = {*i};
+  } else {
+    game = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, a.pid);
+    if (!game) {
+      res.state = kReplayFailed;
+      res.hr = HRESULT_FROM_WIN32(GetLastError());
+      return res;
+    }
+    const HWND hwnd = largest_window(a.pid);
+    if (!hwnd) {
+      CloseHandle(game);
+      res.state = kReplayCantCapture;
+      res.hr = E_FAIL;
+      return res;
+    }
+    RectI wr = captured_window_rect(hwnd);
+    if (wr.w() <= 0 || wr.h() <= 0) {
+      const RECT fr = frame_bounds(hwnd);
+      wr = {fr.left, fr.top, fr.right, fr.bottom};
+    }
+    target = CaptureTarget{CaptureMode::Window, wr, uint64_t(reinterpret_cast<uintptr_t>(hwnd)), a.pid, {}};
   }
-  const HWND hwnd = largest_window(a.pid);
-  if (!hwnd) {
-    CloseHandle(game);
-    res.state = kReplayCantCapture;
-    res.hr = E_FAIL;
-    return res;
-  }
-  RectI wr = captured_window_rect(hwnd);
-  if (wr.w() <= 0 || wr.h() <= 0) {
-    const RECT fr = frame_bounds(hwnd);
-    wr = {fr.left, fr.top, fr.right, fr.bottom};
-  }
-  const CaptureTarget target{CaptureMode::Window, wr,
-                             uint64_t(reinterpret_cast<uintptr_t>(hwnd)), a.pid, {}};
   const uint64_t estimate = replay_estimate_bytes(settings.bitrate_mbps, minutes);
 
   if (a.buffer.empty() || !ensure_dir(a.buffer)) {
-    CloseHandle(game);
+    if (game) CloseHandle(game);
     res.state = kReplayFailed;
     res.hr = HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
     return res;
@@ -509,7 +541,7 @@ RunResult run(const RunArgs& a) {
   }
   empty_buffer(a.buffer);  // crash-proofing aside, the ring has deleted its files already
   RemoveDirectoryW(a.buffer.c_str());
-  CloseHandle(game);
+  if (game) CloseHandle(game);
   return res;
 }
 
@@ -520,8 +552,8 @@ wchar_t* hex(HRESULT hr, wchar_t (&buf)[16]) {
 
 }  // namespace
 
-int run_replay(uint32_t pid) {
-  if (pid == 0) return 1;
+int run_replay(uint32_t pid, bool desktop) {
+  if (desktop == (pid != 0)) return 1;  // a game's pid, or desktop, never both or neither
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
   int rc = 0;
   {
@@ -534,6 +566,7 @@ int run_replay(uint32_t pid) {
     } else {
       RunArgs a;
       a.pid = pid;
+      a.desktop = desktop;
       a.buffer = default_buffer_dir();
       a.link = &link;
       const RunResult res = run(a);
@@ -555,6 +588,8 @@ std::wstring run_replay_test(const ReplayTestArgs& args, int& rc) {
     return std::wstring(L"failed state=5 hr=") + hex(E_UNEXPECTED, buf);
   RunArgs a;
   a.pid = args.pid;
+  a.desktop = args.desktop;
+  a.monitor = args.monitor;
   a.minutes = args.minutes;
   a.buffer = args.buffer;
   a.out = args.out;

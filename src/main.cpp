@@ -12,6 +12,7 @@
 
 #include "core/os.h"
 #include "core/picker_logic.h"
+#include "core/replay_logic.h"
 #include "core/settings.h"
 #include "core/video_logic.h"
 #include "recorder/recorder_main.h"
@@ -344,8 +345,8 @@ std::wstring settings_ini(int argc, wchar_t** argv) {
   return p ? full_path(p) : settings_path();
 }
 
-// Headless instant replay (testing): --replay-test --pid <pid> --minutes <n> --buffer <dir> --save-after <s>
-// --out <file> [--settings <ini>]. Captures the process's window into a buffer in <dir> (never the tray's), saves
+// Headless instant replay (testing): --replay-test (--pid <pid> | --desktop [--monitor <i>]) --minutes <n> --buffer <dir> --save-after <s>
+// --out <file> [--settings <ini>]. Captures the process's window (--desktop: the main monitor, or monitor <i>, with system sound) into a buffer in <dir> (never the tray's), saves
 // the last <n> minutes to <file> after <s> seconds and stops. Settings come from settings.ini or the --settings file
 // (never written). Prints `saved=<path> ms=<n> bytes=<n>` and exits 0, or `failed state=<n> hr=<hex>` and exits 3.
 int run_replay_headless(int argc, wchar_t** argv) {
@@ -354,15 +355,24 @@ int run_replay_headless(int argc, wchar_t** argv) {
   const wchar_t* buffer_arg = arg_value(argc, argv, L"--buffer");
   const wchar_t* save_arg = arg_value(argc, argv, L"--save-after");
   const wchar_t* out_arg = arg_value(argc, argv, L"--out");
-  if (!pid_arg || !minutes_arg || !buffer_arg || !save_arg || !out_arg) return 1;
+  const bool desktop = has_arg(argc, argv, L"--desktop");
+  if ((desktop ? pid_arg != nullptr : pid_arg == nullptr) || !minutes_arg || !buffer_arg || !save_arg || !out_arg)
+    return 1;
   ReplayTestArgs a;
-  a.pid = uint32_t(std::wcstoul(pid_arg, nullptr, 10));
+  a.desktop = desktop;
+  if (const wchar_t* mon = arg_value(argc, argv, L"--monitor")) {
+    wchar_t* end = nullptr;
+    const unsigned long m = std::wcstoul(mon, &end, 10);
+    if (!a.desktop || !end || end == mon || *end != 0) return 1;
+    a.monitor = size_t(m);
+  }
+  a.pid = pid_arg ? uint32_t(std::wcstoul(pid_arg, nullptr, 10)) : 0;
   a.minutes = int(std::wcstol(minutes_arg, nullptr, 10));
   a.save_after = std::wcstod(save_arg, nullptr);
   a.buffer = full_path(buffer_arg);
   a.out = full_path(out_arg);
   a.settings = settings_ini(argc, argv);
-  if (a.pid == 0 || a.minutes < 1 || a.minutes > 60 || !(a.save_after >= 0 && a.save_after <= 4 * 3600) ||
+  if ((a.desktop ? a.pid != 0 : a.pid == 0) || a.minutes < 1 || a.minutes > 60 || !(a.save_after >= 0 && a.save_after <= 4 * 3600) ||
       a.buffer.empty() || a.out.empty())
     return 1;
   int rc = 3;
@@ -410,11 +420,8 @@ int run(int argc, wchar_t** argv) {
   if (std::wcscmp(argv[1], L"--pick") == 0) return run_pick(argc, argv);
   if (std::wcscmp(argv[1], L"--replay-test") == 0) return run_replay_headless(argc, argv);
   if (std::wcscmp(argv[1], L"--replay") == 0) {
-    if (argc < 3) return 1;
-    wchar_t* end = nullptr;
-    const unsigned long pid = std::wcstoul(argv[2], &end, 10);
-    if (!end || *end != 0 || pid == 0) return 1;
-    return run_replay(uint32_t(pid));
+    const auto arg = argc >= 3 ? parse_replay_arg(argv[2]) : std::nullopt;
+    return arg ? run_replay(arg->pid, arg->desktop) : 1;
   }
   if (std::wcscmp(argv[1], L"--record") == 0) {
     // A bare --record or an unknown mode never falls through to the tray. With --target it records headless;

@@ -15,6 +15,7 @@
 #include "core/camera_logic.h"
 #include "core/format.h"
 #include "core/replay_logic.h"
+#include "core/selection.h"
 #include "core/session_logic.h"
 #include "core/video_logic.h"
 #include "media/camera.h"
@@ -84,6 +85,8 @@ struct VideoSession::Impl {
   bool replay = false;
   bool file_opened = false;  // the encoder opened its output (a normal recording's file exists)
   uint32_t replay_pid = 0;
+  bool replay_desktop = false;  // a replay of the main monitor (no game window)
+  RectI replay_rect{};          // desktop replay: the monitor rect the canvas was made for
   HANDLE window_lost = CreateEventW(nullptr, TRUE, FALSE, nullptr);
 
   ~Impl() {
@@ -277,13 +280,16 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
 }
 
 HRESULT VideoSession::start_replay(const CaptureTarget& window, const Settings& settings, IMFByteStream* ring,
-                                   int64_t qpc_start, const std::wstring& buffer_dir, Camera* camera) {
+                                   int64_t qpc_start, const std::wstring& buffer_dir, Camera* camera, bool desktop) {
   Impl& s = *impl_;
-  if (window.mode != CaptureMode::Window || !ring) return E_INVALIDARG;
+  if (!ring || (window.mode == CaptureMode::Window) == desktop || window.monitors.size() != (desktop ? 1u : 0u))
+    return E_INVALIDARG;
   s.replay = true;
+  s.replay_desktop = desktop;
+  s.replay_rect = even_rect(window.rect);
   s.replay_pid = window.pid;
   s.folder = buffer_dir;
-  const Settings sound = replay_sound_settings(settings, false);
+  const Settings sound = replay_sound_settings(settings, desktop);
   video::EncoderTarget target;
   target.fragmented = ring;
   video::EncoderOptions opt;
@@ -437,6 +443,29 @@ HRESULT VideoSession::retarget(HWND hwnd) {
     return hr;
   }
   s.capture = std::move(next);  // the old one is stopped: none of its callbacks reach the compositor any more
+  return S_OK;
+}
+
+HRESULT VideoSession::retarget_primary() {
+  Impl& s = *impl_;
+  if (!s.replay || !s.replay_desktop || !s.running) return E_UNEXPECTED;
+  s.capture->stop();
+  ResetEvent(s.window_lost);
+  const std::vector<MonitorInfo> monitors = enumerate_monitors(true);
+  const std::optional<size_t> p = primary_monitor(monitors);
+  // The canvas and the encoder were made for the old size: a monitor of another size ends the replay (the tray starts
+  // a new one at the new size).
+  if (!p || monitors[*p].bounds.w() != s.replay_rect.w() || monitors[*p].bounds.h() != s.replay_rect.h())
+    return E_INVALIDARG;
+  auto next = std::make_unique<video::Capture>();
+  const CaptureTarget t{CaptureMode::Screen, monitors[*p].bounds, 0, 0, {*p}};
+  HRESULT hr = next->open(t, monitors);
+  if (SUCCEEDED(hr)) hr = next->start(s.gpu, s.compositor, s.closed_handler(), s.choice.fps);
+  if (FAILED(hr)) {
+    next->stop();
+    return hr;
+  }
+  s.capture = std::move(next);
   return S_OK;
 }
 

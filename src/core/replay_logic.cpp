@@ -64,6 +64,18 @@ Settings replay_sound_settings(const Settings& s, bool desktop) {
   return out;
 }
 
+std::optional<ReplayArg> parse_replay_arg(std::wstring_view arg) {
+  if (arg == L"desktop") return ReplayArg{true, 0};
+  if (arg.empty() || arg.size() > 10) return std::nullopt;
+  uint64_t v = 0;
+  for (wchar_t c : arg) {
+    if (c < L'0' || c > L'9') return std::nullopt;
+    v = v * 10 + uint64_t(c - L'0');
+  }
+  if (v == 0 || v > 0xFFFFFFFFull) return std::nullopt;
+  return ReplayArg{false, uint32_t(v)};
+}
+
 std::wstring replay_tooltip_on(std::wstring_view game) { return fit_tip(L"REPLAY ON \u2014 ", game); }
 
 std::wstring replay_tooltip_desktop() { return L"INSTANT REPLAY: DESKTOP"; }

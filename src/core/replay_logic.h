@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -28,6 +29,13 @@ bool replay_save_space_ok(uint64_t buffer_free, uint64_t save_free, bool same_vo
 // The settings a replay session records with. GAMES: the game window's own sound (by its pid), no system sound.
 // DESKTOP: all system sound, no per-app sound. Both: the microphone only with replay_mic; the rest is copied.
 Settings replay_sound_settings(const Settings& s, bool desktop);
+
+// The argument after `--replay`: "desktop" (the main monitor, no game) or a game's process id (decimal, not 0).
+struct ReplayArg {
+  bool desktop = false;
+  uint32_t pid = 0;  // 0 in desktop mode
+};
+std::optional<ReplayArg> parse_replay_arg(std::wstring_view arg);
 
 // "REPLAY ON — <game>", cut with "..." so it fits the tray tooltip (127 characters).
 std::wstring replay_tooltip_on(std::wstring_view game);

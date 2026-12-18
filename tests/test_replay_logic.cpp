@@ -126,3 +126,18 @@ TEST(replay_sound_desktop_records_system_sound) {
   s.replay_mic = true;
   CHECK(replay_sound_settings(s, true).mic);
 }
+
+TEST(replay_arg_parse) {
+  const auto d = parse_replay_arg(L"desktop");
+  CHECK(d && d->desktop && d->pid == 0);
+  const auto g = parse_replay_arg(L"4321");
+  CHECK(g && !g->desktop && g->pid == 4321);
+  CHECK(parse_replay_arg(L"4294967295")->pid == 4294967295u);
+  CHECK(!parse_replay_arg(L"0"));
+  CHECK(!parse_replay_arg(L""));
+  CHECK(!parse_replay_arg(L"4294967296"));
+  CHECK(!parse_replay_arg(L"12x"));
+  CHECK(!parse_replay_arg(L"-5"));
+  CHECK(!parse_replay_arg(L"Desktop"));
+  CHECK(!parse_replay_arg(L"desktop1"));
+}
