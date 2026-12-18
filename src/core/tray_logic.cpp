@@ -120,6 +120,7 @@ std::vector<TrayAction> TrayController::on(const TrayEvent& e) {
   }
   if (auto* p = std::get_if<ReplaySettingChanged>(&e)) {
     replay_on_ = p->on;
+    set_desktop(p->desktop);
     std::vector<TrayAction> out;
     if (!p->on) {
       out = stop_child();
@@ -127,10 +128,12 @@ std::vector<TrayAction> TrayController::on(const TrayEvent& e) {
       return out;
     }
     nogpu_blocked_ = false;
+    if (child_ && child_desktop_ != desktop_) return stop_child();  // ReplayExited starts it in the new mode
     return try_start();  // with a child still on its way out, ReplayExited starts again
   }
   if (std::holds_alternative<ReplaySaveTimeout>(e)) return save_timeout();
-  if (std::holds_alternative<ReplaySettingsReloaded>(e)) {
+  if (auto* p = std::get_if<ReplaySettingsReloaded>(&e)) {
+    set_desktop(p->desktop);
     nogpu_blocked_ = false;
     if (!replay_on_) return {};
     if (!child_) return try_start();
@@ -182,20 +185,37 @@ std::vector<TrayAction> TrayController::take_pending() {
   return {};
 }
 
+void TrayController::set_desktop(bool desktop) {
+  if (desktop == desktop_) return;
+  desktop_ = desktop;
+  cant_blocked_ = disk_blocked_ = false;
+  failed_count_ = 0;
+}
+
 std::vector<TrayAction> TrayController::try_start() {
-  if (!replay_on_ || !game_known_ || child_ || recorder_running_ || gif_running_ || pending_ != Pending::None) return {};
+  if (!replay_on_ || !(desktop_ || game_known_) || child_ || recorder_running_ || gif_running_ || pending_ != Pending::None) return {};
   if (nogpu_blocked_ || failed_count_ >= 2) return {};
-  if (cant_blocked_ && cant_pid_ == game_pid_) return {};
-  if (disk_blocked_ && disk_pid_ == game_pid_) return {};
+  const uint32_t pid = desktop_ ? 0 : game_pid_;
+  if (cant_blocked_ && cant_pid_ == pid) return {};
+  if (disk_blocked_ && disk_pid_ == pid) return {};
   child_ = true;
-  child_pid_ = game_pid_;
-  child_name_ = game_name_;
+  child_desktop_ = desktop_;
+  child_pid_ = pid;
+  child_name_ = desktop_ ? std::wstring() : game_name_;
   child_running_ = stopping_ = released_ = timer_started_ = save_in_flight_ = save_timed_out_ = false;
   last_state_ = 0;
-  return {SpawnReplay{game_pid_}};
+  return {SpawnReplay{pid, desktop_}};
 }
 
 std::vector<TrayAction> TrayController::game_front(const GameFront& g) {
+  if (desktop_) {  // remembered for a switch back to GAMES; never starts, stops or retargets the desktop child
+    if (!game_known_ || g.pid == focus_pid_) {
+      game_known_ = true;
+      game_pid_ = focus_pid_ = g.pid;
+      game_name_ = g.name;
+    }
+    return {};
+  }
   if (game_known_ && g.pid != focus_pid_) return {};  // one game is tracked until its process ends
   if (!game_known_) failed_count_ = 0;
   if (focus_lost_) {  // it left the front and came back: a new focus
@@ -211,6 +231,7 @@ std::vector<TrayAction> TrayController::game_front(const GameFront& g) {
 
 std::vector<TrayAction> TrayController::game_exited() {
   game_known_ = focus_lost_ = false;
+  if (desktop_) return {};
   cant_blocked_ = disk_blocked_ = false;
   failed_count_ = 0;
   std::vector<TrayAction> out = stop_child();  // the child also exits on its own; a second Stop is harmless
@@ -225,7 +246,7 @@ std::vector<TrayAction> TrayController::replay_state(uint32_t state) {
     case kReplayRunning:
       if (stopping_ || released_) return {};
       child_running_ = true;
-      set_tooltip(out, replay_tooltip_on(child_name_));
+      set_tooltip(out, child_desktop_ ? replay_tooltip_desktop() : replay_tooltip_on(child_name_));
       break;
     case kReplayNoGpu:
     case kReplayDiskFull:
@@ -235,7 +256,7 @@ std::vector<TrayAction> TrayController::replay_state(uint32_t state) {
       child_running_ = false;
       std::wstring t = state == kReplayNoGpu       ? L"REPLAY OFF \u2014 NO GPU ENCODER"
                        : state == kReplayDiskFull  ? L"REPLAY OFF \u2014 DISK FULL"
-                       : state == kReplayCantCapture ? replay_tooltip_cant_capture(child_name_)
+                       : state == kReplayCantCapture && !child_desktop_ ? replay_tooltip_cant_capture(child_name_)
                                                      : L"REPLAY OFF";
       set_tooltip(out, std::move(t));
       tooltip_failure_ = true;

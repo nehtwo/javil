@@ -92,12 +92,14 @@ struct GifExited {
 };
 struct ReplaySettingChanged {  // the replay switch changed
   bool on = false;
+  bool desktop = false;  // DESKTOP mode: no game is needed
   bool operator==(const ReplaySettingChanged&) const = default;
 };
 struct ReplaySaveTimeout {  // a save outlived replay_save_limit_ms
   bool operator==(const ReplaySaveTimeout&) const = default;
 };
 struct ReplaySettingsReloaded {  // settings.ini was reloaded: the replay process reads it at start, so it restarts
+  bool desktop = false;
   bool operator==(const ReplaySettingsReloaded&) const = default;
 };
 
@@ -155,8 +157,9 @@ struct NotifyFailed {
   uint32_t warnings = 0;  // the failed result's Warning bits; 0 when the recorder exited without a result
   bool operator==(const NotifyFailed&) const = default;
 };
-struct SpawnReplay {  // javil.exe --replay <pid>
+struct SpawnReplay {  // javil.exe --replay <pid>, or --replay desktop (pid 0)
   uint32_t pid = 0;
+  bool desktop = false;
   bool operator==(const SpawnReplay&) const = default;
 };
 struct SendReplayStop {
@@ -235,6 +238,7 @@ class TrayController {
   enum class Pending { None, Recorder, Gif };
   std::vector<TrayAction> game_front(const GameFront& g);
   std::vector<TrayAction> game_exited();
+  void set_desktop(bool desktop);  // a mode change drops the per-target blocks
   std::vector<TrayAction> replay_state(uint32_t state);
   std::vector<TrayAction> replay_saved(const RecordResultMsg& m);
   std::vector<TrayAction> replay_exited();
@@ -248,6 +252,8 @@ class TrayController {
   void set_tooltip(std::vector<TrayAction>& out, std::wstring text);
 
   bool replay_on_ = false;
+  bool desktop_ = false;      // the DESKTOP mode setting
+  bool child_desktop_ = false;  // the running child was started in DESKTOP mode
   bool game_known_ = false;
   uint32_t game_pid_ = 0;
   std::wstring game_name_;

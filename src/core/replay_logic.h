@@ -33,5 +33,6 @@ Settings replay_sound_settings(const Settings& s, bool desktop);
 std::wstring replay_tooltip_on(std::wstring_view game);
 // "REPLAY CAN'T CAPTURE <game>", cut the same way (never in the middle of a surrogate pair).
 std::wstring replay_tooltip_cant_capture(std::wstring_view game);
+std::wstring replay_tooltip_desktop();  // INSTANT REPLAY: DESKTOP
 
 }  // namespace javil

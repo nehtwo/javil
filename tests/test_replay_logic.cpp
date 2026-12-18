@@ -57,6 +57,8 @@ TEST(replay_save_space_both_drives) {
   CHECK(!replay_save_space_ok(2 * cut, 2 * cut, true, cut));
 }
 
+TEST(replay_tooltip_desktop_text) { CHECK(replay_tooltip_desktop() == L"INSTANT REPLAY: DESKTOP"); }
+
 TEST(replay_tooltip_cut) {
   CHECK(replay_tooltip_on(L"Game") == L"REPLAY ON \u2014 Game");
   const std::wstring longname(300, L'x');

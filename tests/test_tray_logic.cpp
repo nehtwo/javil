@@ -529,3 +529,48 @@ TEST(tray_startup_shows_the_intro_only_for_a_manual_start_without_skip_intro) {
   CHECK(!startup_shows_intro(false, true));  // SKIP INTRO
   CHECK(!startup_shows_intro(true, true));
 }
+
+// DESKTOP replay: no game needed.
+static TrayController desktop_running() {
+  TrayController c;
+  c.on(ReplaySettingChanged{true, true});
+  c.on(ReplayState{kReplayRunning});
+  return c;
+}
+TEST(desktop_replay_starts_without_a_game) {
+  TrayController c;
+  CHECK(c.on(ReplaySettingChanged{true, true}) == std::vector<TrayAction>{SpawnReplay{0, true}});
+  CHECK(has(c.on(ReplayState{kReplayRunning}), SetTooltip{L"INSTANT REPLAY: DESKTOP"}));
+}
+TEST(desktop_replay_comes_back_after_a_recording) {
+  auto c = desktop_running();
+  auto a = c.on(CaptureHotkey{HotkeyAction::Region});
+  CHECK(has(a, SendReplayStop{}));
+  CHECK(has(c.on(ReplayState{kReplayReleased}), SpawnRecorder{"region"}));
+  c.on(ReplayExited{});
+  CHECK(has(c.on(RecorderExited{}), SpawnReplay{0, true}));
+}
+TEST(desktop_replay_ignores_game_events) {
+  auto c = desktop_running();
+  CHECK(c.on(GameFront{100, L"Game"}).empty());
+  CHECK(c.on(GameLeftFront{}).empty());
+  CHECK(c.on(GameExited{}).empty());
+  CHECK(c.on(GameFront{200, L"Other"}).empty());
+  CHECK(!has(c.on(ReplayExited{}), SpawnReplay{200, false}));  // a restart is still desktop
+}
+TEST(switching_to_desktop_restarts_the_child) {
+  auto c = replay_running();
+  CHECK(has(c.on(ReplaySettingsReloaded{true}), SendReplayStop{}));
+  CHECK(has(c.on(ReplayExited{}), SpawnReplay{0, true}));
+}
+TEST(switching_back_to_games_restarts_on_the_known_game) {
+  auto c = replay_running();
+  c.on(ReplaySettingsReloaded{true}); c.on(ReplayExited{});
+  CHECK(has(c.on(ReplaySettingsReloaded{false}), SendReplayStop{}));
+  CHECK(has(c.on(ReplayExited{}), SpawnReplay{100, false}));
+}
+TEST(desktop_replay_failure_respawns_once) {
+  auto c = desktop_running();
+  c.on(ReplayState{kReplayFailed}); CHECK(has(c.on(ReplayExited{}), SpawnReplay{0, true}));
+  c.on(ReplayState{kReplayFailed}); CHECK(!has(c.on(ReplayExited{}), SpawnReplay{0, true}));
+}

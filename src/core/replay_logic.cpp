@@ -66,6 +66,8 @@ Settings replay_sound_settings(const Settings& s, bool desktop) {
 
 std::wstring replay_tooltip_on(std::wstring_view game) { return fit_tip(L"REPLAY ON \u2014 ", game); }
 
+std::wstring replay_tooltip_desktop() { return L"INSTANT REPLAY: DESKTOP"; }
+
 std::wstring replay_tooltip_cant_capture(std::wstring_view game) { return fit_tip(L"REPLAY CAN'T CAPTURE ", game); }
 
 }  // namespace javil
