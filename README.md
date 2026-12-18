@@ -418,7 +418,7 @@ include it; install it from Settings > Apps > Optional features.
 
 ## Instant replay
 
-While a game is in front, javil keeps the last 5, 10 or 20 minutes on disk, or a custom 1 to 60 minutes. Press
+While a game is in front (or, with DESKTOP below, as long as replay is on), javil keeps the last 5, 10 or 20 minutes on disk, or a custom 1 to 60 minutes. Press
 **SAVE REPLAY** (**Alt+Shift+F10** by default) and the kept part is saved as an MP4 in your save folder.
 
 Games are recognised from their Steam, Epic, GOG, Xbox and Battle.net installs. Games can be added or removed in
@@ -430,13 +430,14 @@ Sound is the game's own sound, plus the microphone if **MIC IN REPLAYS** is on. 
 encoder.
 
 Choose **DESKTOP** under MODE (instead of **GAMES**) to keep the last minutes of your main monitor, with all system sound
-(and the microphone if **MIC IN REPLAYS** is on), the whole time javil runs. On Windows 10 a yellow border shows around that
+(and the microphone if **MIC IN REPLAYS** is on), while INSTANT REPLAY is on. The sound follows your default
+playback device when you change it, and javil's own sounds (such as REPLAY SAVED) are left out. On Windows 10 a yellow border shows around that
 monitor while it runs. The games list is greyed out in that mode.
 
 Tick **WEBCAM IN REPLAYS** (off by default) to draw your webcam into replays too. It uses the camera, size and corner
 you set under CAMERA, even if WEBCAM is off. Replay keeps running when the game loses focus, until the game closes (or
 replay stops), so the camera, and its light, stay on until then, and it records you while the game is in the
-background. It is never shown on screen during replay. If the camera can't be opened, or stops working, replay goes on
+background. With DESKTOP the camera and its light stay on the whole time replay is on. It is never shown on screen during replay. If the camera can't be opened, or stops working, replay goes on
 without it and tries again after 10 seconds, then 30, then every minute, up to 5 times in a game. While a replay holds the camera, Settings'
 camera **TEST** may say it is in use.
 
@@ -502,7 +503,7 @@ alongside `javil.exe` (see `docs/gpu-test-checklist.md`).
 | `javil.exe --autostart` | Starts the tray without the intro, as Windows does at sign-in when Start with Windows is on. |
 | `javil.exe --record <region\|desktop\|window\|screen>` | Runs the picker and records, as a hotkey does. |
 | `javil.exe --record <mode> --target <spec> --seconds <n> --out <file.mp4> [--fps <n>] [--res <original\|2160\|1440\|1080\|720\|480>] [--quality <standard\|high\|max>] [--bitrate <mbps>] [--software] [--mic] [--system] [--app <exe>]... [--app-pid <pid>] [--settings <ini>]` | Records without the picker or any window. `--app <exe>` can be repeated (up to 8) to record several programs; a full path is cut to its file name. `<spec>` is `monitor:<i>`, `rect:<l>,<t>,<r>,<b>` or `window:<hex hwnd>`. `--quality` sets the bitrate for this run: standard, high or max are 15, 25 or 40 Mbps. `--bitrate <mbps>` sets it directly (5 to 100, in steps of 5). `--software` uses the CPU encoder for this run, as the CPU (SOFTWARE) setting does. Prints `saved=<path> out=<W>x<H> fps=<n> warnings=<hex> audio=<0\|1> encoder=<gpu\|cpu>` (the encoder that ran), or `failed hr=<hex> warnings=<hex>` (exit code 3); exit code 5 means Media Foundation is missing. `--settings <ini>` reads the sound, SEPARATE TRACKS and other settings from that file instead of your `settings.ini` (never written); an empty file means the defaults. |
-| `javil.exe --replay-test --pid <pid> --minutes <n> --buffer <dir> --save-after <s> --out <file.mp4> [--settings <ini>]` | Instant replay without the tray: buffers that process's window in `<dir>`, saves the last `<n>` minutes to the file after `<s>` seconds and stops. `--settings <ini>` is read as for `--record`. Prints `saved=<path> ms=<n> bytes=<n>`, or `failed state=<n> hr=<hex>` (exit code 3). |
+| `javil.exe --replay-test (--pid <pid> \| --desktop [--monitor <i>]) --minutes <n> --buffer <dir> --save-after <s> --out <file.mp4> [--settings <ini>]` | Instant replay without the tray: buffers that process's window (or, with `--desktop`, the main monitor or monitor `<i>` with all system sound) in `<dir>`, saves the last `<n>` minutes to the file after `<s>` seconds and stops. `--settings <ini>` is read as for `--record`. Prints `saved=<path> ms=<n> bytes=<n>`, or `failed state=<n> hr=<hex>` (exit code 3). |
 | `javil.exe --record-gif <file.gif> --target rect:<l>,<t>,<r>,<b> --seconds <n> [--low]` | Records a GIF of that area without the editor and writes it at HIGH (or LOW). Prints `saved=<path> frames=<n> written=<n> out=<W>x<H> fps=<n> ...`, or `failed...` (exit code 3). |
 | `javil.exe --pick <mode> [--out <file>] [--capturable]` | Runs the picker only and prints what was picked. `--capturable` lets screenshots show the overlay. |
 | `javil.exe --render-test <file.png> --theme <key> --scale <f>` | Draws the widget sampler into a PNG. |

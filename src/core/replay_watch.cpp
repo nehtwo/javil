@@ -189,8 +189,11 @@ std::wstring replay_saved_title() { return L"REPLAY SAVED"; }
 
 std::wstring no_replay_title() { return L"NO REPLAY RUNNING"; }
 
-std::wstring no_replay_body(bool replay_on, bool nothing_buffered, bool desktop, bool blocked) {
+std::wstring no_replay_body(bool replay_on, bool nothing_buffered, bool desktop, bool blocked, bool paused,
+                            bool nogpu) {
   if (nothing_buffered) return L"Nothing is buffered yet.";
+  if (replay_on && desktop && paused) return L"Instant replay is paused while recording.";
+  if (replay_on && desktop && nogpu) return L"Instant replay needs a GPU video encoder, and none is available.";
   if (replay_on && desktop && blocked) return L"Instant replay stopped. Change a setting or restart javil to try again.";
   if (replay_on && desktop) return L"Instant replay is starting.";
   return replay_on ? L"No game is being recorded right now." : L"Instant replay is off. Turn it on in Settings.";

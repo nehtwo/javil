@@ -388,7 +388,9 @@ std::optional<TrayEvent> apply(Tray& t, const TrayAction& a) {
           show_balloon(t, replay_saved_title(), saved_body(x.info), x.info.path);  // the child played the sound
         } else if constexpr (std::is_same_v<T, NotifyNoReplay>) {
           show_balloon(t, no_replay_title(), no_replay_body(t.settings.replay, x.nothing_buffered, t.settings.replay_desktop,
-                                                          t.ctl.replay_blocked()), L"");
+                                                          t.ctl.replay_blocked(),
+                                                          t.ctl.recorder_running() || t.gif != nullptr,
+                                                          t.ctl.replay_nogpu_blocked()), L"");
         } else if constexpr (std::is_same_v<T, NotifyReplayFailed>) {
           show_balloon(t, replay_failed_title(x.warnings), replay_failed_body(x.warnings), L"");
         } else if constexpr (std::is_same_v<T, FocusSettings>) {

@@ -73,7 +73,7 @@ struct SaveReplayHotkey {
 struct ReplayHello {
   bool operator==(const ReplayHello&) const = default;
 };
-struct ReplayState {  // kReplayRunning .. kReplayReleased (core/ipc.h)
+struct ReplayState {  // kReplayRunning .. kReplayMonitorChanged (core/ipc.h)
   uint32_t state = 0;
   bool operator==(const ReplayState&) const = default;
 };
@@ -225,6 +225,7 @@ class TrayController {
   }
   // DESKTOP replay is on and blocked because the main monitor could not be captured (the tray retries it).
   bool desktop_cant_blocked() const { return replay_on_ && desktop_ && cant_blocked_; }
+  bool replay_nogpu_blocked() const { return replay_on_ && nogpu_blocked_; }
   bool recording() const { return recording_; }
   bool replay_child() const { return child_; }  // a replay process exists (also while it stops)
   bool save_in_flight() const { return save_in_flight_; }
