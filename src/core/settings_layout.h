@@ -15,7 +15,7 @@ namespace javil {
 
 inline constexpr int kSettingsW = 444;
 // The window's height with every card open: the most it ever needs. Folded cards make it shorter (SettingsLayout::height).
-inline constexpr int kSettingsH = 1382;
+inline constexpr int kSettingsH = 1402;
 inline constexpr int kSettingsBorder = 2, kSettingsTitleBottom = 26;  // title strip is y 2..26
 inline constexpr int kFocusMargin = 4;                               // the focus outline paints 4 px outside a rect
 inline constexpr size_t kPickerLabelChars = 38;                      // longest app picker label
@@ -70,6 +70,8 @@ struct SettingsLayout {
   // list (replay_list_body is the list without its [ X ] column).
   RectI replay, replay_minutes_label, replay_step_minus, replay_step_value, replay_step_plus, replay_estimate;
   std::array<RectI, 4> replay_minutes{};
+  RectI replay_mode_label;                // MODE ( ) GAMES ( ) DESKTOP, the row above the GAMES label
+  std::array<RectI, 2> replay_mode{};
   RectI replay_mic, replay_camera, replay_games_label, replay_add, replay_refresh, replay_list, replay_list_body;
   std::array<ReplayRowRects, kReplayListRows> replay_rows{};
   size_t replay_name_chars = 0;  // characters that fit in a game name after its 4 px inset

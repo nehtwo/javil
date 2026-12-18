@@ -824,6 +824,10 @@ void activate(App& a, CtlRef t, int x) {
       break;
     case kCtlReplayMic: s.replay_mic = !s.replay_mic; break;
     case kCtlReplayCamera: s.replay_camera = !s.replay_camera; break;
+    case kCtlReplayMode:
+      if (s.replay_desktop == (t.sub == 1)) return;
+      s.replay_desktop = t.sub == 1;
+      break;
     case kCtlReplayRefresh: refresh_games(a); return;
     case kCtlReplayMinutes:
       if (t.sub < 3) {
@@ -954,6 +958,9 @@ void arrow(App& a, int delta, bool vertical) {
     case kCtlReplayMinutes:
       activate(a, {kCtlReplayMinutes, radio_move(replay_minutes_selected(a.v), 4, delta)}, -1);
       break;
+    case kCtlReplayMode:
+      activate(a, {kCtlReplayMode, radio_move(s.replay_desktop ? 1 : 0, 2, delta)}, -1);
+      break;
     case kCtlReplayMinus:
     case kCtlReplayPlus:
       if (vertical) move_focus(a, delta < 0);
@@ -998,7 +1005,7 @@ void on_keydown(App& a, UINT vk) {
     case VK_RETURN:
       if (a.v.focus != kCtlRes && a.v.focus != kCtlFps && a.v.focus != kCtlBitrate && a.v.focus != kCtlTheme &&
           a.v.focus != kCtlCameraAspect && a.v.focus != kCtlCameraSize && !is_sound_slider(a.v.focus) &&
-          a.v.focus != kCtlReplayMinutes && a.v.focus != kCtlReplayList)
+          a.v.focus != kCtlReplayMinutes && a.v.focus != kCtlReplayMode && a.v.focus != kCtlReplayList)
         activate(a, {a.v.focus, 0}, -1);
       break;
     case VK_DELETE:
@@ -1088,7 +1095,7 @@ void on_wheel(App& a, int delta, int x, int y) {
   }
   const bool stepper = a.v.replay_custom && over(a, {l.replay_step_minus.l, l.replay_step_minus.t,
                                                      l.replay_step_plus.r, l.replay_step_plus.b}, x, y);
-  const bool list = int(a.v.replay_rows.size()) > kReplayListRows && over(a, l.replay_list, x, y);
+  const bool list = !a.v.s.replay_desktop && int(a.v.replay_rows.size()) > kReplayListRows && over(a, l.replay_list, x, y);
   if (stepper || list) {
     a.wheel_rest += delta;
     const int notches = a.wheel_rest / WHEEL_DELTA;

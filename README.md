@@ -429,6 +429,10 @@ the Settings window.
 Sound is the game's own sound, plus the microphone if **MIC IN REPLAYS** is on. Replay needs a hardware (GPU) video
 encoder.
 
+Choose **DESKTOP** under MODE (instead of **GAMES**) to keep the last minutes of your main monitor, with all system sound
+(and the microphone if **MIC IN REPLAYS** is on), the whole time javil runs. On Windows 10 a yellow border shows around that
+monitor while it runs. The games list is greyed out in that mode.
+
 Tick **WEBCAM IN REPLAYS** (off by default) to draw your webcam into replays too. It uses the camera, size and corner
 you set under CAMERA, even if WEBCAM is off. Replay keeps running when the game loses focus, until the game closes (or
 replay stops), so the camera, and its light, stay on until then, and it records you while the game is in the

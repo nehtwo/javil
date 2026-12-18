@@ -16,7 +16,7 @@ bool inside(RectI in, RectI out) { return in.l >= out.l && in.t >= out.t && in.r
 bool has(const std::vector<int>& v, int x) { return std::find(v.begin(), v.end(), x) != v.end(); }
 
 // Every kind of rect: all four stepper/list/encoder shapes, so a missing control shows up in at least one.
-std::vector<CtlRect> all_rects(const SettingsLayout& l, bool advanced) { return control_rects(l, true, kReplayListRows, advanced); }
+std::vector<CtlRect> all_rects(const SettingsLayout& l, bool advanced) { return control_rects(l, true, kReplayListRows, advanced, false); }
 
 }  // namespace
 
@@ -95,7 +95,7 @@ TEST(ctl_folded_card_leaves_nothing_reachable) {
       // Tab stops: the legend stays, nothing else of the card.
       for (bool custom : {false, true})
         for (bool rows : {false, true}) {
-          const auto stops = settings_focus_stops(all_but(k), custom, rows, adv);
+          const auto stops = settings_focus_stops(all_but(k), custom, rows, adv, false);
           CHECK(has(stops, fold_ctl(k)));
           for (int s : stops)
             if (ctl_card(s) == k) CHECK_EQ(s, fold_ctl(k));
@@ -124,7 +124,7 @@ TEST(ctl_every_open_mask_reaches_only_open_cards) {
         const int card = ctl_card(c.ref.ctl);
         CHECK(card < 0 || fold_card(c.ref.ctl) >= 0 || (m & card_bit(card)));
       }
-      const auto stops = settings_focus_stops(m, true, true, adv);
+      const auto stops = settings_focus_stops(m, true, true, adv, false);
       for (int s : stops) {
         const int card = ctl_card(s);
         CHECK(card < 0 || fold_card(s) >= 0 || (m & card_bit(card)));
@@ -132,7 +132,7 @@ TEST(ctl_every_open_mask_reaches_only_open_cards) {
       CHECK_EQ(stops.back(), adv ? int(kCtlEncoder) : int(kCtlAdvanced));
     }
     // Open cards keep their controls as stops: every non-legend stop of an open card is there (but the [ X ] column).
-    const auto stops = settings_focus_stops(m, true, true, false);
+    const auto stops = settings_focus_stops(m, true, true, false, false);
     for (int c = 0; c <= kCtlSoundLast; ++c) {
       const int card = ctl_card(c);
       if (c == kCtlReplayRemove || fold_card(c) >= 0) continue;
@@ -142,9 +142,9 @@ TEST(ctl_every_open_mask_reaches_only_open_cards) {
 }
 
 TEST(ctl_conditional_stops) {
-  const auto base = settings_focus_stops(kAllCardsOpen, false, false, false);
+  const auto base = settings_focus_stops(kAllCardsOpen, false, false, false, false);
   CHECK(!has(base, kCtlReplayMinus) && !has(base, kCtlReplayPlus) && !has(base, kCtlReplayList));
-  const auto more = settings_focus_stops(kAllCardsOpen, true, true, true);
+  const auto more = settings_focus_stops(kAllCardsOpen, true, true, true, false);
   CHECK(has(more, kCtlReplayMinus) && has(more, kCtlReplayPlus) && has(more, kCtlReplayList));
   CHECK(!has(more, kCtlReplayRemove));
   CHECK(has(more, kCtlSkipIntro) && has(more, kCtlReplayCamera) && has(more, kCtlReplayRefresh));
@@ -152,4 +152,35 @@ TEST(ctl_conditional_stops) {
   // Tab order: a legend comes before its card's controls.
   CHECK(std::find(more.begin(), more.end(), kCtlFoldAudio) < std::find(more.begin(), more.end(), kCtlMic));
   CHECK(std::find(more.begin(), more.end(), kCtlFoldGeneral) < std::find(more.begin(), more.end(), kCtlTheme));
+}
+
+TEST(desktop_mode_greys_the_games_list) {
+  const SettingsLayout l = layout_for(kAllCardsOpen);
+  const auto games = control_rects(l, true, kReplayListRows, false, false);
+  const auto desk = control_rects(l, true, kReplayListRows, false, true);
+  auto count = [](const std::vector<CtlRect>& v, int ctl) {
+    int n = 0;
+    for (const CtlRect& c : v) n += c.ref.ctl == ctl;
+    return n;
+  };
+  CHECK_EQ(count(games, kCtlReplayMode), 2);
+  CHECK_EQ(count(desk, kCtlReplayMode), 2);
+  for (int ctl : {kCtlReplayRefresh, kCtlReplayAdd, kCtlReplayList, kCtlReplayRemove}) {
+    CHECK(count(games, ctl) > 0);
+    CHECK_EQ(count(desk, ctl), 0);
+  }
+  CHECK(count(desk, kCtlReplayMinutes) == 4 && count(desk, kCtlReplayMic) == 1 && count(desk, kCtlReplayCamera) == 1);
+  // A click where the list was reaches nothing.
+  const RectI row = l.replay_rows[0].row;
+  CHECK_EQ(hit_control(desk, (row.l + row.r) / 2, (row.t + row.b) / 2).ctl, -1);
+  CHECK_EQ(hit_control(desk, l.replay_add.l + 1, l.replay_add.t + 1).ctl, -1);
+}
+
+TEST(desktop_mode_focus_stops_skip_the_games_list) {
+  const auto games = settings_focus_stops(kAllCardsOpen, false, true, false, false);
+  const auto desk = settings_focus_stops(kAllCardsOpen, false, true, false, true);
+  CHECK(has(games, kCtlReplayRefresh) && has(games, kCtlReplayAdd) && has(games, kCtlReplayList));
+  CHECK(has(games, kCtlReplayMode) && has(desk, kCtlReplayMode));
+  CHECK(!has(desk, kCtlReplayRefresh) && !has(desk, kCtlReplayAdd) && !has(desk, kCtlReplayList));
+  CHECK(has(desk, kCtlReplayCamera) && has(desk, kCtlKey0));
 }

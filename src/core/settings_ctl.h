@@ -40,6 +40,7 @@ enum SettingsCtl : int {
   kCtlReplayPlus,
   kCtlReplayMic,
   kCtlReplayCamera,
+  kCtlReplayMode,     // the GAMES / DESKTOP radios (sub 0 / 1)
   kCtlReplayRefresh,
   kCtlReplayAdd,
   kCtlReplayList,    // the game list: one stop, Up/Down pick a row
@@ -82,14 +83,16 @@ struct CtlRect {
 // Every click target of the layout, first match wins: each card's legend bar, then the controls of the open cards
 // (a folded card has none), then the game list's rows. `replay_custom`: the CUSTOM stepper is shown;
 // `replay_rows`: game rows visible (0..kReplayListRows), each with its [ X ]; `advanced`: the encoder button stands
-// in for [ ADVANCED ].
-std::vector<CtlRect> control_rects(const SettingsLayout& l, bool replay_custom, int replay_rows, bool advanced);
+// in for [ ADVANCED ]; `replay_desktop`: DESKTOP mode, where REFRESH, ADD GAME and the list have no targets.
+std::vector<CtlRect> control_rects(const SettingsLayout& l, bool replay_custom, int replay_rows, bool advanced,
+                                   bool replay_desktop);
 // The target under a design point, or {}.
 CtlRef hit_control(const std::vector<CtlRect>& rects, int x, int y);
 
 // Focus stops in Tab order: each card's legend, then its controls unless it is folded (the stepper only for CUSTOM,
 // the game list only when it has rows; a row's [ X ] never), ending with [ ADVANCED ] or, once `advanced`, the
-// encoder drop-down.
-std::vector<int> settings_focus_stops(uint32_t open_cards, bool replay_custom, bool replay_has_rows, bool advanced);
+// encoder drop-down. In DESKTOP mode (`replay_desktop`) REFRESH, ADD GAME and the list are no stops either.
+std::vector<int> settings_focus_stops(uint32_t open_cards, bool replay_custom, bool replay_has_rows, bool advanced,
+                                      bool replay_desktop);
 
 }  // namespace javil

@@ -246,7 +246,7 @@ TEST(settings_layout_drawing_tick_box) {
 
 TEST(settings_layout_all_inside_for_the_new_height) {
   const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
-  CHECK_EQ(kSettingsH, 1382);
+  CHECK_EQ(kSettingsH, 1402);
   const RectI win{kSettingsBorder, kSettingsTitleBottom, kSettingsW - kSettingsBorder, kSettingsH - kSettingsBorder};
   for (RectI r : settings_controls(l)) CHECK(inside(grow(r, kFocusMargin), win));
   CHECK(inside(l.cards[6].frame, win));
@@ -276,7 +276,7 @@ TEST(settings_layout_replay_card_order) {
   CHECK(inside(l.replay_list, in));
   CHECK(l.replay.t < l.replay_minutes_label.t && l.replay_minutes_label.t < l.replay_step_minus.t);
   CHECK(l.replay_step_minus.t < l.replay_mic.t && l.replay_mic.t < l.replay_camera.t);
-  CHECK(l.replay_camera.t < l.replay_games_label.t);
+  CHECK(l.replay_camera.t < l.replay_mode_label.t && l.replay_mode_label.t < l.replay_games_label.t);
   CHECK_EQ(l.replay_camera.l, l.replay_mic.l);
   CHECK_EQ(l.replay_camera.w(), body_text_w(17 + 4) + 8);
   CHECK_EQ(l.replay_refresh.t, l.replay_add.t);  // [ REFRESH ] sits beside [ ADD GAME ], left of it
@@ -286,6 +286,7 @@ TEST(settings_layout_replay_card_order) {
   CHECK(l.replay_games_label.t < l.replay_list.t);
   CHECK_EQ(l.replay_games_label.t, l.replay_add.t);
   CHECK_EQ(l.replay_list.h(), 4 * 20);
+  CHECK_EQ(l.cards[3].frame.h(), 25 + 11 * 20);  // 11 rows
   CHECK_EQ(l.replay_add.r, 420);
   for (int i = 0; i < kReplayListRows; ++i) {
     const ReplayRowRects& r = l.replay_rows[size_t(i)];
@@ -555,4 +556,28 @@ TEST(audio_card_has_separate_tracks) {
   CHECK(l.separate.t > l.sys_sound.t);
   CHECK(l.separate.b <= l.cards[1].frame.b);
   CHECK(l.separate.t >= l.cards[1].frame.t);
+}
+
+TEST(replay_mode_row_above_games) {
+  const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
+  const RectI in = inner(l.cards[3].frame);
+  CHECK_EQ(l.replay_mode_label.t, l.replay_camera.b);
+  CHECK_EQ(l.replay_mode_label.b, l.replay_games_label.t);
+  CHECK_EQ(l.replay_mode_label.l, l.replay_games_label.l);
+  CHECK_EQ(l.replay_mode[0].l, l.replay_minutes[0].l);
+  CHECK_EQ(l.replay_mode[0].w(), body_text_w(5 + 4) + 8);
+  CHECK_EQ(l.replay_mode[1].w(), body_text_w(7 + 4) + 8);
+  CHECK_EQ(l.replay_mode[0].r + 8, l.replay_mode[1].l);
+  for (RectI r : l.replay_mode) {
+    CHECK_EQ(r.t, l.replay_mode_label.t);
+    CHECK(inside(grow(r, kFocusMargin), in));
+  }
+  CHECK(l.replay_mode_label.r < l.replay_mode[0].l);
+  CHECK(l.replay_mode[1].r <= 420);
+  bool listed = false;
+  for (RectI c : settings_controls(l)) listed |= c.l == l.replay_mode[1].l && c.t == l.replay_mode[1].t;
+  CHECK(listed);
+  // A folded card blanks the row.
+  const SettingsLayout f = settings_layout(kAllFps, kPickerLabelChars, kAllCardsOpen & ~card_bit(kCardReplay));
+  CHECK(f.replay_mode[0].w() == 0 && f.replay_mode[1].w() == 0 && f.replay_mode_label.w() == 0);
 }

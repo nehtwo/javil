@@ -49,6 +49,8 @@ void clear_replay(SettingsLayout& l) {
   l.replay = l.replay_minutes_label = l.replay_step_minus = l.replay_step_value = l.replay_step_plus = {};
   l.replay_estimate = l.replay_mic = l.replay_camera = l.replay_games_label = l.replay_add = l.replay_refresh = {};
   l.replay_list = l.replay_list_body = {};
+  l.replay_mode_label = {};
+  l.replay_mode.fill({});
   l.replay_minutes.fill({});
   l.replay_rows.fill({});
   l.replay_name_chars = 0;
@@ -149,7 +151,7 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   if (!open(kCardCamera)) clear_camera(l);
 
   // INSTANT REPLAY.
-  y = card(l.cards[3], L"INSTANT REPLAY", l.cards[2].frame.b, 10 * kRow, open(kCardReplay));
+  y = card(l.cards[3], L"INSTANT REPLAY", l.cards[2].frame.b, 11 * kRow, open(kCardReplay));
   l.replay = at(kCheckL, y, mark_w(14));  // INSTANT REPLAY
   l.replay_minutes_label = at(kContentL, y + kRow, body_text_w(7));
   const size_t minutes_chars[4] = {1, 2, 2, 6};  // 5 10 20 CUSTOM
@@ -164,10 +166,17 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   l.replay_estimate = at(kContentR - small_text_w(21), y + 2 * kRow, small_text_w(21));  // ABOUT 12.3 GB ON DISK
   l.replay_mic = at(kCheckL, y + 3 * kRow, mark_w(14));                                    // MIC IN REPLAYS
   l.replay_camera = at(kCheckL, y + 4 * kRow, mark_w(17));                                // WEBCAM IN REPLAYS
-  l.replay_games_label = at(kContentL, y + 5 * kRow, body_text_w(5));
-  l.replay_add = {kContentR - mark_w(8), y + 5 * kRow, kContentR, y + 6 * kRow};  // "[ ADD GAME ]"
-  l.replay_refresh = {l.replay_add.l - 8 - mark_w(7), y + 5 * kRow, l.replay_add.l - 8, y + 6 * kRow};  // "[ REFRESH ]"
-  l.replay_list = {kContentL, y + 6 * kRow, kContentR, y + (6 + kReplayListRows) * kRow};
+  l.replay_mode_label = at(kContentL, y + 5 * kRow, body_text_w(4));
+  const size_t mode_chars[2] = {5, 7};  // GAMES DESKTOP
+  x = opts;
+  for (size_t i = 0; i < 2; ++i) {
+    l.replay_mode[i] = at(x, y + 5 * kRow, mark_w(mode_chars[i]));
+    x = l.replay_mode[i].r + 8;
+  }
+  l.replay_games_label = at(kContentL, y + 6 * kRow, body_text_w(5));
+  l.replay_add = {kContentR - mark_w(8), y + 6 * kRow, kContentR, y + 7 * kRow};  // "[ ADD GAME ]"
+  l.replay_refresh = {l.replay_add.l - 8 - mark_w(7), y + 6 * kRow, l.replay_add.l - 8, y + 7 * kRow};  // "[ REFRESH ]"
+  l.replay_list = {kContentL, y + 7 * kRow, kContentR, y + (7 + kReplayListRows) * kRow};
   const int rm_l = kContentR - mark_w(1);  // [ X ]
   const int src_w = body_text_w(10);       // BATTLE.NET
   for (int i = 0; i < kReplayListRows; ++i) {
@@ -251,6 +260,7 @@ std::vector<RectI> settings_controls(const SettingsLayout& l) {
                   l.replay_step_plus, l.replay_list_body})
     v.push_back(r);
   v.insert(v.end(), l.replay_minutes.begin(), l.replay_minutes.end());
+  v.insert(v.end(), l.replay_mode.begin(), l.replay_mode.end());
   for (const ReplayRowRects& r : l.replay_rows) v.push_back(r.remove);
   for (RectI r : {l.camera, l.camera_device, l.camera_res, l.camera_test, l.camera_pos, l.camera_on_screen})
     v.push_back(r);
