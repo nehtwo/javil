@@ -33,6 +33,13 @@ constexpr int64_t kResyncFrames = kMixRate / 20;  // 50 ms
 // previous packet, -1 for none): see kSnapFrames and kResyncFrames. A discontinuity always goes to `stamped`.
 int64_t place_packet(int64_t stamped, int64_t expected, bool discontinuity);
 
+// Mixer slots: the microphone, all system sound, then one for each APPLICATION SOUND entry (up to 8, Settings'
+// kMaxAppExes).
+enum AudioSlot : int { kMicSlot, kSystemSlot, kAppSlot0, kAudioSlots = kAppSlot0 + 8 };
+// The mixer slot of each audio track after the mix, in file order (Mic, System, then the app entries). Empty when
+// `separate` is off or fewer than two tracks would result. `app_entries` is capped at 8.
+std::vector<int> stem_slots(bool separate, bool mic, bool system, bool app, size_t app_entries);
+
 // Mixes several sources, each pushed in its own pieces at their timeline positions, into one interleaved stereo float
 // stream at kMixRate. Thread-safe: capture threads push while the encoder side pulls.
 class AudioMixer {
@@ -44,6 +51,10 @@ class AudioMixer {
   // Replaces `out` with the mixed frames [position(), up_to) and returns their count (0 when up_to <= position()).
   // Missing data is silence; the sum is clamped to [-1, 1].
   size_t pull(int64_t up_to, std::vector<float>& out);
+  // As above, and `stem_out[k]` gets slot `stems[k]`'s own frames for the same span (silence where missing, clamped),
+  // each the size of `out`.
+  size_t pull(int64_t up_to, std::vector<float>& out, const std::vector<int>& stems,
+              std::vector<std::vector<float>>& stem_out);
   int64_t position() const;
 
  private:

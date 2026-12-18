@@ -63,12 +63,38 @@ void AudioMixer::push(int src, int64_t start_frame, const float* stereo, size_t 
   q.insert(q.end(), first, first + (end - from) * 2);
 }
 
+std::vector<int> stem_slots(bool separate, bool mic, bool system, bool app, size_t app_entries) {
+  std::vector<int> slots;
+  if (!separate) return slots;
+  if (mic) slots.push_back(kMicSlot);
+  if (system) slots.push_back(kSystemSlot);
+  if (app)
+    for (size_t i = 0; i < std::min<size_t>(app_entries, kAudioSlots - kAppSlot0); ++i) slots.push_back(kAppSlot0 + int(i));
+  if (slots.size() < 2) slots.clear();
+  return slots;
+}
+
 size_t AudioMixer::pull(int64_t up_to, std::vector<float>& out) {
+  std::vector<std::vector<float>> none;
+  return pull(up_to, out, {}, none);
+}
+
+size_t AudioMixer::pull(int64_t up_to, std::vector<float>& out, const std::vector<int>& stems,
+                        std::vector<std::vector<float>>& stem_out) {
   std::lock_guard lock(mu_);
   out.clear();
+  stem_out.assign(stems.size(), {});
   if (up_to <= position_) return 0;
   const size_t n = size_t(up_to - position_);
   out.assign(n * 2, 0.0f);
+  for (size_t k = 0; k < stems.size(); ++k) {
+    std::vector<float>& s = stem_out[k];
+    s.assign(n * 2, 0.0f);
+    if (stems[k] < 0 || size_t(stems[k]) >= queued_.size()) continue;
+    const std::vector<float>& q = queued_[size_t(stems[k])];
+    const size_t take = std::min(q.size(), n * 2);
+    for (size_t i = 0; i < take; ++i) s[i] = std::clamp(q[i], -1.0f, 1.0f);
+  }
   for (std::vector<float>& q : queued_) {
     const size_t take = std::min(q.size(), n * 2);
     for (size_t i = 0; i < take; ++i) out[i] += q[i];

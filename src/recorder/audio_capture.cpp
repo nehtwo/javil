@@ -31,8 +31,7 @@ constexpr ULONGLONG kOpenDeadlineMs = 6000;  // all sources together: start() gi
 constexpr int kSettlePackets = 8;           // packets of a late source placed by timestamp alone
 constexpr DWORD kLatePollMs = 2000;         // how often the chosen programs are looked for again
 constexpr DWORD kPollExitWaitMs = 300;       // stop() waits this long for that thread, then leaves it behind
-// Mixer slots: the microphone, all system sound, then one for each program (up to kMaxAppExes).
-enum : int { kMicSlot, kSystemSlot, kAppSlot0, kSlots = kAppSlot0 + int(kMaxAppExes) };
+static_assert(kAudioSlots == kAppSlot0 + int(kMaxAppExes), "mixer slots follow Settings::app_exes");
 
 // What every source is converted to (process loopback takes it as is: it has no mix format of its own).
 WAVEFORMATEX mix_format() {
@@ -194,7 +193,7 @@ struct AudioCapture::Impl : std::enable_shared_from_this<AudioCapture::Impl> {
     }
   };
 
-  AudioMixer mixer{kSlots};
+  AudioMixer mixer{kAudioSlots};
   std::atomic<uint32_t> warnings{0};
   HANDLE stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   int64_t qpc_start = 0;

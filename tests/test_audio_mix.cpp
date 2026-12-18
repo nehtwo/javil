@@ -274,3 +274,20 @@ TEST(plan_app_sources_program_that_exits_and_returns) {
   const auto q = plan_app_sources({L"spotify.exe"}, 0, procs, {}, {{210, 5, true}}, {});
   CHECK((q.retire == Pids{210}));
 }
+
+TEST(stem_slots_layout) {
+  CHECK(stem_slots(false, true, false, true, 2).empty());
+  CHECK(stem_slots(true, true, false, false, 0).empty());          // one source: mix only
+  CHECK((stem_slots(true, true, false, true, 2) == std::vector<int>{kMicSlot, kAppSlot0, kAppSlot0 + 1}));
+  CHECK((stem_slots(true, true, true, false, 0) == std::vector<int>{kMicSlot, kSystemSlot}));
+  CHECK((stem_slots(true, false, false, true, 2) == std::vector<int>{kAppSlot0, kAppSlot0 + 1}));
+  CHECK_EQ(stem_slots(true, false, false, true, 20).size(), 8u);
+}
+TEST(mix_pull_with_stems) {
+  AudioMixer m(kAudioSlots); std::vector<float> a(20, 0.25f), b(20, 0.5f), out; std::vector<std::vector<float>> st;
+  m.push(kMicSlot, 0, a.data(), 10); m.push(kAppSlot0 + 1, 2, b.data(), 8);
+  CHECK_EQ(m.pull(10, out, {kMicSlot, kAppSlot0, kAppSlot0 + 1}, st), 10u);
+  CHECK_EQ(st.size(), 3u); CHECK_EQ(st[1].size(), 20u);
+  CHECK(out[0] == 0.25f && out[4] == 0.75f);
+  CHECK(st[0][0] == 0.25f && st[1][4] == 0.0f && st[2][0] == 0.0f && st[2][4] == 0.5f);
+}
