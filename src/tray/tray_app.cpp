@@ -494,7 +494,7 @@ void drop_game(Tray& t) {
 }
 
 void reload(Tray& t) {
-  const bool was_on = t.settings.replay;
+  const Settings before = t.settings;
   t.settings = load_settings(settings_path());
   bind_hotkeys(t, t.ctl.recorder_running());  // releases every old binding before taking the new ones
   set_icon(t, t.ctl.recording());
@@ -507,10 +507,12 @@ void reload(Tray& t) {
   if (t.game && tracked_game_dropped(t.settings.replay_games, t.settings.replay_excluded, t.game_path,
                                      t.game_in_library))
     drop_game(t);
-  if (t.settings.replay != was_on) {
-    feed(t, ReplaySettingChanged{t.settings.replay, t.settings.replay_desktop});
-  } else if (replay_settings_differ(t.spawn_settings, t.settings)) {
-    feed(t, ReplaySettingsReloaded{t.settings.replay_desktop});  // the replay reads these at its start, so it restarts
+  switch (replay_reload(before, t.settings, t.spawn_settings)) {
+    case ReplayReload::SettingChanged: feed(t, ReplaySettingChanged{t.settings.replay, t.settings.replay_desktop}); break;
+    case ReplayReload::SettingsReloaded:  // the replay reads these at its start, so it restarts; the mode always arrives
+      feed(t, ReplaySettingsReloaded{t.settings.replay_desktop});
+      break;
+    case ReplayReload::None: break;
   }
   set_polling(t, t.settings.replay);
 }

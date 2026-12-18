@@ -203,3 +203,26 @@ TEST(replay_watch_camera_settings_matter_only_with_the_replay_camera_on) {
   CHECK(!camera_changes(off, [](Settings& s) { s.camera_device = L"cam"; }));  // unused while off
   CHECK(!camera_changes(off, [](Settings& s) { s.camera_corner = CameraCorner::TopLeft; }));
 }
+
+TEST(replay_watch_reload_sends_the_mode_even_when_the_spawn_settings_match) {
+  Settings games = default_settings();
+  games.replay = true;
+  Settings desktop = games;
+  desktop.replay_desktop = true;
+  // A game child ran (spawn = GAMES), a recording took over; save DESKTOP, then GAMES again.
+  CHECK(replay_reload(games, desktop, games) == ReplayReload::SettingsReloaded);
+  CHECK(replay_reload(desktop, games, games) == ReplayReload::SettingsReloaded);  // the mode changed back: still sent
+  // The reverse: a desktop child ran, then GAMES and DESKTOP are saved in turn.
+  CHECK(replay_reload(desktop, games, desktop) == ReplayReload::SettingsReloaded);
+  CHECK(replay_reload(games, desktop, desktop) == ReplayReload::SettingsReloaded);
+  // Nothing changed: nothing is sent.
+  CHECK(replay_reload(games, games, games) == ReplayReload::None);
+  CHECK(replay_reload(desktop, desktop, desktop) == ReplayReload::None);
+  // The switch itself wins; another setting restarts only when it differs from the spawn.
+  Settings off = games;
+  off.replay = false;
+  CHECK(replay_reload(off, games, games) == ReplayReload::SettingChanged);
+  Settings longer = games;
+  longer.replay_minutes += 1;
+  CHECK(replay_reload(games, longer, games) == ReplayReload::SettingsReloaded);
+}

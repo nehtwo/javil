@@ -55,6 +55,12 @@ bool tracked_game_dropped(const std::vector<std::wstring>& added, const std::vec
 // changed. The replay-saved sound volume is not one: the process reads it again when the sound plays.
 bool replay_settings_differ(const Settings& a, const Settings& b);
 
+// What a settings reload tells the replay controller. `old_s` is what the tray held before the reload, `spawn_s` what
+// the last replay child read at its start. The mode (GAMES / DESKTOP) always reaches the controller when it changed,
+// even if the child was started in the mode now chosen again (a game child that never restarted in between).
+enum class ReplayReload { None, SettingChanged, SettingsReloaded };
+ReplayReload replay_reload(const Settings& old_s, const Settings& new_s, const Settings& spawn_s);
+
 // A replay save's temporary file, left when the process was killed mid-save:
 // "javil_YYYY-MM-DD_HH-MM-SS replay.mp4.part" or "... replay_<n>.mp4.part" (any case). Nothing else matches.
 bool is_replay_part_name(std::wstring_view name);

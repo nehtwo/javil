@@ -115,6 +115,13 @@ bool replay_settings_differ(const Settings& a, const Settings& b) {
          (a.replay_camera && replay_camera_differs(a, b));
 }
 
+ReplayReload replay_reload(const Settings& old_s, const Settings& new_s, const Settings& spawn_s) {
+  if (new_s.replay != old_s.replay) return ReplayReload::SettingChanged;
+  if (new_s.replay_desktop != old_s.replay_desktop || replay_settings_differ(spawn_s, new_s))
+    return ReplayReload::SettingsReloaded;
+  return ReplayReload::None;
+}
+
 bool is_replay_part_name(std::wstring_view n) {
   // javil_YYYY-MM-DD_HH-MM-SS  (25 characters), then " replay", an optional "_<digits>", ".mp4.part".
   constexpr std::wstring_view kShape = L"javil_0000-00-00_00-00-00";
