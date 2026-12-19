@@ -334,10 +334,10 @@ void warn_taken_keys(Tray& t) {
   taken &= ~((1u << int(HotkeyAction::Stop)) | (1u << int(HotkeyAction::Draw)));
   if (const DWORD err = t.hook_error.exchange(0))
     log_failure(L"keys: the keyboard listener could not start, error " + std::to_wstring(err));
-  if (const auto w = taken_keys_warning(taken, t.keys_warned, t.settings.hotkeys)) {
-    log_failure(w->log);
-    show_balloon(t, w->title, w->body, L"");
-  }
+  const auto w = taken_keys_warning(taken, t.keys_warned, t.settings.hotkeys);
+  if (w) log_failure(w->log);
+  if (!t.icon_added) return;  // no balloon can show yet (sign-in, Explorer restarting): told on the next change
+  if (w) show_balloon(t, w->title, w->body, L"");
   t.keys_warned = taken;
 }
 
