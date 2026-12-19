@@ -29,6 +29,9 @@ bool is_launcher_name(std::wstring_view n, std::wstring_view full) {
   static const wchar_t* names[] = {L"steam.exe",         L"steamwebhelper.exe", L"epicgameslauncher.exe",
                                    L"epicwebhelper.exe", L"battle.net.exe",     L"galaxyclient.exe",
                                    L"galaxyclient helper.exe", L"xboxpcapp.exe", L"xboxapp.exe",
+                                   L"riotclientservices.exe", L"riotclientux.exe", L"riotclientuxrender.exe",
+                                   L"riotclientcrashhandler.exe", L"leagueclient.exe", L"leagueclientux.exe",
+                                   L"leagueclientuxrender.exe", L"leaguecrashhandler.exe", L"leaguecrashhandler64.exe",
                                    L"javil.exe"};
   for (auto x : names)
     if (n == x) return true;
@@ -94,6 +97,7 @@ std::wstring_view game_source_label(GameSource s) {
     case GameSource::Gog: return L"GOG";
     case GameSource::Xbox: return L"XBOX";
     case GameSource::BattleNet: return L"BATTLE.NET";
+    case GameSource::Riot: return L"RIOT";
     case GameSource::Added: return L"ADDED";
   }
   return L"";
@@ -126,6 +130,24 @@ std::wstring epic_install_location(std::wstring_view item_json) {
   if (!quoted_value(item_json, L"installlocation", 0, v, end, kp)) return {};
   std::wstring p = unescape(v);
   return p.empty() ? p : normalize_dir(p);
+}
+
+std::wstring riot_install_location(std::wstring_view yaml) {
+  constexpr std::wstring_view kKey = L"product_install_full_path:";
+  for (size_t i = 0; i < yaml.size();) {
+    size_t eol = yaml.find(L'\n', i);
+    if (eol == std::wstring_view::npos) eol = yaml.size();
+    std::wstring_view line = yaml.substr(i, eol - i);
+    i = eol + 1;
+    if (line.substr(0, kKey.size()) != kKey) continue;
+    line.remove_prefix(kKey.size());
+    while (!line.empty() && (line.front() == L' ' || line.front() == L'\t')) line.remove_prefix(1);
+    while (!line.empty() && (line.back() == L'\r' || line.back() == L' ' || line.back() == L'\t'))
+      line.remove_suffix(1);
+    if (line.size() >= 2 && line.front() == L'"' && line.back() == L'"') line = line.substr(1, line.size() - 2);
+    return line.empty() ? std::wstring() : normalize_dir(line);
+  }
+  return {};
 }
 
 namespace {

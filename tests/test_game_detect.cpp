@@ -177,3 +177,26 @@ TEST(classify_non_ascii_case) {
   auto t = classify_game(r, L"D:\\JEUX\\\u00c9T\u00c9\\GAME.EXE");
   CHECK(t.has_value());
 }
+
+TEST(riot_product_settings_install_path) {
+  const wchar_t* y =
+      L"product_install_full_path: \"C:/Riot Games/League of Legends\"\nproduct_install_root: \"C:/Riot Games\"\n";
+  CHECK(riot_install_location(y) == L"c:\\riot games\\league of legends\\");
+  CHECK(riot_install_location(L"x: 1\r\nproduct_install_full_path: D:/Games/VALORANT\r\n") == L"d:\\games\\valorant\\");
+  CHECK(riot_install_location(L"product_install_root: \"C:/Riot Games\"\n").empty());
+  CHECK(riot_install_location(L"").empty());
+}
+
+TEST(riot_and_league_clients_are_launchers) {
+  GameRules r;
+  r.folders.push_back({L"c:\\riot games\\league of legends\\", GameSource::Riot, true});
+  const auto g = classify_game(r, L"C:\\Riot Games\\League of Legends\\Game\\League of Legends.exe");
+  CHECK(g && *g == GameSource::Riot);
+  CHECK(!classify_game(r, L"C:\\Riot Games\\League of Legends\\LeagueClient.exe"));
+  CHECK(!classify_game(r, L"C:\\Riot Games\\League of Legends\\LeagueClientUx.exe"));
+  CHECK(!classify_game(r, L"C:\\Riot Games\\League of Legends\\LeagueClientUxRender.exe"));
+  CHECK(!classify_game(r, L"C:\\Riot Games\\Riot Client\\RiotClientServices.exe"));
+  CHECK(game_source_label(GameSource::Riot) == L"RIOT");
+  CHECK(game_display_name(r, L"C:\\Riot Games\\League of Legends\\Game\\League of Legends.exe") ==
+        L"League of Legends");
+}

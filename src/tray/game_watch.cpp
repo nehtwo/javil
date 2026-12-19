@@ -125,6 +125,38 @@ void add_battle_net(GameRules& r) {
   }
 }
 
+// Riot (League of Legends, VALORANT): each product's settings file under ProgramData\Riot Games\Metadata names its
+// install folder; the uninstall entries ("Riot Game <product>", per user) are the fallback. The Riot Client's own
+// folder holds no game.
+void add_riot(GameRules& r) {
+  wchar_t data[MAX_PATH];
+  const DWORD n = GetEnvironmentVariableW(L"ProgramData", data, MAX_PATH);
+  if (n > 0 && n < MAX_PATH) {
+    const std::wstring meta = std::wstring(data, n) + L"\\Riot Games\\Metadata\\";
+    WIN32_FIND_DATAW fd;
+    const HANDLE f = FindFirstFileW((meta + L"*").c_str(), &fd);
+    if (f != INVALID_HANDLE_VALUE) {
+      do {
+        const std::wstring product = fd.cFileName;
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || product == L"." || product == L".." ||
+            _wcsnicmp(product.c_str(), L"riot_client", 11) == 0)
+          continue;
+        const std::wstring yaml = meta + product + L"\\" + product + L".product_settings.yaml";
+        add_game_folder(r, riot_install_location(read_utf8(yaml)), GameSource::Riot);
+      } while (FindNextFileW(f, &fd));
+      FindClose(f);
+    }
+  }
+  constexpr wchar_t kUninstall[] = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
+  for (const HKEY root : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+    for (const std::wstring& id : reg_subkeys(root, kUninstall)) {
+      if (_wcsnicmp(id.c_str(), L"Riot Game ", 10) != 0 || _wcsnicmp(id.c_str() + 10, L"riot_client", 11) == 0)
+        continue;
+      add_game_folder(r, reg_string(root, std::wstring(kUninstall) + L"\\" + id, L"InstallLocation"), GameSource::Riot);
+    }
+  }
+}
+
 }  // namespace
 
 GameRules build_game_rules(const Settings& s) {
@@ -134,6 +166,7 @@ GameRules build_game_rules(const Settings& s) {
   add_gog(r);
   add_xbox(r);
   add_battle_net(r);
+  add_riot(r);
   r.added = s.replay_games;
   r.excluded = s.replay_excluded;
   return r;

@@ -7,19 +7,21 @@
 
 namespace javil {
 
-enum class GameSource { Steam, Epic, Gog, Xbox, BattleNet, Added };
-std::wstring_view game_source_label(GameSource s);  // STEAM EPIC GOG XBOX BATTLE.NET ADDED
+enum class GameSource { Steam, Epic, Gog, Xbox, BattleNet, Riot, Added };
+std::wstring_view game_source_label(GameSource s);  // STEAM EPIC GOG XBOX BATTLE.NET RIOT ADDED
 
 struct LibraryFolder {
   std::wstring path;  // normalised: lower case, '\\', trailing '\\'
   GameSource source;
-  bool per_game = false;  // one game's install folder (Epic, GOG, Battle.net), not a library root
+  bool per_game = false;  // one game's install folder (Epic, GOG, Battle.net, Riot), not a library root
 };
 
 // Steam libraryfolders.vdf text: each "path" value + "\steamapps\common\", normalised.
 std::vector<std::wstring> steam_library_paths(std::wstring_view vdf);
 // Epic .item manifest JSON text: its "InstallLocation" (unescaped, normalised), or empty.
 std::wstring epic_install_location(std::wstring_view item_json);
+// Riot *.product_settings.yaml text: its product_install_full_path (normalised), or empty.
+std::wstring riot_install_location(std::wstring_view product_settings_yaml);
 std::wstring normalize_dir(std::wstring_view path);  // lower case, '/'->'\\', trailing '\\'
 std::wstring normalize_exe(std::wstring_view path);  // lower case, '/'->'\\'
 
