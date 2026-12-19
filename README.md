@@ -204,6 +204,9 @@ recording for Stop and Draw), so pick one you can do without.
 If another app already holds a combination, javil still saves it and still reacts to it. It catches the key with a
 keyboard listener and lets the key through, so the other app may react too. Settings tells you with
 `ANOTHER APP ALSO USES THIS KEY. BOTH MAY REACT.` Pick a different combination if you want only one of them to act.
+Windows keeps that listener from seeing keys typed into a game or program run as administrator, so such a key may do
+nothing there. javil says so once, with a KEY IN USE BY ANOTHER PROGRAM message when it starts or when you change keys,
+and writes the keys to `javil.log`. An Alt+Shift combination is rarely taken.
 
 ## Screenshots
 

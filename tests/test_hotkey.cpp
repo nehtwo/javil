@@ -125,3 +125,45 @@ TEST(hotkey_count_is_nine) {
   CHECK_EQ(kHotkeyActionCount, 9);
   CHECK((int)HotkeyAction::SaveReplay < (int)HotkeyAction::Stop);  // always bound, like the capture keys
 }
+
+namespace {
+std::array<Hotkey, kHotkeyActionCount> sample_keys() {
+  std::array<Hotkey, kHotkeyActionCount> k{};
+  k[size_t(HotkeyAction::Region)] = {0, VK_OEM_2};
+  k[size_t(HotkeyAction::FullScreen)] = {0, VK_OEM_5};
+  k[size_t(HotkeyAction::SaveReplay)] = {0, VK_NEXT};
+  return k;
+}
+constexpr uint32_t bit(HotkeyAction a) { return 1u << static_cast<int>(a); }
+}  // namespace
+
+TEST(taken_keys_warning_names_one_key) {
+  const auto w = taken_keys_warning(bit(HotkeyAction::SaveReplay), 0, sample_keys());
+  CHECK(w.has_value());
+  CHECK(w->title == L"KEY IN USE BY ANOTHER PROGRAM");
+  CHECK(w->body.find(hotkey_display(sample_keys()[size_t(HotkeyAction::SaveReplay)]) + L" (save replay)") == 0);
+  CHECK(w->body.find(L"Settings") != std::wstring::npos);
+  CHECK(w->log.find(L"SAVE REPLAY = " + hotkey_to_string(sample_keys()[size_t(HotkeyAction::SaveReplay)])) !=
+        std::wstring::npos);
+  CHECK(w->body.size() <= 255);
+}
+
+TEST(taken_keys_warning_names_several) {
+  const uint32_t taken = bit(HotkeyAction::Region) | bit(HotkeyAction::FullScreen) | bit(HotkeyAction::SaveReplay);
+  const auto w = taken_keys_warning(taken, 0, sample_keys());
+  CHECK(w.has_value());
+  CHECK(w->title == L"KEYS IN USE BY ANOTHER PROGRAM");
+  CHECK(w->body.find(L"(record region)") != std::wstring::npos);
+  CHECK(w->body.find(L"(save replay)") != std::wstring::npos);
+  CHECK(w->body.size() <= 255);
+}
+
+TEST(taken_keys_warning_only_for_new_keys) {
+  const uint32_t replay = bit(HotkeyAction::SaveReplay), region = bit(HotkeyAction::Region);
+  CHECK(!taken_keys_warning(0, 0, sample_keys()));
+  CHECK(!taken_keys_warning(replay, replay, sample_keys()));           // already said
+  CHECK(!taken_keys_warning(replay, replay | region, sample_keys()));  // fewer than before
+  const auto w = taken_keys_warning(replay | region, replay, sample_keys());
+  CHECK(w.has_value());
+  CHECK(w->body.find(L"(record region)") != std::wstring::npos);  // the whole set, the new one included
+}

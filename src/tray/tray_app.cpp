@@ -8,6 +8,7 @@
 #include <array>
 #include <cstring>
 #include <cwchar>
+#include <atomic>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -76,6 +77,8 @@ struct Tray {
   std::mutex caught_mu;  // guards `caught`: the tray thread edits it, the listener thread reads it
   std::thread hook_thread;  // owns the WH_KEYBOARD_LL hook; runs only while `caught` has a key
   DWORD hook_tid = 0;
+  std::atomic<DWORD> hook_error{0};  // why the listener's hook could not be installed (0: it was, or never tried)
+  uint32_t keys_warned = 0;  // HotkeyAction bits of the taken keys the user was last told about
   std::wstring balloon_path;  // file selected when the last balloon is clicked; empty after a failure
   bool icon_added = false;
   std::wstring tip = idle_tooltip();  // kept for add_icon after an Explorer restart
@@ -260,6 +263,7 @@ void key_hook_thread(HINSTANCE inst, HANDLE ready, DWORD* tid_out) {
   PeekMessageW(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);  // creates the queue, so WM_QUIT can reach it
   *tid_out = GetCurrentThreadId();
   HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, key_hook_proc, inst, 0);
+  if (!hook && g_tray) g_tray->hook_error = GetLastError();
   SetEvent(ready);
   if (!hook) return;
   while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -316,6 +320,25 @@ HotkeyOps hotkey_ops(Tray& t) {
 void bind_hotkeys(Tray& t, bool with_recording_keys) {
   t.held = rebind_hotkeys(t.held, wanted_hotkeys(t.settings.hotkeys, t.draw_key), with_recording_keys,
                       t.settings.replay, hotkey_ops(t));
+}
+
+// After the capture keys were (re)taken: tells the user, once per new key, about keys another program holds, which
+// only the listener catches and which a game or program run as administrator hides from it. Stop and Draw, taken
+// only while recording, are left out: the control bar stops a recording too.
+void warn_taken_keys(Tray& t) {
+  uint32_t taken;
+  {
+    std::lock_guard<std::mutex> lock(t.caught_mu);
+    taken = t.caught.id_mask();
+  }
+  taken &= ~((1u << int(HotkeyAction::Stop)) | (1u << int(HotkeyAction::Draw)));
+  if (const DWORD err = t.hook_error.exchange(0))
+    log_failure(L"keys: the keyboard listener could not start, error " + std::to_wstring(err));
+  if (const auto w = taken_keys_warning(taken, t.keys_warned, t.settings.hotkeys)) {
+    log_failure(w->log);
+    show_balloon(t, w->title, w->body, L"");
+  }
+  t.keys_warned = taken;
 }
 
 // A recording starts or ends: only Stop and Draw are registered or released; the capture keys stay held.
@@ -522,6 +545,7 @@ void reload(Tray& t) {
   const Settings before = t.settings;
   t.settings = load_settings(settings_path());
   bind_hotkeys(t, t.ctl.recorder_running());  // releases every old binding before taking the new ones
+  warn_taken_keys(t);
   set_icon(t, t.ctl.recording());
   sync_autostart(t.settings.start_with_windows);
   t.rules_built = false;  // added and excluded games, and installs, may have changed
@@ -921,6 +945,7 @@ int run_tray(bool autostart) {
     t.icon = make_tray_icon(t.settings.theme, false, GetDpiForSystem());
     add_icon(t);
     bind_hotkeys(t, false);
+    warn_taken_keys(t);
     refresh_autostart();
     if (first_run && t.icon_added) {
       // Once: the icon is easy to miss under the hidden icons arrow. Writing the defaults makes the next start a

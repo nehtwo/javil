@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 
+#include <cstdint>
 #include <vector>
 
 #include "core/hotkey.h"
@@ -21,6 +22,8 @@ class KeyCatcher {
   void add(int id, Hotkey h);
   void remove(int id);
   bool empty() const { return keys_.empty(); }
+  // Bit id-1 for each caught id: the HotkeyAction index, as a mask.
+  uint32_t id_mask() const;
 
   // One key event, with the modifiers held right now (MOD_*). Returns the id to fire, or 0. Only an exact match
   // (same key, same modifiers) fires.

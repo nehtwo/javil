@@ -1,6 +1,7 @@
 #include "core/hotkey.h"
 
 #include <cwchar>
+#include <cwctype>
 #include <vector>
 
 namespace javil {
@@ -83,6 +84,38 @@ std::wstring upper(std::wstring_view s) {
 }
 
 }  // namespace
+
+std::optional<KeyWarning> taken_keys_warning(uint32_t taken, uint32_t warned,
+                                             const std::array<Hotkey, kHotkeyActionCount>& keys) {
+  if (!(taken & ~warned)) return std::nullopt;
+  KeyWarning w;
+  std::vector<std::wstring> names;
+  w.log = L"keys: in use by another program:";
+  for (int i = 0; i < kHotkeyActionCount; ++i) {
+    if (!(taken & (1u << i))) continue;
+    std::wstring label(action_label(HotkeyAction(i)));
+    for (wchar_t& c : label) c = wchar_t(towlower(c));
+    names.push_back(hotkey_display(keys[size_t(i)]) + L" (" + label + L")");
+    w.log += (names.size() > 1 ? L", " : L" ") + std::wstring(action_label(HotkeyAction(i))) + L" = " +
+             hotkey_to_string(keys[size_t(i)]);
+  }
+  const bool one = names.size() == 1;
+  w.title = one ? L"KEY IN USE BY ANOTHER PROGRAM" : L"KEYS IN USE BY ANOTHER PROGRAM";
+  constexpr std::wstring_view kTail =
+      L" may not work in games or programs run as administrator. Pick an Alt+Shift key in Settings.";
+  // As many names as fit in a balloon, then "and N more".
+  std::wstring list;
+  size_t n = 0;
+  for (; n < names.size(); ++n) {
+    const std::wstring more = n + 1 < names.size() ? L" and " + std::to_wstring(names.size() - n - 1) + L" more" : L"";
+    if (n > 0 && list.size() + 2 + names[n].size() + more.size() + kTail.size() > 255) break;
+    list += (n ? L", " : L"") + names[n];
+  }
+  if (n < names.size()) list += L" and " + std::to_wstring(names.size() - n) + L" more";
+  w.body = list + std::wstring(kTail);
+  if (w.body.size() > 255) w.body.resize(255);
+  return w;
+}
 
 std::wstring_view action_label(HotkeyAction a) {
   switch (a) {

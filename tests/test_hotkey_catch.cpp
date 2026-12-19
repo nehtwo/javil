@@ -78,3 +78,13 @@ TEST(catch_remove_and_replace) {
   CHECK_EQ(c.on_key('T', MOD_ALT, true), 0);
   c.remove(9);  // unknown id: nothing
 }
+
+TEST(key_catcher_lists_its_ids) {
+  KeyCatcher c;
+  CHECK(c.id_mask() == 0u);
+  c.add(7, {0, VK_NEXT});
+  c.add(1, {0, VK_OEM_2});
+  CHECK(c.id_mask() == ((1u << 6) | (1u << 0)));  // id N is bit N-1, as the action index
+  c.remove(7);
+  CHECK(c.id_mask() == 1u);
+}
