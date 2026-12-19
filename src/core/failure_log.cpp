@@ -63,9 +63,13 @@ bool append_log_line(const std::wstring& path, std::wstring_view line, size_t ca
 }
 
 void log_failure(std::wstring_view what) {
+  while (!what.empty() && (what.back() == L'\n' || what.back() == L'\r')) what.remove_suffix(1);
   SYSTEMTIME t{};
   GetLocalTime(&t);
-  append_log_line(failure_log_path(), failure_log_line(t, what));
+  const std::wstring path = failure_log_path();
+  if (const size_t slash = path.find_last_of(L'\\'); slash != std::wstring::npos)
+    CreateDirectoryW(path.substr(0, slash).c_str(), nullptr);  // before Settings was ever saved
+  append_log_line(path, failure_log_line(t, what));
 }
 
 }  // namespace javil

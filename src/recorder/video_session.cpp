@@ -13,6 +13,7 @@
 
 #include "core/audio_mix.h"
 #include "core/camera_logic.h"
+#include "core/failure_log.h"
 #include "core/format.h"
 #include "core/replay_logic.h"
 #include "core/selection.h"
@@ -229,6 +230,7 @@ void VideoSession::Impl::pace() {
       swprintf_s(msg, L"javil: frame write failed at tick %lld, hr=0x%08lX\n", static_cast<long long>(tick),
                  static_cast<unsigned long>(hr));
       OutputDebugStringW(msg);
+      log_failure(std::wstring(L"recording: ") + (msg + 7));  // "frame write failed ..." without "javil: "
       end(write_failure_warning(hr, disk_low()));
       write_failed = true;
       break;
@@ -242,6 +244,7 @@ void VideoSession::Impl::pace() {
         wchar_t msg[96];
         swprintf_s(msg, L"javil: audio write failed, hr=0x%08lX\n", static_cast<unsigned long>(hr));
         OutputDebugStringW(msg);
+        log_failure(std::wstring(L"recording: ") + (msg + 7));
         end(write_failure_warning(hr, disk_low()));
         write_failed = true;
         break;

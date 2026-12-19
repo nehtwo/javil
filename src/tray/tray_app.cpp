@@ -824,13 +824,14 @@ int message_loop(Tray& t) {
     if (r == WAIT_TIMEOUT) continue;  // only while quitting: the top of the loop gives up
     if (r < WAIT_OBJECT_0 + n) {
       DWORD i = r - WAIT_OBJECT_0;
-      // A recorder or replay that crashed never wrote its own javil.log line: its exit code is the clue. Its own
-      // exits are 0 to 7.
+      // A recorder or replay that crashed, or gave up before it could say why, wrote no javil.log line of its own:
+      // its exit code is the clue. Any recorder exit but 0 (saved or cancelled); a replay's own exits are 0 to 7, and
+      // 1 is also the tray ending it.
       DWORD code = 0;
-      if ((what[i] == Waited::Recorder || what[i] == Waited::Replay) && GetExitCodeProcess(handles[i], &code) &&
-          code > 7) {
+      if (GetExitCodeProcess(handles[i], &code) &&
+          ((what[i] == Waited::Recorder && code != 0) || (what[i] == Waited::Replay && code > 7))) {
         wchar_t line[96];
-        swprintf_s(line, L"%ls: the process ended unexpectedly, exit code 0x%08lX",
+        swprintf_s(line, L"%ls: the process ended with exit code 0x%08lX",
                    what[i] == Waited::Recorder ? L"recording" : L"replay", static_cast<unsigned long>(code));
         log_failure(line);
       }

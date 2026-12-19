@@ -16,6 +16,7 @@
 #include <thread>
 #include <vector>
 
+#include "core/failure_log.h"
 #include "core/format.h"
 #include "media/audio_devices.h"
 
@@ -497,6 +498,7 @@ HRESULT AudioCapture::wait_open() {
       swprintf_s(msg, L"javil: audio source %d failed to open, hr=0x%08lX\n", int(src->kind),
                  static_cast<unsigned long>(hr));
       OutputDebugStringW(msg);
+      log_failure(std::wstring(L"sound: ") + (msg + 7));  // recorded on without that source
       s.warnings |= audio_open_warning(src->kind, hr);
     } else {
       s.running = true;
