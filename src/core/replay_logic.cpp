@@ -117,6 +117,7 @@ AutoStep auto_step(AutoTarget& t, std::optional<uint32_t> requested, bool alive,
     t.recheck_at = 0;
     t.refused = 0;
   }
+  if (window != 0 && window == t.refused) window = 0;  // a window that sent no frame counts as none for this request
   const auto desktop = [&] {
     if (t.filming == 0) return AutoStep::None;
     t.filming = 0;
@@ -164,7 +165,7 @@ AutoStep auto_step(AutoTarget& t, std::optional<uint32_t> requested, bool alive,
     if (now < t.recheck_at) return AutoStep::None;
     t.recheck_at = now + kAutoRecheckMs;
   }
-  if (window != 0 && !lost && window != t.refused) return film();
+  if (window != 0 && !lost) return film();
   // The window is not there: leave a stale game at once, then keep looking for a fresh retry window.
   if (t.filming != 0) retry_from_now();
   return desktop();

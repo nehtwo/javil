@@ -284,6 +284,17 @@ TEST(auto_step_follows_a_swapped_window) {
   CHECK(auto_step(t, std::nullopt, true, 12, 2000 + kAutoFirstFrameMs, false, false) == AutoStep::FilmDesktop);
 }
 
+TEST(auto_step_refused_window_never_swapped_back_to) {
+  AutoTarget t;
+  CHECK(auto_step(t, 5u, true, 11, 1000) == AutoStep::FilmGame);
+  CHECK(auto_step(t, std::nullopt, true, 11, 6000, false, false) == AutoStep::FilmDesktop);  // 11 sent nothing
+  CHECK(auto_step(t, std::nullopt, true, 12, 7500) == AutoStep::FilmGame);
+  CHECK(auto_step(t, std::nullopt, true, 12, 8000, false, true) == AutoStep::None);
+  // 11 is the largest again: as if no window, so the grace, then the desktop; never 11 again.
+  CHECK(auto_step(t, std::nullopt, true, 11, 8500) == AutoStep::None);
+  CHECK(auto_step(t, std::nullopt, true, 11, 8500 + kAutoMissingMs) == AutoStep::FilmDesktop);
+}
+
 TEST(auto_step_window_that_would_not_film_is_retried) {
   AutoTarget t;
   CHECK(auto_step(t, 5u, true, 11, 1000) == AutoStep::FilmGame);
