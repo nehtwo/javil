@@ -7,6 +7,7 @@
 #include "core/format.h"
 #include "core/hotkey.h"
 #include "core/ipc.h"
+#include "core/settings.h"
 
 namespace javil {
 
@@ -92,17 +93,17 @@ struct GifExited {
 };
 struct ReplaySettingChanged {  // the replay switch changed
   bool on = false;
-  bool desktop = false;  // DESKTOP mode: no game is needed
+  ReplayMode mode = ReplayMode::Games;  // DESKTOP and AUTO need no game to start
   bool operator==(const ReplaySettingChanged&) const = default;
 };
-struct DesktopRetry {  // the screen may be capturable again (display change, unlock, a timer): clears a desktop cant-capture block
+struct DesktopRetry {  // the screen may be capturable again (display change, unlock, a timer): clears a screen-mode cant-capture block
   bool operator==(const DesktopRetry&) const = default;
 };
 struct ReplaySaveTimeout {  // a save outlived replay_save_limit_ms
   bool operator==(const ReplaySaveTimeout&) const = default;
 };
 struct ReplaySettingsReloaded {  // settings.ini was reloaded: the replay process reads it at start, so it restarts
-  bool desktop = false;
+  ReplayMode mode = ReplayMode::Games;
   bool operator==(const ReplaySettingsReloaded&) const = default;
 };
 
@@ -160,10 +161,14 @@ struct NotifyFailed {
   uint32_t warnings = 0;  // the failed result's Warning bits; 0 when the recorder exited without a result
   bool operator==(const NotifyFailed&) const = default;
 };
-struct SpawnReplay {  // javil.exe --replay <pid>, or --replay desktop (pid 0)
+struct SpawnReplay {  // javil.exe --replay <pid>, or --replay desktop / auto (pid 0)
   uint32_t pid = 0;
-  bool desktop = false;
+  ReplayMode mode = ReplayMode::Games;
   bool operator==(const SpawnReplay&) const = default;
+};
+struct SendReplayTarget {  // tell the AUTO child the front game's pid, or 0 for none
+  uint32_t pid = 0;
+  bool operator==(const SendReplayTarget&) const = default;
 };
 struct SendReplayStop {
   bool operator==(const SendReplayStop&) const = default;
@@ -200,7 +205,7 @@ struct NotifyReplayFailed {
 
 using TrayAction = std::variant<SpawnRecorder, SendStop, SendDraw, SpawnSettings, FocusSettings, SpawnShot, SpawnGif,
                                 RegisterStop, UnregisterStop, IconRecording, IconIdle, NotifySaved, NotifyFailed,
-                                SpawnReplay, SendReplayStop, SendSaveReplay, StartReplaySaveTimer, KillReplay, StartReplayStopTimer,
+                                SpawnReplay, SendReplayTarget, SendReplayStop, SendSaveReplay, StartReplaySaveTimer, KillReplay, StartReplayStopTimer,
                                 SetTooltip, NotifyReplaySaved, NotifyNoReplay, NotifyReplayFailed>;
 
 // Recorder argument for a capture action; empty for Stop.
@@ -223,8 +228,9 @@ class TrayController {
   bool replay_blocked() const {
     return replay_on_ && (nogpu_blocked_ || cant_blocked_ || disk_blocked_ || failed_count_ >= 2);
   }
-  // DESKTOP replay is on and blocked because the main monitor could not be captured (the tray retries it).
-  bool desktop_cant_blocked() const { return replay_on_ && desktop_ && cant_blocked_; }
+  // A screen-filming replay (DESKTOP or AUTO) is on and blocked because the main monitor could not be captured
+  // (the tray retries it).
+  bool desktop_cant_blocked() const { return replay_on_ && replay_films_screen(mode_) && cant_blocked_; }
   bool replay_nogpu_blocked() const { return replay_on_ && nogpu_blocked_; }
   bool recording() const { return recording_; }
   bool replay_child() const { return child_; }  // a replay process exists (also while it stops)
@@ -248,7 +254,8 @@ class TrayController {
   enum class Pending { None, Recorder, Gif };
   std::vector<TrayAction> game_front(const GameFront& g);
   std::vector<TrayAction> game_exited();
-  void set_desktop(bool desktop);  // a mode change drops the per-target blocks
+  void set_mode(ReplayMode mode);  // a mode change drops the per-target blocks
+  std::vector<TrayAction> send_target(uint32_t pid);  // AUTO: SendReplayTarget when the child is up and pid is news
   std::vector<TrayAction> replay_state(uint32_t state);
   std::vector<TrayAction> replay_saved(const RecordResultMsg& m);
   std::vector<TrayAction> replay_exited();
@@ -262,8 +269,9 @@ class TrayController {
   void set_tooltip(std::vector<TrayAction>& out, std::wstring text);
 
   bool replay_on_ = false;
-  bool desktop_ = false;      // the DESKTOP mode setting
-  bool child_desktop_ = false;  // the running child was started in DESKTOP mode
+  ReplayMode mode_ = ReplayMode::Games;        // the replay mode setting
+  ReplayMode child_mode_ = ReplayMode::Games;  // the running child was started in this mode
+  uint32_t sent_target_ = 0;  // the last game pid sent to the AUTO child (0: none, its start)
   bool game_known_ = false;
   uint32_t game_pid_ = 0;
   std::wstring game_name_;

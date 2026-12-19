@@ -243,3 +243,11 @@ TEST(replay_watch_mode_change_differs) {
   CHECK(replay_settings_differ(d, a));
   CHECK(replay_reload(d, a, d) == ReplayReload::SettingsReloaded);
 }
+
+TEST(no_replay_body_auto_uses_desktop_texts) {
+  const bool screen = replay_films_screen(ReplayMode::Auto);
+  CHECK(screen);
+  CHECK(no_replay_body(true, false, screen) == L"Instant replay is starting.");
+  CHECK(no_replay_body(true, false, screen, true) == no_replay_body(true, false, true, true));
+  CHECK(no_replay_body(true, false, screen, false, true) == L"Instant replay is paused while recording.");
+}

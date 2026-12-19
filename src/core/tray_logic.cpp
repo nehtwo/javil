@@ -106,6 +106,7 @@ std::vector<TrayAction> TrayController::on(const TrayEvent& e) {
   if (std::holds_alternative<GameExited>(e)) return game_exited();
   if (std::holds_alternative<GameLeftFront>(e)) {  // never stops a child
     if (game_known_) focus_lost_ = true;
+    if (mode_ == ReplayMode::Auto) return send_target(0);
     return {};
   }
   if (std::holds_alternative<SaveReplayHotkey>(e)) return save_replay();
@@ -120,7 +121,7 @@ std::vector<TrayAction> TrayController::on(const TrayEvent& e) {
   }
   if (auto* p = std::get_if<ReplaySettingChanged>(&e)) {
     replay_on_ = p->on;
-    set_desktop(p->desktop);
+    set_mode(p->mode);
     std::vector<TrayAction> out;
     if (!p->on) {
       out = stop_child();
@@ -128,20 +129,20 @@ std::vector<TrayAction> TrayController::on(const TrayEvent& e) {
       return out;
     }
     nogpu_blocked_ = false;
-    if (desktop_) cant_blocked_ = disk_blocked_ = false, failed_count_ = 0;  // a new try
-    if (child_ && child_desktop_ != desktop_) return stop_child();  // ReplayExited starts it in the new mode
+    if (replay_films_screen(mode_)) cant_blocked_ = disk_blocked_ = false, failed_count_ = 0;  // a new try
+    if (child_ && child_mode_ != mode_) return stop_child();  // ReplayExited starts it in the new mode
     return try_start();  // with a child still on its way out, ReplayExited starts again
   }
   if (std::holds_alternative<ReplaySaveTimeout>(e)) return save_timeout();
-  if (std::holds_alternative<DesktopRetry>(e)) {  // only the cant-capture block, only in DESKTOP mode
+  if (std::holds_alternative<DesktopRetry>(e)) {  // only the cant-capture block, only in DESKTOP and AUTO mode
     if (!desktop_cant_blocked()) return {};
     cant_blocked_ = false;
     return try_start();
   }
   if (auto* p = std::get_if<ReplaySettingsReloaded>(&e)) {
-    set_desktop(p->desktop);
+    set_mode(p->mode);
     nogpu_blocked_ = false;
-    if (desktop_) cant_blocked_ = disk_blocked_ = false, failed_count_ = 0;  // a Settings save is a new try
+    if (replay_films_screen(mode_)) cant_blocked_ = disk_blocked_ = false, failed_count_ = 0;  // a Settings save is a new try
     if (!replay_on_) return {};
     if (!child_) return try_start();
     return stop_child();  // ReplayExited starts it again
@@ -192,30 +193,46 @@ std::vector<TrayAction> TrayController::take_pending() {
   return {};
 }
 
-void TrayController::set_desktop(bool desktop) {
-  if (desktop == desktop_) return;
-  desktop_ = desktop;
+void TrayController::set_mode(ReplayMode mode) {
+  if (mode == mode_) return;
+  mode_ = mode;
   cant_blocked_ = disk_blocked_ = false;
   failed_count_ = 0;
 }
 
 std::vector<TrayAction> TrayController::try_start() {
-  if (!replay_on_ || !(desktop_ || game_known_) || child_ || recorder_running_ || gif_running_ || pending_ != Pending::None) return {};
+  const bool screen = replay_films_screen(mode_);
+  if (!replay_on_ || !(screen || game_known_) || child_ || recorder_running_ || gif_running_ || pending_ != Pending::None) return {};
   if (nogpu_blocked_ || failed_count_ >= 2) return {};
-  const uint32_t pid = desktop_ ? 0 : game_pid_;
+  const uint32_t pid = screen ? 0 : game_pid_;
   if (cant_blocked_ && cant_pid_ == pid) return {};
   if (disk_blocked_ && disk_pid_ == pid) return {};
   child_ = true;
-  child_desktop_ = desktop_;
+  child_mode_ = mode_;
   child_pid_ = pid;
-  child_name_ = desktop_ ? std::wstring() : game_name_;
+  child_name_ = screen ? std::wstring() : game_name_;
+  sent_target_ = 0;  // an AUTO child starts on the desktop; Running brings the front game again
   child_running_ = stopping_ = released_ = timer_started_ = save_in_flight_ = save_timed_out_ = false;
   last_state_ = 0;
-  return {SpawnReplay{pid, desktop_}};
+  return {SpawnReplay{pid, mode_}};
+}
+
+std::vector<TrayAction> TrayController::send_target(uint32_t pid) {
+  if (!child_ || !child_running_ || stopping_ || pid == sent_target_) return {};
+  sent_target_ = pid;
+  return {SendReplayTarget{pid}};
 }
 
 std::vector<TrayAction> TrayController::game_front(const GameFront& g) {
-  if (desktop_) {  // remembered for a switch back to GAMES; never starts, stops or retargets the desktop child
+  if (mode_ == ReplayMode::Auto) {  // tracked like GAMES, but it only steers the one child; nothing starts or stops
+    if (game_known_ && g.pid != focus_pid_) return {};  // one game is tracked until its process ends
+    focus_lost_ = false;
+    game_known_ = true;
+    game_pid_ = focus_pid_ = g.pid;
+    game_name_ = g.name;
+    return send_target(g.pid);
+  }
+  if (mode_ == ReplayMode::Desktop) {  // remembered for a switch back to GAMES; never starts, stops or retargets the desktop child
     if (!game_known_ || g.pid == focus_pid_) {
       game_known_ = true;
       game_pid_ = focus_pid_ = g.pid;
@@ -238,7 +255,8 @@ std::vector<TrayAction> TrayController::game_front(const GameFront& g) {
 
 std::vector<TrayAction> TrayController::game_exited() {
   game_known_ = focus_lost_ = false;
-  if (desktop_) return {};
+  if (mode_ == ReplayMode::Auto) return send_target(0);
+  if (mode_ == ReplayMode::Desktop) return {};
   cant_blocked_ = disk_blocked_ = false;
   failed_count_ = 0;
   std::vector<TrayAction> out = stop_child();  // the child also exits on its own; a second Stop is harmless
@@ -253,7 +271,17 @@ std::vector<TrayAction> TrayController::replay_state(uint32_t state) {
     case kReplayRunning:
       if (stopping_ || released_) return {};
       child_running_ = true;
-      set_tooltip(out, child_desktop_ ? replay_tooltip_desktop() : replay_tooltip_on(child_name_));
+      set_tooltip(out, child_mode_ == ReplayMode::Auto      ? replay_tooltip_auto(false)
+                       : replay_films_screen(child_mode_) ? replay_tooltip_desktop()
+                                                          : replay_tooltip_on(child_name_));
+      if (child_mode_ == ReplayMode::Auto && game_known_ && !focus_lost_) {  // paused or restarted with a game in front
+        for (auto& a : send_target(game_pid_)) out.push_back(std::move(a));
+      }
+      break;
+    case kReplayAutoGame:  // informational: which phase the AUTO child films
+    case kReplayAutoDesktop:
+      if (child_mode_ != ReplayMode::Auto || stopping_ || released_) return {};
+      set_tooltip(out, replay_tooltip_auto(state == kReplayAutoGame));
       break;
     case kReplayNoGpu:
     case kReplayDiskFull:
@@ -263,7 +291,7 @@ std::vector<TrayAction> TrayController::replay_state(uint32_t state) {
       child_running_ = false;
       std::wstring t = state == kReplayNoGpu       ? L"REPLAY OFF \u2014 NO GPU ENCODER"
                        : state == kReplayDiskFull  ? L"REPLAY OFF \u2014 DISK FULL"
-                       : state == kReplayCantCapture && !child_desktop_ ? replay_tooltip_cant_capture(child_name_)
+                       : state == kReplayCantCapture && !replay_films_screen(child_mode_) ? replay_tooltip_cant_capture(child_name_)
                                                      : L"REPLAY OFF";
       set_tooltip(out, std::move(t));
       tooltip_failure_ = true;
@@ -329,7 +357,7 @@ std::vector<TrayAction> TrayController::replay_exited() {
   if (save_in_flight_) out.push_back(NotifyReplayFailed{RecorderFailed});  // it ended without a word on the save
   uint32_t state = last_state_;
   if (!state && !stopping_) state = kReplayFailed;  // an unexpected exit with no word
-  const bool stale = child_desktop_ != desktop_;  // started in the old mode: its failures don't count in the new one
+  const bool stale = child_mode_ != mode_;  // started in the old mode: its failures don't count in the new one
   if (state == kReplayCantCapture && !stale) {
     cant_blocked_ = true;
     cant_pid_ = child_pid_;

@@ -362,8 +362,12 @@ std::optional<TrayEvent> apply(Tray& t, const TrayAction& a) {
           t.replay_killed = false;
           t.spawn_settings = t.settings;  // what the child reads at its start
           t.replay = start_background_process(
-              own_exe_path(), x.desktop ? std::wstring(L"--replay desktop") : L"--replay " + std::to_wstring(x.pid));
+              own_exe_path(), x.mode == ReplayMode::Auto      ? std::wstring(L"--replay auto")
+                              : x.mode == ReplayMode::Desktop ? std::wstring(L"--replay desktop")
+                                                              : L"--replay " + std::to_wstring(x.pid));
           if (!t.replay) return ReplayExited{};
+        } else if constexpr (std::is_same_v<T, SendReplayTarget>) {
+          if (t.replay_wnd) PostMessageW(t.replay_wnd, WM_JAVIL_REPLAY_TARGET, x.pid, 0);  // never SendMessage
         } else if constexpr (std::is_same_v<T, SendReplayStop>) {
           if (t.replay_wnd) {
             PostMessageW(t.replay_wnd, WM_JAVIL_STOP, 0, 0);  // never SendMessage
@@ -456,7 +460,7 @@ void note_seen(Tray& t, const std::wstring& exe) {
 // Every 3 s while replay is on. The first recognised game is tracked (its exit handle is held) until it exits;
 // another game in front meanwhile counts as the tracked one leaving the front.
 void poll_game(Tray& t) {
-  if (!t.settings.replay || replay_films_screen(t.settings.replay_mode) || t.quitting) return;  // DESKTOP needs no game
+  if (!t.settings.replay || !replay_follows_games(t.settings.replay_mode) || t.quitting) return;  // DESKTOP needs no game
   if (!t.rules_built) rebuild_rules(t);
   std::optional<FrontGame> g = poll_front(t.rules);
   if (!g && rules_rebuild_due(GetTickCount64(), t.rules_tick)) {  // a game installed since the last build
@@ -527,9 +531,9 @@ void reload(Tray& t) {
                                      t.game_in_library))
     drop_game(t);
   switch (replay_reload(before, t.settings, t.spawn_settings)) {
-    case ReplayReload::SettingChanged: feed(t, ReplaySettingChanged{t.settings.replay, replay_films_screen(t.settings.replay_mode)}); break;
+    case ReplayReload::SettingChanged: feed(t, ReplaySettingChanged{t.settings.replay, t.settings.replay_mode}); break;
     case ReplayReload::SettingsReloaded:  // the replay reads these at its start, so it restarts; the mode always arrives
-      feed(t, ReplaySettingsReloaded{replay_films_screen(t.settings.replay_mode)});
+      feed(t, ReplaySettingsReloaded{t.settings.replay_mode});
       break;
     case ReplayReload::None: break;
   }
@@ -550,7 +554,7 @@ void begin_quit(Tray& t) {
   t.quit_deadline =
       GetTickCount64() + (t.replay && t.ctl.save_in_flight() ? save_limit_ms(t) : kQuitWaitMs);
   feed(t, MenuStop{});                      // also drops a recording or GIF waiting for the replay to let go
-  feed(t, ReplaySettingChanged{false, replay_films_screen(t.settings.replay_mode)});    // Stop to the replay (killed after 3 s unless saving); no restart
+  feed(t, ReplaySettingChanged{false, t.settings.replay_mode});    // Stop to the replay (killed after 3 s unless saving); no restart
 }
 
 void open_recordings_folder(Tray& t) {
@@ -916,7 +920,7 @@ int run_tray(bool autostart) {
     if (!t.settings.save_dir.empty()) delete_replay_parts(t.settings.save_dir);
     delete_replay_parts(default_save_dir());
     t.spawn_settings = t.settings;
-    feed(t, ReplaySettingChanged{t.settings.replay, replay_films_screen(t.settings.replay_mode)});  // the controller starts with replay off
+    feed(t, ReplaySettingChanged{t.settings.replay, t.settings.replay_mode});  // the controller starts with replay off
     set_polling(t, t.settings.replay);
     // By hand (and no SKIP INTRO): the intro, then Settings.
     if (startup_shows_intro(autostart, t.settings.skip_intro)) feed(t, StartupIntro{});
