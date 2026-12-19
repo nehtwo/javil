@@ -579,19 +579,46 @@ TEST(clean_app_exes_rules) {
   CHECK(clean_app_exes({}).empty());
 }
 
-TEST(settings_replay_desktop_round_trip) {
-  auto tmp = javil_test::tmp_path(L"replay_desktop_rt.ini");
+TEST(settings_replay_mode_round_trip) {
+  auto tmp = javil_test::tmp_path(L"replay_mode_rt.ini");
   DeleteFileW(tmp.c_str());
   auto s = default_settings();
-  CHECK(!s.replay_desktop);
-  s.replay_desktop = true;
-  CHECK(save_settings(tmp, s));
-  wchar_t buf[8] = {};
-  GetPrivateProfileStringW(L"replay", L"desktop", L"", buf, 8, tmp.c_str());
-  CHECK(std::wstring(buf) == L"1");
-  CHECK(load_settings(tmp).replay_desktop);
-  s.replay_desktop = false;
-  CHECK(save_settings(tmp, s));
-  CHECK(!load_settings(tmp).replay_desktop);
+  CHECK(s.replay_mode == ReplayMode::Games);
+  struct Case { ReplayMode m; const wchar_t* mode; const wchar_t* desktop; };
+  const Case cases[] = {{ReplayMode::Auto, L"auto", L"1"},
+                        {ReplayMode::Desktop, L"desktop", L"1"},
+                        {ReplayMode::Games, L"games", L"0"}};
+  for (const Case& c : cases) {
+    s.replay_mode = c.m;
+    CHECK(save_settings(tmp, s));
+    wchar_t buf[16] = {};
+    GetPrivateProfileStringW(L"replay", L"mode", L"", buf, 16, tmp.c_str());
+    CHECK(std::wstring(buf) == c.mode);
+    GetPrivateProfileStringW(L"replay", L"desktop", L"", buf, 16, tmp.c_str());
+    CHECK(std::wstring(buf) == c.desktop);
+    CHECK(load_settings(tmp).replay_mode == c.m);
+  }
   DeleteFileW(tmp.c_str());
+}
+
+TEST(settings_replay_mode_reads_1_9_desktop) {
+  auto tmp = javil_test::tmp_path(L"replay_mode_19.ini");
+  DeleteFileW(tmp.c_str());
+  WritePrivateProfileStringW(L"replay", L"desktop", L"1", tmp.c_str());
+  CHECK(load_settings(tmp).replay_mode == ReplayMode::Desktop);
+  WritePrivateProfileStringW(L"replay", L"desktop", L"0", tmp.c_str());
+  CHECK(load_settings(tmp).replay_mode == ReplayMode::Games);
+  WritePrivateProfileStringW(L"replay", L"mode", L"bogus", tmp.c_str());
+  WritePrivateProfileStringW(L"replay", L"desktop", L"1", tmp.c_str());
+  CHECK(load_settings(tmp).replay_mode == ReplayMode::Games);
+  DeleteFileW(tmp.c_str());
+}
+
+TEST(replay_mode_helpers) {
+  CHECK(!replay_films_screen(ReplayMode::Games));
+  CHECK(replay_films_screen(ReplayMode::Desktop));
+  CHECK(replay_films_screen(ReplayMode::Auto));
+  CHECK(replay_follows_games(ReplayMode::Games));
+  CHECK(!replay_follows_games(ReplayMode::Desktop));
+  CHECK(replay_follows_games(ReplayMode::Auto));
 }

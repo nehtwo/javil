@@ -129,9 +129,9 @@ TEST(replay_sound_desktop_records_system_sound) {
 
 TEST(replay_arg_parse) {
   const auto d = parse_replay_arg(L"desktop");
-  CHECK(d && d->desktop && d->pid == 0);
+  CHECK(d && d->mode == ReplayMode::Desktop && d->pid == 0);
   const auto g = parse_replay_arg(L"4321");
-  CHECK(g && !g->desktop && g->pid == 4321);
+  CHECK(g && g->mode == ReplayMode::Games && g->pid == 4321);
   CHECK(parse_replay_arg(L"4294967295")->pid == 4294967295u);
   CHECK(!parse_replay_arg(L"0"));
   CHECK(!parse_replay_arg(L""));
@@ -140,6 +140,71 @@ TEST(replay_arg_parse) {
   CHECK(!parse_replay_arg(L"-5"));
   CHECK(!parse_replay_arg(L"Desktop"));
   CHECK(!parse_replay_arg(L"desktop1"));
+}
+
+TEST(parse_replay_arg_auto) {
+  const auto a = parse_replay_arg(L"auto");
+  CHECK(a && a->mode == ReplayMode::Auto && a->pid == 0);
+  const auto d = parse_replay_arg(L"desktop");
+  CHECK(d && d->mode == ReplayMode::Desktop);
+  const auto g = parse_replay_arg(L"1234");
+  CHECK(g && g->mode == ReplayMode::Games && g->pid == 1234);
+  CHECK(!parse_replay_arg(L"0"));
+  CHECK(!parse_replay_arg(L""));
+  CHECK(!parse_replay_arg(L"autox"));
+}
+
+TEST(replay_tooltip_auto_texts) {
+  CHECK(replay_tooltip_auto(true) == L"INSTANT REPLAY: AUTO (GAME)");
+  CHECK(replay_tooltip_auto(false) == L"INSTANT REPLAY: AUTO (DESKTOP)");
+}
+
+TEST(auto_step_game_then_desktop) {
+  AutoTarget t;
+  CHECK(auto_step(t, 5u, true, true, 1000) == AutoStep::FilmGame);
+  CHECK(auto_step(t, std::nullopt, true, true, 1100) == AutoStep::None);
+  CHECK(auto_step(t, 0u, false, false, 2000) == AutoStep::FilmDesktop);
+  CHECK(auto_step(t, 0u, false, false, 2100) == AutoStep::None);
+}
+
+TEST(auto_step_same_request_twice_is_quiet) {
+  AutoTarget t;
+  CHECK(auto_step(t, 5u, true, true, 1000) == AutoStep::FilmGame);
+  CHECK(auto_step(t, 5u, true, true, 1250) == AutoStep::None);
+  CHECK(auto_step(t, std::nullopt, true, true, 1500) == AutoStep::None);
+}
+
+TEST(auto_step_retries_a_missing_window) {
+  AutoTarget t;
+  CHECK(auto_step(t, 5u, true, true, 1000) == AutoStep::FilmGame);
+  CHECK(auto_step(t, 0u, false, false, 2000) == AutoStep::FilmDesktop);
+  // Already on the desktop: a pid without a window changes nothing, and retries.
+  CHECK(auto_step(t, 5u, true, false, 3000) == AutoStep::None);
+  CHECK(auto_step(t, std::nullopt, true, false, 8000) == AutoStep::None);
+  CHECK(auto_step(t, std::nullopt, true, true, 9000) == AutoStep::FilmGame);
+}
+
+TEST(auto_step_missing_window_while_filming_a_game_goes_to_desktop) {
+  AutoTarget t;
+  CHECK(auto_step(t, 5u, true, true, 1000) == AutoStep::FilmGame);
+  CHECK(auto_step(t, 6u, true, false, 2000) == AutoStep::FilmDesktop);
+  CHECK(auto_step(t, std::nullopt, true, false, 5000) == AutoStep::None);
+}
+
+TEST(auto_step_gives_up_after_the_retry_window) {
+  AutoTarget t;
+  CHECK(auto_step(t, 5u, true, false, 1000) == AutoStep::None);
+  CHECK(auto_step(t, std::nullopt, true, false, 10000) == AutoStep::None);
+  CHECK(auto_step(t, std::nullopt, true, false, 11500) == AutoStep::None);  // 10.5 s: given up
+  CHECK(auto_step(t, std::nullopt, true, true, 12000) == AutoStep::None);   // found later: still ignored
+  CHECK(auto_step(t, 5u, true, true, 13000) == AutoStep::FilmGame);         // a new request starts over
+}
+
+TEST(auto_step_dead_pid_goes_to_desktop) {
+  AutoTarget t;
+  CHECK(auto_step(t, 5u, true, true, 1000) == AutoStep::FilmGame);
+  CHECK(auto_step(t, 7u, false, false, 2000) == AutoStep::FilmDesktop);
+  CHECK(auto_step(t, std::nullopt, false, false, 2250) == AutoStep::None);
 }
 
 TEST(replay_wait_slot_maps_both_modes) {

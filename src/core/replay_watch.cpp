@@ -109,7 +109,7 @@ static bool replay_camera_differs(const Settings& a, const Settings& b) {
 }
 
 bool replay_settings_differ(const Settings& a, const Settings& b) {
-  return a.replay_minutes != b.replay_minutes || a.replay_mic != b.replay_mic || a.replay_desktop != b.replay_desktop || a.fps != b.fps ||
+  return a.replay_minutes != b.replay_minutes || a.replay_mic != b.replay_mic || a.replay_mode != b.replay_mode || a.fps != b.fps ||
          a.bitrate_mbps != b.bitrate_mbps || a.resolution != b.resolution || a.mic_device != b.mic_device ||
          a.save_dir != b.save_dir || a.separate_tracks != b.separate_tracks || a.replay_camera != b.replay_camera ||
          (a.replay_camera && replay_camera_differs(a, b));
@@ -117,7 +117,7 @@ bool replay_settings_differ(const Settings& a, const Settings& b) {
 
 ReplayReload replay_reload(const Settings& old_s, const Settings& new_s, const Settings& spawn_s) {
   if (new_s.replay != old_s.replay) return ReplayReload::SettingChanged;
-  if (new_s.replay_desktop != old_s.replay_desktop || replay_settings_differ(spawn_s, new_s))
+  if (new_s.replay_mode != old_s.replay_mode || replay_settings_differ(spawn_s, new_s))
     return ReplayReload::SettingsReloaded;
   return ReplayReload::None;
 }

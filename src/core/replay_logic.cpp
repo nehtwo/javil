@@ -72,7 +72,8 @@ int replay_wait_slot(uint32_t signalled, bool has_game) {
 }
 
 std::optional<ReplayArg> parse_replay_arg(std::wstring_view arg) {
-  if (arg == L"desktop") return ReplayArg{true, 0};
+  if (arg == L"desktop") return ReplayArg{ReplayMode::Desktop, 0};
+  if (arg == L"auto") return ReplayArg{ReplayMode::Auto, 0};
   if (arg.empty() || arg.size() > 10) return std::nullopt;
   uint64_t v = 0;
   for (wchar_t c : arg) {
@@ -80,12 +81,42 @@ std::optional<ReplayArg> parse_replay_arg(std::wstring_view arg) {
     v = v * 10 + uint64_t(c - L'0');
   }
   if (v == 0 || v > 0xFFFFFFFFull) return std::nullopt;
-  return ReplayArg{false, uint32_t(v)};
+  return ReplayArg{ReplayMode::Games, uint32_t(v)};
 }
 
 std::wstring replay_tooltip_on(std::wstring_view game) { return fit_tip(L"REPLAY ON \u2014 ", game); }
 
 std::wstring replay_tooltip_desktop() { return L"INSTANT REPLAY: DESKTOP"; }
+
+std::wstring replay_tooltip_auto(bool game) { return game ? L"INSTANT REPLAY: AUTO (GAME)" : L"INSTANT REPLAY: AUTO (DESKTOP)"; }
+
+AutoStep auto_step(AutoTarget& t, std::optional<uint32_t> requested, bool requested_alive, bool window_found,
+                   ULONGLONG now) {
+  if (requested) {  // a new request replaces the old one and restarts the retry window
+    t.requested = *requested;
+    t.deadline = now + kAutoRetryMs;
+    t.given_up = false;
+  }
+  const auto desktop = [&] {
+    if (t.filming == 0) return AutoStep::None;
+    t.filming = 0;
+    return AutoStep::FilmDesktop;
+  };
+  if (t.requested == 0 || !requested_alive) return desktop();
+  if (window_found && t.filming == t.requested) return AutoStep::None;
+  if (now > t.deadline) t.given_up = true;
+  if (window_found) {
+    if (t.given_up) return AutoStep::None;
+    t.filming = t.requested;
+    return AutoStep::FilmGame;
+  }
+  // The window is not there: leave the stale game at once, then keep looking for a fresh retry window.
+  if (t.filming != 0) {
+    t.deadline = now + kAutoRetryMs;
+    t.given_up = false;
+  }
+  return desktop();
+}
 
 std::wstring replay_tooltip_cant_capture(std::wstring_view game) { return fit_tip(L"REPLAY CAN'T CAPTURE ", game); }
 

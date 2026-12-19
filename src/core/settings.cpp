@@ -325,7 +325,11 @@ Settings load_settings(const std::wstring& p) {
     if (auto n = parse_int(*v)) s.replay_minutes = clamp_replay_minutes(*n);
   }
   s.replay_mic = read_bool(p, L"replay", L"replay_mic", s.replay_mic);
-  s.replay_desktop = read_bool(p, L"replay", L"desktop", s.replay_desktop);
+  // 1.9.0 files only have desktop=1; mode= wins, and an unknown value reads as GAMES.
+  if (read_bool(p, L"replay", L"desktop", false)) s.replay_mode = ReplayMode::Desktop;
+  if (auto v = read_raw(p, L"replay", L"mode")) {
+    s.replay_mode = *v == L"auto" ? ReplayMode::Auto : *v == L"desktop" ? ReplayMode::Desktop : ReplayMode::Games;
+  }
   s.replay_camera = read_bool(p, L"replay", L"camera", s.replay_camera);
   if (auto v = read_raw(p, L"replay", L"replay_games")) s.replay_games = split_paths(*v);
   if (auto v = read_raw(p, L"replay", L"replay_excluded")) s.replay_excluded = split_paths(*v);
@@ -410,7 +414,8 @@ bool save_settings(const std::wstring& p, const Settings& s) {
   w(L"replay", L"replay", b(s.replay));
   w(L"replay", L"replay_minutes", std::to_wstring(clamp_replay_minutes(s.replay_minutes)));
   w(L"replay", L"replay_mic", b(s.replay_mic));
-  w(L"replay", L"desktop", b(s.replay_desktop));
+  w(L"replay", L"mode", s.replay_mode == ReplayMode::Auto ? L"auto" : s.replay_mode == ReplayMode::Desktop ? L"desktop" : L"games");
+  w(L"replay", L"desktop", b(replay_films_screen(s.replay_mode)));  // what a 1.9.0 build reads
   w(L"replay", L"camera", b(s.replay_camera));
   w(L"replay", L"replay_games", join_paths(s.replay_games));
   w(L"replay", L"replay_excluded", join_paths(s.replay_excluded));

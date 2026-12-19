@@ -171,11 +171,11 @@ std::vector<Placed> content_widgets(const SettingsView& v, const ViewMetrics& m)
     for (int i = 0; i < 2; ++i) {
       Radio& r = add<Radio>(out, {kCtlReplayMode, i}, m.content(l.replay_mode[size_t(i)]));
       r.label = i == 0 ? L"GAMES" : L"DESKTOP";
-      r.selected = (i == 1) == v.s.replay_desktop;
+      r.selected = (i == 1) == (v.s.replay_mode != ReplayMode::Games);
       r.focus = r.selected && v.focus == kCtlReplayMode;
     }
     // DESKTOP greys the games list out: no buttons, no rows to click.
-    if (!v.s.replay_desktop) {
+    if (v.s.replay_mode != ReplayMode::Desktop) {
       Button& refresh = add<Button>(out, {kCtlReplayRefresh, 0}, m.content(l.replay_refresh));
       refresh.label = L"REFRESH";
       refresh.focus = v.focus == kCtlReplayRefresh;
@@ -375,7 +375,7 @@ RectI ViewMetrics::fixed(RectI r) const { return {S(r.l), S(r.t), S(r.r), S(r.b)
 RectI ViewMetrics::content(RectI r) const { return {S(r.l), S(r.t - scroll), S(r.r), S(r.b - scroll)}; }
 
 std::vector<int> focus_stops(const SettingsView& sv) {
-  return settings_focus_stops(sv.open, sv.replay_custom, !sv.replay_rows.empty(), sv.advanced, sv.s.replay_desktop);
+  return settings_focus_stops(sv.open, sv.replay_custom, !sv.replay_rows.empty(), sv.advanced, sv.s.replay_mode == ReplayMode::Desktop);
 }
 
 int replay_minutes_selected(const SettingsView& v) {
@@ -431,7 +431,7 @@ CtlRef hit_settings(const SettingsView& v, const ViewMetrics& m, int x, int y) {
   }
   if (y >= m.content_bottom()) return {};
   const int rows = std::clamp(int(v.replay_rows.size()) - v.replay_top, 0, kReplayListRows);
-  for (const CtlRect& c : control_rects(v.layout, v.replay_custom, rows, v.advanced, v.s.replay_desktop)) {
+  for (const CtlRect& c : control_rects(v.layout, v.replay_custom, rows, v.advanced, v.s.replay_mode == ReplayMode::Desktop)) {
     const RectI r = m.content(c.rect);
     if (x >= r.l && x < r.r && y >= r.t && y < r.b) return c.ref;
   }
@@ -447,7 +447,7 @@ RectI focus_rect(const SettingsView& v, int ctl) {
     return l.fps[size_t(i < 0 ? 0 : i)];
   }
   if (ctl == kCtlReplayMinutes) return l.replay_minutes[size_t(replay_minutes_selected(v))];
-  if (ctl == kCtlReplayMode) return l.replay_mode[v.s.replay_desktop ? 1 : 0];
+  if (ctl == kCtlReplayMode) return l.replay_mode[v.s.replay_mode != ReplayMode::Games ? 1 : 0];
   if (ctl == kCtlReplayList) {
     const int i = v.replay_sel - v.replay_top;
     return i >= 0 && i < kReplayListRows ? l.replay_rows[size_t(i)].row : l.replay_list_body;
@@ -581,7 +581,7 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
   if (open(kCardReplay)) {
     g.text(L"MINUTES", m.content(l.replay_minutes_label), pal.highlight, body);
     g.text(L"MODE", m.content(l.replay_mode_label), pal.highlight, body);
-    g.text(L"GAMES", m.content(l.replay_games_label), v.s.replay_desktop ? pal.dither : pal.highlight, body);
+    g.text(L"GAMES", m.content(l.replay_games_label), v.s.replay_mode == ReplayMode::Desktop ? pal.dither : pal.highlight, body);
     if (v.replay_custom)
       g.text(std::to_wstring(clamp_replay_minutes(v.s.replay_minutes)), m.content(l.replay_step_value), pal.highlight,
              {14.0f * sc, true, TextStyle::Center});
@@ -589,7 +589,7 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
   }
   if (open(kCardReplay)) {
     const int n = int(v.replay_rows.size());
-    const Rgb list_ink = v.s.replay_desktop ? pal.dither : pal.highlight;
+    const Rgb list_ink = v.s.replay_mode == ReplayMode::Desktop ? pal.dither : pal.highlight;
     if (n == 0) {
       g.text(L"NO GAMES SEEN YET. ADD ONE.", inset(m.content(l.replay_rows[0].name)), pal.dither, body);
     }
@@ -598,7 +598,7 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
       const ReplayRowRects& rr = l.replay_rows[size_t(i)];
       const bool sel = v.focus == kCtlReplayList && v.replay_top + i == v.replay_sel;
       Rgb fg = list_ink;
-      if (sel && !v.s.replay_desktop) {  // one highlight bar inside the list box, never outside it
+      if (sel && v.s.replay_mode != ReplayMode::Desktop) {  // one highlight bar inside the list box, never outside it
         const RectI bar = m.content({rr.row.l, rr.row.t, l.replay_list_body.r, rr.row.b});
         g.fill(bar, pal.highlight);
         fg = pal.base;

@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -23,6 +24,10 @@ enum class VideoEncoder { Gpu, Cpu };
 // Webcam overlay shape (width:height), size (share of the content height) and which corner it sits in.
 enum class CameraAspect { Wide, Standard, Square };  // 16:9, 4:3, 1:1
 enum class CameraSize { Small, Medium, Large };
+// What instant replay films: a recognised game, the main monitor, or both by turns (AUTO).
+enum class ReplayMode : uint8_t { Games, Desktop, Auto };
+inline bool replay_films_screen(ReplayMode m) { return m != ReplayMode::Games; }     // no game needed to start
+inline bool replay_follows_games(ReplayMode m) { return m != ReplayMode::Desktop; }  // watches for the front game
 enum class CameraCorner { TopLeft, TopRight, BottomLeft, BottomRight };
 
 // The most programs APPLICATION SOUND records at once, and the entry that means "the recorded window's app". It is
@@ -59,7 +64,7 @@ struct Settings {
   bool replay = false;           // instant replay: keep the last minutes of a recognised game
   int replay_minutes = 10;       // 1-60
   bool replay_mic = false;
-  bool replay_desktop = false;  // replay the main monitor and all system sound instead of a recognised game
+  ReplayMode replay_mode = ReplayMode::Games;  // a recognised game, the main monitor, or both by turns
   bool replay_camera = false;  // the webcam in replays too: the camera_* settings, never the on-screen preview
   std::vector<std::wstring> replay_games, replay_excluded;  // full exe paths added by hand; full exe paths never recorded
 };

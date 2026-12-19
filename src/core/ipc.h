@@ -28,6 +28,7 @@ inline constexpr UINT WM_JAVIL_OPEN_SETTINGS = WM_APP + 3;  // second instance -
 inline constexpr UINT WM_JAVIL_QUERY_HELD = WM_APP + 4;
 inline constexpr UINT WM_JAVIL_DRAW = WM_APP + 5;  // tray -> recorder: toggle drawing on the screen
 inline constexpr UINT WM_JAVIL_SAVE_REPLAY = WM_APP + 6;  // tray -> replay: save the last minutes (ignored if saving)
+inline constexpr UINT WM_JAVIL_REPLAY_TARGET = WM_APP + 7;  // tray -> AUTO replay: wParam = the front game's pid, or 0
 inline constexpr LRESULT kQueryHeldValid = LRESULT(0x80000000u);
 
 // WM_COPYDATA dwData values (child -> tray).
@@ -65,6 +66,9 @@ inline constexpr uint32_t kReplayReleased = 6;
 // Desktop replay only, sent just before it exits: the main monitor changed (another one became main, or it was lost
 // or resized and none came back). Not a failure: the tray just starts a new replay.
 inline constexpr uint32_t kReplayMonitorChanged = 7;
+// AUTO replay only, informational (never ends the child): which phase it films now.
+inline constexpr uint32_t kReplayAutoGame = 8;
+inline constexpr uint32_t kReplayAutoDesktop = 9;
 struct ReplayStateMsg {
   uint32_t state;
 };

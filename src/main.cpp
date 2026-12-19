@@ -428,7 +428,8 @@ int run(int argc, wchar_t** argv) {
   if (std::wcscmp(argv[1], L"--replay-test") == 0) return run_replay_headless(argc, argv);
   if (std::wcscmp(argv[1], L"--replay") == 0) {
     const auto arg = argc >= 3 ? parse_replay_arg(argv[2]) : std::nullopt;
-    return arg ? run_replay(arg->pid, arg->desktop) : 1;
+    // AUTO runs like DESKTOP until the replay process learns to switch.
+    return arg ? run_replay(arg->pid, replay_films_screen(arg->mode)) : 1;
   }
   if (std::wcscmp(argv[1], L"--record") == 0) {
     // A bare --record or an unknown mode never falls through to the tray. With --target it records headless;

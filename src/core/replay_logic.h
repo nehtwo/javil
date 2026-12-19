@@ -1,4 +1,6 @@
 #pragma once
+#include <windows.h>
+
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -37,10 +39,11 @@ Settings replay_sound_settings(const Settings& s, bool desktop);
 inline constexpr int kReplayWaitSlots = 4, kReplayWaitMessage = kReplayWaitSlots;
 int replay_wait_slot(uint32_t signalled, bool has_game);
 
-// The argument after `--replay`: "desktop" (the main monitor, no game) or a game's process id (decimal, not 0).
+// The argument after `--replay`: "desktop" (the main monitor, no game), "auto" or a game's process id (decimal, not 0).
+// "auto" is the third mode (the main monitor, or a game's window while one is in front).
 struct ReplayArg {
-  bool desktop = false;
-  uint32_t pid = 0;  // 0 in desktop mode
+  ReplayMode mode = ReplayMode::Games;
+  uint32_t pid = 0;  // 0 unless a game's pid
 };
 std::optional<ReplayArg> parse_replay_arg(std::wstring_view arg);
 
@@ -49,5 +52,20 @@ std::wstring replay_tooltip_on(std::wstring_view game);
 // "REPLAY CAN'T CAPTURE <game>", cut the same way (never in the middle of a surrogate pair).
 std::wstring replay_tooltip_cant_capture(std::wstring_view game);
 std::wstring replay_tooltip_desktop();  // INSTANT REPLAY: DESKTOP
+std::wstring replay_tooltip_auto(bool game);  // INSTANT REPLAY: AUTO (GAME) / AUTO (DESKTOP)
+
+// The AUTO child's switching rule, kept pure. Feed it every new request from the tray (a game pid, 0 for none) and,
+// on a timer, nothing (nullopt): it says whether to start filming the game's window or the desktop. `alive` is whether
+// the requested process still runs and `window_found` whether its window could be captured just now.
+inline constexpr ULONGLONG kAutoRetryMs = 10'000;  // a game whose window is not capturable yet is retried this long
+enum class AutoStep { None, FilmGame, FilmDesktop };
+struct AutoTarget {
+  uint32_t requested = 0;   // the latest request (0 = desktop)
+  uint32_t filming = 0;     // the game being filmed (0 = desktop)
+  ULONGLONG deadline = 0;   // the retry for `requested` ends here
+  bool given_up = false;    // the retry window passed; wait for the next request
+};
+AutoStep auto_step(AutoTarget& t, std::optional<uint32_t> requested, bool requested_alive, bool window_found,
+                   ULONGLONG now);
 
 }  // namespace javil

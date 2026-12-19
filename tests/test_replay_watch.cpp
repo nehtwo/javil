@@ -132,7 +132,8 @@ TEST(replay_watch_settings_the_replay_reads) {
   };
   CHECK(changed([](Settings& s) { s.replay_minutes = 20; }));
   CHECK(changed([](Settings& s) { s.replay_mic = !s.replay_mic; }));
-  CHECK(changed([](Settings& s) { s.replay_desktop = true; }));
+  CHECK(changed([](Settings& s) { s.replay_mode = ReplayMode::Desktop; }));
+  CHECK(changed([](Settings& s) { s.replay_mode = ReplayMode::Auto; }));
   CHECK(changed([](Settings& s) { s.fps = 30; }));
   CHECK(changed([](Settings& s) { s.bitrate_mbps = 40; }));
   CHECK(changed([](Settings& s) { s.resolution = ResolutionCap::P720; }));
@@ -215,7 +216,7 @@ TEST(replay_watch_reload_sends_the_mode_even_when_the_spawn_settings_match) {
   Settings games = default_settings();
   games.replay = true;
   Settings desktop = games;
-  desktop.replay_desktop = true;
+  desktop.replay_mode = ReplayMode::Desktop;
   // A game child ran (spawn = GAMES), a recording took over; save DESKTOP, then GAMES again.
   CHECK(replay_reload(games, desktop, games) == ReplayReload::SettingsReloaded);
   CHECK(replay_reload(desktop, games, games) == ReplayReload::SettingsReloaded);  // the mode changed back: still sent
@@ -232,4 +233,13 @@ TEST(replay_watch_reload_sends_the_mode_even_when_the_spawn_settings_match) {
   Settings longer = games;
   longer.replay_minutes += 1;
   CHECK(replay_reload(games, longer, games) == ReplayReload::SettingsReloaded);
+}
+
+TEST(replay_watch_mode_change_differs) {
+  Settings g = default_settings(), d = g, a = g;
+  d.replay_mode = ReplayMode::Desktop;
+  a.replay_mode = ReplayMode::Auto;
+  CHECK(replay_settings_differ(g, a));
+  CHECK(replay_settings_differ(d, a));
+  CHECK(replay_reload(d, a, d) == ReplayReload::SettingsReloaded);
 }
