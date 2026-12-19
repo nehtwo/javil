@@ -168,10 +168,10 @@ std::vector<Placed> content_widgets(const SettingsView& v, const ViewMetrics& m)
     }
     check(kCtlReplayMic, l.replay_mic, L"MIC IN REPLAYS", v.s.replay_mic);
     check(kCtlReplayCamera, l.replay_camera, L"WEBCAM IN REPLAYS", v.s.replay_camera);
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < 3; ++i) {
       Radio& r = add<Radio>(out, {kCtlReplayMode, i}, m.content(l.replay_mode[size_t(i)]));
-      r.label = i == 0 ? L"GAMES" : L"DESKTOP";
-      r.selected = (i == 1) == (v.s.replay_mode != ReplayMode::Games);
+      r.label = i == 0 ? L"GAMES" : i == 1 ? L"DESKTOP" : L"AUTO";
+      r.selected = i == int(v.s.replay_mode);
       r.focus = r.selected && v.focus == kCtlReplayMode;
     }
     // DESKTOP greys the games list out: no buttons, no rows to click.
@@ -375,7 +375,7 @@ RectI ViewMetrics::fixed(RectI r) const { return {S(r.l), S(r.t), S(r.r), S(r.b)
 RectI ViewMetrics::content(RectI r) const { return {S(r.l), S(r.t - scroll), S(r.r), S(r.b - scroll)}; }
 
 std::vector<int> focus_stops(const SettingsView& sv) {
-  return settings_focus_stops(sv.open, sv.replay_custom, !sv.replay_rows.empty(), sv.advanced, sv.s.replay_mode == ReplayMode::Desktop);
+  return settings_focus_stops(sv.open, sv.replay_custom, !sv.replay_rows.empty(), sv.advanced, sv.s.replay_mode);
 }
 
 int replay_minutes_selected(const SettingsView& v) {
@@ -431,7 +431,7 @@ CtlRef hit_settings(const SettingsView& v, const ViewMetrics& m, int x, int y) {
   }
   if (y >= m.content_bottom()) return {};
   const int rows = std::clamp(int(v.replay_rows.size()) - v.replay_top, 0, kReplayListRows);
-  for (const CtlRect& c : control_rects(v.layout, v.replay_custom, rows, v.advanced, v.s.replay_mode == ReplayMode::Desktop)) {
+  for (const CtlRect& c : control_rects(v.layout, v.replay_custom, rows, v.advanced, v.s.replay_mode)) {
     const RectI r = m.content(c.rect);
     if (x >= r.l && x < r.r && y >= r.t && y < r.b) return c.ref;
   }
@@ -447,7 +447,7 @@ RectI focus_rect(const SettingsView& v, int ctl) {
     return l.fps[size_t(i < 0 ? 0 : i)];
   }
   if (ctl == kCtlReplayMinutes) return l.replay_minutes[size_t(replay_minutes_selected(v))];
-  if (ctl == kCtlReplayMode) return l.replay_mode[v.s.replay_mode != ReplayMode::Games ? 1 : 0];
+  if (ctl == kCtlReplayMode) return l.replay_mode[size_t(v.s.replay_mode)];
   if (ctl == kCtlReplayList) {
     const int i = v.replay_sel - v.replay_top;
     return i >= 0 && i < kReplayListRows ? l.replay_rows[size_t(i)].row : l.replay_list_body;

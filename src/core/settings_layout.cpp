@@ -167,9 +167,9 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   l.replay_mic = at(kCheckL, y + 3 * kRow, mark_w(14));                                    // MIC IN REPLAYS
   l.replay_camera = at(kCheckL, y + 4 * kRow, mark_w(17));                                // WEBCAM IN REPLAYS
   l.replay_mode_label = at(kContentL, y + 5 * kRow, body_text_w(4));
-  const size_t mode_chars[2] = {5, 7};  // GAMES DESKTOP
+  const size_t mode_chars[3] = {5, 7, 4};  // GAMES DESKTOP AUTO
   x = opts;
-  for (size_t i = 0; i < 2; ++i) {
+  for (size_t i = 0; i < 3; ++i) {
     l.replay_mode[i] = at(x, y + 5 * kRow, mark_w(mode_chars[i]));
     x = l.replay_mode[i].r + 8;
   }

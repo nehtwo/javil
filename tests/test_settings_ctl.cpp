@@ -3,6 +3,7 @@
 
 #include "check.h"
 #include "core/settings_ctl.h"
+#include "core/widgets_logic.h"
 
 using namespace javil;
 
@@ -16,7 +17,7 @@ bool inside(RectI in, RectI out) { return in.l >= out.l && in.t >= out.t && in.r
 bool has(const std::vector<int>& v, int x) { return std::find(v.begin(), v.end(), x) != v.end(); }
 
 // Every kind of rect: all four stepper/list/encoder shapes, so a missing control shows up in at least one.
-std::vector<CtlRect> all_rects(const SettingsLayout& l, bool advanced) { return control_rects(l, true, kReplayListRows, advanced, false); }
+std::vector<CtlRect> all_rects(const SettingsLayout& l, bool advanced) { return control_rects(l, true, kReplayListRows, advanced, ReplayMode::Games); }
 
 }  // namespace
 
@@ -95,7 +96,7 @@ TEST(ctl_folded_card_leaves_nothing_reachable) {
       // Tab stops: the legend stays, nothing else of the card.
       for (bool custom : {false, true})
         for (bool rows : {false, true}) {
-          const auto stops = settings_focus_stops(all_but(k), custom, rows, adv, false);
+          const auto stops = settings_focus_stops(all_but(k), custom, rows, adv, ReplayMode::Games);
           CHECK(has(stops, fold_ctl(k)));
           for (int s : stops)
             if (ctl_card(s) == k) CHECK_EQ(s, fold_ctl(k));
@@ -124,7 +125,7 @@ TEST(ctl_every_open_mask_reaches_only_open_cards) {
         const int card = ctl_card(c.ref.ctl);
         CHECK(card < 0 || fold_card(c.ref.ctl) >= 0 || (m & card_bit(card)));
       }
-      const auto stops = settings_focus_stops(m, true, true, adv, false);
+      const auto stops = settings_focus_stops(m, true, true, adv, ReplayMode::Games);
       for (int s : stops) {
         const int card = ctl_card(s);
         CHECK(card < 0 || fold_card(s) >= 0 || (m & card_bit(card)));
@@ -132,7 +133,7 @@ TEST(ctl_every_open_mask_reaches_only_open_cards) {
       CHECK_EQ(stops.back(), adv ? int(kCtlEncoder) : int(kCtlAdvanced));
     }
     // Open cards keep their controls as stops: every non-legend stop of an open card is there (but the [ X ] column).
-    const auto stops = settings_focus_stops(m, true, true, false, false);
+    const auto stops = settings_focus_stops(m, true, true, false, ReplayMode::Games);
     for (int c = 0; c <= kCtlSoundLast; ++c) {
       const int card = ctl_card(c);
       if (c == kCtlReplayRemove || fold_card(c) >= 0) continue;
@@ -142,9 +143,9 @@ TEST(ctl_every_open_mask_reaches_only_open_cards) {
 }
 
 TEST(ctl_conditional_stops) {
-  const auto base = settings_focus_stops(kAllCardsOpen, false, false, false, false);
+  const auto base = settings_focus_stops(kAllCardsOpen, false, false, false, ReplayMode::Games);
   CHECK(!has(base, kCtlReplayMinus) && !has(base, kCtlReplayPlus) && !has(base, kCtlReplayList));
-  const auto more = settings_focus_stops(kAllCardsOpen, true, true, true, false);
+  const auto more = settings_focus_stops(kAllCardsOpen, true, true, true, ReplayMode::Games);
   CHECK(has(more, kCtlReplayMinus) && has(more, kCtlReplayPlus) && has(more, kCtlReplayList));
   CHECK(!has(more, kCtlReplayRemove));
   CHECK(has(more, kCtlSkipIntro) && has(more, kCtlReplayCamera) && has(more, kCtlReplayRefresh));
@@ -156,15 +157,15 @@ TEST(ctl_conditional_stops) {
 
 TEST(desktop_mode_greys_the_games_list) {
   const SettingsLayout l = layout_for(kAllCardsOpen);
-  const auto games = control_rects(l, true, kReplayListRows, false, false);
-  const auto desk = control_rects(l, true, kReplayListRows, false, true);
+  const auto games = control_rects(l, true, kReplayListRows, false, ReplayMode::Games);
+  const auto desk = control_rects(l, true, kReplayListRows, false, ReplayMode::Desktop);
   auto count = [](const std::vector<CtlRect>& v, int ctl) {
     int n = 0;
     for (const CtlRect& c : v) n += c.ref.ctl == ctl;
     return n;
   };
-  CHECK_EQ(count(games, kCtlReplayMode), 2);
-  CHECK_EQ(count(desk, kCtlReplayMode), 2);
+  CHECK_EQ(count(games, kCtlReplayMode), 3);
+  CHECK_EQ(count(desk, kCtlReplayMode), 3);
   for (int ctl : {kCtlReplayRefresh, kCtlReplayAdd, kCtlReplayList, kCtlReplayRemove}) {
     CHECK(count(games, ctl) > 0);
     CHECK_EQ(count(desk, ctl), 0);
@@ -177,10 +178,36 @@ TEST(desktop_mode_greys_the_games_list) {
 }
 
 TEST(desktop_mode_focus_stops_skip_the_games_list) {
-  const auto games = settings_focus_stops(kAllCardsOpen, false, true, false, false);
-  const auto desk = settings_focus_stops(kAllCardsOpen, false, true, false, true);
+  const auto games = settings_focus_stops(kAllCardsOpen, false, true, false, ReplayMode::Games);
+  const auto desk = settings_focus_stops(kAllCardsOpen, false, true, false, ReplayMode::Desktop);
   CHECK(has(games, kCtlReplayRefresh) && has(games, kCtlReplayAdd) && has(games, kCtlReplayList));
   CHECK(has(games, kCtlReplayMode) && has(desk, kCtlReplayMode));
   CHECK(!has(desk, kCtlReplayRefresh) && !has(desk, kCtlReplayAdd) && !has(desk, kCtlReplayList));
   CHECK(has(desk, kCtlReplayCamera) && has(desk, kCtlKey0));
+}
+
+TEST(auto_mode_keeps_the_games_list_live) {
+  const SettingsLayout l = layout_for(kAllCardsOpen);
+  const auto autom = control_rects(l, true, kReplayListRows, false, ReplayMode::Auto);
+  const auto games = control_rects(l, true, kReplayListRows, false, ReplayMode::Games);
+  CHECK_EQ(autom.size(), games.size());
+  const auto stops = settings_focus_stops(kAllCardsOpen, false, true, false, ReplayMode::Auto);
+  CHECK(has(stops, kCtlReplayRefresh) && has(stops, kCtlReplayAdd) && has(stops, kCtlReplayList));
+  CHECK(stops == settings_focus_stops(kAllCardsOpen, false, true, false, ReplayMode::Games));
+}
+
+TEST(mode_radios_are_three_stops_of_one_control) {
+  const SettingsLayout l = layout_for(kAllCardsOpen);
+  const auto rects = control_rects(l, true, kReplayListRows, false, ReplayMode::Auto);
+  int subs[3] = {-1, -1, -1}, n = 0;
+  for (const CtlRect& c : rects)
+    if (c.ref.ctl == kCtlReplayMode && n < 3) subs[n++] = c.ref.sub;
+  CHECK(n == 3 && subs[0] == 0 && subs[1] == 1 && subs[2] == 2);
+  const auto stops = settings_focus_stops(kAllCardsOpen, false, true, false, ReplayMode::Auto);
+  int modes = 0;
+  for (int c : stops) modes += c == kCtlReplayMode;
+  CHECK_EQ(modes, 1);  // one stop; arrows move across the three
+  CHECK_EQ(radio_move(2, 3, 1), 0);
+  CHECK_EQ(radio_move(0, 3, -1), 2);
+  CHECK_EQ(radio_move(1, 3, 1), 2);
 }

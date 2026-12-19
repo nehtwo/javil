@@ -31,7 +31,7 @@ int ctl_card(int ctl) {
 }
 
 std::vector<CtlRect> control_rects(const SettingsLayout& l, bool replay_custom, int replay_rows, bool advanced,
-                                   bool replay_desktop) {
+                                   ReplayMode replay_mode) {
   std::vector<CtlRect> v;
   for (int c = 0; c < kCardCount; ++c) v.push_back({{fold_ctl(c), 0}, l.cards[size_t(c)].bar});
   auto one = [&](int ctl, RectI r, int sub = 0) { v.push_back({{ctl, sub}, r}); };
@@ -63,11 +63,12 @@ std::vector<CtlRect> control_rects(const SettingsLayout& l, bool replay_custom, 
   one(kCtlReplayMic, l.replay_mic);
   one(kCtlReplayCamera, l.replay_camera);
   for (size_t i = 0; i < l.replay_mode.size(); ++i) one(kCtlReplayMode, l.replay_mode[i], int(i));
-  if (!replay_desktop) {
+  const bool games_list = replay_follows_games(replay_mode);  // GAMES and AUTO; DESKTOP greys it
+  if (games_list) {
     one(kCtlReplayRefresh, l.replay_refresh);
     one(kCtlReplayAdd, l.replay_add);
   }
-  const int rows = replay_desktop ? 0 : std::clamp(replay_rows, 0, kReplayListRows);
+  const int rows = games_list ? std::clamp(replay_rows, 0, kReplayListRows) : 0;
   for (int i = 0; i < rows; ++i) one(kCtlReplayRemove, l.replay_rows[size_t(i)].remove, i);
   for (int a = 0; a < kHotkeyActionCount; ++a) one(kCtlKey0 + a, l.key_box[size_t(a)]);
   for (size_t i = 0; i < l.theme.size(); ++i) one(kCtlTheme, l.theme[i], int(i));
@@ -91,14 +92,15 @@ CtlRef hit_control(const std::vector<CtlRect>& rects, int x, int y) {
 }
 
 std::vector<int> settings_focus_stops(uint32_t open_cards, bool replay_custom, bool replay_has_rows, bool advanced,
-                                      bool replay_desktop) {
+                                      ReplayMode replay_mode) {
+  const bool games_list = replay_follows_games(replay_mode);
   std::vector<int> v;
   for (int c = kCtlFoldRecording; c <= kCtlSoundLast; ++c) {
     const int card = ctl_card(c);
     if (c != fold_ctl(card) && !(open_cards & card_bit(card))) continue;  // a folded card's controls
     if ((c == kCtlReplayMinus || c == kCtlReplayPlus) && !replay_custom) continue;
-    if (c == kCtlReplayList && (!replay_has_rows || replay_desktop)) continue;
-    if (replay_desktop && (c == kCtlReplayRefresh || c == kCtlReplayAdd)) continue;
+    if (c == kCtlReplayList && (!replay_has_rows || !games_list)) continue;
+    if (!games_list && (c == kCtlReplayRefresh || c == kCtlReplayAdd)) continue;
     if (c == kCtlReplayRemove) continue;
     v.push_back(c);
   }

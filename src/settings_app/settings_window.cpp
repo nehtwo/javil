@@ -825,8 +825,8 @@ void activate(App& a, CtlRef t, int x) {
     case kCtlReplayMic: s.replay_mic = !s.replay_mic; break;
     case kCtlReplayCamera: s.replay_camera = !s.replay_camera; break;
     case kCtlReplayMode:
-      if ((s.replay_mode != ReplayMode::Games) == (t.sub == 1)) return;
-      s.replay_mode = t.sub == 1 ? ReplayMode::Desktop : ReplayMode::Games;
+      if (t.sub < 0 || t.sub > 2 || int(s.replay_mode) == t.sub) return;
+      s.replay_mode = ReplayMode(t.sub);
       break;
     case kCtlReplayRefresh: refresh_games(a); return;
     case kCtlReplayMinutes:
@@ -959,7 +959,7 @@ void arrow(App& a, int delta, bool vertical) {
       activate(a, {kCtlReplayMinutes, radio_move(replay_minutes_selected(a.v), 4, delta)}, -1);
       break;
     case kCtlReplayMode:
-      activate(a, {kCtlReplayMode, radio_move(s.replay_mode != ReplayMode::Games ? 1 : 0, 2, delta)}, -1);
+      activate(a, {kCtlReplayMode, radio_move(int(s.replay_mode), 3, delta)}, -1);
       break;
     case kCtlReplayMinus:
     case kCtlReplayPlus:

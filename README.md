@@ -418,7 +418,7 @@ include it; install it from Settings > Apps > Optional features.
 
 ## Instant replay
 
-While a game is in front (or, with DESKTOP below, as long as replay is on), javil keeps the last 5, 10 or 20 minutes on disk, or a custom 1 to 60 minutes. Press
+While a game is in front (or, with DESKTOP or AUTO below, as long as replay is on), javil keeps the last 5, 10 or 20 minutes on disk, or a custom 1 to 60 minutes. Press
 **SAVE REPLAY** (**Alt+Shift+F10** by default) and the kept part is saved as an MP4 in your save folder.
 
 Games are recognised from their Steam, Epic, GOG, Xbox and Battle.net installs. Games can be added or removed in
@@ -429,15 +429,23 @@ the Settings window.
 Sound is the game's own sound, plus the microphone if **MIC IN REPLAYS** is on. Replay needs a hardware (GPU) video
 encoder.
 
-Choose **DESKTOP** under MODE (instead of **GAMES**) to keep the last minutes of your main monitor, with all system sound
-(and the microphone if **MIC IN REPLAYS** is on), while INSTANT REPLAY is on. The sound follows your default
-playback device when you change it, and javil's own sounds (such as REPLAY SAVED) are left out. On Windows 10 a yellow border shows around that
-monitor while it runs. The games list is greyed out in that mode.
+MODE has three choices. **GAMES** films a recognised game's window, as above. **DESKTOP** films your main monitor all
+the time, with all system sound (and the microphone if **MIC IN REPLAYS** is on), while INSTANT REPLAY is on. The sound
+follows your default playback device when you change it, and javil's own sounds (such as REPLAY SAVED) are left out.
+On Windows 10 a yellow border shows around that monitor while it runs. The games list is greyed out in that mode.
+
+**AUTO** films your main monitor like DESKTOP and, within about 3 seconds of a recognised game coming to the front,
+switches to just that game's window and the game's own sound. When you leave the game it goes back to the
+monitor and every program's sound. It is one continuous replay: the video keeps the monitor's size (a game window of
+another shape is fitted into it with bars), and one saved clip can hold both the desktop and the game. With
+**SEPARATE TRACKS** on, the tracks stay the same in both phases: the mix, then the microphone (if on), then the
+program track, which is every program's sound on the desktop and the game's sound in the game. The games list works
+as in GAMES, and the tray tooltip says whether AUTO is filming the game or the desktop.
 
 Tick **WEBCAM IN REPLAYS** (off by default) to draw your webcam into replays too. It uses the camera, size and corner
 you set under CAMERA, even if WEBCAM is off. Replay keeps running when the game loses focus, until the game closes (or
 replay stops), so the camera, and its light, stay on until then, and it records you while the game is in the
-background. With DESKTOP the camera and its light stay on the whole time replay is on. It is never shown on screen during replay. If the camera can't be opened, or stops working, replay goes on
+background. With DESKTOP or AUTO the camera and its light stay on the whole time replay is on. It is never shown on screen during replay. If the camera can't be opened, or stops working, replay goes on
 without it and tries again after 10 seconds, then 30, then every minute, up to 5 times in a game. While a replay holds the camera, Settings'
 camera **TEST** may say it is in use.
 

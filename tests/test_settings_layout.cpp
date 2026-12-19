@@ -573,9 +573,12 @@ TEST(replay_mode_row_above_games) {
     CHECK(inside(grow(r, kFocusMargin), in));
   }
   CHECK(l.replay_mode_label.r < l.replay_mode[0].l);
-  CHECK(l.replay_mode[1].r <= 420);
+  CHECK_EQ(l.replay_mode[2].w(), body_text_w(4 + 4) + 8);
+  CHECK_EQ(l.replay_mode[1].r + 8, l.replay_mode[2].l);
+  CHECK(l.replay_mode[2].r <= 420);
+  for (size_t i = 0; i + 1 < l.replay_mode.size(); ++i) CHECK(l.replay_mode[i].r < l.replay_mode[i + 1].l);
   bool listed = false;
-  for (RectI c : settings_controls(l)) listed |= c.l == l.replay_mode[1].l && c.t == l.replay_mode[1].t;
+  for (RectI c : settings_controls(l)) listed |= c.l == l.replay_mode[2].l && c.t == l.replay_mode[2].t;
   CHECK(listed);
   // A folded card blanks the row.
   const SettingsLayout f = settings_layout(kAllFps, kPickerLabelChars, kAllCardsOpen & ~card_bit(kCardReplay));

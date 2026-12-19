@@ -70,8 +70,8 @@ struct SettingsLayout {
   // list (replay_list_body is the list without its [ X ] column).
   RectI replay, replay_minutes_label, replay_step_minus, replay_step_value, replay_step_plus, replay_estimate;
   std::array<RectI, 4> replay_minutes{};
-  RectI replay_mode_label;                // MODE ( ) GAMES ( ) DESKTOP, the row above the GAMES label
-  std::array<RectI, 2> replay_mode{};
+  RectI replay_mode_label;                // MODE ( ) GAMES ( ) DESKTOP ( ) AUTO, the row above the GAMES label
+  std::array<RectI, 3> replay_mode{};
   RectI replay_mic, replay_camera, replay_games_label, replay_add, replay_refresh, replay_list, replay_list_body;
   std::array<ReplayRowRects, kReplayListRows> replay_rows{};
   size_t replay_name_chars = 0;  // characters that fit in a game name after its 4 px inset
