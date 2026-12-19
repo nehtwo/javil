@@ -345,8 +345,9 @@ std::wstring settings_ini(int argc, wchar_t** argv) {
   return p ? full_path(p) : settings_path();
 }
 
-// Headless instant replay (testing): --replay-test (--pid <pid> | --desktop [--monitor <i>]) --minutes <n> --buffer <dir> --save-after <s>
-// --out <file> [--settings <ini>]. Captures the process's window (--desktop: the main monitor, or monitor <i>, with system sound) into a buffer in <dir> (never the tray's), saves
+// Headless instant replay (testing): --replay-test (--pid <pid> | --desktop [--monitor <i>] [--exclude-pid <pid>]) --minutes <n> --buffer <dir>
+// --save-after <s> --out <file> [--settings <ini>]. --exclude-pid leaves that process's sounds (and its children's) out,
+// as a tray-started desktop replay leaves out javil's own. Captures the process's window (--desktop: the main monitor, or monitor <i>, with system sound) into a buffer in <dir> (never the tray's), saves
 // the last <n> minutes to <file> after <s> seconds and stops. Settings come from settings.ini or the --settings file
 // (never written). Prints `saved=<path> ms=<n> bytes=<n>` and exits 0, or `failed state=<n> hr=<hex>` and exits 3.
 int run_replay_headless(int argc, wchar_t** argv) {
@@ -365,6 +366,12 @@ int run_replay_headless(int argc, wchar_t** argv) {
     const unsigned long m = std::wcstoul(mon, &end, 10);
     if (!a.desktop || !end || end == mon || *end != 0) return 1;
     a.monitor = size_t(m);
+  }
+  if (const wchar_t* ex = arg_value(argc, argv, L"--exclude-pid")) {
+    wchar_t* end = nullptr;
+    const unsigned long pid = std::wcstoul(ex, &end, 10);
+    if (!a.desktop || !end || end == ex || *end != 0 || pid == 0) return 1;
+    a.exclude_pid = uint32_t(pid);
   }
   a.pid = pid_arg ? uint32_t(std::wcstoul(pid_arg, nullptr, 10)) : 0;
   a.minutes = int(std::wcstol(minutes_arg, nullptr, 10));

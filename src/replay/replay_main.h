@@ -25,6 +25,7 @@ struct ReplayTestArgs {
   double save_after = 0;  // seconds
   std::wstring out;
   std::wstring settings;  // the settings file to read; empty: settings.ini
+  uint32_t exclude_pid = 0;  // desktop: this process's sounds (and its children's) are left out, as the tray's are
 };
 // Returns `saved=<path> ms=<n> bytes=<n>` (rc 0) or `failed state=<n> hr=<hex>` (rc 3): state is a kReplay* value,
 // or 0 when the replay ran and the save itself failed.

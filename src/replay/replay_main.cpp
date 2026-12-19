@@ -617,6 +617,7 @@ std::wstring run_replay_test(const ReplayTestArgs& args, int& rc) {
   a.out = args.out;
   a.settings = args.settings;
   a.save_after = args.save_after;
+  a.tray_pid = args.exclude_pid;
   const RunResult res = run(a);
   CoUninitialize();
   if (res.saved && SUCCEEDED(res.save.hr)) {
