@@ -96,14 +96,37 @@ HWND largest_window(uint32_t pid) {
   return l.best;
 }
 
-// AUTO: is the game the tray named still running? SYNCHRONIZE only, and the handle is closed at once.
-bool game_alive(uint32_t pid) {
-  const HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
-  if (!h) return false;
-  const bool alive = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
-  CloseHandle(h);
-  return alive;
-}
+// AUTO: the game the tray named, opened once per request (SYNCHRONIZE only, nothing more) and held until the next
+// request or the end, so its exit wakes the loop and its pid cannot be reused by another process meanwhile.
+class HeldGame {
+ public:
+  HeldGame() = default;
+  ~HeldGame() { close(); }
+  HeldGame(const HeldGame&) = delete;
+  HeldGame& operator=(const HeldGame&) = delete;
+
+  // A new request: the same running game keeps its handle; anything else lets go of the old one first. A pid that
+  // cannot be opened (it exited already) counts as not running until the next request.
+  void request(uint32_t pid) {
+    if (pid != 0 && pid == pid_ && h_) return;
+    close();
+    pid_ = pid;
+    if (pid) h_ = OpenProcess(SYNCHRONIZE, FALSE, pid);
+  }
+  // The game exited (its handle was signalled): let go, so the loop no longer wakes on it.
+  void exited() { close(); }
+  uint32_t pid() const { return pid_; }
+  HANDLE handle() const { return h_; }  // in the loop's wait list while not null
+  bool alive() const { return h_ != nullptr; }
+
+ private:
+  void close() {
+    if (h_) CloseHandle(h_);
+    h_ = nullptr;
+  }
+  uint32_t pid_ = 0;
+  HANDLE h_ = nullptr;
+};
 
 // --- The tray ----------------------------------------------------------------------------------------------------
 
@@ -351,6 +374,7 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
     };
     report_phase(kReplayAutoDesktop);
     AutoTarget aim;
+    HeldGame held;             // AUTO: the requested game's process
     bool on_game = false;      // AUTO: a game's window is being filmed
     bool game_lost = false;    // AUTO: the filmed game's window closed; back to the desktop on this pass
     std::optional<uint32_t> pending;  // AUTO: the newest request, held until the desktop has framed
@@ -368,11 +392,6 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
     const SaveJob job_base{ring.Get(), a.buffer, a.out, settings.save_dir, minutes, session.choice(),
                            sound ? settings_path() : std::wstring(), sound ? settings.sound_replay_saved : 0};
 
-    // Desktop: no game to wait for, so the first wait slot is left out (replay_wait_slot maps the result back).
-    const HANDLE all_waits[] = {game, session.ended_event(), session.window_lost_event(), saver.done()};
-    const DWORD first = game ? 0 : 1;
-    const HANDLE* waits = all_waits + first;
-    const DWORD wait_count = DWORD(std::size(all_waits)) - first;
     bool framed = false, save_asked = false;
     ULONGLONG last_primary_check = GetTickCount64();
     uint64_t recorded_monitor = monitor_id;  // desktop: the monitor being recorded
@@ -383,9 +402,17 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
         g_requests.save = false;
         if (!saver.busy()) saver.start(job_base);  // pressed again while saving: ignored
       }
-      const DWORD r = MsgWaitForMultipleObjectsEx(wait_count, waits, kPollMs, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-      const int slot = replay_wait_slot(r - WAIT_OBJECT_0, game != nullptr);
-      if (slot == 0) {  // the game exited
+      // Desktop, or AUTO with no game held: no game to wait for, so the first wait slot is left out
+      // (replay_wait_slot maps the result back). AUTO's game changes with the requests, so the list is made each pass.
+      const HANDLE waited_game = autom ? held.handle() : game;
+      const HANDLE all_waits[] = {waited_game, session.ended_event(), session.window_lost_event(), saver.done()};
+      const DWORD first = waited_game ? 0 : 1;
+      const DWORD r = MsgWaitForMultipleObjectsEx(DWORD(std::size(all_waits)) - first, all_waits + first, kPollMs,
+                                                  QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+      const int slot = replay_wait_slot(r - WAIT_OBJECT_0, waited_game != nullptr);
+      if (slot == 0 && autom) {  // the requested game exited: never the end of an AUTO replay; the desktop below
+        held.exited();
+      } else if (slot == 0) {  // the game exited
         if (!a.link && !res.saved) {
           res.state = kReplayFailed;
           res.hr = E_ABORT;
@@ -399,8 +426,9 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
       }
       // The window closed (destroyed: WGC's item Closed): frames keep repeating while the next one is found. A
       // minimised or hidden window is not closed: WGC just sends no frames, the last one repeats meanwhile, and the
-      // capture resumes on the same window when it shows again (a game that hides its window for good and opens
-      // another is not followed; the first frame of a minimised start counts against the 5 s below).
+      // capture resumes on the same window when it shows again (in GAMES a game that hides its window for good and
+      // opens another is not followed, AUTO follows it; the first frame of a minimised start counts against the 5 s
+      // below).
       if (slot == 2) {
         ResetEvent(session.window_lost_event());
         if (autom && on_game)
@@ -457,7 +485,9 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
             main_monitor_taken();
             if (autom) session.set_program(0);  // the desktop's sound with its picture
             report_phase(kReplayAutoDesktop);
-          } else if (rh == VideoSession::kResized || now >= lost_deadline) {  // not a failure: the tray restarts it
+          } else if ((rh == VideoSession::kResized && !autom) || now >= lost_deadline) {
+            // Not a failure: the tray restarts it. AUTO keeps trying until the deadline even on a new size: leaving a
+            // fullscreen game can show its display mode for a moment before the desktop's comes back.
             res.state = kReplayMonitorChanged;
             res.hr = E_FAIL;
             break;
@@ -489,24 +519,23 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
         }
         if (g_requests.target) pending = std::exchange(g_requests.target, std::nullopt);
       }
-      // A game given up on (its window never came) is not looked at again until the next request.
-      const bool idle = !pending && aim.given_up && aim.filming == 0;
-      if (autom && framed && !lost_deadline && !idle) {
+      // Given up on a game (no window came, or it sent no frame): only a slow re-check while it runs.
+      if (autom && framed && !lost_deadline && auto_wants_look(aim, pending.has_value(), now)) {
         const std::optional<uint32_t> req = std::exchange(pending, std::nullopt);
-        const uint32_t pid = req ? *req : aim.requested;
-        const bool alive = pid != 0 && game_alive(pid);
-        HWND hwnd = alive ? largest_window(pid) : nullptr;
-        if (std::exchange(game_lost, false)) hwnd = nullptr;  // as if gone: the desktop now, then look again
-        AutoStep step = auto_step(aim, req, alive, hwnd != nullptr, now);
+        if (req) held.request(*req);
+        const bool alive = held.alive();
+        const HWND hwnd = alive ? largest_window(held.pid()) : nullptr;
+        const bool lost = std::exchange(game_lost, false);  // as if gone: the desktop now, then look again
+        AutoStep step = auto_step(aim, req, alive, uint64_t(reinterpret_cast<uintptr_t>(hwnd)), now, lost,
+                                  on_game && session.got_frame());
         if (step == AutoStep::FilmGame) {
-          if (SUCCEEDED(session.film_window(hwnd))) {
+          if (SUCCEEDED(session.film_window(reinterpret_cast<HWND>(uintptr_t(aim.window))))) {
             on_game = true;
-            session.set_program(pid);  // the game's sound alone while its window is filmed
-            report_phase(kReplayAutoGame);
+            session.set_program(held.pid());  // the game's sound alone while its window is filmed
           } else {
             // Not filmed: retried on the next passes while the retry window lasts. film_window left the old capture
             // running (or went back to the monitor itself), so only a game that was being filmed needs leaving.
-            aim.filming = 0;
+            auto_film_failed(aim);
             if (on_game) step = AutoStep::FilmDesktop;
           }
         }
@@ -517,15 +546,15 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
             main_monitor_taken();
             session.set_program(0);  // every program's sound again
             report_phase(kReplayAutoDesktop);
-          } else if (rh == VideoSession::kResized) {  // the monitor changed while the game was filmed
-            res.state = kReplayMonitorChanged;
-            res.hr = E_FAIL;
-            break;
-          } else {  // looked for as after a lost monitor
+          } else {
+            // Looked for as after a lost monitor, a new size too (a fullscreen game's display mode still being put
+            // back): the replay ends only if the monitor is still not right when the search runs out.
             lost_deadline = now + kWindowSearchMs;
             last_search = now;
           }
         }
+        // GAME only once the window has sent a frame: one that cannot be captured goes back to the desktop instead.
+        if (on_game && aim.framed) report_phase(kReplayAutoGame);
       }
       // Another monitor became the main one: no lost event for that, so look now and then.
       if (screen && !a.monitor && now - last_primary_check >= kPrimaryCheckMs) {

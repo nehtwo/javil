@@ -196,8 +196,8 @@ TEST(auto_step_gives_up_after_the_retry_window) {
   CHECK(auto_step(t, 5u, true, false, 1000) == AutoStep::None);
   CHECK(auto_step(t, std::nullopt, true, false, 10000) == AutoStep::None);
   CHECK(auto_step(t, std::nullopt, true, false, 11500) == AutoStep::None);  // 10.5 s: given up
-  CHECK(auto_step(t, std::nullopt, true, true, 12000) == AutoStep::None);   // found later: still ignored
-  CHECK(auto_step(t, 5u, true, true, 13000) == AutoStep::FilmGame);         // a new request starts over
+  CHECK(auto_step(t, std::nullopt, true, true, 12000) == AutoStep::None);   // found soon after: not looked at yet
+  CHECK(auto_step(t, 5u, true, true, 12100) == AutoStep::FilmGame);         // a new request starts over
 }
 
 TEST(auto_step_dead_pid_goes_to_desktop) {
@@ -205,6 +205,91 @@ TEST(auto_step_dead_pid_goes_to_desktop) {
   CHECK(auto_step(t, 5u, true, true, 1000) == AutoStep::FilmGame);
   CHECK(auto_step(t, 7u, false, false, 2000) == AutoStep::FilmDesktop);
   CHECK(auto_step(t, std::nullopt, false, false, 2250) == AutoStep::None);
+}
+
+TEST(auto_step_slow_recheck_after_giving_up) {
+  AutoTarget t;
+  CHECK(auto_step(t, 5u, true, 0, 1000) == AutoStep::None);
+  CHECK(auto_step(t, std::nullopt, true, 0, 11500) == AutoStep::None);  // given up
+  CHECK(t.given_up);
+  CHECK(!auto_wants_look(t, false, 12000));  // a live game's windows are looked at only now and then
+  CHECK(auto_wants_look(t, true, 12000));    // a new request is always looked at
+  CHECK(auto_wants_look(t, false, 11500 + kAutoRecheckMs));
+  CHECK(auto_step(t, std::nullopt, true, 0, 13000) == AutoStep::None);
+  CHECK(auto_step(t, std::nullopt, true, 21, 13500) == AutoStep::None);  // too soon after the last look
+  CHECK(auto_step(t, std::nullopt, true, 21, 14500) == AutoStep::FilmGame);  // a long load's window, filmed late
+  CHECK(t.window == 21);
+  CHECK(auto_wants_look(t, false, 14600));  // while a game is filmed: every pass
+}
+
+TEST(auto_step_no_first_frame_leaves_the_window) {
+  AutoTarget t;
+  CHECK(auto_step(t, 5u, true, 11, 1000) == AutoStep::FilmGame);
+  CHECK(auto_step(t, std::nullopt, true, 11, 3000, false, false) == AutoStep::None);
+  CHECK(auto_step(t, std::nullopt, true, 11, 1000 + kAutoFirstFrameMs, false, false) == AutoStep::FilmDesktop);
+  CHECK(t.given_up && t.filming == 0);
+  // The window that sent nothing is not filmed again for this request, however often it is seen.
+  CHECK(auto_step(t, std::nullopt, true, 11, 8000) == AutoStep::None);
+  CHECK(auto_step(t, std::nullopt, true, 11, 12000) == AutoStep::None);
+  CHECK(t.given_up);
+  // Another window of the same game is.
+  CHECK(auto_step(t, std::nullopt, true, 12, 14000) == AutoStep::FilmGame);
+  CHECK(t.window == 12);
+}
+
+TEST(auto_step_first_frame_keeps_the_window) {
+  AutoTarget t;
+  CHECK(auto_step(t, 5u, true, 11, 1000) == AutoStep::FilmGame);
+  CHECK(auto_step(t, std::nullopt, true, 11, 2000, false, true) == AutoStep::None);
+  CHECK(auto_step(t, std::nullopt, true, 11, 9000, false, false) == AutoStep::None);  // a frame came once: enough
+  CHECK(t.framed);
+}
+
+TEST(auto_step_refused_window_tried_again_on_a_new_request) {
+  AutoTarget t;
+  CHECK(auto_step(t, 5u, true, 11, 1000) == AutoStep::FilmGame);
+  CHECK(auto_step(t, std::nullopt, true, 11, 7000, false, false) == AutoStep::FilmDesktop);
+  CHECK(auto_step(t, 0u, false, 0, 8000) == AutoStep::None);
+  CHECK(auto_step(t, 5u, true, 11, 9000) == AutoStep::FilmGame);  // back in front: one more try
+}
+
+TEST(auto_step_missing_window_has_a_grace) {
+  AutoTarget t;
+  CHECK(auto_step(t, 5u, true, 11, 1000) == AutoStep::FilmGame);
+  CHECK(auto_step(t, std::nullopt, true, 0, 2000) == AutoStep::None);   // missing for one pass: stay
+  CHECK(auto_step(t, std::nullopt, true, 11, 2500) == AutoStep::None);  // back: the count starts over
+  CHECK(auto_step(t, std::nullopt, true, 0, 3000) == AutoStep::None);
+  CHECK(auto_step(t, std::nullopt, true, 0, 3000 + kAutoMissingMs - 1) == AutoStep::None);
+  CHECK(auto_step(t, std::nullopt, true, 0, 3000 + kAutoMissingMs) == AutoStep::FilmDesktop);
+  CHECK(!t.given_up);
+  // A fresh retry window from there.
+  CHECK(auto_step(t, std::nullopt, true, 11, 12000) == AutoStep::FilmGame);
+}
+
+TEST(auto_step_lost_window_or_exit_skips_the_grace) {
+  AutoTarget t;
+  CHECK(auto_step(t, 5u, true, 11, 1000) == AutoStep::FilmGame);
+  CHECK(auto_step(t, std::nullopt, true, 0, 1250, true) == AutoStep::FilmDesktop);  // its window closed
+  CHECK(auto_step(t, std::nullopt, true, 12, 1500) == AutoStep::FilmGame);         // its next one
+  CHECK(auto_step(t, std::nullopt, false, 0, 1750) == AutoStep::FilmDesktop);      // the game exited
+}
+
+TEST(auto_step_follows_a_swapped_window) {
+  AutoTarget t;
+  CHECK(auto_step(t, 5u, true, 11, 1000) == AutoStep::FilmGame);
+  CHECK(auto_step(t, std::nullopt, true, 12, 2000) == AutoStep::FilmGame);  // the game showed another window
+  CHECK(t.window == 12 && t.filming == 5);
+  // Its first frame is due 5 s after the swap, not after the first window.
+  CHECK(auto_step(t, std::nullopt, true, 12, 6500, false, false) == AutoStep::None);
+  CHECK(auto_step(t, std::nullopt, true, 12, 2000 + kAutoFirstFrameMs, false, false) == AutoStep::FilmDesktop);
+}
+
+TEST(auto_step_window_that_would_not_film_is_retried) {
+  AutoTarget t;
+  CHECK(auto_step(t, 5u, true, 11, 1000) == AutoStep::FilmGame);
+  auto_film_failed(t);
+  CHECK(t.filming == 0 && t.window == 0);
+  CHECK(auto_step(t, std::nullopt, true, 11, 1250) == AutoStep::FilmGame);
 }
 
 TEST(replay_test_flags_per_mode) {

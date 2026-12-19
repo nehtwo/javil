@@ -108,32 +108,76 @@ std::wstring replay_tooltip_desktop() { return L"INSTANT REPLAY: DESKTOP"; }
 
 std::wstring replay_tooltip_auto(bool game) { return game ? L"INSTANT REPLAY: AUTO (GAME)" : L"INSTANT REPLAY: AUTO (DESKTOP)"; }
 
-AutoStep auto_step(AutoTarget& t, std::optional<uint32_t> requested, bool requested_alive, bool window_found,
-                   ULONGLONG now) {
-  if (requested) {  // a new request replaces the old one and restarts the retry window
+AutoStep auto_step(AutoTarget& t, std::optional<uint32_t> requested, bool alive, uint64_t window, uint64_t now,
+                   bool lost, bool framed) {
+  if (requested) {  // a new request replaces the old one and restarts the retry window, refused windows included
     t.requested = *requested;
     t.deadline = now + kAutoRetryMs;
     t.given_up = false;
+    t.recheck_at = 0;
+    t.refused = 0;
   }
   const auto desktop = [&] {
     if (t.filming == 0) return AutoStep::None;
     t.filming = 0;
+    t.window = 0;
+    t.missing = false;
     return AutoStep::FilmDesktop;
   };
-  if (t.requested == 0 || !requested_alive) return desktop();
-  if (window_found && t.filming == t.requested) return AutoStep::None;
-  if (now > t.deadline) t.given_up = true;
-  if (window_found) {
-    if (t.given_up) return AutoStep::None;
+  const auto film = [&] {
     t.filming = t.requested;
+    t.window = window;
+    t.filmed_at = now;
+    t.framed = false;
+    t.missing = false;
     return AutoStep::FilmGame;
-  }
-  // The window is not there: leave the stale game at once, then keep looking for a fresh retry window.
-  if (t.filming != 0) {
+  };
+  const auto retry_from_now = [&] {
     t.deadline = now + kAutoRetryMs;
     t.given_up = false;
+  };
+  if (t.requested == 0 || !alive) return desktop();
+  if (t.filming == t.requested) {
+    t.framed = t.framed || framed;
+    if (!t.framed && now - t.filmed_at >= kAutoFirstFrameMs) {  // nothing ever came: this window cannot be captured
+      t.refused = t.window;
+      t.given_up = true;
+      t.recheck_at = now + kAutoRecheckMs;
+      return desktop();
+    }
+    if (!lost && window == 0) {  // gone for a pass or two (a mode switch, a redraw): leave only after a while
+      if (!t.missing) {
+        t.missing = true;
+        t.missing_since = now;
+      }
+      if (now - t.missing_since < kAutoMissingMs) return AutoStep::None;
+    }
+    if (lost || window == 0) {  // closed, or missing too long: the desktop, and a fresh retry window
+      retry_from_now();
+      return desktop();
+    }
+    t.missing = false;
+    return window == t.window ? AutoStep::None : film();  // another window of the game took over: film that one
   }
+  if (now > t.deadline) t.given_up = true;
+  if (t.given_up && t.filming == 0) {  // only a slow re-check now and then, while the game runs
+    if (now < t.recheck_at) return AutoStep::None;
+    t.recheck_at = now + kAutoRecheckMs;
+  }
+  if (window != 0 && !lost && window != t.refused) return film();
+  // The window is not there: leave a stale game at once, then keep looking for a fresh retry window.
+  if (t.filming != 0) retry_from_now();
   return desktop();
+}
+
+bool auto_wants_look(const AutoTarget& t, bool new_request, uint64_t now) {
+  return new_request || t.filming != 0 || !t.given_up || now >= t.recheck_at;
+}
+
+void auto_film_failed(AutoTarget& t) {
+  t.filming = 0;
+  t.window = 0;
+  t.missing = false;
 }
 
 std::wstring replay_tooltip_cant_capture(std::wstring_view game) { return fit_tip(L"REPLAY CAN'T CAPTURE ", game); }

@@ -1,6 +1,4 @@
 #pragma once
-#include <windows.h>
-
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -67,16 +65,32 @@ std::wstring replay_tooltip_auto(bool game);  // INSTANT REPLAY: AUTO (GAME) / A
 
 // The AUTO child's switching rule, kept pure. Feed it every new request from the tray (a game pid, 0 for none) and,
 // on a timer, nothing (nullopt): it says whether to start filming the game's window or the desktop. `alive` is whether
-// the requested process still runs and `window_found` whether its window could be captured just now.
-inline constexpr ULONGLONG kAutoRetryMs = 10'000;  // a game whose window is not capturable yet is retried this long
+// the requested process still runs, `window` its largest capturable window just now (an id, 0 for none), `lost` that
+// the filmed window closed, and `framed` that the window being filmed has sent a frame. Times are GetTickCount64().
+inline constexpr uint64_t kAutoRetryMs = 10'000;     // a game whose window is not capturable yet is retried this long
+inline constexpr uint64_t kAutoFirstFrameMs = 5'000;  // a filmed window that sent no frame by then cannot be captured
+inline constexpr uint64_t kAutoMissingMs = 1'000;     // the filmed window missing this long (not closed): the desktop
+inline constexpr uint64_t kAutoRecheckMs = 1'500;     // given up on a live game: its windows are looked at this often
 enum class AutoStep { None, FilmGame, FilmDesktop };
 struct AutoTarget {
-  uint32_t requested = 0;   // the latest request (0 = desktop)
-  uint32_t filming = 0;     // the game being filmed (0 = desktop)
-  ULONGLONG deadline = 0;   // the retry for `requested` ends here
-  bool given_up = false;    // the retry window passed; wait for the next request
+  uint32_t requested = 0;      // the latest request (0 = desktop)
+  uint32_t filming = 0;        // the game being filmed (0 = desktop)
+  uint64_t window = 0;         // the window being filmed, or to film on FilmGame
+  uint64_t filmed_at = 0;      // when `window` was asked for; its first frame is due kAutoFirstFrameMs later
+  bool framed = false;         // `window` has sent a frame
+  bool missing = false;        // `window` is not found any more, since `missing_since`
+  uint64_t missing_since = 0;
+  uint64_t deadline = 0;       // the retry for `requested` ends here
+  bool given_up = false;       // the retry window passed, or a window sent nothing: only slow re-checks
+  uint64_t recheck_at = 0;     // given up: the next look
+  uint64_t refused = 0;        // a window that sent no frame; not filmed again until the next request
 };
-AutoStep auto_step(AutoTarget& t, std::optional<uint32_t> requested, bool requested_alive, bool window_found,
-                   ULONGLONG now);
+AutoStep auto_step(AutoTarget& t, std::optional<uint32_t> requested, bool alive, uint64_t window, uint64_t now,
+                   bool lost = false, bool framed = true);
+// Whether this pass needs a look at the game at all (a new request, a game being filmed or retried, or a slow
+// re-check that is due): the caller skips the window search otherwise.
+bool auto_wants_look(const AutoTarget& t, bool new_request, uint64_t now);
+// The window auto_step asked for (FilmGame) could not be filmed: retried on the next passes like a missing one.
+void auto_film_failed(AutoTarget& t);
 
 }  // namespace javil
