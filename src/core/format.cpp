@@ -126,8 +126,25 @@ std::wstring failed_body(uint32_t warnings) {
     if (!out.empty()) out += L"\n";
     out += warning_text(bit);
   }
-  if (out.empty()) out = L"Recorder stopped unexpectedly. Try again.";
+  if (out.empty()) out = L"Recorder stopped unexpectedly. Click for javil.log, which says why.";
   return clamp_balloon_body(out);
+}
+
+std::wstring failure_detail(long hr, uint32_t warnings) {
+  wchar_t head[48];
+  if (hr != 0)
+    swprintf_s(head, L"hr=0x%08lX, warnings=0x%x", static_cast<unsigned long>(hr), warnings);
+  else
+    swprintf_s(head, L"warnings=0x%x", warnings);
+  std::wstring out = head;
+  const wchar_t* sep = L": ";
+  for (uint32_t bit = 1; bit <= kLastWarning; bit <<= 1) {
+    if (!(warnings & bit) || bit == RecorderFailed) continue;
+    out += sep;
+    out += warning_text(bit);
+    sep = L"; ";
+  }
+  return out;
 }
 
 std::wstring clamp_balloon_body(const std::wstring& body, size_t max_chars) {

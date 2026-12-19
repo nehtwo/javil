@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "core/dither.h"
+#include "core/failure_log.h"
 #include "core/picker_logic.h"
 #include "core/theme.h"
 #include "recorder/recorder_main.h"
@@ -59,6 +60,7 @@ struct Piece {
 };
 
 struct Picker {
+  std::wstring fail;  // the step that stopped the picker from opening, with Windows' error, for javil.log
   Palette pal{};
   CaptureMode mode = CaptureMode::Region;
   std::vector<MonitorInfo> mons;
@@ -113,14 +115,30 @@ size_t monitor_for(const Picker& pk, PointI p) {
 // ---- windows -------------------------------------------------------------------------------------------------------
 
 // nullptr if the window cannot be created or cannot be kept out of screen capture (it is never shown then).
+DWORD g_window_error = 0;      // why make_window last returned null
+bool g_affinity_failed = false;  // ... and whether it was the exclude-from-capture call
+
 HWND make_window(const wchar_t* cls, DWORD ex, RectI r) {
   HWND h = CreateWindowExW(ex | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, cls, L"javil", WS_POPUP, r.l, r.t, r.w(), r.h(),
                            nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
-  if (h && !g_allow_capture && !SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE)) {
+  g_affinity_failed = false;
+  if (!h) {
+    g_window_error = GetLastError();
+    return nullptr;
+  }
+  if (!g_allow_capture && !SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE)) {
+    g_window_error = GetLastError();
+    g_affinity_failed = true;
     DestroyWindow(h);
     return nullptr;
   }
   return h;
+}
+
+// "dim window: hiding it from capture failed, error 5" for javil.log.
+std::wstring window_failure(const wchar_t* what) {
+  return std::wstring(what) + (g_affinity_failed ? L": hiding it from capture failed" : L": could not be created") +
+         L", error " + std::to_wstring(g_window_error);
 }
 
 // The 50% dot checker for one monitor, pushed once.
@@ -708,14 +726,27 @@ bool register_classes() {
 bool open_windows(Picker& pk, CaptureMode initial) {
   // Input, then the dots: plain GDI, shown before anything loads Direct2D or DirectWrite.
   pk.input = make_window(kInputClass, WS_EX_LAYERED, pk.desk);
-  if (!pk.input || !SetLayeredWindowAttributes(pk.input, 0, 1, LWA_ALPHA)) return false;
+  if (!pk.input) {
+    pk.fail = window_failure(L"input window");
+    return false;
+  }
+  if (!SetLayeredWindowAttributes(pk.input, 0, 1, LWA_ALPHA)) {
+    pk.fail = L"input window: transparency failed, error " + std::to_wstring(GetLastError());
+    return false;
+  }
   for (const MonitorInfo& m : pk.mons) {
     HWND dim = make_window(kDimClass, WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE, m.bounds);
-    if (!dim) return false;
+    if (!dim) {
+      pk.fail = window_failure(L"dim window");
+      return false;
+    }
     pk.dims.push_back(dim);
     const float scale = float(GetDpiForWindow(dim)) / 96.0f;
     pk.scales.push_back(scale);
-    if (!push_dots(dim, m.bounds, pk.pal.base, dot_size_px(scale))) return false;
+    if (!push_dots(dim, m.bounds, pk.pal.base, dot_size_px(scale))) {
+      pk.fail = L"dim window: drawing the dots failed, error " + std::to_wstring(GetLastError());
+      return false;
+    }
   }
   pk.dim_holes.assign(pk.dims.size(), std::nullopt);
   pk.dim_shown.assign(pk.dims.size(), true);
@@ -729,12 +760,22 @@ bool open_windows(Picker& pk, CaptureMode initial) {
   // Frame and Gfx pieces, hidden until needed, stacked above the dots.
   for (HWND* h : {&pk.edges[0], &pk.edges[1], &pk.edges[2], &pk.edges[3], &pk.grips}) {
     *h = make_window(kFrameClass, WS_EX_NOACTIVATE, {0, 0, 1, 1});
-    if (!*h) return false;
+    if (!*h) {
+      pk.fail = window_failure(L"frame window");
+      return false;
+    }
     SetWindowPos(*h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
   }
   for (Piece* p : {&pk.bar, &pk.size_tag, &pk.title_tag, &pk.record}) {
     p->hwnd = make_window(kPieceClass, WS_EX_NOACTIVATE, {0, 0, 1, 1});
-    if (!p->hwnd || !p->gfx.init_hwnd(p->hwnd)) return false;
+    if (!p->hwnd) {
+      pk.fail = window_failure(L"toolbar window");
+      return false;
+    }
+    if (!p->gfx.init_hwnd(p->hwnd)) {
+      pk.fail = L"toolbar window: Direct2D could not draw in it";
+      return false;
+    }
     p->rect = {0, 0, 1, 1};
     SetWindowPos(p->hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
   }
@@ -771,6 +812,8 @@ std::optional<CaptureTarget> run_picker(CaptureMode initial, const Settings& set
   pk.pal = palette_for(settings.theme);
   pk.mons = enumerate_monitors(false);  // HDR is not needed to pick, and dxgi would delay the overlay
   if (pk.mons.empty() || !register_classes()) {
+    log_failure(pk.mons.empty() ? L"picker: no monitors found"
+                                : L"picker: window classes failed, error " + std::to_wstring(GetLastError()));
     failed = true;
     return std::nullopt;
   }
@@ -794,6 +837,12 @@ std::optional<CaptureTarget> run_picker(CaptureMode initial, const Settings& set
     }
   } else {
     failed = true;
+    std::wstring screens;
+    for (const MonitorInfo& m : pk.mons)
+      screens += L" " + std::to_wstring(m.bounds.w()) + L"x" + std::to_wstring(m.bounds.h()) + L"@" +
+                 std::to_wstring(m.bounds.l) + L"," + std::to_wstring(m.bounds.t);
+    log_failure(L"picker: could not open (" + (pk.fail.empty() ? std::wstring(L"unknown step") : pk.fail) +
+                L"); screens:" + screens);
   }
   pk.done = true;
   close_windows(pk);

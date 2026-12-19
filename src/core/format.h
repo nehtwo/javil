@@ -56,6 +56,9 @@ std::wstring failed_title();
 // The cause lines for a failed result's warnings (DiskFull, WindowClosed, MonitorLost and the four start and write
 // failures); `Recorder stopped unexpectedly. Try again.` when none is set (a crash sends no result: 0).
 std::wstring failed_body(uint32_t warnings);
+// For javil.log: "hr=0x887A0004, warnings=0x1000: <warning text>; <warning text>". No "hr=" part when hr is 0, and
+// RecorderFailed is never listed.
+std::wstring failure_detail(long hr, uint32_t warnings);
 // A notification body fits szInfo (255 characters): whole first lines are kept, then `...`.
 std::wstring clamp_balloon_body(const std::wstring& body, size_t max_chars = 255);
 

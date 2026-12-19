@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/failure_log.h"
 #include "core/format.h"
 #include "core/ipc.h"
 #include "core/picker_logic.h"
@@ -715,6 +716,12 @@ int run_replay(uint32_t pid, ReplayMode mode) {
       if (link.tray) GetWindowThreadProcessId(link.tray, &tray_pid);
       a.tray_pid = tray_pid;
       const RunResult res = run(a);
+      if (res.state == kReplayNoGpu || res.state == kReplayDiskFull || res.state == kReplayCantCapture ||
+          res.state == kReplayFailed) {
+        wchar_t line[96];
+        swprintf_s(line, L"replay: stopped, state %u, hr=0x%08lX", res.state, static_cast<unsigned long>(res.hr));
+        log_failure(line);
+      }
       if (res.state != 0) {
         link.state(res.state);
         rc = 4;

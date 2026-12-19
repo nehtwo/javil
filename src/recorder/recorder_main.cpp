@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "core/failure_log.h"
 #include "core/format.h"
 #include "core/ipc.h"
 #include "core/session_logic.h"
@@ -141,6 +142,7 @@ void wait_for_stop(const VideoSession& session, Camera* camera) {
 int record(CaptureMode initial, TrayLink& link) {
   const Settings settings = load_settings(settings_path());
   if (!media_foundation_present()) {  // before the picker: nothing could be recorded anyway
+    log_failure(L"recording: Media Foundation is missing (N edition without the Media Feature Pack)");
     link.send_result(failed_result(MediaMissing, L""));
     return 6;
   }
@@ -163,6 +165,7 @@ int record(CaptureMode initial, TrayLink& link) {
   uint32_t warnings = 0;
   const SaveDirChoice dir = choose_save_dir(settings.save_dir, default_save_dir(), ensure_dir);
   if (!dir.usable) {  // neither the chosen folder nor Videos\javil can be written
+    log_failure(L"recording: neither the save folder nor the default one can be written");
     link.send_result(failed_result(SaveFailed, L""));
     return 7;
   }
@@ -180,6 +183,7 @@ int record(CaptureMode initial, TrayLink& link) {
              [&session] { return session.enable_marks(); }});
   if (!ui.has_bar() && !link.tray) {  // nothing could stop the recording: do not start it
     OutputDebugStringW(L"javil: no control bar and no tray, not recording\n");
+    log_failure(L"recording: the control bar could not be shown and no tray is running");
     return 3;
   }
   // The webcam on screen, over the rectangle it is drawn into in the video.
@@ -202,6 +206,7 @@ int record(CaptureMode initial, TrayLink& link) {
     awake.release();
     warnings |= session.warnings();
     if (!session.saved()) {
+      log_failure(L"recording: nothing was saved, " + failure_detail(0, warnings));
       link.send_result(failed_result(warnings, path));
       rc = 5;
       return;
@@ -232,6 +237,7 @@ int record(CaptureMode initial, TrayLink& link) {
     wchar_t msg[96];
     swprintf_s(msg, L"javil: recording failed to start, hr=0x%08lX\n", static_cast<unsigned long>(hr));
     OutputDebugStringW(msg);
+    log_failure(L"recording: could not start, " + failure_detail(hr, warnings | session.warnings()));
     finished = true;
     cam_window.destroy();
     ui.destroy();

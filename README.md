@@ -397,6 +397,10 @@ the next control.
 
 Settings are stored in `%APPDATA%\javil\settings.ini`.
 
+When a recording, replay or the picker fails, javil writes one line about it to `%APPDATA%\javil\javil.log`: the
+step that failed and Windows' error code, nothing recorded and no file names. Click the RECORDING FAILED or REPLAY NOT
+SAVED message to find the file. It never grows past 64 KB.
+
 ## Where clips go
 
 `%USERPROFILE%\Videos\javil\`, unless you change it in Settings. Files are named

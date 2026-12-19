@@ -44,8 +44,9 @@ TEST(saved_body_copy) {
 TEST(titles_and_failed_copy) {
   CHECK(saved_title() == L"CLIP SAVED");
   CHECK(failed_title() == L"RECORDING FAILED");
-  CHECK(failed_body(0) == L"Recorder stopped unexpectedly. Try again.");  // a crash: no result at all
-  CHECK(failed_body(RecorderFailed) == L"Recorder stopped unexpectedly. Try again.");  // no cause given
+  const std::wstring unexpected = L"Recorder stopped unexpectedly. Click for javil.log, which says why.";
+  CHECK(failed_body(0) == unexpected);               // a crash: no result at all
+  CHECK(failed_body(RecorderFailed) == unexpected);  // no cause given
 }
 TEST(failed_body_names_the_cause) {
   CHECK(failed_body(RecorderFailed | MediaMissing) ==
@@ -58,7 +59,7 @@ TEST(failed_body_names_the_cause) {
         L"Disk full. Saved what fit.\nEncoder stopped. Saved what was recorded.");
   // Lines that only describe a saved clip are left out of a failure; StepDown has no size to show.
   CHECK(failed_body(RecorderFailed | SaveDirFallback | Hdr | MicBlocked | StepDown | AudioFailed | AppNotRunning) ==
-        L"Recorder stopped unexpectedly. Try again.");
+        L"Recorder stopped unexpectedly. Click for javil.log, which says why.");
   CHECK(failed_body(RecorderFailed | Hdr | GpuFailed) ==
         L"Graphics capture is not available here. Update the graphics driver.");
 }
@@ -132,7 +133,7 @@ TEST(saved_body_camera_warnings) {
   i.warnings = MicFallback;
   CHECK(saved_body(i) == L"a.mp4 ... 00:01 ... 2 KB\nChosen microphone not found. Recorded with the default.");
   CHECK(failed_body(RecorderFailed | CameraBlocked | CameraFailed | MicFallback) ==
-        L"Recorder stopped unexpectedly. Try again.");
+        L"Recorder stopped unexpectedly. Click for javil.log, which says why.");
 }
 
 TEST(saved_body_drawing_failed) {
@@ -144,5 +145,6 @@ TEST(saved_body_drawing_failed) {
   CHECK(saved_body(i) == L"a.mp4 ... 00:01 ... 2 KB\nCamera not available. Recorded without it.\n"
                          L"Drawing could not be added to the recording.");
   // Not a cause of a failed recording.
-  CHECK(failed_body(RecorderFailed | DrawingFailed) == L"Recorder stopped unexpectedly. Try again.");
+  CHECK(failed_body(RecorderFailed | DrawingFailed) ==
+        L"Recorder stopped unexpectedly. Click for javil.log, which says why.");
 }

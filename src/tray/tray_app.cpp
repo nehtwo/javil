@@ -14,6 +14,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "core/failure_log.h"
 #include "core/format.h"
 #include "core/hotkey.h"
 #include "core/hotkey_catch.h"
@@ -396,7 +397,8 @@ std::optional<TrayEvent> apply(Tray& t, const TrayAction& a) {
                                                           t.ctl.recorder_running() || t.gif != nullptr,
                                                           t.ctl.replay_nogpu_blocked()), L"");
         } else if constexpr (std::is_same_v<T, NotifyReplayFailed>) {
-          show_balloon(t, replay_failed_title(x.warnings), replay_failed_body(x.warnings), L"");
+          log_failure(L"replay: the clip was not saved, " + failure_detail(0, x.warnings));
+          show_balloon(t, replay_failed_title(x.warnings), replay_failed_body(x.warnings), failure_log_path());
         } else if constexpr (std::is_same_v<T, FocusSettings>) {
           HWND w = FindWindowW(kSettingsClass, nullptr);
           if (!w) w = FindWindowW(kIntroClass, nullptr);  // Settings is still showing its intro
@@ -412,7 +414,7 @@ std::optional<TrayEvent> apply(Tray& t, const TrayAction& a) {
         } else if constexpr (std::is_same_v<T, NotifySaved>) {
           show_balloon(t, saved_title(), saved_body(x.info), x.info.path);
         } else if constexpr (std::is_same_v<T, NotifyFailed>) {
-          show_balloon(t, failed_title(), failed_body(x.warnings), L"");
+          show_balloon(t, failed_title(), failed_body(x.warnings), failure_log_path());
         }
         return std::nullopt;
       },
@@ -822,6 +824,16 @@ int message_loop(Tray& t) {
     if (r == WAIT_TIMEOUT) continue;  // only while quitting: the top of the loop gives up
     if (r < WAIT_OBJECT_0 + n) {
       DWORD i = r - WAIT_OBJECT_0;
+      // A recorder or replay that crashed never wrote its own javil.log line: its exit code is the clue. Its own
+      // exits are 0 to 7.
+      DWORD code = 0;
+      if ((what[i] == Waited::Recorder || what[i] == Waited::Replay) && GetExitCodeProcess(handles[i], &code) &&
+          code > 7) {
+        wchar_t line[96];
+        swprintf_s(line, L"%ls: the process ended unexpectedly, exit code 0x%08lX",
+                   what[i] == Waited::Recorder ? L"recording" : L"replay", static_cast<unsigned long>(code));
+        log_failure(line);
+      }
       CloseHandle(handles[i]);  // drop it from the wait set before anything else
       switch (what[i]) {
         case Waited::Game:

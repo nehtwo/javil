@@ -96,3 +96,10 @@ TEST(keyboard_after_drawing_never_stays_on_the_overlay) {
   CHECK(keyboard_after_drawing(false, true) == KeyboardTo::Stay);
   CHECK(keyboard_after_drawing(false, false) == KeyboardTo::Stay);
 }
+
+TEST(failure_detail_for_the_log) {
+  CHECK(failure_detail(0, 0) == L"warnings=0x0");
+  CHECK(failure_detail(long(0x887A0004), GpuFailed | RecorderFailed) ==
+        L"hr=0x887A0004, warnings=0x1200: " + std::wstring(failed_body(GpuFailed)));
+  CHECK(failure_detail(0, DiskFull | WriteFailed).find(L"; ") != std::wstring::npos);
+}
