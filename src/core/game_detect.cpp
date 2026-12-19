@@ -196,6 +196,13 @@ std::wstring game_display_name(const GameRules& r, std::wstring_view exe_path) {
         size_t end = n - 1;  // the folder's trailing backslash
         size_t beg = orig.rfind(L'\\', end - 1);
         beg = beg == std::wstring::npos ? 0 : beg + 1;
+        // A release channel folder (Riot's "VALORANT\live"): the game's name is the folder above it.
+        const std::wstring seg = lower(orig.substr(beg, end - beg));
+        if ((seg == L"live" || seg == L"pbe") && beg > 1) {
+          end = beg - 1;
+          const size_t up = orig.rfind(L'\\', end - 1);
+          beg = up == std::wstring::npos ? 0 : up + 1;
+        }
         if (end > beg) return orig.substr(beg, end - beg);
       } else {
         size_t j = orig.find(L'\\', n);

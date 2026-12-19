@@ -200,3 +200,10 @@ TEST(riot_and_league_clients_are_launchers) {
   CHECK(game_display_name(r, L"C:\\Riot Games\\League of Legends\\Game\\League of Legends.exe") ==
         L"League of Legends");
 }
+
+TEST(release_channel_folder_names_the_game_above_it) {
+  GameRules r;
+  r.folders.push_back({L"c:\\riot games\\valorant\\live\\", GameSource::Riot, true});
+  const wchar_t* exe = L"C:\\Riot Games\\VALORANT\\live\\ShooterGame\\Binaries\\Win64\\VALORANT-Win64-Shipping.exe";
+  CHECK(game_display_name(r, exe) == L"VALORANT");
+}

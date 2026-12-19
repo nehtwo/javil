@@ -67,6 +67,8 @@ std::vector<std::wstring> reg_subkeys(HKEY root, const wchar_t* sub) {
 void add_game_folder(GameRules& r, std::wstring_view path, GameSource src) {
   std::wstring d = normalize_dir(path);
   if (d.size() <= 3 || d.find(L'\\') == d.size() - 1) return;  // "", "c:\" or a bare name
+  for (const LibraryFolder& f : r.folders)
+    if (f.path == d) return;  // found twice (Riot's settings file and its uninstall entry)
   r.folders.push_back({std::move(d), src, true});
 }
 
