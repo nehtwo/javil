@@ -101,12 +101,15 @@ class DeviceLock {
 };
 }  // namespace
 
-HRESULT Compositor::init(const Gpu& gpu, Size canvas, Size out, bool window_mode, Size window_alloc) {
+HRESULT Compositor::init(const Gpu& gpu, Size canvas, Size out, bool window_mode, Size window_alloc, bool may_switch) {
   ctx_ = gpu.context;
   out_ = out;
   window_mode_ = window_mode;
+  may_switch_ = may_switch;
   content_ = canvas;
-  alloc_ = window_mode ? Size{std::max(canvas.w, window_alloc.w), std::max(canvas.h, window_alloc.h)} : canvas;
+  screen_ = canvas;
+  alloc_ = window_mode || may_switch ? Size{std::max(canvas.w, window_alloc.w), std::max(canvas.h, window_alloc.h)}
+                                     : canvas;
   HRESULT hr;
   if (FAILED(hr = gpu.device.As(&vdev_)) || FAILED(hr = gpu.context.As(&vctx_)) || FAILED(hr = gpu.context.As(&mt_)))
     return hr;
@@ -189,6 +192,11 @@ void Compositor::copy_from_monitor(ID3D11Texture2D* frame, RectI monitor, RectI 
   const D3D11_BOX box{UINT(c->src.l), UINT(c->src.t), 0, UINT(c->src.r), UINT(c->src.b), 1};
   const DeviceLock device(mt_.Get());
   std::lock_guard lock(mu_);
+  if (mode_pending_ && !pending_window_) {  // AUTO back on the screen: the whole canvas from this frame on
+    mode_pending_ = false;
+    window_mode_ = false;
+    content_ = screen_;
+  }
   ctx_->CopySubresourceRegion(canvas_.Get(), 0, UINT(c->dst.x), UINT(c->dst.y), 0, frame, 0, &box);
 }
 
@@ -202,8 +210,22 @@ void Compositor::copy_from_window(ID3D11Texture2D* frame, RectI crop) {
   const D3D11_BOX box{UINT(l), UINT(t), 0, UINT(l + w), UINT(t + h), 1};
   const DeviceLock device(mt_.Get());
   std::lock_guard lock(mu_);
+  if (mode_pending_ && pending_window_) {  // AUTO on a game: letterboxed from this frame on
+    mode_pending_ = false;
+    window_mode_ = true;
+  }
   ctx_->CopySubresourceRegion(canvas_.Get(), 0, 0, 0, 0, frame, 0, &box);
   content_ = {w, h};
+}
+
+HRESULT Compositor::set_window_mode(bool on) {
+  const DeviceLock device(mt_.Get());
+  std::lock_guard lock(mu_);
+  if (!may_switch_ || !canvas_) return E_UNEXPECTED;
+  // Already showing that mode: nothing waits for a frame (a pending switch the other way is called off).
+  mode_pending_ = window_mode_ != on;
+  pending_window_ = on;
+  return S_OK;
 }
 
 HRESULT Compositor::ensure_frame(const Gpu& gpu) {

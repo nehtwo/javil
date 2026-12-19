@@ -86,7 +86,8 @@ struct VideoSession::Impl {
   bool file_opened = false;  // the encoder opened its output (a normal recording's file exists)
   uint32_t replay_pid = 0;
   uint32_t audio_exclude_pid = 0;  // replay desktop: system sound without this process tree
-  bool replay_desktop = false;  // a replay of the main monitor (no game window)
+  bool replay_desktop = false;  // a replay of the main monitor (no game window), DESKTOP or AUTO
+  bool replay_auto = false;     // AUTO: film_window / film_screen switch between the monitor and a game's window
   RectI replay_rect{};          // desktop replay: the monitor rect the canvas was made for
   HANDLE window_lost = CreateEventW(nullptr, TRUE, FALSE, nullptr);
 
@@ -281,9 +282,11 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
 }
 
 HRESULT VideoSession::start_replay(const CaptureTarget& window, const Settings& settings, IMFByteStream* ring,
-                                   int64_t qpc_start, const std::wstring& buffer_dir, Camera* camera, bool desktop,
+                                   int64_t qpc_start, const std::wstring& buffer_dir, Camera* camera, ReplayMode mode,
                                    uint32_t exclude_pid) {
   Impl& s = *impl_;
+  const bool desktop = replay_films_screen(mode);  // AUTO starts on the main monitor, as DESKTOP
+  s.replay_auto = mode == ReplayMode::Auto;
   if (!ring || window.mode != (desktop ? CaptureMode::Screen : CaptureMode::Window) || window.monitors.size() != (desktop ? 1u : 0u))
     return E_INVALIDARG;
   s.replay = true;
@@ -378,7 +381,8 @@ HRESULT VideoSession::Impl::begin(const CaptureTarget& target, const Settings& s
 
   // A window may grow while recording: room for the whole desktop, so its content is scaled rather than cropped.
   const RectI desk = desktop_bounds(monitors);
-  hr = s.compositor.init(s.gpu, canvas, s.choice.out, window, {desk.w(), desk.h()});
+  // AUTO: the same room from the start, so a game's window can be filmed later at the monitor's size.
+  hr = s.compositor.init(s.gpu, canvas, s.choice.out, window, {desk.w(), desk.h()}, s.replay_auto);
   if (SUCCEEDED(hr) && cam) {
     if (SUCCEEDED(s.compositor.enable_camera(s.gpu, settings.camera_aspect, settings.camera_size,
                                              settings.camera_corner))) {
@@ -471,6 +475,42 @@ HRESULT VideoSession::retarget_primary() {
   }
   s.capture = std::move(next);
   return S_OK;
+}
+
+HRESULT VideoSession::film_window(HWND hwnd) {
+  Impl& s = *impl_;
+  if (!s.replay || !s.replay_auto || !s.running) return E_UNEXPECTED;
+  // The window's item first: one that cannot be captured leaves the current capture running.
+  auto next = std::make_unique<video::Capture>();
+  const uint64_t id = reinterpret_cast<uintptr_t>(hwnd);
+  const CaptureTarget t{CaptureMode::Window, {0, 0, 0, 0}, id, 0, {}};
+  HRESULT hr = next->open(t, {});
+  if (SUCCEEDED(hr)) {
+    const Size ws = next->window_size();
+    if (ws.w < 2 || ws.h < 2) hr = E_INVALIDARG;  // capture refused this window, or it is gone
+  }
+  if (FAILED(hr)) return hr;
+  s.capture->stop();
+  ResetEvent(s.window_lost);
+  // The old picture repeats until the window's first frame, which turns the letterbox on.
+  s.compositor.set_window_mode(true);
+  hr = next->start(s.gpu, s.compositor, s.closed_handler(), s.choice.fps);
+  if (FAILED(hr)) {
+    next->stop();
+    if (FAILED(film_screen())) SetEvent(s.window_lost);  // the loop looks for the main monitor as after a lost one
+    return hr;
+  }
+  s.capture = std::move(next);
+  return S_OK;
+}
+
+HRESULT VideoSession::film_screen() {
+  Impl& s = *impl_;
+  if (!s.replay || !s.replay_auto || !s.running) return E_UNEXPECTED;
+  // From the monitor's first frame on, the whole canvas again. Asked before the capture starts, so no frame of it is
+  // letterboxed; when it fails no monitor frame comes, and the last picture repeats as it was shown.
+  s.compositor.set_window_mode(false);
+  return retarget_primary();
 }
 
 HANDLE VideoSession::window_lost_event() const { return impl_->window_lost; }

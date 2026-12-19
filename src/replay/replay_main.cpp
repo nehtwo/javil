@@ -96,6 +96,15 @@ HWND largest_window(uint32_t pid) {
   return l.best;
 }
 
+// AUTO: is the game the tray named still running? SYNCHRONIZE only, and the handle is closed at once.
+bool game_alive(uint32_t pid) {
+  const HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
+  if (!h) return false;
+  const bool alive = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+  CloseHandle(h);
+  return alive;
+}
+
 // --- The tray ----------------------------------------------------------------------------------------------------
 
 // The tray's message window. Absent in --replay-test. A send that fails (the tray is busy or hung) is only lost;
@@ -123,6 +132,7 @@ struct TrayLink {
 struct Requests {
   bool stop = false;
   bool save = false;
+  std::optional<uint32_t> target;  // AUTO: the latest game the tray named (0: none), not yet acted on
 };
 Requests g_requests;
 
@@ -133,6 +143,10 @@ LRESULT CALLBACK replay_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   }
   if (msg == WM_JAVIL_SAVE_REPLAY) {
     g_requests.save = true;
+    return 0;
+  }
+  if (msg == WM_JAVIL_REPLAY_TARGET) {  // only the newest counts; read by an AUTO replay alone
+    g_requests.target = uint32_t(wp);
     return 0;
   }
   return DefWindowProcW(hwnd, msg, wp, lp);
@@ -266,16 +280,20 @@ class Saver {
 // --- The run -----------------------------------------------------------------------------------------------------
 
 struct RunArgs {
-  uint32_t pid = 0;         // 0 in desktop mode
-  bool desktop = false;     // the main monitor (or `monitor`), no game
+  uint32_t pid = 0;         // GAMES: the game; 0 in DESKTOP and AUTO
+  ReplayMode mode = ReplayMode::Games;  // DESKTOP: the main monitor (or `monitor`), no game; AUTO: both by turns
   std::optional<size_t> monitor;  // test, desktop: this monitor instead of the main one
+  // Test, AUTO: the requests the tray would send, on a schedule (seconds from the start; < 0: never).
+  uint32_t test_game = 0;
+  double game_at = -1;
+  double desktop_at = -1;
   int minutes = 0;          // 0: Settings' replay_minutes
   std::wstring buffer;      // the buffer folder
   std::wstring out;         // test: the clip's path; empty: the save folder
   std::wstring settings;    // test: the settings file to read; empty: settings.ini
   double save_after = -1;   // test: save after this many seconds, then stop (< 0: only on WM_JAVIL_SAVE_REPLAY)
   TrayLink* link = nullptr;  // null in test mode
-  uint32_t tray_pid = 0;     // desktop: the tray's process, whose sounds (and its children's) the clip leaves out
+  uint32_t tray_pid = 0;     // desktop and AUTO: the tray's process, whose sounds (and its children's) the clip leaves out
 };
 
 struct RunResult {
@@ -315,7 +333,7 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
     LARGE_INTEGER qpc{};
     QueryPerformanceCounter(&qpc);
     res.hr = session.start_replay(target, settings, ring.Get(), qpc.QuadPart, a.buffer,
-                                  want_camera ? &camera : nullptr, a.desktop, a.tray_pid);
+                                  want_camera ? &camera : nullptr, a.mode, a.tray_pid);
     if (FAILED(res.hr)) {
       res.state = start_failure_state(res.hr, session.warnings());
       session.abandon();
@@ -323,6 +341,20 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
       return;
     }
     if (a.link) a.link->state(kReplayRunning);
+    const bool screen = replay_films_screen(a.mode), autom = a.mode == ReplayMode::Auto;
+    // AUTO: which phase the tray was last told (the desktop first, right after Running), and the switching rule.
+    uint32_t reported = 0;
+    const auto report_phase = [&](uint32_t phase) {
+      if (!autom || phase == reported) return;
+      reported = phase;
+      if (a.link) a.link->state(phase);
+    };
+    report_phase(kReplayAutoDesktop);
+    AutoTarget aim;
+    bool on_game = false;      // AUTO: a game's window is being filmed
+    bool game_lost = false;    // AUTO: the filmed game's window closed; back to the desktop on this pass
+    std::optional<uint32_t> pending;  // AUTO: the newest request, held until the desktop has framed
+    bool game_sent = false, desktop_sent = false;  // test schedule
 
     const auto report = [&](const SaveOutcome& o) {
       if (a.link) {
@@ -371,7 +403,10 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
       // another is not followed; the first frame of a minimised start counts against the 5 s below).
       if (slot == 2) {
         ResetEvent(session.window_lost_event());
-        if (!lost_deadline) lost_deadline = GetTickCount64() + kWindowSearchMs;
+        if (autom && on_game)
+          game_lost = true;  // the game's window: film the desktop at once (below), not a search for the monitor
+        else if (!lost_deadline)
+          lost_deadline = GetTickCount64() + kWindowSearchMs;
       }
       if (slot == 3) {
         report(saver.take());
@@ -409,14 +444,18 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
           break;
         }
       }
+      const auto main_monitor_taken = [&] {  // the new main monitor is the recorded one
+        const std::vector<MonitorInfo> mons = enumerate_monitors(false);
+        if (const std::optional<size_t> p = primary_monitor(mons)) recorded_monitor = mons[*p].id;
+      };
       if (lost_deadline && now - last_search >= kPollMs) {
         last_search = now;
-        if (a.desktop) {  // the main monitor changed or went away: take the main monitor again
-          const HRESULT rh = session.retarget_primary();
+        if (screen) {  // the main monitor changed or went away: take the main monitor again
+          const HRESULT rh = autom ? session.film_screen() : session.retarget_primary();
           if (SUCCEEDED(rh)) {
             lost_deadline = 0;
-            const std::vector<MonitorInfo> mons = enumerate_monitors(false);  // the new main monitor is the recorded one
-            if (const std::optional<size_t> p = primary_monitor(mons)) recorded_monitor = mons[*p].id;
+            main_monitor_taken();
+            report_phase(kReplayAutoDesktop);
           } else if (rh == VideoSession::kResized || now >= lost_deadline) {  // not a failure: the tray restarts it
             res.state = kReplayMonitorChanged;
             res.hr = E_FAIL;
@@ -433,8 +472,60 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
           }
         }
       }
+      // AUTO: the tray's newest request (or the test's schedule), acted on once the desktop has framed (so the 5 s
+      // first-frame rule is about the desktop) and while the main monitor is not being looked for.
+      if (autom) {
+        if (!a.link) {
+          const double secs = double(now - started) / 1000.0;
+          if (a.game_at >= 0 && !game_sent && secs >= a.game_at) {
+            game_sent = true;
+            g_requests.target = a.test_game;
+          }
+          if (a.desktop_at >= 0 && !desktop_sent && secs >= a.desktop_at) {
+            desktop_sent = true;
+            g_requests.target = 0u;
+          }
+        }
+        if (g_requests.target) pending = std::exchange(g_requests.target, std::nullopt);
+      }
+      // A game given up on (its window never came) is not looked at again until the next request.
+      const bool idle = !pending && aim.given_up && aim.filming == 0;
+      if (autom && framed && !lost_deadline && !idle) {
+        const std::optional<uint32_t> req = std::exchange(pending, std::nullopt);
+        const uint32_t pid = req ? *req : aim.requested;
+        const bool alive = pid != 0 && game_alive(pid);
+        HWND hwnd = alive ? largest_window(pid) : nullptr;
+        if (std::exchange(game_lost, false)) hwnd = nullptr;  // as if gone: the desktop now, then look again
+        AutoStep step = auto_step(aim, req, alive, hwnd != nullptr, now);
+        if (step == AutoStep::FilmGame) {
+          if (SUCCEEDED(session.film_window(hwnd))) {
+            on_game = true;
+            report_phase(kReplayAutoGame);
+          } else {
+            // Not filmed: retried on the next passes while the retry window lasts. film_window left the old capture
+            // running (or went back to the monitor itself), so only a game that was being filmed needs leaving.
+            aim.filming = 0;
+            if (on_game) step = AutoStep::FilmDesktop;
+          }
+        }
+        if (step == AutoStep::FilmDesktop) {
+          on_game = false;
+          const HRESULT rh = session.film_screen();
+          if (SUCCEEDED(rh)) {
+            main_monitor_taken();
+            report_phase(kReplayAutoDesktop);
+          } else if (rh == VideoSession::kResized) {  // the monitor changed while the game was filmed
+            res.state = kReplayMonitorChanged;
+            res.hr = E_FAIL;
+            break;
+          } else {  // looked for as after a lost monitor
+            lost_deadline = now + kWindowSearchMs;
+            last_search = now;
+          }
+        }
+      }
       // Another monitor became the main one: no lost event for that, so look now and then.
-      if (a.desktop && !a.monitor && now - last_primary_check >= kPrimaryCheckMs) {
+      if (screen && !a.monitor && now - last_primary_check >= kPrimaryCheckMs) {
         last_primary_check = now;
         const std::vector<MonitorInfo> mons = enumerate_monitors(false);
         const std::optional<size_t> p = primary_monitor(mons);
@@ -501,10 +592,10 @@ RunResult run(const RunArgs& a) {
     }
   } release_one{one};
   // Anti-cheat safety: waiting on the process and nothing more.
-  HANDLE game = nullptr;  // desktop: none
+  HANDLE game = nullptr;  // desktop and AUTO: none
   CaptureTarget target{CaptureMode::Screen, {0, 0, 0, 0}, 0, 0, {}};
-  uint64_t monitor_id = 0;  // desktop: the id of the monitor captured
-  if (a.desktop) {
+  uint64_t monitor_id = 0;  // desktop and AUTO: the id of the monitor captured
+  if (replay_films_screen(a.mode)) {
     const std::vector<MonitorInfo> mons = enumerate_monitors(false);
     const std::optional<size_t> i = a.monitor ? (*a.monitor < mons.size() ? a.monitor : std::nullopt)
                                               : primary_monitor(mons);
@@ -571,8 +662,8 @@ wchar_t* hex(HRESULT hr, wchar_t (&buf)[16]) {
 
 }  // namespace
 
-int run_replay(uint32_t pid, bool desktop) {
-  if (desktop == (pid != 0)) return 1;  // a game's pid, or desktop, never both or neither
+int run_replay(uint32_t pid, ReplayMode mode) {
+  if ((mode == ReplayMode::Games) != (pid != 0)) return 1;  // a game's pid for GAMES alone, never with the others
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
   int rc = 0;
   {
@@ -585,7 +676,7 @@ int run_replay(uint32_t pid, bool desktop) {
     } else {
       RunArgs a;
       a.pid = pid;
-      a.desktop = desktop;
+      a.mode = mode;
       a.buffer = default_buffer_dir();
       a.link = &link;
       DWORD tray_pid = 0;
@@ -609,9 +700,13 @@ std::wstring run_replay_test(const ReplayTestArgs& args, int& rc) {
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)))
     return std::wstring(L"failed state=5 hr=") + hex(E_UNEXPECTED, buf);
   RunArgs a;
-  a.pid = args.pid;
-  a.desktop = args.desktop;
+  const bool autom = args.mode == ReplayMode::Auto;
+  a.pid = autom ? 0 : args.pid;
+  a.mode = args.mode;
   a.monitor = args.monitor;
+  a.test_game = autom ? args.pid : 0;
+  a.game_at = autom ? args.game_at : -1;
+  a.desktop_at = autom ? args.desktop_at : -1;
   a.minutes = args.minutes;
   a.buffer = args.buffer;
   a.out = args.out;

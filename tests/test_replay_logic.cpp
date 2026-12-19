@@ -207,6 +207,77 @@ TEST(auto_step_dead_pid_goes_to_desktop) {
   CHECK(auto_step(t, std::nullopt, false, false, 2250) == AutoStep::None);
 }
 
+TEST(replay_test_flags_per_mode) {
+  const auto ok = [](ReplayTestFlags f) { return replay_test_flags_ok(f); };
+  ReplayTestFlags games;
+  games.pid = true;
+  CHECK(ok(games));
+  CHECK(!ok(ReplayTestFlags{}));  // nothing to film
+  ReplayTestFlags g = games;
+  g.monitor = true;
+  CHECK(!ok(g));
+  g = games;
+  g.exclude_pid = true;
+  CHECK(!ok(g));
+  g = games;
+  g.game_at = true;
+  CHECK(!ok(g));
+  g = games;
+  g.desktop_at = true;
+  CHECK(!ok(g));
+
+  ReplayTestFlags desk;
+  desk.desktop = true;
+  CHECK(ok(desk));
+  desk.monitor = desk.exclude_pid = true;
+  CHECK(ok(desk));
+  ReplayTestFlags d = desk;
+  d.pid = true;
+  CHECK(!ok(d));
+  d = desk;
+  d.game_at = true;
+  CHECK(!ok(d));
+  d = desk;
+  d.desktop_at = true;
+  CHECK(!ok(d));
+
+  ReplayTestFlags aut;
+  aut.autom = true;
+  CHECK(ok(aut));  // the desktop phase only
+  aut.exclude_pid = true;
+  CHECK(ok(aut));
+  ReplayTestFlags a = aut;
+  a.pid = a.game_at = a.desktop_at = true;
+  CHECK(ok(a));
+  a = aut;
+  a.pid = true;  // --pid without --game-at
+  CHECK(!ok(a));
+  a = aut;
+  a.game_at = true;  // --game-at without --pid
+  CHECK(!ok(a));
+  a = aut;
+  a.desktop_at = true;
+  CHECK(ok(a));
+  a = aut;
+  a.monitor = true;
+  CHECK(!ok(a));
+  a = aut;
+  a.desktop = true;
+  CHECK(!ok(a));
+}
+
+TEST(replay_seconds_parse) {
+  CHECK(parse_replay_seconds(L"0") == 0.0);
+  CHECK(parse_replay_seconds(L"12.5") == 12.5);
+  CHECK(parse_replay_seconds(L"14400") == 14400.0);
+  CHECK(!parse_replay_seconds(L""));
+  CHECK(!parse_replay_seconds(L"-1"));
+  CHECK(!parse_replay_seconds(L"14401"));
+  CHECK(!parse_replay_seconds(L"5s"));
+  CHECK(!parse_replay_seconds(L"abc"));
+  CHECK(!parse_replay_seconds(L"nan"));
+}
+
 TEST(replay_wait_slot_maps_both_modes) {
   // With a game: objects 0-3 are slots 0-3, the queue is 4.
   for (uint32_t i = 0; i < 4; ++i) CHECK_EQ(replay_wait_slot(i, true), int(i));

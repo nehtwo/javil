@@ -47,6 +47,17 @@ struct ReplayArg {
 };
 std::optional<ReplayArg> parse_replay_arg(std::wstring_view arg);
 
+// --replay-test's mode options: which of them were given, for the mode they go with. GAMES needs --pid and takes
+// nothing else; DESKTOP takes --monitor and --exclude-pid, never --pid; AUTO takes --exclude-pid, and --pid together
+// with --game-at (both or neither), and --desktop-at. --desktop and --auto never together.
+struct ReplayTestFlags {
+  bool desktop = false, autom = false;
+  bool pid = false, monitor = false, exclude_pid = false, game_at = false, desktop_at = false;
+};
+bool replay_test_flags_ok(const ReplayTestFlags& f);
+// A --replay-test time in seconds: a decimal number from 0 to 4 hours, nothing after it.
+std::optional<double> parse_replay_seconds(std::wstring_view s);
+
 // "REPLAY ON — <game>", cut with "..." so it fits the tray tooltip (127 characters).
 std::wstring replay_tooltip_on(std::wstring_view game);
 // "REPLAY CAN'T CAPTURE <game>", cut the same way (never in the middle of a surrogate pair).

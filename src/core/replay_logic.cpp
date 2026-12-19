@@ -1,6 +1,7 @@
 #include "core/replay_logic.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cwchar>
 
 namespace javil {
@@ -82,6 +83,23 @@ std::optional<ReplayArg> parse_replay_arg(std::wstring_view arg) {
   }
   if (v == 0 || v > 0xFFFFFFFFull) return std::nullopt;
   return ReplayArg{ReplayMode::Games, uint32_t(v)};
+}
+
+bool replay_test_flags_ok(const ReplayTestFlags& f) {
+  if (f.desktop && f.autom) return false;
+  if (f.autom) return !f.monitor && f.pid == f.game_at;
+  if (f.game_at || f.desktop_at) return false;
+  if (f.desktop) return !f.pid;
+  return f.pid && !f.monitor && !f.exclude_pid;
+}
+
+std::optional<double> parse_replay_seconds(std::wstring_view s) {
+  if (s.empty() || s.size() > 32) return std::nullopt;
+  const std::wstring z(s);
+  wchar_t* end = nullptr;
+  const double v = std::wcstod(z.c_str(), &end);
+  if (end != z.c_str() + z.size() || !(v >= 0 && v <= 4 * 3600)) return std::nullopt;
+  return v;
 }
 
 std::wstring replay_tooltip_on(std::wstring_view game) { return fit_tip(L"REPLAY ON \u2014 ", game); }

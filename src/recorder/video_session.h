@@ -54,10 +54,12 @@ class VideoSession {
   // stops it after stop(). A closed window does not end it: window_lost_event() is signalled, and the pacing thread
   // keeps writing the last frame until retarget(). `buffer_dir` is the drive the low-disk check watches. stop() never
   // finalizes; abandon() then releases the writer. Same threading rules as start().
-  // With `desktop`, `window` is instead a Screen target of one monitor and the sound is all system sound (no game's),
-  // except that of the process tree `exclude_pid` (the tray: javil's own sounds stay out; 0: nothing is left out).
+  // With `mode` DESKTOP, `window` is instead a Screen target of one monitor and the sound is all system sound (no
+  // game's), except that of the process tree `exclude_pid` (the tray: javil's own sounds stay out; 0: nothing is left
+  // out). AUTO starts exactly as DESKTOP (the main monitor, the same sound), and film_window / film_screen then switch
+  // what it films for as long as it runs; the canvas and the encoder keep the monitor's size throughout.
   HRESULT start_replay(const CaptureTarget& window, const Settings& settings, IMFByteStream* ring, int64_t qpc_start,
-                       const std::wstring& buffer_dir, Camera* camera = nullptr, bool desktop = false,
+                       const std::wstring& buffer_dir, Camera* camera = nullptr, ReplayMode mode = ReplayMode::Games,
                        uint32_t exclude_pid = 0);
   // Replay only, on the thread that called start_replay: stops the window capture and starts a new one on `hwnd` into
   // the same compositor (the canvas keeps its size; the new window's content is letterboxed into it). On failure the
@@ -68,6 +70,15 @@ class VideoSession {
   // the old capture stays stopped and the last frame keeps repeating.
   HRESULT retarget_primary();
   static constexpr HRESULT kResized = HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+  // AUTO replay only, on the thread that called start_replay: films `hwnd`'s client area, letterboxed into the same
+  // frame, instead of what it filmed. A window that cannot be captured changes nothing (the old capture goes on); a
+  // capture that opened but would not start goes back to the main monitor, and when even that fails
+  // window_lost_event() is signalled. Frames keep repeating during the switch.
+  HRESULT film_window(HWND hwnd);
+  // AUTO replay only: films the main monitor again (stretched over the whole frame), as retarget_primary: fails when
+  // there is none, or with kResized when its size is not the one the replay was made for; the old capture then stays
+  // stopped and the last frame keeps repeating.
+  HRESULT film_screen();
   // Replay only: signalled (manual reset) when the captured window closes; retarget() resets it.
   HANDLE window_lost_event() const;
   // The current capture has delivered a frame.

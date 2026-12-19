@@ -45,8 +45,13 @@ HRESULT create_gpu(HMONITOR monitor, Gpu& gpu);
 class Compositor {
  public:
   // `canvas` is the target size. Window mode allocates `window_alloc` (at least `canvas`) so a window that grows still
-  // fits, and letterboxes the frame's content into the output; other modes stretch the whole canvas over it.
-  HRESULT init(const Gpu& gpu, Size canvas, Size out, bool window_mode, Size window_alloc);
+  // fits, and letterboxes the frame's content into the output; other modes stretch the whole canvas over it. With
+  // `may_switch` (an AUTO replay) the room for a window is allocated too, so set_window_mode can turn it on later.
+  HRESULT init(const Gpu& gpu, Size canvas, Size out, bool window_mode, Size window_alloc, bool may_switch = false);
+  // AUTO replay: letterboxed window content (on) or the whole canvas stretched as a screen (off), from the first frame
+  // the new source copies in. Until then the old picture keeps repeating as it was shown, never half of each. Any
+  // thread, under the compositor's locks; E_UNEXPECTED unless init had `may_switch`.
+  HRESULT set_window_mode(bool on);
   HRESULT make_output_view(ID3D11Texture2D* nv12, ID3D11VideoProcessorOutputView** view);
 
   // The part of `target` that a monitor at `monitor` shows.
@@ -113,6 +118,12 @@ class Compositor {
   Size content_{0, 0};
   Size out_{0, 0};
   bool window_mode_ = false;
+  // AUTO (init's `may_switch`): the canvas's screen size, and the mode the next copied frame turns on (pending_mode_
+  // set: copy_from_window turns window mode on, copy_from_monitor turns it off and the content back to screen_).
+  bool may_switch_ = false;
+  Size screen_{0, 0};
+  bool mode_pending_ = false;
+  bool pending_window_ = false;
   // The camera (pacing thread only, under mu_): the frame blit scales when the camera is drawn, and its target bitmap.
   bool camera_ = false;
   CameraAspect cam_aspect_ = CameraAspect::Wide;

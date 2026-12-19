@@ -345,9 +345,12 @@ std::wstring settings_ini(int argc, wchar_t** argv) {
   return p ? full_path(p) : settings_path();
 }
 
-// Headless instant replay (testing): --replay-test (--pid <pid> | --desktop [--monitor <i>] [--exclude-pid <pid>]) --minutes <n> --buffer <dir>
+// Headless instant replay (testing): --replay-test (--pid <pid> | --desktop [--monitor <i>] [--exclude-pid <pid>] |
+// --auto [--game-at <s> --pid <pid>] [--desktop-at <s>] [--exclude-pid <pid>]) --minutes <n> --buffer <dir>
 // --save-after <s> --out <file> [--settings <ini>]. --exclude-pid leaves that process's sounds (and its children's) out,
-// as a tray-started desktop replay leaves out javil's own. Captures the process's window (--desktop: the main monitor, or monitor <i>, with system sound) into a buffer in <dir> (never the tray's), saves
+// as a tray-started desktop replay leaves out javil's own. --auto films the main monitor as --desktop, and after
+// --game-at seconds films process <pid>'s window instead (as if the tray named that game), after --desktop-at seconds
+// the main monitor again. Captures the process's window (--desktop: the main monitor, or monitor <i>, with system sound) into a buffer in <dir> (never the tray's), saves
 // the last <n> minutes to <file> after <s> seconds and stops. Settings come from settings.ini or the --settings file
 // (never written). Prints `saved=<path> ms=<n> bytes=<n>` and exits 0, or `failed state=<n> hr=<hex>` and exits 3.
 int run_replay_headless(int argc, wchar_t** argv) {
@@ -356,22 +359,42 @@ int run_replay_headless(int argc, wchar_t** argv) {
   const wchar_t* buffer_arg = arg_value(argc, argv, L"--buffer");
   const wchar_t* save_arg = arg_value(argc, argv, L"--save-after");
   const wchar_t* out_arg = arg_value(argc, argv, L"--out");
-  const bool desktop = has_arg(argc, argv, L"--desktop");
-  if ((desktop ? pid_arg != nullptr : pid_arg == nullptr) || !minutes_arg || !buffer_arg || !save_arg || !out_arg)
-    return 1;
+  const wchar_t* monitor_arg = arg_value(argc, argv, L"--monitor");
+  const wchar_t* exclude_arg = arg_value(argc, argv, L"--exclude-pid");
+  const wchar_t* game_at_arg = arg_value(argc, argv, L"--game-at");
+  const wchar_t* desktop_at_arg = arg_value(argc, argv, L"--desktop-at");
+  ReplayTestFlags flags;
+  flags.desktop = has_arg(argc, argv, L"--desktop");
+  flags.autom = has_arg(argc, argv, L"--auto");
+  flags.pid = pid_arg != nullptr;
+  flags.monitor = monitor_arg != nullptr;
+  flags.exclude_pid = exclude_arg != nullptr;
+  flags.game_at = game_at_arg != nullptr;
+  flags.desktop_at = desktop_at_arg != nullptr;
+  if (!replay_test_flags_ok(flags) || !minutes_arg || !buffer_arg || !save_arg || !out_arg) return 1;
   ReplayTestArgs a;
-  a.desktop = desktop;
-  if (const wchar_t* mon = arg_value(argc, argv, L"--monitor")) {
+  a.mode = flags.autom ? ReplayMode::Auto : flags.desktop ? ReplayMode::Desktop : ReplayMode::Games;
+  if (monitor_arg) {
     wchar_t* end = nullptr;
-    const unsigned long m = std::wcstoul(mon, &end, 10);
-    if (!a.desktop || !end || end == mon || *end != 0) return 1;
+    const unsigned long m = std::wcstoul(monitor_arg, &end, 10);
+    if (!end || end == monitor_arg || *end != 0) return 1;
     a.monitor = size_t(m);
   }
-  if (const wchar_t* ex = arg_value(argc, argv, L"--exclude-pid")) {
+  if (exclude_arg) {
     wchar_t* end = nullptr;
-    const unsigned long pid = std::wcstoul(ex, &end, 10);
-    if (!a.desktop || !end || end == ex || *end != 0 || pid == 0) return 1;
+    const unsigned long pid = std::wcstoul(exclude_arg, &end, 10);
+    if (!end || end == exclude_arg || *end != 0 || pid == 0) return 1;
     a.exclude_pid = uint32_t(pid);
+  }
+  if (game_at_arg) {
+    const std::optional<double> at = parse_replay_seconds(game_at_arg);
+    if (!at) return 1;
+    a.game_at = *at;
+  }
+  if (desktop_at_arg) {
+    const std::optional<double> at = parse_replay_seconds(desktop_at_arg);
+    if (!at) return 1;
+    a.desktop_at = *at;
   }
   a.pid = pid_arg ? uint32_t(std::wcstoul(pid_arg, nullptr, 10)) : 0;
   a.minutes = int(std::wcstol(minutes_arg, nullptr, 10));
@@ -379,7 +402,7 @@ int run_replay_headless(int argc, wchar_t** argv) {
   a.buffer = full_path(buffer_arg);
   a.out = full_path(out_arg);
   a.settings = settings_ini(argc, argv);
-  if ((a.desktop ? a.pid != 0 : a.pid == 0) || a.minutes < 1 || a.minutes > 60 || !(a.save_after >= 0 && a.save_after <= 4 * 3600) ||
+  if ((pid_arg != nullptr) != (a.pid != 0) || a.minutes < 1 || a.minutes > 60 || !(a.save_after >= 0 && a.save_after <= 4 * 3600) ||
       a.buffer.empty() || a.out.empty())
     return 1;
   int rc = 3;
@@ -428,8 +451,7 @@ int run(int argc, wchar_t** argv) {
   if (std::wcscmp(argv[1], L"--replay-test") == 0) return run_replay_headless(argc, argv);
   if (std::wcscmp(argv[1], L"--replay") == 0) {
     const auto arg = argc >= 3 ? parse_replay_arg(argv[2]) : std::nullopt;
-    // AUTO runs like DESKTOP until the replay process learns to switch.
-    return arg ? run_replay(arg->pid, replay_films_screen(arg->mode)) : 1;
+    return arg ? run_replay(arg->pid, arg->mode) : 1;
   }
   if (std::wcscmp(argv[1], L"--record") == 0) {
     // A bare --record or an unknown mode never falls through to the tray. With --target it records headless;

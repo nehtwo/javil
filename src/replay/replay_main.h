@@ -6,26 +6,33 @@
 #include <optional>
 #include <string>
 
+#include "core/settings.h"  // ReplayMode
+
 namespace javil {
 
 // The tray's child. Opens the game with SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION only, captures its largest
 // visible top-level window, keeps the buffer in %LOCALAPPDATA%\javil\replay\ and reports to the tray (kCopyReplay*).
-// With `desktop` (and pid 0) there is no game: the main monitor is captured with all system sound, and a lost monitor
+// With DESKTOP (and pid 0) there is no game: the main monitor is captured with all system sound, and a lost monitor
 // is re-opened as the main monitor (or, when it is gone or its size changed, the replay ends as monitor-changed and the tray starts a new one). The buffer is deleted on every way out. Initialises COM (STA) itself; returns the exit code (0: ran and stopped).
-int run_replay(uint32_t pid, bool desktop = false);
+// AUTO (pid 0) starts as DESKTOP, and films the window of the game the tray names with WM_JAVIL_REPLAY_TARGET (0: the
+// main monitor again) in the same replay, reporting kReplayAutoGame / kReplayAutoDesktop. It never opens the game
+// beyond a SYNCHRONIZE liveness check.
+int run_replay(uint32_t pid, ReplayMode mode = ReplayMode::Games);
 
 // Headless check: the same capture and save, without a tray. The buffer goes in `buffer` (only the ring's own files
 // in it are ever deleted), and after `save_after` seconds the last `minutes` are saved to `out`, then it stops.
 struct ReplayTestArgs {
-  uint32_t pid = 0;  // 0 with `desktop`
-  bool desktop = false;  // the main monitor instead of a game
+  uint32_t pid = 0;  // GAMES: the game; AUTO: the game `game_at` names (0: none); DESKTOP: 0
+  ReplayMode mode = ReplayMode::Games;  // DESKTOP: the main monitor instead of a game; AUTO: both by turns
   std::optional<size_t> monitor;  // desktop: this monitor instead of the main one
+  double game_at = -1;     // AUTO: after this many seconds, as if the tray named `pid` (< 0: never)
+  double desktop_at = -1;  // AUTO: after this many seconds, as if the tray named no game (< 0: never)
   int minutes = 0;  // 1-60
   std::wstring buffer;
   double save_after = 0;  // seconds
   std::wstring out;
   std::wstring settings;  // the settings file to read; empty: settings.ini
-  uint32_t exclude_pid = 0;  // desktop: this process's sounds (and its children's) are left out, as the tray's are
+  uint32_t exclude_pid = 0;  // desktop and AUTO: this process's sounds (and its children's) are left out, as the tray's are
 };
 // Returns `saved=<path> ms=<n> bytes=<n>` (rc 0) or `failed state=<n> hr=<hex>` (rc 3): state is a kReplay* value,
 // or 0 when the replay ran and the save itself failed.
