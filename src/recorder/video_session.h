@@ -66,9 +66,9 @@ class VideoSession {
   // the same compositor (the canvas keeps its size; the new window's content is letterboxed into it). On failure the
   // old capture stays stopped and the last frame keeps repeating.
   HRESULT retarget(HWND hwnd);
-  // Desktop replay only (start_replay with `desktop`): stops the monitor capture and starts a new one on the main
-  // monitor as it is now. Fails when there is none, or with kResized when its size is not the one the replay was made for;
-  // the old capture stays stopped and the last frame keeps repeating.
+  // DESKTOP and AUTO replay only (start_replay with `mode` DESKTOP or AUTO): stops the monitor capture and starts a
+  // new one on the main monitor as it is now. Fails when there is none, or with kResized when its size is not the one
+  // the replay was made for; the old capture stays stopped and the last frame keeps repeating.
   HRESULT retarget_primary();
   static constexpr HRESULT kResized = HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
   // AUTO replay only, on the thread that called start_replay: films `hwnd`'s client area, letterboxed into the same

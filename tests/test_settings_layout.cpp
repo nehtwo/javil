@@ -582,5 +582,6 @@ TEST(replay_mode_row_above_games) {
   CHECK(listed);
   // A folded card blanks the row.
   const SettingsLayout f = settings_layout(kAllFps, kPickerLabelChars, kAllCardsOpen & ~card_bit(kCardReplay));
-  CHECK(f.replay_mode[0].w() == 0 && f.replay_mode[1].w() == 0 && f.replay_mode_label.w() == 0);
+  CHECK(f.replay_mode[0].w() == 0 && f.replay_mode[1].w() == 0 && f.replay_mode[2].w() == 0);
+  CHECK(f.replay_mode_label.w() == 0);
 }

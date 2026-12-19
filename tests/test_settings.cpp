@@ -614,6 +614,18 @@ TEST(settings_replay_mode_reads_1_9_desktop) {
   DeleteFileW(tmp.c_str());
 }
 
+TEST(settings_replay_mode_key_wins_over_desktop) {
+  auto tmp = javil_test::tmp_path(L"replay_mode_wins.ini");
+  DeleteFileW(tmp.c_str());
+  WritePrivateProfileStringW(L"replay", L"mode", L"games", tmp.c_str());
+  WritePrivateProfileStringW(L"replay", L"desktop", L"1", tmp.c_str());
+  CHECK(load_settings(tmp).replay_mode == ReplayMode::Games);
+  WritePrivateProfileStringW(L"replay", L"mode", L"auto", tmp.c_str());
+  WritePrivateProfileStringW(L"replay", L"desktop", L"0", tmp.c_str());
+  CHECK(load_settings(tmp).replay_mode == ReplayMode::Auto);
+  DeleteFileW(tmp.c_str());
+}
+
 TEST(replay_mode_helpers) {
   CHECK(!replay_films_screen(ReplayMode::Games));
   CHECK(replay_films_screen(ReplayMode::Desktop));
