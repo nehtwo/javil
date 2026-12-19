@@ -455,6 +455,7 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
           if (SUCCEEDED(rh)) {
             lost_deadline = 0;
             main_monitor_taken();
+            if (autom) session.set_program(0);  // the desktop's sound with its picture
             report_phase(kReplayAutoDesktop);
           } else if (rh == VideoSession::kResized || now >= lost_deadline) {  // not a failure: the tray restarts it
             res.state = kReplayMonitorChanged;
@@ -500,6 +501,7 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
         if (step == AutoStep::FilmGame) {
           if (SUCCEEDED(session.film_window(hwnd))) {
             on_game = true;
+            session.set_program(pid);  // the game's sound alone while its window is filmed
             report_phase(kReplayAutoGame);
           } else {
             // Not filmed: retried on the next passes while the retry window lasts. film_window left the old capture
@@ -513,6 +515,7 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
           const HRESULT rh = session.film_screen();
           if (SUCCEEDED(rh)) {
             main_monitor_taken();
+            session.set_program(0);  // every program's sound again
             report_phase(kReplayAutoDesktop);
           } else if (rh == VideoSession::kResized) {  // the monitor changed while the game was filmed
             res.state = kReplayMonitorChanged;

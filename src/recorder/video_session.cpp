@@ -513,6 +513,12 @@ HRESULT VideoSession::film_screen() {
   return retarget_primary();
 }
 
+void VideoSession::set_program(uint32_t include_pid) {
+  Impl& s = *impl_;
+  if (!s.replay || !s.replay_auto || !s.running || !s.has_audio) return;
+  s.audio.set_program(include_pid);
+}
+
 HANDLE VideoSession::window_lost_event() const { return impl_->window_lost; }
 bool VideoSession::got_frame() const { return impl_->capture->wait_first_frames(0); }
 

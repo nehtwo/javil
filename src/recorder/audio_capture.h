@@ -39,6 +39,12 @@ class AudioCapture {
   // blocks. Nothing pushes into mixer()
   // afterwards. Safe to call twice, and before wait_open().
   void stop();
+  // An AUTO replay's PROGRAM sound: replaces the source in the SYSTEM slot. Non-zero `include_pid`: that process tree
+  // alone (silent when that cannot be opened); 0: back to what open() set up (every program but `exclude_pid`'s
+  // tree, or the endpoint loopback). The slot and its track stay; the new source joins from the timeline position of
+  // that moment, with silence in between. Never sets a warning, never waits on the audio stack, does nothing for the
+  // pid already recorded, without SYSTEM SOUND, or from stop() on. Any thread.
+  void set_program(uint32_t include_pid);
   uint32_t warnings() const;  // Warning bits: MicBlocked, MicFallback, AudioFailed, and AppNotRunning when no chosen program ran during the recording
   AudioMixer& mixer();
 

@@ -126,6 +126,12 @@ uint32_t audio_open_warning(AudioSource source, int32_t hr) {
   return AudioFailed;
 }
 
+ProgramActivation program_activation(uint32_t include_pid, uint32_t exclude_pid) {
+  if (include_pid != 0) return {ProgramLoopback::Include, include_pid};
+  if (exclude_pid != 0) return {ProgramLoopback::Exclude, exclude_pid};
+  return {ProgramLoopback::Endpoint, 0};
+}
+
 uint32_t choose_app_pid(const std::vector<ProcessEntry>& procs, std::wstring_view exe,
                         const std::vector<uint32_t>& playing) {
   if (exe.empty()) return 0;

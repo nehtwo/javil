@@ -57,7 +57,8 @@ class VideoSession {
   // With `mode` DESKTOP, `window` is instead a Screen target of one monitor and the sound is all system sound (no
   // game's), except that of the process tree `exclude_pid` (the tray: javil's own sounds stay out; 0: nothing is left
   // out). AUTO starts exactly as DESKTOP (the main monitor, the same sound), and film_window / film_screen then switch
-  // what it films for as long as it runs; the canvas and the encoder keep the monitor's size throughout.
+  // what it films for as long as it runs; the canvas and the encoder keep the monitor's size throughout. set_program
+  // switches its sound the same way.
   HRESULT start_replay(const CaptureTarget& window, const Settings& settings, IMFByteStream* ring, int64_t qpc_start,
                        const std::wstring& buffer_dir, Camera* camera = nullptr, ReplayMode mode = ReplayMode::Games,
                        uint32_t exclude_pid = 0);
@@ -79,6 +80,10 @@ class VideoSession {
   // there is none, or with kResized when its size is not the one the replay was made for; the old capture then stays
   // stopped and the last frame keeps repeating.
   HRESULT film_screen();
+  // AUTO replay only (a no-op otherwise, and without sound): the PROGRAM sound, kept in the system sound's slot and
+  // track, becomes `include_pid`'s process tree alone, or with 0 again every program but `exclude_pid`'s tree
+  // (AudioCapture::set_program). Called with film_window and film_screen; never waits, never a warning.
+  void set_program(uint32_t include_pid);
   // Replay only: signalled (manual reset) when the captured window closes; retarget() resets it.
   HANDLE window_lost_event() const;
   // The current capture has delivered a frame.

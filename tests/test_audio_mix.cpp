@@ -316,3 +316,20 @@ TEST(mix_stem_without_live_slot_is_silence) {
   CHECK(st[0][0] == 0.0f && st[0][19] == 0.0f);
   CHECK(st[1][0] == 0.25f);
 }
+
+TEST(mix_program_activation) {
+  // The game phase records the game's tree, whatever the session leaves out.
+  ProgramActivation a = program_activation(4242, 77);
+  CHECK(a.kind == ProgramLoopback::Include);
+  CHECK_EQ(a.pid, 4242u);
+  a = program_activation(4242, 0);
+  CHECK(a.kind == ProgramLoopback::Include);
+  CHECK_EQ(a.pid, 4242u);
+  // Otherwise the session's own: every program but the tray's tree, or the whole endpoint.
+  a = program_activation(0, 77);
+  CHECK(a.kind == ProgramLoopback::Exclude);
+  CHECK_EQ(a.pid, 77u);
+  a = program_activation(0, 0);
+  CHECK(a.kind == ProgramLoopback::Endpoint);
+  CHECK_EQ(a.pid, 0u);
+}

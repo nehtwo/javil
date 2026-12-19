@@ -174,7 +174,9 @@ struct AudioCapture::Impl : std::enable_shared_from_this<AudioCapture::Impl> {
     int slot;
     uint32_t pid = 0;  // App only
     uint64_t created = 0;    // App only: creation time of the process
-    bool late = false;       // App only: opened while recording, not at the start
+    bool late = false;       // opened while recording, not at the start (App, or a System source of set_program)
+    uint32_t include_pid = 0;  // System only: record this process tree alone (set_program); 0: the session's own
+    bool swap = false;         // System only: made by set_program, so it never sets a warning
     std::atomic<bool> finished{false};  // the thread is done
     std::atomic<bool> retired{false};   // stopped on purpose: a source of a parent process records it
     HANDLE stop_ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);  // stops this source alone
@@ -216,6 +218,11 @@ struct AudioCapture::Impl : std::enable_shared_from_this<AudioCapture::Impl> {
   uint32_t window_pid = 0;
   bool app_stopping = false;
   bool app_polling = false;
+  // set_program: the source now in the SYSTEM slot (null without SYSTEM SOUND), the pid it includes (0: the
+  // session's own), and the System sources set_program made (the retired ones until they are joined, for stop()).
+  std::shared_ptr<Source> program;
+  uint32_t program_pid = 0;
+  std::vector<std::shared_ptr<Source>> programs;
   std::thread poll_thread;
   HANDLE poll_exited = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   std::atomic<bool> app_wanted{false};  // APPLICATION SOUND with programs chosen
@@ -320,11 +327,17 @@ HRESULT AudioCapture::Impl::open(Source& src, HANDLE packet, ComPtr<IAudioClient
                                  ComPtr<IAudioCaptureClient>& capture) {
   HRESULT hr;
   DWORD flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+  const ProgramActivation program_open = program_activation(src.include_pid, exclude_pid);
   if (src.kind == AudioSource::App) {
     if (FAILED(hr = activate_process_loopback(src.pid, false, client))) return hr;
     flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;  // our fixed format, no conversion flags
-  } else if (src.kind == AudioSource::System && exclude_pid != 0 &&
-             SUCCEEDED(activate_process_loopback(exclude_pid, true, client))) {
+  } else if (src.kind == AudioSource::System && program_open.kind == ProgramLoopback::Include) {
+    // An AUTO replay's game phase: the game's process tree alone. Never the endpoint instead (that would put every
+    // program in the game's clip): when this cannot be opened the slot stays silent until the next switch.
+    if (FAILED(hr = activate_process_loopback(program_open.pid, false, client))) return hr;
+    flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
+  } else if (src.kind == AudioSource::System && program_open.kind == ProgramLoopback::Exclude &&
+             SUCCEEDED(activate_process_loopback(program_open.pid, true, client))) {
     // All system sound except javil's own (a desktop replay's own sounds stay out of its clips), following the
     // default device as it changes. Where this is not available the plain endpoint loopback below is used.
     flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
@@ -404,12 +417,15 @@ void AudioCapture::Impl::run(Source& src) {
     src.hr = hr;
     const bool kept = src.leave_opening(Impl::Source::State::Ready);  // false: given up on, so never pump
     SetEvent(src.settled);
-    if (FAILED(hr) && kept && src.late && !src.retired && process_alive(src.pid)) warnings |= audio_open_warning(src.kind, hr);  // wait_open() does not see it
+    // wait_open() does not see a late source. One of set_program is never a warning: the slot is silent until the
+    // next switch.
+    if (FAILED(hr) && kept && src.late && !src.swap && !src.retired && process_alive(src.pid)) warnings |= audio_open_warning(src.kind, hr);
     if (SUCCEEDED(hr) && kept) {
       if (src.fell_back) warnings |= MicFallback;  // only once the default actually runs
       SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
-      if (FAILED(pump(src, packet, capture.Get())) && !(src.kind == AudioSource::App && !process_alive(src.pid)))
-        warnings |= AudioFailed;  // e.g. the device was unplugged; a program that quit is no failure
+      // e.g. the device was unplugged; a program that quit is no failure, nor a game whose sound set_program took
+      if (FAILED(pump(src, packet, capture.Get())) && !src.swap && !(src.kind == AudioSource::App && !process_alive(src.pid)))
+        warnings |= AudioFailed;
     }
     if (client) client->Stop();
   }
@@ -441,7 +457,11 @@ void AudioCapture::open(const Settings& settings, const CaptureTarget& target, i
     s.sources.push_back(std::move(src));
   };
   if (settings.mic) add(AudioSource::Mic, kMicSlot, 0);
-  if (settings.system_sound) add(AudioSource::System, kSystemSlot, 0);
+  if (settings.system_sound) {
+    add(AudioSource::System, kSystemSlot, 0);
+    std::lock_guard lock(s.app_mu);
+    s.program = s.sources.back();
+  }
   if (settings.app_sound) {
     s.app_entries = clean_app_exes(settings.app_exes);
     s.window_pid = target.pid;
@@ -503,6 +523,7 @@ void AudioCapture::stop() {
   {
     std::lock_guard lock(s.app_mu);
     all.insert(all.end(), s.late.begin(), s.late.end());
+    all.insert(all.end(), s.programs.begin(), s.programs.end());
   }
   for (auto& src : all) {
     if (!src->thread.joinable()) continue;
@@ -513,6 +534,39 @@ void AudioCapture::stop() {
     else
       src->thread.join();
   }
+}
+
+void AudioCapture::set_program(uint32_t include_pid) {
+  Impl& s = *impl_;
+  // Under app_mu throughout: stop() either sees the new source in `programs` (and joins or leaves it behind) or this
+  // sees app_stopping and adds none. Nothing here waits on the audio stack: the old source is only told to stop, and
+  // the new one opens on its own thread.
+  std::lock_guard lock(s.app_mu);
+  if (s.app_stopping || !s.program || include_pid == s.program_pid) return;
+  // Retired sources that have ended are joined and dropped (finished is a thread's last act, so this never waits);
+  // one still stuck opening stays for stop(), and never pumps: its stop_ev is set.
+  for (auto it = s.programs.begin(); it != s.programs.end();) {
+    if ((*it)->retired && (*it)->finished) {
+      if ((*it)->thread.joinable()) (*it)->thread.join();
+      it = s.programs.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  s.program->retired = true;
+  SetEvent(s.program->stop_ev);
+  // The same slot and stem key, so the tracks never change. It joins as a late source: its first packets go where
+  // their timestamps say, and the mixer's silence fills the moment between the two.
+  auto src = std::make_shared<Impl::Source>();
+  src->kind = AudioSource::System;
+  src->slot = kSystemSlot;
+  src->include_pid = include_pid;
+  src->late = true;
+  src->swap = true;
+  s.program = src;
+  s.program_pid = include_pid;
+  s.programs.push_back(src);
+  src->thread = std::thread([self = impl_, src] { self->run(*src); });
 }
 
 uint32_t AudioCapture::warnings() const {

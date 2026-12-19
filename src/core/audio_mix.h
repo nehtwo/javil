@@ -72,6 +72,16 @@ class AudioMixer {
 enum class AudioSource { Mic, System, App };
 uint32_t audio_open_warning(AudioSource source, int32_t hr);
 
+// What the SYSTEM slot records. `include_pid` non-zero (an AUTO replay's game phase): that process tree only, and
+// nothing when that cannot be opened. Otherwise every program but the tree `exclude_pid`, or, with no pid to leave
+// out (or where that cannot be opened), the default playback endpoint's loopback.
+enum class ProgramLoopback { Include, Exclude, Endpoint };
+struct ProgramActivation {
+  ProgramLoopback kind;
+  uint32_t pid;  // the tree recorded (Include) or left out (Exclude); 0 for Endpoint
+};
+ProgramActivation program_activation(uint32_t include_pid, uint32_t exclude_pid);
+
 // A running process, for matching Settings::app_exes.
 struct ProcessEntry {
   uint32_t pid;
