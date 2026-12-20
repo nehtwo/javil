@@ -14,7 +14,9 @@ constexpr double kRms = 0.18;  // the level (-15 dBFS) the sounds are brought to
 using Buf = std::vector<double>;
 
 // Note frequencies in Hz.
-constexpr double kC5 = 523.25, kE5 = 659.26, kG5 = 783.99, kC6 = 1046.50, kG6 = 1567.98, kC7 = 2093.00;
+constexpr double kC5 = 523.25, kG5 = 783.99, kC6 = 1046.50, kG6 = 1567.98;
+// G major, G5 up to G6.
+constexpr double kGMajor[] = {783.99, 880.00, 987.77, 1046.50, 1174.66, 1318.51, 1479.98, 1567.98};
 
 size_t at_frame(double seconds, int rate) { return size_t(std::lround(seconds * rate)); }
 
@@ -119,12 +121,11 @@ std::vector<int16_t> synth_sound(Sound s, int sample_rate, float volume) {
       return finish(b, vol);
     }
     case Sound::ReplaySaved: {
-      Buf b(at_frame(0.400, r), 0.0);
-      add_tone(b, r, {0.000, 0.070, kE5, kE5, 0.25});
-      add_tone(b, r, {0.070, 0.070, kG5, kG5, 0.25});
-      add_tone(b, r, {0.140, 0.075, kC6, kC6, 0.25});
-      add_tone(b, r, {0.215, 0.045, kG6, kG6, 0.5, 0.8});
-      add_tone(b, r, {0.260, 0.140, kC7, kC7, 0.5, 0.8, 0.06});
+      // The G major scale climbing an octave, 85 ms a note, then the top G held and fading.
+      constexpr double kStep = 0.085;
+      Buf b(at_frame(7 * kStep + 0.305, r), 0.0);
+      for (int i = 0; i < 7; ++i) add_tone(b, r, {i * kStep, kStep, kGMajor[i], kGMajor[i], 0.25});
+      add_tone(b, r, {7 * kStep, 0.305, kGMajor[7], kGMajor[7], 0.5, 1.0, 0.15});
       return finish(b, vol);
     }
     case Sound::Screenshot: {

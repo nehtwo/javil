@@ -44,7 +44,7 @@ TEST(sounds_are_stereo_deterministic_and_nonempty) {
 
 TEST(sounds_have_the_designed_lengths) {
   struct Bound { Sound k; double lo, hi; };
-  const Bound b[] = {{Sound::RecordStart, 150, 250}, {Sound::RecordStop, 150, 250}, {Sound::ReplaySaved, 350, 450},
+  const Bound b[] = {{Sound::RecordStart, 150, 250}, {Sound::RecordStop, 150, 250}, {Sound::ReplaySaved, 850, 950},
                      {Sound::Screenshot, 80, 160},   {Sound::GifStart, 250, 350},   {Sound::GifStop, 250, 350}};
   for (const Bound& x : b) {
     const double ms = ms_of(synth_sound(x.k, kRate, 1.0f));
@@ -150,4 +150,14 @@ TEST(wav_header_fields) {  // PCM, 2 channels, 16-bit, the given rate; RIFF and 
   CHECK_EQ(u16(34), 16u);
   CHECK_EQ(u32(40), 8u);
   CHECK_EQ(int16_t(u16(46)), int16_t(-1));
+}
+
+TEST(replay_saved_climbs_the_g_major_scale) {  // G5 A5 B5 C6 D6 E6 F#6, 85 ms each, then G6 held
+  const auto s = synth_sound(Sound::ReplaySaved, kRate, 1.0f);
+  const double hz[] = {783.99, 880.00, 987.77, 1046.50, 1174.66, 1318.51, 1479.98, 1567.98};
+  for (int i = 0; i < 8; ++i) {
+    const double from = i * 85.0 + 10.0, to = i * 85.0 + 75.0;  // inside the note, clear of its ramps
+    const double measured = crossings(s, from, to) / 2.0 / ((to - from) / 1000.0);
+    CHECK(std::abs(measured - hz[i]) < hz[i] * 0.03);
+  }
 }

@@ -14,7 +14,7 @@ enum class Sound { RecordStart, RecordStop, ReplaySaved, Screenshot, GifStart, G
 // are about as loud; `volume` (0..1, clamped) scales it linearly and 0 gives silence. Deterministic.
 //  RecordStart  C6 then G6 squares, a bright rising ding (220 ms).
 //  RecordStop   G5 then C5, the same ding lower and falling (220 ms).
-//  ReplaySaved  E5 G5 C6 pulse arpeggio and a G6 C7 sparkle (400 ms).
+//  ReplaySaved  the G major scale, G5 up to G6, in pulse notes, the top G held (900 ms).
 //  Screenshot   a camera shutter: two crunchy noise clicks 75 ms apart, a low thump under the first (100 ms).
 //  GifStart     a click, then a rising film-wind whirr (300 ms).
 //  GifStop      a falling whirr, then a click (275 ms).
