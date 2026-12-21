@@ -421,7 +421,7 @@ std::vector<std::wstring> installed_fonts(std::vector<std::wstring>* symbol) {
   std::vector<std::wstring> out;
   IDWriteFactory5* dw = Gfx::dwrite();
   if (!dw) return out;
-  // The system collection includes fonts installed for this user only (Windows 10 1809 and later).
+  // The system collection includes fonts installed for this user only.
   ComPtr<IDWriteFontCollection1> fonts;
   if (FAILED(dw->GetSystemFontCollection(FALSE, &fonts, TRUE))) return out;
   for (UINT32 i = 0, n = fonts->GetFontFamilyCount(); i < n; ++i) {

@@ -84,7 +84,7 @@ HRESULT create_gpu(HMONITOR monitor, Gpu& gpu) {
 
 namespace {
 // The device lock, always taken before mu_ wherever mu_ is held around device calls. The capture callback can run with
-// the device lock already held (seen on Windows 10) and then waits for mu_: taking mu_ first would deadlock against it.
+// the device lock already held and then waits for mu_: taking mu_ first would deadlock against it.
 class DeviceLock {
  public:
   explicit DeviceLock(ID3D11Multithread* mt) : mt_(mt) {

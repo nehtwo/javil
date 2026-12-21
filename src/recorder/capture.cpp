@@ -147,7 +147,7 @@ HRESULT Capture::start(const Gpu& gpu, Compositor& compositor, std::function<voi
       try {
         s.session.IsBorderRequired(false);
       } catch (const winrt::hresult_error&) {
-        // Older builds: the yellow border stays. It is drawn around the target, never into the frames.
+        // Refused: the yellow border stays. It is drawn around the target, never into the frames.
       }
       // A high-refresh monitor would otherwise deliver hundreds of frames a second; twice the recording rate is plenty.
       if (auto s5 = s.session.try_as<wgc::IGraphicsCaptureSession5>())

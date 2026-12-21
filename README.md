@@ -78,9 +78,7 @@ side by side.
 
 ## Requirements
 
-- Windows 10 version 2004 or later (22H2 is the latest), or Windows 11. On older Windows, javil shows one message
-  and exits. On Windows 10, Windows draws a yellow border around what is being recorded; it is on the screen only,
-  never in the recording.
+- Windows 11. On older Windows, including Windows 10, javil shows one message and exits.
 - A GPU with a hardware H.264 encoder is recommended. Without one, javil uses the Windows software encoder, which
   works and uses more CPU.
 
@@ -439,7 +437,7 @@ encoder.
 MODE has three choices. **GAMES** films a recognised game's window, as above. **DESKTOP** films your main monitor all
 the time, with all system sound (and the microphone if **MIC IN REPLAYS** is on), while INSTANT REPLAY is on. The sound
 follows your default playback device when you change it, and javil's own sounds (such as REPLAY SAVED) are left out.
-On Windows 10 a yellow border shows around that monitor while it runs. The games list is greyed out in that mode.
+The games list is greyed out in that mode.
 
 **AUTO** films your main monitor like DESKTOP and, within about 3 seconds of a recognised game coming to the front,
 switches to just that game's window and the game's own sound. When you leave the game it goes back to the

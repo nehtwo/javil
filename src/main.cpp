@@ -428,7 +428,7 @@ bool read_os_version(unsigned& major, unsigned& build) {
 int run(int argc, wchar_t** argv) {
   unsigned major = 0, build = 0;
   if (!read_os_version(major, build) || !is_supported_build(major, build)) {
-    MessageBoxW(nullptr, L"JAVIL NEEDS WINDOWS 10 (VERSION 2004) OR LATER.", L"javil", MB_OK | MB_ICONERROR);
+    MessageBoxW(nullptr, L"JAVIL NEEDS WINDOWS 11 OR LATER.", L"javil", MB_OK | MB_ICONERROR);
     return 1;
   }
   if (argc < 2) return run_tray(false);

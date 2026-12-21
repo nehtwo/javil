@@ -222,7 +222,7 @@ HRESULT Encoder::try_open(const EncoderTarget& target, int gop_seconds, EncodeCh
       v.ulVal = UINT32(gop_seconds * c.fps);
       api->SetValue(&CODECAPI_AVEncMPVGOPSize, &v);
       // No B-frames: the replay buffer cuts and joins on keyframes in decode order and expects presentation order to
-      // match. Some encoders use B-frames unless told (seen on Windows 10).
+      // match. Some encoders use B-frames unless told.
       v.ulVal = 0;
       api->SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &v);
     }
