@@ -289,6 +289,7 @@ Settings load_settings(const std::wstring& p) {
   s.mic = read_bool(p, L"audio", L"microphone", s.mic);
   s.app_sound = read_bool(p, L"audio", L"application", s.app_sound);
   s.system_sound = read_bool(p, L"audio", L"system", s.system_sound);
+  s.noise_suppression = read_bool(p, L"audio", L"noise_suppression", s.noise_suppression);
   s.separate_tracks = read_bool(p, L"audio", L"separate_tracks", s.separate_tracks);
   if (s.app_sound && s.system_sound) s.app_sound = false;  // mutually exclusive: keep system
   if (auto v = read_raw(p, L"audio", L"app_exes")) {
@@ -404,6 +405,7 @@ bool save_settings(const std::wstring& p, const Settings& s) {
   w(L"audio", L"microphone", b(s.mic));
   w(L"audio", L"application", b(s.app_sound));
   w(L"audio", L"system", b(s.system_sound));
+  w(L"audio", L"noise_suppression", b(s.noise_suppression));
   w(L"audio", L"separate_tracks", b(s.separate_tracks));
   w(L"audio", L"app_exes", join_paths(s.app_exes));
   WritePrivateProfileStringW(L"audio", L"app_exe", nullptr, p.c_str());  // the old key, if any

@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.25)
-project(javil LANGUAGES CXX RC)
+project(javil LANGUAGES C CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)
 
-add_compile_options(/W4 /permissive- /utf-8)
+add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/W4;/permissive->" "$<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>")
 add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX WINRT_NO_SOURCE_LOCATION)
 
 # Explicit source list: later tasks append to it.
@@ -40,6 +40,8 @@ set(JAVIL_CORE_SOURCES
   src/core/picker_logic.cpp
   src/core/video_logic.cpp
   src/core/audio_mix.cpp
+  src/core/mic_denoise.cpp
+  src/core/mic_spectrum.cpp
   src/core/sounds.cpp
   src/core/session_logic.cpp
   src/core/backdrop.cpp
@@ -53,8 +55,28 @@ set(JAVIL_CORE_SOURCES
   src/core/client_crop.cpp
 )
 
+# RNNoise, NOISE SUPPRESSION's second choice: the SSE2 code every x64 processor runs. Its weights are res/rnnoise.bin.
+set(RNNOISE_DIR ${CMAKE_SOURCE_DIR}/third_party/rnnoise)
+add_library(rnnoise STATIC
+  ${RNNOISE_DIR}/src/denoise.c
+  ${RNNOISE_DIR}/src/rnn.c
+  ${RNNOISE_DIR}/src/pitch.c
+  ${RNNOISE_DIR}/src/kiss_fft.c
+  ${RNNOISE_DIR}/src/celt_lpc.c
+  ${RNNOISE_DIR}/src/nnet.c
+  ${RNNOISE_DIR}/src/nnet_default.c
+  ${RNNOISE_DIR}/src/parse_lpcnet_weights.c
+  ${RNNOISE_DIR}/src/rnnoise_data.c
+  ${RNNOISE_DIR}/src/rnnoise_tables.c)
+target_include_directories(rnnoise PUBLIC ${RNNOISE_DIR}/include PRIVATE ${RNNOISE_DIR}/src)
+target_compile_definitions(rnnoise PRIVATE USE_WEIGHTS_FILE __SSE2__ _CRT_SECURE_NO_WARNINGS)
+target_compile_options(rnnoise PRIVATE /w)
+
 add_library(javil_core STATIC ${JAVIL_CORE_SOURCES})
 target_include_directories(javil_core PUBLIC src)
+target_link_libraries(javil_core PRIVATE rnnoise)
+set(JAVIL_RNNOISE_BIN ${CMAKE_SOURCE_DIR}/res/rnnoise.bin)
+set(JAVIL_DPDFNET_ONNX ${CMAKE_SOURCE_DIR}/res/dpdfnet.onnx)
 
 add_executable(javil_probe tools/probe.cpp)
 target_link_libraries(javil_probe PRIVATE mfplat mfreadwrite mfuuid ole32 windowscodecs)
@@ -63,6 +85,12 @@ target_link_libraries(javil_probe PRIVATE mfplat mfreadwrite mfuuid ole32 window
 add_executable(javil_replay_probe tools/replay_probe.cpp src/replay/ring_stream.cpp src/replay/joiner.cpp
   src/recorder/encoder.cpp)
 target_link_libraries(javil_replay_probe PRIVATE javil_core d3d11 mf mfplat mfreadwrite mfuuid ole32 runtimeobject)
+
+# NOISE SUPPRESSION over a .wav file, for comparing and timing it; not shipped.
+add_executable(javil_denoise_probe tools/denoise_probe.cpp src/media/mic_dpdfnet.cpp)
+target_link_libraries(javil_denoise_probe PRIVATE javil_core ole32 oleaut32 runtimeobject)
+target_compile_definitions(javil_denoise_probe PRIVATE JAVIL_RNNOISE_BIN="${JAVIL_RNNOISE_BIN}"
+  JAVIL_DPDFNET_ONNX="${JAVIL_DPDFNET_ONNX}")
 
 add_executable(javil_icongen tools/icongen.cpp)
 target_link_libraries(javil_icongen PRIVATE javil_core)
@@ -121,6 +149,8 @@ add_executable(javil WIN32
   src/replay/joiner.cpp
   src/replay/replay_main.cpp
   src/media/audio_devices.cpp
+  src/media/mic_model.cpp
+  src/media/mic_dpdfnet.cpp
   src/media/camera.cpp
   res/javil.manifest
   res/javil.rc)
@@ -138,7 +168,7 @@ endif()
 # folder the portable exe sits in. main.cpp's SetDefaultDllDirectories covers delay-loads and LoadLibrary.
 target_link_options(javil PRIVATE /DEPENDENTLOADFLAG:0x800)
 target_include_directories(javil PRIVATE ${CMAKE_BINARY_DIR})  # lets rc.exe find javil.ico
-set_source_files_properties(res/javil.rc PROPERTIES OBJECT_DEPENDS "${JAVIL_ICO};${CMAKE_SOURCE_DIR}/res/backdrop.bin")
+set_source_files_properties(res/javil.rc PROPERTIES OBJECT_DEPENDS "${JAVIL_ICO};${CMAKE_SOURCE_DIR}/res/backdrop.bin;${JAVIL_RNNOISE_BIN};${JAVIL_DPDFNET_ONNX}")
 add_dependencies(javil javil_ico)
 
 set(JAVIL_TEST_SOURCES
@@ -181,9 +211,12 @@ set(JAVIL_TEST_SOURCES
   tests/test_shot_toolbar.cpp
   tests/test_gif_logic.cpp
   tests/test_mic_meter.cpp
+  tests/test_mic_denoise.cpp
   tests/test_client_crop.cpp
 )
 
-add_executable(javil_tests ${JAVIL_TEST_SOURCES})
+add_executable(javil_tests ${JAVIL_TEST_SOURCES} src/media/mic_dpdfnet.cpp)
 target_include_directories(javil_tests PRIVATE tests)
-target_link_libraries(javil_tests PRIVATE javil_core)
+target_link_libraries(javil_tests PRIVATE javil_core ole32 oleaut32 runtimeobject)
+target_compile_definitions(javil_tests PRIVATE JAVIL_RNNOISE_BIN="${JAVIL_RNNOISE_BIN}"
+  JAVIL_DPDFNET_ONNX="${JAVIL_DPDFNET_ONNX}")

@@ -140,6 +140,11 @@ TEST(replay_watch_settings_the_replay_reads) {
   CHECK(changed([](Settings& s) { s.mic_device = L"device"; }));
   CHECK(changed([](Settings& s) { s.save_dir = L"X:\\clips"; }));
   CHECK(changed([](Settings& s) { s.separate_tracks = !s.separate_tracks; }));
+  CHECK(!changed([](Settings& s) { s.noise_suppression = true; }));  // no microphone in the replay: nothing to filter
+  Settings with_mic = base, filtered = base;
+  with_mic.replay_mic = filtered.replay_mic = true;
+  filtered.noise_suppression = true;
+  CHECK(replay_settings_differ(with_mic, filtered));
   CHECK(!changed([](Settings& s) { s.sound_replay_saved = 20; }));  // read when it plays: no restart
   CHECK(!changed([](Settings& s) { s.sound_record_stop = 20; }));  // read by recordings only
   // Read by recordings only, or by the tray: no restart.

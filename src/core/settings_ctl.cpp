@@ -42,6 +42,8 @@ std::vector<CtlRect> control_rects(const SettingsLayout& l, bool replay_custom, 
   one(kCtlMic, l.mic);
   one(kCtlMicTest, l.mic_test);
   one(kCtlMicDevice, l.mic_device);
+  one(kCtlNoise, l.noise);
+  one(kCtlListen, l.listen);
   one(kCtlAppSound, l.app_sound);
   one(kCtlPicker, l.picker);
   one(kCtlSysSound, l.sys_sound);

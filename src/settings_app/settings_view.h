@@ -64,6 +64,8 @@ struct SettingsView {
   int scroll = 0;  // design px the content is scrolled up; the title strip and border stay put
   MicTestState mic_test = MicTestState::Off;
   float mic_level = 0;  // the level bar, 0..1
+  ListenState listen = ListenState::Off;
+  int listen_left = 0;  // ms of LISTEN's recording still to go
 };
 
 // Design px to physical px for one paint.

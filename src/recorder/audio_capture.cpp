@@ -13,12 +13,15 @@
 #include <algorithm>
 #include <atomic>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <vector>
 
 #include "core/failure_log.h"
 #include "core/format.h"
+#include "core/mic_denoise.h"
 #include "media/audio_devices.h"
+#include "media/mic_model.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -205,6 +208,7 @@ struct AudioCapture::Impl : std::enable_shared_from_this<AudioCapture::Impl> {
   int64_t qpc_freq = 1;
   int64_t start_100ns = 0;
   std::wstring mic_device;  // Settings::mic_device
+  bool denoise = false;     // Settings::noise_suppression: the microphone goes through the filter
   uint32_t exclude_pid = 0;  // system sound without this process tree (0: the whole endpoint)
   std::vector<std::shared_ptr<Source>> sources;  // opened at the start
   ULONGLONG open_deadline = 0;                    // GetTickCount64
@@ -240,7 +244,7 @@ struct AudioCapture::Impl : std::enable_shared_from_this<AudioCapture::Impl> {
   void poll();
 
   HRESULT open(Source& src, HANDLE packet, ComPtr<IAudioClient>& client, ComPtr<IAudioCaptureClient>& capture);
-  HRESULT pump(Source& src, HANDLE packet, IAudioCaptureClient* capture);
+  HRESULT pump(Source& src, HANDLE packet, IAudioCaptureClient* capture, Denoiser clean);
   void run(Source& src);
 };
 
@@ -368,7 +372,21 @@ HRESULT AudioCapture::Impl::open(Source& src, HANDLE packet, ComPtr<IAudioClient
 }
 
 // Moves every packet into the mixer until stopped. Fails when the device goes away.
-HRESULT AudioCapture::Impl::pump(Source& src, HANDLE packet, IAudioCaptureClient* capture) {
+HRESULT AudioCapture::Impl::pump(Source& src, HANDLE packet, IAudioCaptureClient* capture, Denoiser clean) {
+  // NOISE SUPPRESSION: packets go through the filter, which gives them back a little later but at their own place on
+  // the timeline (the encoder stays kAudioLagFrames behind, far more than that). What it still holds comes out on every
+  // way out of here.
+  struct MicFilter {
+    std::optional<DenoiseFramer> framer;
+    DenoiseSink put;
+    ~MicFilter() {
+      if (framer) framer->flush(put);
+    }
+  } filter;
+  if (clean) {
+    filter.put = [&](int64_t to, const float* stereo, size_t n) { mixer.push(src.slot, to, stereo, n); };
+    filter.framer.emplace(std::move(clean));
+  }
   std::vector<float> zeros;
   int64_t expected = -1;  // where the previous packet ended
   int packets = 0;        // pushed so far
@@ -395,7 +413,10 @@ HRESULT AudioCapture::Impl::pump(Source& src, HANDLE packet, IAudioCaptureClient
       // A source that joins while recording starts with a short first packet: its first packets go where their
       // timestamps say, since following the drift one frame a packet from there would bend the pitch for seconds.
       const int64_t at = place_packet(stamped, src.late && packets < kSettlePackets ? -1 : expected, (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0);
-      if (flags & AUDCLNT_BUFFERFLAGS_SILENT) {
+      const bool silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0;
+      if (filter.framer) {
+        filter.framer->push(at, silent ? nullptr : reinterpret_cast<const float*>(data), frames, filter.put);
+      } else if (silent) {
         zeros.assign(size_t(frames) * 2, 0.0f);
         mixer.push(src.slot, at, zeros.data(), frames);
       } else {
@@ -415,6 +436,12 @@ void AudioCapture::Impl::run(Source& src) {
     ComPtr<IAudioClient> client;
     ComPtr<IAudioCaptureClient> capture;
     HRESULT hr = packet ? open(src, packet, client, capture) : HRESULT_FROM_WIN32(GetLastError());
+    // After the microphone started and before wait_open() goes on: what it hears meanwhile waits in its 1 s buffer.
+    Denoiser clean;
+    if (SUCCEEDED(hr) && src.kind == AudioSource::Mic && denoise) {
+      clean = load_mic_denoiser();
+      if (!clean) log_failure(L"sound: no noise filter, the microphone is recorded as it is");
+    }
     src.hr = hr;
     const bool kept = src.leave_opening(Impl::Source::State::Ready);  // false: given up on, so never pump
     SetEvent(src.settled);
@@ -425,7 +452,7 @@ void AudioCapture::Impl::run(Source& src) {
       if (src.fell_back) warnings |= MicFallback;  // only once the default actually runs
       SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
       // e.g. the device was unplugged; a program that quit is no failure, nor a game whose sound set_program took
-      if (FAILED(pump(src, packet, capture.Get())) && !src.swap && !(src.kind == AudioSource::App && !process_alive(src.pid)))
+      if (FAILED(pump(src, packet, capture.Get(), std::move(clean))) && !src.swap && !(src.kind == AudioSource::App && !process_alive(src.pid)))
         warnings |= AudioFailed;
     }
     if (client) client->Stop();
@@ -449,6 +476,7 @@ void AudioCapture::open(const Settings& settings, const CaptureTarget& target, i
   s.qpc_start = qpc_start;
   s.start_100ns = qpc_to_100ns(qpc_start, s.qpc_freq);
   s.mic_device = settings.mic_device;
+  s.denoise = settings.noise_suppression;
 
   auto add = [&s](AudioSource kind, int slot, uint32_t pid) {
     auto src = std::make_shared<Impl::Source>();

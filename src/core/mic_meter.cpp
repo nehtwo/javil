@@ -55,4 +55,18 @@ std::wstring_view mic_test_message(MicTestState s) {
   }
 }
 
+bool listen_busy(ListenState s) { return s != ListenState::Off && s != ListenState::NoFilter; }
+
+std::wstring listen_status(ListenState s, int ms_left) {
+  switch (s) {
+    case ListenState::Opening: return L"OPENING";
+    case ListenState::Speak: return L"SPEAK: " + std::to_wstring(std::clamp((ms_left + 999) / 1000, 1, kListenMs / 1000));
+    case ListenState::Working: return L"WORKING";
+    case ListenState::Before: return L"BEFORE";
+    case ListenState::After: return L"AFTER";
+    case ListenState::NoFilter: return L"NO FILTER";
+    default: return L"";
+  }
+}
+
 }  // namespace javil

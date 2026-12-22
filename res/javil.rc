@@ -3,3 +3,5 @@
 IDR_FONT_REGULAR RCDATA "fonts/IBMPlexMono-Regular.ttf"
 IDR_FONT_BOLD RCDATA "fonts/IBMPlexMono-Bold.ttf"
 IDR_BACKDROP RCDATA "backdrop.bin"
+IDR_RNNOISE RCDATA "rnnoise.bin"
+IDR_DPDFNET RCDATA "dpdfnet.onnx"

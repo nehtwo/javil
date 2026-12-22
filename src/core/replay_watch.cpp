@@ -112,6 +112,7 @@ bool replay_settings_differ(const Settings& a, const Settings& b) {
   return a.replay_minutes != b.replay_minutes || a.replay_mic != b.replay_mic || a.replay_mode != b.replay_mode || a.fps != b.fps ||
          a.bitrate_mbps != b.bitrate_mbps || a.resolution != b.resolution || a.mic_device != b.mic_device ||
          a.save_dir != b.save_dir || a.separate_tracks != b.separate_tracks || a.replay_camera != b.replay_camera ||
+         (a.replay_mic && a.noise_suppression != b.noise_suppression) ||
          (a.replay_camera && replay_camera_differs(a, b));
 }
 

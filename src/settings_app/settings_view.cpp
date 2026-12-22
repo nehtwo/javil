@@ -112,7 +112,8 @@ std::vector<Placed> content_widgets(const SettingsView& v, const ViewMetrics& m)
   check(kCtlDrawing, l.drawing, L"DRAWING WHILE RECORDING", v.s.drawing);
   check(kCtlMic, l.mic, L"MICROPHONE", v.s.mic);
   Button& test = add<Button>(out, {kCtlMicTest, 0}, m.content(l.mic_test));
-  test.label = v.mic_test == MicTestState::Opening || v.mic_test == MicTestState::Running ? L"STOP" : L"TEST";
+  const bool testing = v.mic_test == MicTestState::Opening || v.mic_test == MicTestState::Running;
+  test.label = testing && !listen_busy(v.listen) ? L"STOP" : L"TEST";  // LISTEN moves the bar too, with its own STOP
   test.focus = v.focus == kCtlMicTest;
   auto drop = [&](int ctl, RectI rect, std::wstring label, PopupKind kind) {
     Button& b = add<Button>(out, {ctl, 0}, m.content(rect));
@@ -121,6 +122,10 @@ std::vector<Placed> content_widgets(const SettingsView& v, const ViewMetrics& m)
     b.pressed = v.popup == kind;
   };
   drop(kCtlMicDevice, l.mic_device, field_label(mic_choice_label(v), kMicDeviceChars), PopupKind::MicDevice);
+  check(kCtlNoise, l.noise, L"NOISE SUPPRESSION", v.s.noise_suppression);
+  Button& listen = add<Button>(out, {kCtlListen, 0}, m.content(l.listen));
+  listen.label = listen_busy(v.listen) ? L"STOP" : L"LISTEN";
+  listen.focus = v.focus == kCtlListen;
   check(kCtlAppSound, l.app_sound, L"APPLICATION SOUND", v.s.app_sound);
   Button& picker = add<Button>(out, {kCtlPicker, 0}, m.content(l.picker));
   picker.label = app_choices_label(v.s.app_exes, kPickerLabelChars);
@@ -289,6 +294,17 @@ void paint_mic_meter(Gfx& g, const SettingsView& v, const ViewMetrics& m, const 
     const int x = r.l + i * (seg + gap);
     g.fill({x, r.t, x + seg, r.b}, i < lit ? meter_colour((float(i) + 0.5f) / float(n)) : pal.dither);
   }
+}
+
+// What LISTEN is doing, next to its button.
+void paint_listen_status(Gfx& g, const SettingsView& v, const ViewMetrics& m, const Palette& pal) {
+  const std::wstring text = listen_status(v.listen, v.listen_left);
+  if (text.empty()) return;
+  const int pad = m.S(2);
+  const TextStyle st{12.0f * m.scale, true, TextStyle::Left};
+  const RectI row = m.content(v.layout.listen_status);
+  g.fill({row.l - pad, row.t, std::min(row.r, row.l + g.measure(text, st).w) + pad, row.b}, pal.base);
+  g.text(text, row, pal.highlight, st);
 }
 
 // A dithered stand-in for the screen or the image: base with every other one-design-px cell in the dither colour.
@@ -466,6 +482,8 @@ RectI focus_rect(const SettingsView& v, int ctl) {
     case kCtlMic: return l.mic;
     case kCtlMicTest: return l.mic_test;
     case kCtlMicDevice: return l.mic_device;
+    case kCtlNoise: return l.noise;
+    case kCtlListen: return l.listen;
     case kCtlAppSound: return l.app_sound;
     case kCtlPicker: return l.picker;
     case kCtlSysSound: return l.sys_sound;
@@ -630,6 +648,7 @@ void paint_settings(Gfx& g, const SettingsView& v, const ViewMetrics& m) {
     }
   }
   if (open(kCardAudio)) paint_mic_meter(g, v, m, pal);
+  if (open(kCardAudio)) paint_listen_status(g, v, m, pal);
   if (v.advanced) g.text(L"ENCODER", m.content(l.encoder_label), pal.highlight, body);
   if (v.saved_visible) {
     const RectI t = m.content(l.saved);

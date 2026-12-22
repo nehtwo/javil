@@ -475,6 +475,20 @@ TEST(settings_replay_camera_and_skip_intro_default_off) {
   DeleteFileW(tmp.c_str());
 }
 
+TEST(settings_noise_suppression_round_trip) {
+  auto tmp = javil_test::tmp_path(L"noise_suppression_rt.ini");
+  DeleteFileW(tmp.c_str());
+  Settings s = load_settings(tmp);
+  CHECK(!s.noise_suppression);
+  s.noise_suppression = true;
+  CHECK(save_settings(tmp, s));
+  CHECK(load_settings(tmp).noise_suppression);
+  s.noise_suppression = false;
+  CHECK(save_settings(tmp, s));
+  CHECK(!load_settings(tmp).noise_suppression);
+  DeleteFileW(tmp.c_str());
+}
+
 TEST(settings_separate_tracks_round_trip) {
   auto tmp = javil_test::tmp_path(L"separate_tracks_rt.ini");
   DeleteFileW(tmp.c_str());

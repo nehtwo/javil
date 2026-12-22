@@ -14,7 +14,9 @@ Idle cost: no CPU time, about 1.5 MB of private bytes. Recording cost: measured 
 
 Latest version: [1.11.0](https://github.com/nehtwo/javil/releases/tag/v1.11.0)
 
-javil is one portable `.exe` of about 1.5 MB. It has no installer, no runtime to install, no network access and no
+NOISE SUPPRESSION is in the source but not in 1.11.0, whose `javil.exe` is 2.1 MB. It comes with the next version.
+
+javil is one portable `.exe` of about 14 MB. It has no installer, no runtime to install, no network access and no
 telemetry. It draws its own interface in the QRush style: three flat colours per theme, dithering, IBM Plex Mono,
 square corners.
 
@@ -64,7 +66,7 @@ Windows 11's Snipping Tool also records the screen and takes screenshots. How th
 
 | | javil | Snipping Tool (Windows 11) |
 |---|---|---|
-| Size and install | One portable 1.5 MB `.exe` | Built into Windows (a Store app) |
+| Size and install | One portable 14 MB `.exe` | Built into Windows (a Store app) |
 | Trust and support | Unsigned (SmartScreen warns), tested only on NVIDIA graphics | Built into Windows, signed, maintained by Microsoft |
 
 Snipping Tool details as of December 2026, from Microsoft's
@@ -364,6 +366,15 @@ the next control.
   **TEST** listens to the chosen microphone for 15 seconds (or until STOP) and shows its level on a bar that goes
   from green through yellow to red as it gets louder. If Windows has no microphone or its privacy settings block
   microphone access, the bar says so.
+  **NOISE SUPPRESSION** (off by default) cleans the microphone in recordings and in instant replay, on your PC, with
+  DPDFNet, which runs on the machine learning engine that is part of Windows. It takes out fans, hum, hiss and key
+  clicks, but not other people's voices, and it can slightly dull a voice that is already clean. A PC whose Windows
+  can't run it, or whose processor is too slow, uses RNNoise instead: far lighter, but weaker at key clicks and other
+  sudden noise (`javil.log` then says so). The recorded voice is mono, and only the cleaned version is kept, on its own
+  track too with SEPARATE TRACKS. Other programs, such as Discord, still hear the microphone as it is. Changing it
+  restarts a running replay that records the microphone, which empties its buffer. **LISTEN** records you for 5 seconds,
+  then plays it back twice: BEFORE, as the microphone gave it, and AFTER, cleaned (WORKING, in between, takes a second
+  or so). The sample stays in memory and is never saved.
 - **Camera:** **WEBCAM** (off by default) draws your webcam into recordings. The drop-down next to it picks a camera by
   name; until you pick one, javil uses the first camera it finds. **RESOLUTION** lists the sizes that camera offers
   (1280 x 720 by default). **TEST** shows the camera for 15 seconds, cropped as it will be recorded, with its size and
@@ -469,7 +480,8 @@ Measured on one Windows 11 desktop with an NVIDIA graphics card, a 1440p monitor
 
 | | Measured |
 |---|---|
-| Executable size | 1.52 MB (1,591,808 bytes) |
+| Executable size | 13.6 MB (14,298,112 bytes), 11.3 MB of it the noise filters' data |
+| NOISE SUPPRESSION, while the microphone is recorded | about 20 % of one CPU core and 50 MB of private bytes |
 | Idle: CPU time used over 60 s | none (the total does not change) |
 | Idle: private bytes | about 1.5 MB (1.47 to 1.54 MB) |
 | Idle: threads | 1 (Windows briefly adds up to 3 or 4 after start-up) |
@@ -535,4 +547,5 @@ javil is released under the MIT License. See `LICENSE`.
 javil embeds IBM Plex Mono (regular and bold) under the SIL Open Font License 1.1. See `THIRD_PARTY_NOTICES.md` and
 `res/fonts/IBMPlexMono-LICENSE.txt`. The Settings background art comes from Pixabay under the Pixabay Content
 License. The Javil wordmark and the intro's "Onward" are set in Jacquard 24 (SIL Open Font License 1.1), and the
-intro's quotes are from the Douay-Rheims Bible (public domain). See `THIRD_PARTY_NOTICES.md`.
+intro's quotes are from the Douay-Rheims Bible (public domain). NOISE SUPPRESSION uses
+DPDFNet (Apache License 2.0) and RNNoise (BSD 3-Clause). See `THIRD_PARTY_NOTICES.md`.

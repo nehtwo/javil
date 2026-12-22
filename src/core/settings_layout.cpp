@@ -38,6 +38,7 @@ void clear_recording(SettingsLayout& l) {
 }
 void clear_audio(SettingsLayout& l) {
   l.mic = l.app_sound = l.picker = l.sys_sound = l.separate = l.mic_device = l.mic_test = l.mic_meter = {};
+  l.noise = l.listen = l.listen_status = {};
 }
 void clear_camera(SettingsLayout& l) {
   l.camera = l.camera_device = l.camera_res_label = l.camera_res = l.camera_test = {};
@@ -114,17 +115,20 @@ SettingsLayout settings_layout(const std::vector<int>& fps_values, size_t picker
   if (!open(kCardRecording)) clear_recording(l);
 
   // AUDIO.
-  y = card(l.cards[1], L"AUDIO", l.cards[0].frame.b, 6 * kRow, open(kCardAudio));
+  y = card(l.cards[1], L"AUDIO", l.cards[0].frame.b, 7 * kRow, open(kCardAudio));
   // Checkboxes start 4 px left of the content edge so their text (after the widget's 4 px inset) lines up with the
   // row labels; the picker's "[" lines up with the checkbox label text.
   l.mic = at(kCheckL, y, mark_w(10));                // MICROPHONE
   l.mic_test = at(l.mic.r + 12, y, mark_w(4));        // "[ TEST ]"
   l.mic_meter = {l.mic_test.r + 12, y + 4, kContentR, y + kRow - 4};
   l.mic_device = {kCheckL + 34, y + kRow, kContentR, y + 2 * kRow};
-  l.app_sound = at(kCheckL, y + 2 * kRow, mark_w(17));   // APPLICATION SOUND
-  l.picker = at(kCheckL + 34, y + 3 * kRow, body_text_w(picker_label_chars + 4) + 8);
-  l.sys_sound = at(kCheckL, y + 4 * kRow, mark_w(17));  // ALL SYSTEM SOUNDS
-  l.separate = at(kCheckL, y + 5 * kRow, mark_w(15));  // SEPARATE TRACKS
+  l.noise = at(kCheckL, y + 2 * kRow, mark_w(17));       // NOISE SUPPRESSION
+  l.listen = at(l.noise.r + 12, y + 2 * kRow, mark_w(6));  // "[ LISTEN ]"
+  l.listen_status = {l.listen.r + 12, y + 2 * kRow, kContentR, y + 3 * kRow};
+  l.app_sound = at(kCheckL, y + 3 * kRow, mark_w(17));   // APPLICATION SOUND
+  l.picker = at(kCheckL + 34, y + 4 * kRow, body_text_w(picker_label_chars + 4) + 8);
+  l.sys_sound = at(kCheckL, y + 5 * kRow, mark_w(17));  // ALL SYSTEM SOUNDS
+  l.separate = at(kCheckL, y + 6 * kRow, mark_w(15));  // SEPARATE TRACKS
 
   if (!open(kCardAudio)) clear_audio(l);
 
@@ -255,7 +259,7 @@ std::vector<RectI> settings_controls(const SettingsLayout& l) {
   v.insert(v.end(), l.fps.begin(), l.fps.end());
   v.push_back(l.bitrate);
   v.push_back(l.drawing);
-  for (RectI r : {l.mic, l.mic_test, l.mic_device, l.app_sound, l.picker, l.sys_sound, l.separate}) v.push_back(r);
+  for (RectI r : {l.mic, l.mic_test, l.mic_device, l.noise, l.listen, l.app_sound, l.picker, l.sys_sound, l.separate}) v.push_back(r);
   for (RectI r : {l.replay, l.replay_mic, l.replay_camera, l.replay_add, l.replay_refresh, l.replay_step_minus,
                   l.replay_step_plus, l.replay_list_body})
     v.push_back(r);

@@ -56,6 +56,24 @@ TEST(mic_test_states_from_errors) {
   CHECK(mic_test_message(MicTestState::Off).empty());
 }
 
+TEST(listen_says_what_it_is_doing) {
+  CHECK(listen_status(ListenState::Off, 0).empty());
+  CHECK(listen_status(ListenState::Opening, 0) == L"OPENING");
+  CHECK(listen_status(ListenState::Speak, kListenMs) == L"SPEAK: 5");
+  CHECK(listen_status(ListenState::Speak, 4000) == L"SPEAK: 4");
+  CHECK(listen_status(ListenState::Speak, 3999) == L"SPEAK: 4");
+  CHECK(listen_status(ListenState::Speak, 0) == L"SPEAK: 1");
+  CHECK(listen_status(ListenState::Working, 0) == L"WORKING");
+  CHECK(listen_status(ListenState::Before, 0) == L"BEFORE");
+  CHECK(listen_status(ListenState::After, 0) == L"AFTER");
+  CHECK(listen_status(ListenState::NoFilter, 0) == L"NO FILTER");
+  CHECK(!listen_busy(ListenState::Off) && !listen_busy(ListenState::NoFilter));
+  const SettingsLayout l = settings_layout({24, 30, 60, 120}, kPickerLabelChars);
+  for (ListenState s : {ListenState::Opening, ListenState::Speak, ListenState::Working, ListenState::Before, ListenState::After, ListenState::NoFilter})
+    CHECK(small_text_w(listen_status(s, kListenMs).size()) <= l.listen_status.w());
+  for (ListenState s : {ListenState::Opening, ListenState::Speak, ListenState::Working, ListenState::Before, ListenState::After}) CHECK(listen_busy(s));
+}
+
 TEST(settings_layout_mic_test_row) {
   const SettingsLayout l = settings_layout({24, 30, 60, 120}, kPickerLabelChars);
   CHECK(l.mic_test.t == l.mic.t && l.mic_test.b == l.mic.b);

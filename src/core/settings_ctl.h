@@ -20,6 +20,8 @@ enum SettingsCtl : int {
   kCtlMic,
   kCtlMicTest,
   kCtlMicDevice,
+  kCtlNoise,
+  kCtlListen,
   kCtlAppSound,
   kCtlPicker,
   kCtlSysSound,

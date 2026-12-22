@@ -7,15 +7,22 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <fstream>
+#include <future>
 #include <iterator>
+#include <memory>
 #include <optional>
+#include <utility>
 
+#include "core/audio_mix.h"
 #include "core/camera_logic.h"
 #include "core/card_fold.h"
 #include "core/format.h"
 #include "core/ipc.h"
+#include "core/mic_denoise.h"
 #include "core/replay_logic.h"
 #include "core/replay_watch.h"
 #include "core/resolution.h"
@@ -25,6 +32,7 @@
 #include "core/widgets_logic.h"
 #include "media/audio_devices.h"
 #include "media/camera.h"
+#include "media/mic_model.h"
 #include "settings_app/intro_window.h"
 #include "settings_app/mic_test.h"
 #include "settings_app/settings_view.h"
@@ -40,7 +48,7 @@ namespace {
 
 constexpr UINT_PTR kBlinkTimer = 1;  // 500 ms repaint while a key box listens (animations on only)
 constexpr UINT_PTR kSavedTimer = 2;  // one-shot: hides [ SAVED ] after 1.5 s
-constexpr UINT_PTR kMeterTimer = 3;  // 33 ms while the microphone test runs: moves its level bar
+constexpr UINT_PTR kMeterTimer = 3;  // 33 ms while the microphone test or LISTEN runs
 constexpr UINT_PTR kCameraTimer = 4;  // 33 ms while TEST or the POSITION popup is open: takes the newest frame
 constexpr UINT_PTR kStepTimer = 5;   // one-shot: saves the replay length 500 ms after its last change
 constexpr int kScrollStep = 20;      // design px per wheel line
@@ -50,6 +58,10 @@ constexpr UINT kMsgListenKey = WM_APP + 20;
 constexpr UINT kMsgMicTest = WM_APP + 21;
 // From the camera: wParam the HRESULT of opening (or of a later failure), lParam the start's number.
 constexpr UINT kMsgCamera = WM_APP + 22;
+
+struct ListenSounds {  // two .wav files; empty without a filter
+  std::vector<uint8_t> before, after;
+};
 
 struct App {
   HWND hwnd = nullptr;
@@ -69,6 +81,11 @@ struct App {
   MicTest mic;
   LPARAM mic_tag = 0;      // the running test's number; messages from an earlier one are ignored
   ULONGLONG mic_start = 0, mic_tick = 0;  // GetTickCount64 when it started, and at the last bar update
+  std::future<ListenSounds> listen_job;  // LISTEN: filtering the sample, on a thread of its own
+  std::shared_ptr<std::atomic<bool>> listen_cancel;  // set: listen_job hurries to its end
+  std::vector<uint8_t> listen_after;  // the filtered sample, until its turn to play
+  ULONGLONG listen_from = 0;          // GetTickCount64 when LISTEN's current step began
+  ULONGLONG listen_ms = 0;            // how long a playback step lasts
   Camera cam;              // runs only while TEST or the POSITION popup is open
   LPARAM cam_tag = 0;      // the current start's number; messages from an earlier one are ignored
   ULONGLONG cam_start = 0;  // GetTickCount64 at the start, for TEST's time limit
@@ -468,6 +485,7 @@ void pick_encoder(App& a, int row) {
 
 void stop_mic_test(App& a, MicTestState shown);
 void toggle_mic_test(App& a);
+void stop_listen(App& a);
 
 // DEFAULT MICROPHONE stores an empty id. A test running restarts on the new microphone.
 void pick_mic(App& a, int row) {
@@ -481,6 +499,7 @@ void pick_mic(App& a, int row) {
   if (id == a.v.s.mic_device) return;
   a.v.s.mic_device = id;
   commit(a);
+  stop_listen(a);
   if (a.v.mic_test == MicTestState::Opening || a.v.mic_test == MicTestState::Running) {
     stop_mic_test(a, MicTestState::Off);
     toggle_mic_test(a);
@@ -703,18 +722,24 @@ void stop_mic_test(App& a, MicTestState shown) {
   redraw(a);
 }
 
+// Opens the chosen microphone with the level bar on it, keeping the first `keep_frames` frames.
+void open_mic(App& a, size_t keep_frames) {
+  a.v.mic_test = MicTestState::Opening;
+  a.v.mic_level = 0;
+  a.mic_start = a.mic_tick = GetTickCount64();
+  a.mic.start(a.hwnd, kMsgMicTest, ++a.mic_tag, a.v.s.mic_device, keep_frames);
+  SetTimer(a.hwnd, kMeterTimer, 33, nullptr);
+  redraw(a);
+}
+
 // TEST starts the microphone test; while it opens or runs the same button (STOP) ends it.
 void toggle_mic_test(App& a) {
+  stop_listen(a);
   if (a.v.mic_test == MicTestState::Opening || a.v.mic_test == MicTestState::Running) {
     stop_mic_test(a, MicTestState::Off);
     return;
   }
-  a.v.mic_test = MicTestState::Opening;
-  a.v.mic_level = 0;
-  a.mic_start = a.mic_tick = GetTickCount64();
-  a.mic.start(a.hwnd, kMsgMicTest, ++a.mic_tag, a.v.s.mic_device);
-  SetTimer(a.hwnd, kMeterTimer, 33, nullptr);
-  redraw(a);
+  open_mic(a, 0);
 }
 
 void on_mic_message(App& a, HRESULT hr, LPARAM tag) {
@@ -722,15 +747,139 @@ void on_mic_message(App& a, HRESULT hr, LPARAM tag) {
   const MicTestState s = mic_test_state(int32_t(hr));
   if (s == MicTestState::Running) {
     a.v.mic_test = s;
+    if (a.v.listen == ListenState::Opening) {
+      a.v.listen = ListenState::Speak;
+      a.v.listen_left = kListenMs;
+      a.listen_from = GetTickCount64();
+    }
     redraw(a);
   } else {
+    a.v.listen = ListenState::Off;
     stop_mic_test(a, s);
   }
 }
 
+// The sample as it was and filtered, on a thread of its own: loading the filter and running it takes about a second.
+ListenSounds filter_sample(std::vector<float> sample, const std::atomic<bool>& cancel) {
+  auto wav = [](std::vector<float>& sound) {
+    std::vector<int16_t> pcm(sound.size());
+    std::transform(sound.begin(), sound.end(), pcm.begin(), pcm16);
+    std::fill(sound.begin(), sound.end(), 0.0f);
+    std::vector<uint8_t> out = make_wav(pcm, kMixRate);
+    std::fill(pcm.begin(), pcm.end(), int16_t(0));
+    return out;
+  };
+  ListenSounds sounds;
+  const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  if (const Denoiser filter = load_mic_denoiser()) {
+    const Denoiser stoppable{[&](float* out, const float* in) {
+                               if (!cancel) filter.block(out, in);
+                             },
+                             filter.delay};
+    std::vector<float> clean = denoise_all(stoppable, sample);
+    sounds.after = wav(clean);
+    sounds.before = wav(sample);
+  }
+  std::fill(sample.begin(), sample.end(), 0.0f);
+  if (SUCCEEDED(co)) CoUninitialize();
+  return sounds;
+}
+
+void drop_listen_job(App& a) {
+  if (!a.listen_job.valid()) return;
+  *a.listen_cancel = true;
+  ListenSounds sounds = a.listen_job.get();  // at most the time the filter takes to load
+  for (std::vector<uint8_t>* s : {&sounds.before, &sounds.after}) std::fill(s->begin(), s->end(), uint8_t(0));
+}
+
+// Ends LISTEN wherever it is; the sample is gone afterwards.
+void stop_listen(App& a) {
+  const ListenState was = a.v.listen;
+  if (was == ListenState::Off) return;
+  a.v.listen = ListenState::Off;
+  a.v.listen_left = 0;
+  drop_listen_job(a);
+  std::fill(a.listen_after.begin(), a.listen_after.end(), uint8_t(0));
+  a.listen_after.clear();
+  if (was == ListenState::Before || was == ListenState::After) stop_wav();
+  if (listen_busy(was)) stop_mic_test(a, MicTestState::Off);  // the timer too
+  redraw(a);
+}
+
+// LISTEN records the microphone the way TEST opens it, then plays the sample as it was and filtered.
+void toggle_listen(App& a) {
+  if (listen_busy(a.v.listen)) return stop_listen(a);
+  if (a.v.mic_test != MicTestState::Off) stop_mic_test(a, MicTestState::Off);
+  open_mic(a, size_t(kListenMs) * kMixRate / 1000);
+  a.v.listen = ListenState::Opening;
+}
+
+void play_step(App& a, ListenState step, std::vector<uint8_t> wav) {
+  constexpr ULONGLONG kPauseMs = 300;
+  a.v.listen = step;
+  a.listen_from = GetTickCount64();
+  a.listen_ms = wav.size() / 4 * 1000 / kMixRate + kPauseMs;  // 4 bytes a frame
+  play_wav_async(std::move(wav));
+  redraw(a);
+}
+
+// The sample is complete: the microphone closes before anything plays, so it never hears the playback.
+void filter_heard(App& a) {
+  std::vector<float> sample = a.mic.take_sample();
+  stop_mic_test(a, MicTestState::Off);
+  a.v.listen_left = 0;
+  a.v.listen = sample.empty() ? ListenState::Off : ListenState::Working;
+  redraw(a);
+  if (sample.empty()) return;
+  a.listen_cancel = std::make_shared<std::atomic<bool>>(false);
+  a.listen_job = std::async(std::launch::async, [sample = std::move(sample), cancel = a.listen_cancel]() mutable {
+    return filter_sample(std::move(sample), *cancel);
+  });
+  SetTimer(a.hwnd, kMeterTimer, 33, nullptr);
+}
+
+void play_heard(App& a) {
+  ListenSounds sounds = a.listen_job.get();
+  if (sounds.before.empty()) {
+    KillTimer(a.hwnd, kMeterTimer);
+    a.v.listen = ListenState::NoFilter;
+    return redraw(a);
+  }
+  a.listen_after = std::move(sounds.after);
+  play_step(a, ListenState::Before, std::move(sounds.before));
+}
+
+// One tick of LISTEN. True when there is no level bar to move.
+bool listen_tick(App& a, ULONGLONG now) {
+  const ULONGLONG gone = now - a.listen_from;
+  if (a.v.listen == ListenState::Speak) {
+    if (gone >= ULONGLONG(kListenMs)) {
+      filter_heard(a);
+      return true;
+    }
+    const std::wstring shown = listen_status(a.v.listen, a.v.listen_left);
+    a.v.listen_left = kListenMs - int(gone);
+    if (listen_status(a.v.listen, a.v.listen_left) != shown) redraw(a);
+    return false;
+  }
+  if (a.v.listen == ListenState::Working) {
+    if (a.listen_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) play_heard(a);
+    return true;
+  }
+  if (a.v.listen != ListenState::Before && a.v.listen != ListenState::After) return false;
+  if (gone < a.listen_ms) return true;
+  if (a.v.listen == ListenState::Before)
+    play_step(a, ListenState::After, std::exchange(a.listen_after, {}));
+  else
+    stop_listen(a);
+  return true;
+}
+
 void meter_tick(App& a) {
   const ULONGLONG now = GetTickCount64();
+  if (listen_tick(a, now)) return;
   if (now - a.mic_start >= ULONGLONG(kMicTestSeconds) * 1000) {
+    if (listen_busy(a.v.listen)) return stop_listen(a);  // the microphone never opened
     stop_mic_test(a, MicTestState::Off);
     return;
   }
@@ -765,6 +914,7 @@ void toggle_card(App& a, int card) {
   const bool folding = (a.v.open & card_bit(card)) != 0;
   if (folding) {
     close_popup(a);
+    if (card == kCardAudio) stop_listen(a);
     if (card == kCardAudio && (a.v.mic_test == MicTestState::Opening || a.v.mic_test == MicTestState::Running))
       stop_mic_test(a, MicTestState::Off);
     if (card == kCardKeybinds) {
@@ -856,6 +1006,8 @@ void activate(App& a, CtlRef t, int x) {
     case kCtlReplayRemove: remove_game(a, t.sub); return;
     case kCtlMic: s.mic = !s.mic; break;
     case kCtlMicTest: toggle_mic_test(a); return;
+    case kCtlNoise: s.noise_suppression = !s.noise_suppression; break;
+    case kCtlListen: toggle_listen(a); return;
     case kCtlMicDevice: open_list(a, PopupKind::MicDevice); return;
     case kCtlCamera: s.camera = !s.camera; break;
     case kCtlCameraDevice: open_list(a, PopupKind::Camera); return;
@@ -1273,6 +1425,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       KillTimer(hwnd, kStepTimer);
       stop_listening(a);
       a.mic.stop();
+      if (listen_busy(a.v.listen)) stop_wav();
+      drop_listen_job(a);
       a.cam.stop();
       KillTimer(hwnd, kMeterTimer);
       KillTimer(hwnd, kCameraTimer);

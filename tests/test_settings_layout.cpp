@@ -140,9 +140,19 @@ TEST(settings_layout_mic_device_row) {
   CHECK_EQ(l.mic_device.t, l.mic.b);
   CHECK_EQ(l.mic_device.l, l.mic.l + 34);
   CHECK_EQ(l.mic_device.r, 420);
-  CHECK_EQ(l.app_sound.t, l.mic_device.b);
+  CHECK_EQ(l.noise.t, l.mic_device.b);
   CHECK(inside(grow(l.mic_device, kFocusMargin), inner(l.cards[1].frame)));
   CHECK(l.mic_device.w() >= body_text_w(kMicDeviceChars + 4) + 8);
+}
+
+TEST(settings_layout_noise_row) {
+  const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
+  CHECK_EQ(l.noise.l, l.mic.l);
+  CHECK_EQ(l.app_sound.t, l.noise.b);
+  CHECK(l.listen.t == l.noise.t && l.listen.b == l.noise.b && l.listen.l >= l.noise.r + 8);
+  CHECK(l.listen_status.t == l.noise.t && l.listen_status.b == l.noise.b && l.listen_status.l >= l.listen.r + 8);
+  CHECK_EQ(l.listen_status.r, 420);
+  CHECK(inside(grow(l.listen, kFocusMargin), inner(l.cards[1].frame)));
 }
 
 TEST(settings_layout_camera_card) {
@@ -246,7 +256,7 @@ TEST(settings_layout_drawing_tick_box) {
 
 TEST(settings_layout_all_inside_for_the_new_height) {
   const SettingsLayout l = settings_layout(kAllFps, kPickerLabelChars);
-  CHECK_EQ(kSettingsH, 1402);
+  CHECK_EQ(kSettingsH, 1422);
   const RectI win{kSettingsBorder, kSettingsTitleBottom, kSettingsW - kSettingsBorder, kSettingsH - kSettingsBorder};
   for (RectI r : settings_controls(l)) CHECK(inside(grow(r, kFocusMargin), win));
   CHECK(inside(l.cards[6].frame, win));
@@ -445,6 +455,7 @@ TEST(settings_layout_folded_cards_have_empty_rects) {
   CHECK(r.fps.empty());
   CHECK(all_empty({r.res_label, r.fps_label, r.bitrate_label, r.bitrate, r.bitrate_info, r.drawing, r.res[0], r.res[8]}));
   const SettingsLayout a = settings_layout(kAllFps, kPickerLabelChars, all_but(kCardAudio));
+  CHECK(all_empty({a.noise, a.listen, a.listen_status}));
   CHECK(all_empty({a.mic, a.mic_test, a.mic_meter, a.mic_device, a.app_sound, a.picker, a.sys_sound, a.separate}));
   const SettingsLayout c = settings_layout(kAllFps, kPickerLabelChars, all_but(kCardCamera));
   CHECK(all_empty({c.camera, c.camera_device, c.camera_res, c.camera_test, c.camera_pos, c.camera_on_screen,

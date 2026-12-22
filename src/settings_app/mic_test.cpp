@@ -5,7 +5,10 @@
 #include <mmreg.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <atomic>
+#include <mutex>
+#include <utility>
 
 #include "core/mic_meter.h"
 #include "media/audio_devices.h"
@@ -22,6 +25,9 @@ struct MicTest::Impl {
   UINT msg = 0;
   LPARAM tag = 0;
   std::wstring device_id;
+  std::mutex sample_mu;  // guards the next two
+  size_t keep_frames = 0;
+  std::vector<float> sample;  // at most keep_frames stereo frames, in memory only
 
   ~Impl() {
     if (stop_event) CloseHandle(stop_event);
@@ -33,6 +39,14 @@ struct MicTest::Impl {
     float cur = peak.load();
     while (p > cur && !peak.compare_exchange_weak(cur, p)) {
     }
+  }
+  void keep_sample(const float* stereo, size_t frames) {  // null: silence
+    std::lock_guard lock(sample_mu);
+    const size_t n = std::min(frames, keep_frames - std::min(keep_frames, sample.size() / 2)) * 2;
+    if (stereo)
+      sample.insert(sample.end(), stereo, stereo + n);
+    else
+      sample.insert(sample.end(), n, 0.0f);
   }
   HRESULT open(HANDLE packet, ComPtr<IAudioClient>& client, ComPtr<IAudioCaptureClient>& capture);
   void run();
@@ -84,7 +98,9 @@ void MicTest::Impl::run() {
           post(hr);  // e.g. the microphone was unplugged
           break;
         }
-        if (!(bf & AUDCLNT_BUFFERFLAGS_SILENT)) keep_peak(peak_of(reinterpret_cast<const float*>(data), size_t(frames) * 2));
+        const float* heard = bf & AUDCLNT_BUFFERFLAGS_SILENT ? nullptr : reinterpret_cast<const float*>(data);
+        if (heard) keep_peak(peak_of(heard, size_t(frames) * 2));
+        keep_sample(heard, frames);
         capture->ReleaseBuffer(frames);
       }
     }
@@ -98,13 +114,14 @@ MicTest::MicTest() = default;
 
 MicTest::~MicTest() { stop(); }
 
-void MicTest::start(HWND hwnd, UINT msg, LPARAM tag, const std::wstring& device_id) {
+void MicTest::start(HWND hwnd, UINT msg, LPARAM tag, const std::wstring& device_id, size_t keep_frames) {
   stop();
   impl_ = std::make_shared<Impl>();
   impl_->hwnd = hwnd;
   impl_->msg = msg;
   impl_->tag = tag;
   impl_->device_id = device_id;
+  impl_->keep_frames = keep_frames;
   auto* keep = new std::shared_ptr<Impl>(impl_);  // the thread's own reference, released when it ends
   thread_ = CreateThread(
       nullptr, 0,
@@ -131,6 +148,13 @@ void MicTest::stop() {
     thread_ = nullptr;
   }
   impl_.reset();
+}
+
+std::vector<float> MicTest::take_sample() {
+  if (!impl_) return {};
+  std::lock_guard lock(impl_->sample_mu);
+  impl_->keep_frames = 0;
+  return std::exchange(impl_->sample, {});
 }
 
 float MicTest::take_peak() { return impl_ ? impl_->peak.exchange(0.0f) : 0.0f; }

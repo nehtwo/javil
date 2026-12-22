@@ -43,6 +43,12 @@ TEST(ctl_every_stop_belongs_to_a_card_or_is_below_them) {
   CHECK_EQ(fold_card(kCtlMic), -1);
 }
 
+TEST(ctl_noise_and_listen_follow_the_microphone) {
+  const auto stops = settings_focus_stops(kAllCardsOpen, false, false, false, ReplayMode::Games);
+  const auto at = std::find(stops.begin(), stops.end(), int(kCtlMicDevice));
+  CHECK(stops.end() - at > 3 && at[1] == kCtlNoise && at[2] == kCtlListen && at[3] == kCtlAppSound);
+}
+
 TEST(ctl_every_control_has_a_click_target) {
   const SettingsLayout l = layout_for(kAllCardsOpen);
   std::set<int> seen;

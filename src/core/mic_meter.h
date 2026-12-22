@@ -2,6 +2,7 @@
 // The microphone test in Settings: its level bar's maths and colours, and what it says when the mic can't be opened.
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 #include "core/theme.h"
@@ -24,5 +25,13 @@ enum class MicTestState { Off, Opening, Running, NoDevice, Blocked, Failed };
 MicTestState mic_test_state(int32_t hr);
 // What replaces the bar when the mic can't be used; empty otherwise.
 std::wstring_view mic_test_message(MicTestState s);
+
+// LISTEN, next to NOISE SUPPRESSION: records the microphone for kListenMs, then plays it as it was and filtered.
+inline constexpr int kListenMs = 5000;
+enum class ListenState { Off, Opening, Speak, Working, Before, After, NoFilter };
+// The microphone or the playback is in use, so the button reads STOP.
+bool listen_busy(ListenState s);
+// What stands next to the button. `ms_left`: of the recording.
+std::wstring listen_status(ListenState s, int ms_left);
 
 }  // namespace javil
