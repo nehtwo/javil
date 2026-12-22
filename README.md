@@ -9,12 +9,10 @@ screenshots and makes GIFs, and you can draw on both before you save them.
 
 ```
 C:\> JAVIL.EXE
-Idle cost: no CPU time, about 1.5 MB of private bytes. Recording cost: measured below. Editing: not included.
+Idle cost: no CPU time, about 2 MB of private bytes. Recording cost: measured below. Editing: not included.
 ```
 
-Latest version: [1.11.0](https://github.com/nehtwo/javil/releases/tag/v1.11.0)
-
-NOISE SUPPRESSION is in the source but not in 1.11.0, whose `javil.exe` is 2.1 MB. It comes with the next version.
+Latest version: [1.12.0](https://github.com/nehtwo/javil/releases/tag/v1.12.0)
 
 javil is one portable `.exe` of about 14 MB. It has no installer, no runtime to install, no network access and no
 telemetry. It draws its own interface in the QRush style: three flat colours per theme, dithering, IBM Plex Mono,
@@ -483,7 +481,7 @@ Measured on one Windows 11 desktop with an NVIDIA graphics card, a 1440p monitor
 | Executable size | 13.6 MB (14,298,112 bytes), 11.3 MB of it the noise filters' data |
 | NOISE SUPPRESSION, while the microphone is recorded | about 20 % of one CPU core and 50 MB of private bytes |
 | Idle: CPU time used over 60 s | none (the total does not change) |
-| Idle: private bytes | about 1.5 MB (1.47 to 1.54 MB) |
+| Idle: private bytes | about 2 MB (1.8 to 2.3 MB) |
 | Idle: threads | 1 (Windows briefly adds up to 3 or 4 after start-up) |
 | Idle after 3 recordings and 3 Settings sessions | same as above |
 | Recording, full screen 1440p at 60 fps | 1 to 3.6 % of one CPU core in the recorder process |
