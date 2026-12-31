@@ -195,6 +195,30 @@ TEST(replay_watch_delete_parts_leaves_other_files) {
   RemoveDirectoryW(dir.c_str());
 }
 
+TEST(replay_watch_delete_parts_one_folder_down) {
+  const std::wstring dir = javil_test::tmp_path(L"parts-games"), away = javil_test::tmp_path(L"parts-away");
+  const std::wstring part = L"\\javil_2026-12-14_18-05-09 replay.mp4.part";
+  const std::wstring game = dir + L"\\Game", deeper = game + L"\\Deeper", link = dir + L"\\Link";
+  for (const std::wstring& d : {dir, away, game, deeper}) CHECK(CreateDirectoryW(d.c_str(), nullptr));
+  CHECK_EQ(_wsystem((L"mklink /J \"" + link + L"\" \"" + away + L"\" >nul").c_str()), 0);
+  const std::wstring files[] = {game + part, deeper + part, away + part, game + L"\\other.part"};
+  for (const std::wstring& f : files) {
+    const HANDLE h = CreateFileW(f.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    CHECK(h != INVALID_HANDLE_VALUE);
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+  }
+  const auto exists = [](const std::wstring& f) { return GetFileAttributesW(f.c_str()) != INVALID_FILE_ATTRIBUTES; };
+  CHECK(exists(link + part));  // the link works
+  delete_replay_parts(dir);
+  CHECK(!exists(game + part));
+  CHECK(exists(deeper + part));             // two folders down: not a clip folder
+  CHECK(exists(away + part));               // never through a link
+  CHECK(exists(game + L"\\other.part"));    // not a replay's
+  RemoveDirectoryW(link.c_str());           // the link only
+  for (const std::wstring& f : files) DeleteFileW(f.c_str());
+  for (const std::wstring& d : {deeper, game, away, dir}) RemoveDirectoryW(d.c_str());
+}
+
 TEST(replay_watch_camera_settings_matter_only_with_the_replay_camera_on) {
   Settings off = default_settings();
   Settings on = off;

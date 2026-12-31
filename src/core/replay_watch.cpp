@@ -145,14 +145,28 @@ bool is_replay_part_name(std::wstring_view n) {
   return true;
 }
 
-void delete_replay_parts(const std::wstring& dir) {
-  if (dir.empty()) return;
+static void delete_parts_in(const std::wstring& dir) {
   WIN32_FIND_DATAW fd;
   const HANDLE h = FindFirstFileW((dir + L"\\*.part").c_str(), &fd);
   if (h == INVALID_HANDLE_VALUE) return;
   do {
     if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && is_replay_part_name(fd.cFileName))
       DeleteFileW((dir + L"\\" + fd.cFileName).c_str());
+  } while (FindNextFileW(h, &fd));
+  FindClose(h);
+}
+
+void delete_replay_parts(const std::wstring& dir) {
+  if (dir.empty()) return;
+  delete_parts_in(dir);
+  WIN32_FIND_DATAW fd;
+  const HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+  if (h == INVALID_HANDLE_VALUE) return;
+  do {
+    const std::wstring_view name = fd.cFileName;
+    if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+        name != L"." && name != L"..")
+      delete_parts_in(dir + L"\\" + fd.cFileName);
   } while (FindNextFileW(h, &fd));
   FindClose(h);
 }

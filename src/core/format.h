@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace javil {
@@ -72,6 +73,14 @@ SaveDirChoice choose_save_dir(const std::wstring& configured, const std::wstring
 
 std::wstring default_save_dir();       // FOLDERID_Videos + \javil
 bool ensure_dir(const std::wstring&);  // creates nested folders, verifies a temp file can be written
+
+// A game's name as the name of its clip folder: what Windows forbids is removed, at most 64 characters. Empty when
+// nothing usable is left.
+std::wstring game_folder_name(std::wstring_view display_name);
+// The folder a clip goes in: `base\folder`, or `base` when `folder` is empty, cannot be made or written, or would leave
+// no room for a clip's name below MAX_PATH.
+std::wstring clip_dir(const std::wstring& base, const std::wstring& folder,
+                      const std::function<bool(const std::wstring&)>& ensure);
 
 // Standard base64 with padding (the screenshot editor embeds a PNG in a page for Google Lens).
 std::string base64_encode(const std::vector<uint8_t>& in);

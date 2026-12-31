@@ -2,6 +2,7 @@
 
 #include <shlobj.h>
 
+#include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 #include <string_view>
@@ -172,6 +173,42 @@ std::wstring default_save_dir() {
   CoTaskMemFree(videos);
   if (dir.empty()) return L"javil";
   return join_path(dir, L"javil");
+}
+
+namespace {
+constexpr size_t kMaxGameFolder = 64;
+constexpr size_t kClipNameRoom = 48;  // "javil_YYYY-MM-DD_HH-MM-SS replay_<n>.mp4.part"
+
+// Device names Windows keeps for itself, with any extension: CON, PRN, AUX, NUL, COM1-9, LPT1-9.
+bool reserved_name(const std::wstring& stem) {
+  for (const wchar_t* n : {L"CON", L"PRN", L"AUX", L"NUL"})
+    if (_wcsicmp(stem.c_str(), n) == 0) return true;
+  return stem.size() == 4 && stem[3] >= L'1' && stem[3] <= L'9' &&
+         (_wcsnicmp(stem.c_str(), L"COM", 3) == 0 || _wcsnicmp(stem.c_str(), L"LPT", 3) == 0);
+}
+}  // namespace
+
+std::wstring game_folder_name(std::wstring_view display_name) {
+  std::wstring out;
+  for (const wchar_t c : display_name)
+    if (c >= 32 && std::wstring_view(L"<>:\"/\\|?*").find(c) == std::wstring_view::npos) out += c;
+  out.erase(0, out.find_first_not_of(L' '));
+  if (out.size() > kMaxGameFolder) {
+    out.resize(kMaxGameFolder);
+    if (IS_HIGH_SURROGATE(out.back())) out.pop_back();
+  }
+  while (!out.empty() && (out.back() == L' ' || out.back() == L'.')) out.pop_back();  // Windows drops these
+  const size_t dot = std::min(out.find(L'.'), out.size());
+  if (reserved_name(out.substr(0, dot))) out.insert(dot, 1, L'_');
+  return out;
+}
+
+std::wstring clip_dir(const std::wstring& base, const std::wstring& folder,
+                      const std::function<bool(const std::wstring&)>& ensure) {
+  if (folder.empty()) return base;
+  const std::wstring dir = join_path(base, folder);
+  if (dir.size() + 1 + kClipNameRoom >= MAX_PATH || !ensure(dir)) return base;
+  return dir;
 }
 
 bool ensure_dir(const std::wstring& dir) {

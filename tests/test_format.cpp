@@ -103,6 +103,42 @@ TEST(save_dir_nothing_writable) {  // the folder and the default both refuse: Sa
   auto b = choose_save_dir(L"", L"C:\\V\\javil", none);
   CHECK(!b.usable && !b.fell_back);
 }
+TEST(game_folder_name_cleans) {
+  CHECK(game_folder_name(L"Fortnite") == L"Fortnite");
+  CHECK(game_folder_name(L"League of Legends") == L"League of Legends");
+  CHECK(game_folder_name(L"Game: Name?") == L"Game Name");
+  CHECK(game_folder_name(L"Tab\there") == L"Tabhere");
+  CHECK(game_folder_name(L"  Dots.. ") == L"Dots");
+  CHECK(game_folder_name(L"con") == L"con_");
+  CHECK(game_folder_name(L"NUL.txt") == L"NUL_.txt");
+  CHECK(game_folder_name(L"COM7") == L"COM7_");
+  CHECK(game_folder_name(L"Console") == L"Console");
+  CHECK(game_folder_name(L"..\\..").empty());  // never up a folder
+  CHECK(game_folder_name(L"???").empty());
+  CHECK(game_folder_name(L"").empty());
+}
+TEST(game_folder_name_is_cut_at_64) {
+  CHECK_EQ(game_folder_name(std::wstring(300, L'a')).size(), size_t(64));
+  CHECK(game_folder_name(std::wstring(63, L'a') + L". more") == std::wstring(63, L'a'));  // no dot left at the end
+  CHECK(game_folder_name(std::wstring(63, L'a') + L"\xD83D\xDE00") == std::wstring(63, L'a'));  // no half character
+}
+TEST(clip_dir_falls_back) {
+  const auto yes = [](const std::wstring&) { return true; };
+  const auto no = [](const std::wstring&) { return false; };
+  CHECK(clip_dir(L"C:\\v", L"Fortnite", yes) == L"C:\\v\\Fortnite");
+  CHECK(clip_dir(L"C:\\", L"Fortnite", yes) == L"C:\\Fortnite");
+  CHECK(clip_dir(L"C:\\v", L"Fortnite", no) == L"C:\\v");
+  CHECK(clip_dir(L"C:\\v", L"", yes) == L"C:\\v");
+}
+TEST(clip_dir_leaves_room_for_the_clip_name) {
+  bool asked = false;
+  const auto ensure = [&](const std::wstring&) { return asked = true; };
+  // folder + "\\Game\\" + 48 characters may be 259 in all: 205 fits, 206 does not
+  const std::wstring fits = L"C:\\" + std::wstring(202, L'd'), deep = fits + L"d";
+  CHECK(clip_dir(deep, L"Game", ensure) == deep);
+  CHECK(!asked);  // and no folder was made
+  CHECK(clip_dir(fits, L"Game", ensure) == fits + L"\\Game");
+}
 TEST(ensure_dir_creates_nested) {
   std::wstring base = javil_test::tmp_path(L"fmt");
   std::wstring nested = base + L"\\a\\b";

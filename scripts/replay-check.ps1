@@ -10,8 +10,9 @@
 # (otherwise the last frame would repeat to the end and the late frames would match). Prints `pass 1 ok` / `pass 2 ok`
 # (or FAIL lines) and exits 1 on any failure. Pass 1 also starts a second replay on the same process while the first
 # runs: it must give up after 5 s (one replay at a time) without making its buffer.
-# Only the processes it starts are stopped (by pid), nothing is sent to any window, settings.ini is only read, and
-# everything is written under %TEMP%\javil-tests\ and deleted at the end.
+# Only the processes it starts are stopped (by pid), nothing is sent to any window, and everything is written
+# under %TEMP%\javil-tests\ and deleted at the end. The runs use a settings file made here, never your settings.ini: no
+# microphone, no camera, and no sound but the stand-in's.
 param([string]$Exe = 'build\javil.exe', [string]$Probe = 'build\javil_probe.exe')
 
 $ErrorActionPreference = 'Stop'
@@ -19,6 +20,9 @@ $Exe = (Resolve-Path $Exe).Path
 $Probe = (Resolve-Path $Probe).Path
 $root = Join-Path $env:TEMP ('javil-tests\replay-check-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $root | Out-Null
+$ini = Join-Path $root 'settings.ini'
+[System.IO.File]::WriteAllLines($ini, [string[]]@(
+    '[audio]', 'separate_tracks=0', 'track_layout=2', '[replay]', 'replay_mic=0', 'camera=0'))
 
 # A 2 s, 440 Hz stereo tone at 48 kHz, 16-bit (played in a loop by the stand-in).
 function Write-Tone([string]$path) {
@@ -170,16 +174,16 @@ function Invoke-Pass([int]$n, [int]$recreate) {
             Write-Host "pass ${n}: the stand-in's sound is muted in the Windows volume mixer (Windows PowerShell); unmute it to check sound"
         }
         $javil = Start-Process -FilePath $Exe -PassThru -NoNewWindow -RedirectStandardOutput $out -ArgumentList @(
-            '--replay-test', '--pid', "$($game.Id)", '--minutes', '1', '--buffer', "`"$buffer`"", '--save-after', '70',
-            '--out', "`"$clip`"")
+            '--replay-test', '--settings', "`"$ini`"", '--pid', "$($game.Id)", '--minutes', '1', '--buffer',
+            "`"$buffer`"", '--save-after', '70', '--out', "`"$clip`"")
         $null = $javil.Handle  # keeps ExitCode readable after it exits
         if ($n -eq 1) {
             # A second replay process while one runs: it waits 5 s for the first, then gives up without a buffer.
             Start-Sleep -Seconds 2
             $buffer2 = Join-Path $dir 'buffer2'; $out2 = Join-Path $dir 'out2.txt'
             $second = Start-Process -FilePath $Exe -PassThru -NoNewWindow -RedirectStandardOutput $out2 -ArgumentList @(
-                '--replay-test', '--pid', "$($game.Id)", '--minutes', '1', '--buffer', "`"$buffer2`"", '--save-after',
-                '1', '--out', "`"$(Join-Path $dir 'clip2.mp4')`"")
+                '--replay-test', '--settings', "`"$ini`"", '--pid', "$($game.Id)", '--minutes', '1', '--buffer',
+                "`"$buffer2`"", '--save-after', '1', '--out', "`"$(Join-Path $dir 'clip2.mp4')`"")
             $null = $second.Handle
             if (-not $second.WaitForExit(20000)) { Stop-Process -Id $second.Id -Force; $fail += 'second replay hung' }
             $line2 = if (Test-Path $out2) { (Get-Content $out2 -Raw).Trim() } else { '' }
