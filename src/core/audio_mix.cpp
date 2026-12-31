@@ -50,11 +50,22 @@ int64_t place_packet(int64_t stamped, int64_t expected, bool discontinuity) {
 
 AudioMixer::AudioMixer(int sources, int64_t start) : position_(start), queued_(size_t(std::max(sources, 0))) {
   for (size_t i = 0; i < queued_.size(); ++i) keys_.push_back(int(i));
+  in_mix_.assign(queued_.size(), true);
 }
 
 void AudioMixer::set_stem_key(int slot, int key) {
   std::lock_guard lock(mu_);
   if (slot >= 0 && size_t(slot) < keys_.size()) keys_[size_t(slot)] = key;
+}
+
+void AudioMixer::set_in_mix(int slot, bool on) {
+  std::lock_guard lock(mu_);
+  if (slot >= 0 && size_t(slot) < in_mix_.size()) in_mix_[size_t(slot)] = on;
+}
+
+bool AudioMixer::slot_empty(int slot) const {
+  std::lock_guard lock(mu_);
+  return slot < 0 || size_t(slot) >= queued_.size() || queued_[size_t(slot)].empty();
 }
 
 void AudioMixer::push(int src, int64_t start_frame, const float* stereo, size_t frames) {
@@ -70,13 +81,17 @@ void AudioMixer::push(int src, int64_t start_frame, const float* stereo, size_t 
   q.insert(q.end(), first, first + (end - from) * 2);
 }
 
-std::vector<int> stem_slots(bool separate, bool mic, bool system, bool app, size_t app_entries) {
+std::vector<int> stem_slots(bool separate, bool mic, bool system, bool app, size_t app_entries, bool groups) {
   std::vector<int> slots;
   if (!separate) return slots;
   if (mic) slots.push_back(kMicSlot);
+  if (groups) {
+    for (int g = 0; g < kSoundGroups; ++g) slots.push_back(kGroupKey0 + g);
+    return slots;
+  }
   if (system) slots.push_back(kSystemSlot);
   if (app)
-    for (size_t i = 0; i < std::min<size_t>(app_entries, kAudioSlots - kAppSlot0); ++i) slots.push_back(kAppSlot0 + int(i));
+    for (size_t i = 0; i < std::min<size_t>(app_entries, kGroupSlot0 - kAppSlot0); ++i) slots.push_back(kAppSlot0 + int(i));
   if (slots.size() < 2) slots.clear();
   return slots;
 }
@@ -88,6 +103,7 @@ size_t AudioMixer::pull(int64_t up_to, std::vector<float>& out) {
 
 std::vector<std::wstring> sound_track_names(const std::vector<int>& stems,
                                             const std::vector<std::wstring>& app_entries, size_t tracks) {
+  constexpr const wchar_t* kGroupNames[kSoundGroups] = {L"Game", L"Discord", L"Browser", L"Other"};
   if (tracks == 1) return {L"Mix"};
   if (tracks != stems.size() + 1 || tracks == 0) return {};
   std::vector<std::wstring> names{L"Mix"};
@@ -95,6 +111,7 @@ std::vector<std::wstring> sound_track_names(const std::vector<int>& stems,
     const size_t entry = size_t(key - kAppSlot0);
     if (key == kMicSlot) names.push_back(L"Mic");
     else if (key == kSystemSlot) names.push_back(L"System");
+    else if (key >= kGroupKey0 && key < kGroupKey0 + kSoundGroups) names.push_back(kGroupNames[key - kGroupKey0]);
     else if (entry >= app_entries.size()) return {};
     else names.push_back(app_entries[entry] == kRecordedWindowApp ? L"Recorded window" : app_entries[entry]);
   }
@@ -120,9 +137,11 @@ size_t AudioMixer::pull(int64_t up_to, std::vector<float>& out, const std::vecto
     }
     for (float& v : s) v = std::clamp(v, -1.0f, 1.0f);
   }
-  for (std::vector<float>& q : queued_) {
+  for (size_t src = 0; src < queued_.size(); ++src) {
+    std::vector<float>& q = queued_[src];
     const size_t take = std::min(q.size(), n * 2);
-    for (size_t i = 0; i < take; ++i) out[i] += q[i];
+    if (in_mix_[src])
+      for (size_t i = 0; i < take; ++i) out[i] += q[i];
     q.erase(q.begin(), q.begin() + ptrdiff_t(take));
   }
   for (float& v : out) v = std::clamp(v, -1.0f, 1.0f);
@@ -164,20 +183,19 @@ uint32_t choose_app_pid(const std::vector<ProcessEntry>& procs, std::wstring_vie
   return matches.front()->pid;
 }
 
-namespace {
-const ProcessEntry* find_proc(const std::vector<ProcessEntry>& procs, uint32_t pid) {
+const ProcessEntry* find_process(const std::vector<ProcessEntry>& procs, uint32_t pid) {
   for (const ProcessEntry& p : procs)
     if (p.pid == pid) return &p;
   return nullptr;
 }
 
-// Is `pid` inside the process tree of `root` (a child, grandchild, ...; not the same process)? A parent link counts
-// only if the parent runs and was created before its child.
-bool in_tree(const std::vector<ProcessEntry>& procs, uint32_t pid, uint32_t root) {
-  const ProcessEntry* cur = find_proc(procs, pid);
+bool in_process_tree(const std::vector<ProcessEntry>& procs, uint32_t pid, uint32_t root, bool unknown_times) {
+  const ProcessEntry* cur = find_process(procs, pid);
   for (int depth = 0; depth < 64 && cur; ++depth) {
-    const ProcessEntry* par = find_proc(procs, cur->parent);
-    if (!par || par == cur || cur->created == 0 || par->created == 0 || par->created >= cur->created) return false;
+    const ProcessEntry* par = find_process(procs, cur->parent);
+    if (!par || par == cur) return false;
+    const bool known = cur->created != 0 && par->created != 0;
+    if (known ? par->created >= cur->created : !unknown_times) return false;
     if (par->pid == root) return true;
     cur = par;
   }
@@ -187,7 +205,6 @@ bool in_tree(const std::vector<ProcessEntry>& procs, uint32_t pid, uint32_t root
 bool same_instance(const LiveSource& s, const ProcessEntry& p) {
   return s.pid == p.pid && (s.created == 0 || p.created == 0 || s.created == p.created);
 }
-}  // namespace
 
 AppPlan plan_app_sources(const std::vector<std::wstring>& entries, uint32_t window_pid,
                          const std::vector<ProcessEntry>& procs, const std::vector<uint32_t>& playing,
@@ -201,7 +218,7 @@ AppPlan plan_app_sources(const std::vector<std::wstring>& entries, uint32_t wind
   std::vector<Res> res;
   for (size_t i = 0; i < entries.size(); ++i) {
     const uint32_t pid = entries[i] == kRecordedWindowApp ? window_pid : choose_app_pid(procs, entries[i], playing);
-    const ProcessEntry* p = pid != 0 ? find_proc(procs, pid) : nullptr;  // pid 0 is the idle process, not a program
+    const ProcessEntry* p = pid != 0 ? find_process(procs, pid) : nullptr;  // pid 0 is the idle process, not a program
     if (!p) continue;
     plan.found = true;
     if (std::none_of(res.begin(), res.end(), [&](const Res& r) { return r.proc->pid == p->pid; })) res.push_back({i, p});
@@ -215,7 +232,7 @@ AppPlan plan_app_sources(const std::vector<std::wstring>& entries, uint32_t wind
   std::vector<Res> roots;
   for (const Res& r : cand)
     if (std::none_of(cand.begin(), cand.end(),
-                     [&](const Res& o) { return o.proc->pid != r.proc->pid && in_tree(procs, r.proc->pid, o.proc->pid); }))
+                     [&](const Res& o) { return o.proc->pid != r.proc->pid && in_process_tree(procs, r.proc->pid, o.proc->pid); }))
       roots.push_back(r);
   auto live_of = [&](const ProcessEntry& p) -> const LiveSource* {
     for (const LiveSource& l : live)
@@ -225,16 +242,16 @@ AppPlan plan_app_sources(const std::vector<std::wstring>& entries, uint32_t wind
   for (const Res& r : roots) {
     if (live_of(*r.proc)) continue;
     const bool covered = std::any_of(live.begin(), live.end(),
-                                     [&](const LiveSource& l) { return in_tree(procs, r.proc->pid, l.pid); });
+                                     [&](const LiveSource& l) { return in_process_tree(procs, r.proc->pid, l.pid); });
     if (!covered) plan.open.push_back({r.entry, r.proc->pid});
   }
   for (const LiveSource& l : live) {
-    const ProcessEntry* p = find_proc(procs, l.pid);
+    const ProcessEntry* p = find_process(procs, l.pid);
     bool retire = !p || !same_instance(l, *p);  // the process is gone
     for (const Res& r : roots) {
       if (retire || r.proc->pid == l.pid) continue;
       const LiveSource* parent = live_of(*r.proc);
-      if (parent && parent->ready && in_tree(procs, l.pid, r.proc->pid)) retire = true;
+      if (parent && parent->ready && in_process_tree(procs, l.pid, r.proc->pid)) retire = true;
     }
     if (retire) plan.retire.push_back(l.pid);
   }

@@ -35,7 +35,7 @@ constexpr ULONGLONG kOpenDeadlineMs = 6000;  // all sources together: start() gi
 constexpr int kSettlePackets = 8;           // packets of a late source placed by timestamp alone
 constexpr DWORD kLatePollMs = 2000;         // how often the chosen programs are looked for again
 constexpr DWORD kPollExitWaitMs = 300;       // stop() waits this long for that thread, then leaves it behind
-static_assert(kAudioSlots == kAppSlot0 + int(kMaxAppExes), "mixer slots follow Settings::app_exes");
+static_assert(kGroupSlot0 == kAppSlot0 + int(kMaxAppExes), "mixer slots follow Settings::app_exes");
 
 // What every source is converted to (process loopback takes it as is: it has no mix format of its own).
 WAVEFORMATEX mix_format() {
@@ -290,7 +290,7 @@ void AudioCapture::Impl::refresh_apps(bool is_late) {
     if (pick.entry >= kMaxAppExes) continue;
     // Any free app slot: a program may have several sources (two instances), all on its entry's track.
     int slot = -1;
-    for (int cand = kAppSlot0; cand < kAudioSlots && slot < 0; ++cand)
+    for (int cand = kAppSlot0; cand < kGroupSlot0 && slot < 0; ++cand)
       if (std::none_of(app_srcs.begin(), app_srcs.end(), [&](const auto& s) { return s->slot == cand && !s->finished; }))
         slot = cand;
     if (slot < 0) continue;  // every slot is taken: the next round

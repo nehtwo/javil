@@ -33,18 +33,30 @@ constexpr int64_t kResyncFrames = kMixRate / 20;  // 50 ms
 // previous packet, -1 for none): see kSnapFrames and kResyncFrames. A discontinuity always goes to `stamped`.
 int64_t place_packet(int64_t stamped, int64_t expected, bool discontinuity);
 
-// Mixer slots: the microphone, all system sound, then one for each APPLICATION SOUND entry (up to 8, Settings'
-// kMaxAppExes).
-enum AudioSlot : int { kMicSlot, kSystemSlot, kAppSlot0, kAudioSlots = kAppSlot0 + 8 };
+// The sound groups (core/sound_groups.h): how many, and how many programs are captured for them at once.
+inline constexpr int kSoundGroups = 4, kMaxGroupSources = 16;
+// Mixer slots: the microphone, all system sound, one for each APPLICATION SOUND entry (up to 8, Settings'
+// kMaxAppExes), then one for each program captured for a sound group (in its group's track, not in the mix).
+enum AudioSlot : int {
+  kMicSlot,
+  kSystemSlot,
+  kAppSlot0,
+  kGroupSlot0 = kAppSlot0 + 8,
+  kAudioSlots = kGroupSlot0 + kMaxGroupSources
+};
+// The stem key of sound group g is kGroupKey0 + g; no slot has such a number.
+inline constexpr int kGroupKey0 = 100;
+static_assert(kGroupKey0 >= kAudioSlots);
 // The stem key of each audio track after the mix, in file order (Mic, System, then the app entries). A key is the
 // slot a source normally has (kMicSlot, kSystemSlot, kAppSlot0 + entry); program sources take any free app slot and
 // are tagged with their entry's key (set_stem_key), so a stem sums every slot tagged with its key. Empty when
-// `separate` is off or fewer than two tracks would result. `app_entries` is capped at 8.
-std::vector<int> stem_slots(bool separate, bool mic, bool system, bool app, size_t app_entries);
+// `separate` is off or fewer than two tracks would result. `app_entries` is capped at 8. With `groups`, instead Mic
+// (when on) and every sound group: the system sound is the mix's then, and has no track of its own.
+std::vector<int> stem_slots(bool separate, bool mic, bool system, bool app, size_t app_entries, bool groups);
 
 // The names of a file's `tracks` sound tracks, in file order: "Mix", then one per stem ("Mic", "System", "Recorded
-// window" or the entry's exe name). Just "Mix" when the file has one track; empty when it has none, or a number that
-// does not fit the stems.
+// window" or the entry's exe name, or a group's "Game", "Discord", "Browser", "Other"). Just "Mix" when the file has one
+// track; empty when it has none, or a number that does not fit the stems.
 std::vector<std::wstring> sound_track_names(const std::vector<int>& stems,
                                             const std::vector<std::wstring>& app_entries, size_t tracks);
 
@@ -66,11 +78,17 @@ class AudioMixer {
   int64_t position() const;
   // Tags `slot` with stem key `key` (default: the slot's own number). Frames queued before the call are tagged too.
   void set_stem_key(int slot, int key);
+  // Whether `slot` is added to the mix (the default), or only to the stem of its key.
+  void set_in_mix(int slot, bool on);
+  // Nothing of `slot` is waiting to be pulled: a new source may take it without its key or mix setting reaching the
+  // last one's sound.
+  bool slot_empty(int slot) const;
 
  private:
   mutable std::mutex mu_;
   int64_t position_;
   std::vector<int> keys_;                   // per source: its stem key
+  std::vector<bool> in_mix_;                // per source: added to the mix
   std::vector<std::vector<float>> queued_;  // per source: interleaved frames from position_ on
 };
 
@@ -110,6 +128,12 @@ struct LiveSource {  // a source that is open or opening for `pid`
   uint64_t created = 0;
   bool ready = false;  // it opened and records
 };
+const ProcessEntry* find_process(const std::vector<ProcessEntry>& procs, uint32_t pid);  // nullptr: not running
+// Is `pid` below `root` in the process tree (a child, grandchild, ...; not the same process)? A parent counts only if
+// it runs and was created before its child; when either time is unknown, only with `unknown_times`.
+bool in_process_tree(const std::vector<ProcessEntry>& procs, uint32_t pid, uint32_t root, bool unknown_times = false);
+// The source records this very process (not an older one that had its pid). Unknown times match.
+bool same_instance(const LiveSource& s, const ProcessEntry& p);
 struct AppPick {
   size_t entry;  // the first entry that resolved to this process
   uint32_t pid;

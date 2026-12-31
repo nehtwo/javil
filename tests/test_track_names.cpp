@@ -117,10 +117,14 @@ TEST(track_names_refuses_open_file) {
 
 TEST(sound_track_names_layout) {
   const Names apps{kRecordedWindowApp, L"discord.exe"};
-  const std::vector<int> stems = stem_slots(true, true, false, true, apps.size());
+  const std::vector<int> stems = stem_slots(true, true, false, true, apps.size(), false);
   CHECK(sound_track_names(stems, apps, 4) == (Names{L"Mix", L"Mic", L"Recorded window", L"discord.exe"}));
   CHECK(sound_track_names(stems, apps, 1) == Names{L"Mix"});  // the encoder took the mix alone
   CHECK(sound_track_names(stems, apps, 0).empty());           // no sound
   CHECK(sound_track_names(stems, apps, 3).empty());           // never a wrong name
-  CHECK(sound_track_names(stem_slots(true, true, true, false, 0), {}, 3) == (Names{L"Mix", L"Mic", L"System"}));
+  CHECK(sound_track_names(stem_slots(true, true, true, false, 0, false), {}, 3) == (Names{L"Mix", L"Mic", L"System"}));
+  CHECK(sound_track_names(stem_slots(true, true, true, false, 0, true), {}, 6) ==
+        (Names{L"Mix", L"Mic", L"Game", L"Discord", L"Browser", L"Other"}));
+  CHECK(sound_track_names(stem_slots(true, false, true, false, 0, true), {}, 5) ==
+        (Names{L"Mix", L"Game", L"Discord", L"Browser", L"Other"}));
 }

@@ -371,7 +371,7 @@ HRESULT VideoSession::Impl::begin(const CaptureTarget& target, const Settings& s
   s.mf.started = true;
   s.has_audio = s.audio.wait_open() == S_OK;
   s.stems = stem_slots(settings.separate_tracks, settings.mic, settings.system_sound, settings.app_sound,
-                       settings.app_exes.size());
+                       settings.app_exes.size(), false);
   bool stepped = false;
   const EncodeChoice want{output_size(canvas, settings.resolution), settings.fps, settings.bitrate_mbps};
   const int tracks = s.has_audio ? 1 + int(s.stems.size()) : 0;

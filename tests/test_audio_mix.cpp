@@ -276,12 +276,51 @@ TEST(plan_app_sources_program_that_exits_and_returns) {
 }
 
 TEST(stem_slots_layout) {
-  CHECK(stem_slots(false, true, false, true, 2).empty());
-  CHECK(stem_slots(true, true, false, false, 0).empty());          // one source: mix only
-  CHECK((stem_slots(true, true, false, true, 2) == std::vector<int>{kMicSlot, kAppSlot0, kAppSlot0 + 1}));
-  CHECK((stem_slots(true, true, true, false, 0) == std::vector<int>{kMicSlot, kSystemSlot}));
-  CHECK((stem_slots(true, false, false, true, 2) == std::vector<int>{kAppSlot0, kAppSlot0 + 1}));
-  CHECK_EQ(stem_slots(true, false, false, true, 20).size(), 8u);
+  CHECK(stem_slots(false, true, false, true, 2, false).empty());
+  CHECK(stem_slots(true, true, false, false, 0, false).empty());          // one source: mix only
+  CHECK((stem_slots(true, true, false, true, 2, false) == std::vector<int>{kMicSlot, kAppSlot0, kAppSlot0 + 1}));
+  CHECK((stem_slots(true, true, true, false, 0, false) == std::vector<int>{kMicSlot, kSystemSlot}));
+  CHECK((stem_slots(true, false, false, true, 2, false) == std::vector<int>{kAppSlot0, kAppSlot0 + 1}));
+  CHECK_EQ(stem_slots(true, false, false, true, 20, false).size(), 8u);
+}
+TEST(stem_slots_groups) {
+  using V = std::vector<int>;
+  CHECK((stem_slots(true, true, true, false, 0, true) == V{kMicSlot, 100, 101, 102, 103}));
+  CHECK((stem_slots(true, false, true, false, 0, true) == V{100, 101, 102, 103}));
+  CHECK(stem_slots(false, true, true, false, 0, true).empty());
+}
+TEST(mix_slot_out_of_mix) {
+  AudioMixer m(kAudioSlots);
+  const std::vector<float> a(20, 0.25f), b(20, 0.5f);
+  std::vector<float> out;
+  std::vector<std::vector<float>> st;
+  m.set_stem_key(kGroupSlot0, kGroupKey0);
+  m.set_in_mix(kGroupSlot0, false);
+  m.push(kSystemSlot, 0, a.data(), 10);
+  m.push(kGroupSlot0, 0, b.data(), 10);
+  CHECK_EQ(m.pull(10, out, {kGroupKey0}, st), size_t(10));
+  CHECK(out[0] == 0.25f);
+  CHECK(st.size() == 1 && st[0].size() == 20 && st[0][0] == 0.5f);
+  m.push(kGroupSlot0, 10, b.data(), 10);
+  CHECK_EQ(m.pull(20, out), size_t(10));
+  CHECK(out[0] == 0.0f);  // without stems too
+  m.set_in_mix(kGroupSlot0, true);
+  m.push(kGroupSlot0, 20, b.data(), 10);
+  m.pull(30, out);
+  CHECK(out[0] == 0.5f);
+}
+TEST(mix_slot_empty_after_pull) {
+  AudioMixer m(kAudioSlots);
+  const std::vector<float> a(20, 0.25f);
+  std::vector<float> out;
+  CHECK(m.slot_empty(kGroupSlot0));
+  m.push(kGroupSlot0, 0, a.data(), 10);
+  CHECK(!m.slot_empty(kGroupSlot0));
+  CHECK(m.slot_empty(kGroupSlot0 + 1));
+  m.pull(5, out);
+  CHECK(!m.slot_empty(kGroupSlot0));  // half of it still waits
+  m.pull(10, out);
+  CHECK(m.slot_empty(kGroupSlot0));
 }
 TEST(mix_pull_with_stems) {
   AudioMixer m(kAudioSlots); std::vector<float> a(20, 0.25f), b(20, 0.5f), out; std::vector<std::vector<float>> st;
