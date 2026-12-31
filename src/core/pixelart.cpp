@@ -1,6 +1,10 @@
 #include "core/pixelart.h"
 
+#include <algorithm>
+#include <cstdlib>
 #include <cstring>
+
+#include "core/dither.h"
 
 namespace javil {
 
@@ -313,6 +317,76 @@ std::vector<uint32_t> render_icon_pixels(int size, ThemeId theme, bool recording
   else if (size >= 16)
     blit(out, size, recording ? kLogo16Rec : kLogo16, 16, size / 16, p);
   return out;
+}
+
+namespace {
+
+// How far the arch reaches either side of its middle column, from the point down.
+constexpr int kArchHalf[kArchH] = {0, 1, 1, 2, 3, 3, 4, 5, 5, 6, 6, 7, 7, 7, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8};
+
+bool in_arch(int x, int y) { return y >= 0 && y < kArchH && std::abs(x - kArchW / 2) <= kArchHalf[y]; }
+
+}  // namespace
+
+Arch arch_at(int x, int y) {
+  if (in_arch(x, y)) {
+    const bool inner = in_arch(x - 1, y) && in_arch(x + 1, y) && in_arch(x, y - 1) && in_arch(x, y + 1);
+    return inner ? Arch::Glass : Arch::Edge;
+  }
+  int near = 99;  // squared distance to the arch
+  for (int dy = -3; dy <= 3; ++dy)
+    for (int dx = -3; dx <= 3; ++dx)
+      if (in_arch(x + dx, y + dy)) near = std::min(near, dx * dx + dy * dy);
+  return near > 1 && near <= 10 ? Arch::Ring : Arch::None;
+}
+
+namespace {
+bool in_cross(int x, int y) {
+  constexpr int r = kCross / 2;
+  const int ax = std::abs(x - r), ay = std::abs(y - r);
+  const int along = std::max(ax, ay), across = std::min(ax, ay);  // on the nearest arm
+  return along <= r && 2 * across <= along + 1 && 10 * along <= 107 + 5 * across;
+}
+}  // namespace
+
+Cross cross_at(int x, int y) {
+  if (in_cross(x, y)) {
+    const bool inner = in_cross(x - 1, y) && in_cross(x + 1, y) && in_cross(x, y - 1) && in_cross(x, y + 1);
+    return inner ? Cross::Fill : Cross::Edge;
+  }
+  for (int dy = -2; dy <= 2; ++dy)
+    for (int dx = -2; dx <= 2; ++dx)
+      if (in_cross(x + dx, y + dy)) return Cross::Halo;
+  return Cross::None;
+}
+
+bool arch_glass_dark(int x, int y) {
+  const int cx = x / 2, cy = y / 2;
+  return (float(cx) + 0.8f * float(cy) - 5.0f) / 9.0f > bayer_threshold(cx, cy);
+}
+
+Trim trim_at(int x, int y, int w, int h) {
+  if (x < 0 || y < 0 || x >= w || y >= h) return Trim::None;
+  // Each quarter mirrors the top left one; there, across is the way in from the nearer side and along the way round.
+  x = std::min(x, w - 1 - x);
+  y = std::min(y, h - 1 - y);
+  static constexpr const char* kCorner[kTrimCorner] = {
+      "...........", "....###....", "...#####...", "..#.###.#..", ".###.#.###.", ".####.####.",
+      ".###.#.###.", "..#.###.#..", "...#####...", "....###....", "..........."};
+  static constexpr const char* kEdge[kTrim] = {
+      "........", "....#...", "...###..", "..##.##.", "...###..", "....#...", "........"};
+  if (x < kTrimCorner && y < kTrimCorner) {
+    if (std::max(x, y) == kTrimCorner - 1) return Trim::Line;
+    return kCorner[y][x] == '#' ? Trim::Mark : Trim::Band;
+  }
+  const int across = std::min(x, y), along = std::max(x, y);
+  if (across >= kTrim) return Trim::None;
+  if (across == kTrim - 1) return Trim::Line;
+  // A side that ends on half a lozenge meets its mirror image in one a pixel wider: this is that one's left half.
+  static constexpr const char* kMiddle[kTrim] = {"....", "...#", "..##", ".##.", "..##", "...#", "...."};
+  const int half = (x > y ? w : h) / 2 - kTrimCorner, i = along - kTrimCorner;
+  if (half % 8 == 4 && i >= half - 4) return kMiddle[across][i - half + 4] == '#' ? Trim::Mark : Trim::Band;
+  return kEdge[across][i % 8] == '#' ? Trim::Mark : Trim::Band;
 }
 
 }  // namespace javil

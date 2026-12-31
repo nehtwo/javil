@@ -4,12 +4,16 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <algorithm>
 #include <cwchar>
 #include <iterator>
 #include <optional>
+#include <random>
 #include <string>
 #include <vector>
 
+#include "core/gabriel.h"
+#include "core/intro_logic.h"
 #include "core/os.h"
 #include "core/picker_logic.h"
 #include "core/replay_logic.h"
@@ -47,7 +51,7 @@ const wchar_t* arg_value(int argc, wchar_t** argv, const wchar_t* name) {
   return nullptr;
 }
 
-// --render-settings <png> --theme <key> --scale <f>
+// --render-settings <png> --theme <key> --scale <f> [--page capture|replay] [--focus <n>] [--popup <n>] [--sample]
 int run_render_settings(int argc, wchar_t** argv) {
   const wchar_t* png = arg_value(argc, argv, L"--render-settings");
   const wchar_t* theme_arg = arg_value(argc, argv, L"--theme");
@@ -56,14 +60,35 @@ int run_render_settings(int argc, wchar_t** argv) {
   const auto theme = theme_from_key(theme_arg);
   const float scale = std::wcstof(scale_arg, nullptr);
   if (!theme || !(scale >= 0.5f && scale <= 8.0f)) return 2;
+  const wchar_t* page = arg_value(argc, argv, L"--page");
+  const bool replay = page && std::wcscmp(page, L"replay") == 0;
+  if (page && !replay && std::wcscmp(page, L"capture") != 0) return 2;
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
-  const bool ok = render_settings_png(png, *theme, scale);
+  const wchar_t* focus = arg_value(argc, argv, L"--focus");
+  const wchar_t* popup = arg_value(argc, argv, L"--popup");
+  const bool ok = render_settings_png(png, *theme, scale, replay, focus ? _wtoi(focus) : -1,
+                                      popup ? std::clamp(_wtoi(popup), 0, 7) : 0, has_arg(argc, argv, L"--sample"));
   CoUninitialize();
   return ok ? 0 : 3;
 }
 
 // Writes one UTF-8 line to `path`; when path is null, to redirected stdout or else the parent's console.
+// --scene <dust|annunciation>: which picture the intro shows.
+std::optional<IntroScene> scene_arg(int argc, wchar_t** argv) {
+  const wchar_t* s = arg_value(argc, argv, L"--scene");
+  if (!s) return std::nullopt;
+  return std::wcscmp(s, L"dust") == 0 ? IntroScene::Dust : IntroScene::Annunciation;
+}
+
+// --settings [--line <n>] [--intro [--scene <...>]]
+int run_settings_args(int argc, wchar_t** argv) {
+  const wchar_t* line = arg_value(argc, argv, L"--line");
+  return run_settings(has_arg(argc, argv, L"--intro"), line ? parse_header_line(line) : -1,
+                      scene_arg(argc, argv).value_or(next_intro_scene(std::random_device{}())));
+}
+
 // --render-intro <file.png> --theme <key> --scale <f> --ms <n> [--hover <0..1>] [--zoom-ms <n>] [--quote <i>]
+// [--scene dust [--press <0..1>]]
 int run_render_intro(int argc, wchar_t** argv) {
   const wchar_t* png = arg_value(argc, argv, L"--render-intro");
   const wchar_t* theme_arg = arg_value(argc, argv, L"--theme");
@@ -76,10 +101,13 @@ int run_render_intro(int argc, wchar_t** argv) {
   const wchar_t* hover = arg_value(argc, argv, L"--hover");
   const wchar_t* zoom = arg_value(argc, argv, L"--zoom-ms");
   const wchar_t* quote = arg_value(argc, argv, L"--quote");
+  const wchar_t* press = arg_value(argc, argv, L"--press");
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
   const bool ok = render_intro_png(png, *theme, scale, std::wcstoll(ms_arg, nullptr, 10),
                                    hover ? std::wcstof(hover, nullptr) : 0.0f,
-                                   zoom ? std::wcstoll(zoom, nullptr, 10) : -1, quote ? _wtoi(quote) : 0);
+                                   zoom ? std::wcstoll(zoom, nullptr, 10) : -1, quote ? _wtoi(quote) : 0,
+                                   scene_arg(argc, argv).value_or(IntroScene::Annunciation),
+                                   press ? std::wcstof(press, nullptr) : 0.0f);
   CoUninitialize();
   return ok ? 0 : 3;
 }
@@ -445,7 +473,7 @@ int run(int argc, wchar_t** argv) {
   if (std::wcscmp(argv[1], L"--shot") == 0) return run_shot();
   if (std::wcscmp(argv[1], L"--gif") == 0) return run_gif();
   if (std::wcscmp(argv[1], L"--record-gif") == 0) return run_record_gif(argc, argv);
-  if (std::wcscmp(argv[1], L"--settings") == 0) return run_settings(has_arg(argc, argv, L"--intro"));
+  if (std::wcscmp(argv[1], L"--settings") == 0) return run_settings_args(argc, argv);
   if (std::wcscmp(argv[1], L"--autostart") == 0) return run_tray(true);
   if (std::wcscmp(argv[1], L"--pick") == 0) return run_pick(argc, argv);
   if (std::wcscmp(argv[1], L"--replay-test") == 0) return run_replay_headless(argc, argv);

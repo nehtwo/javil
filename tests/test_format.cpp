@@ -148,3 +148,17 @@ TEST(saved_body_drawing_failed) {
   CHECK(failed_body(RecorderFailed | DrawingFailed) ==
         L"Recorder stopped unexpectedly. Click for javil.log, which says why.");
 }
+
+TEST(wrap_words_breaks_at_spaces) {
+  using V = std::vector<std::wstring>;
+  CHECK(wrap_words(L"BLOCKED: WINDOWS PRIVACY", 18) == (V{L"BLOCKED: WINDOWS", L"PRIVACY"}));
+  CHECK(wrap_words(L"FITS", 18) == (V{L"FITS"}));
+  CHECK(wrap_words(L"ABCD EFGH", 9) == (V{L"ABCD EFGH"}));  // exactly full
+  CHECK(wrap_words(L"ABCD EFGH", 8) == (V{L"ABCD", L"EFGH"}));
+  CHECK(wrap_words(L"", 18).empty());
+}
+TEST(wrap_words_cuts_a_long_word) {
+  using V = std::vector<std::wstring>;
+  CHECK(wrap_words(L"ABCDEFGH IJ", 5) == (V{L"ABCDE", L"FGH", L"IJ"}));
+  CHECK(wrap_words(L"AB", 0) == (V{L"A", L"B"}));  // never stuck
+}

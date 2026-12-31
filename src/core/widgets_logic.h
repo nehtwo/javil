@@ -14,7 +14,7 @@ int slider_value_from_x(int x, int track_l, int track_r, int min_value, int max_
 // One keyboard step (delta -1 or 1) from `value`, clamped to the range.
 int slider_step(int value, int delta, int min_value, int max_value, int step);
 int focus_next(int current, int count, bool shift);                // wraps
-// The one ListPopup row drawn inverted: the hovered row, else the selected one (-1: none).
+// The one row of a list drawn inverted: the hovered row, else the selected one (-1: none).
 int list_inverted_row(int selected, int hover);
 
 // A list that shows `visible` of `total` rows from row `top`: `top` kept in range, or moved the least that brings `row`

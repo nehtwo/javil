@@ -33,9 +33,8 @@ set(JAVIL_CORE_SOURCES
   src/core/hotkey_registry.cpp
   src/core/widgets_logic.cpp
   src/core/settings_model.cpp
-  src/core/settings_layout.cpp
-  src/core/card_fold.cpp
-  src/core/settings_ctl.cpp
+  src/core/panel_layout.cpp
+  src/core/panel_ctl.cpp
   src/core/selection.cpp
   src/core/picker_logic.cpp
   src/core/video_logic.cpp
@@ -117,10 +116,12 @@ add_executable(javil WIN32
   src/tray/game_watch.cpp
   src/ui/gfx.cpp
   src/ui/widgets.cpp
+  src/ui/panel_widgets.cpp
   src/ui/sound_player.cpp
   src/ui/render_test.cpp
   src/settings_app/settings_window.cpp
-  src/settings_app/settings_view.cpp
+  src/settings_app/backdrop_art.cpp
+  src/settings_app/panel_view.cpp
   src/settings_app/audio_apps.cpp
   src/settings_app/mic_test.cpp
   src/settings_app/intro_view.cpp
@@ -168,7 +169,7 @@ endif()
 # folder the portable exe sits in. main.cpp's SetDefaultDllDirectories covers delay-loads and LoadLibrary.
 target_link_options(javil PRIVATE /DEPENDENTLOADFLAG:0x800)
 target_include_directories(javil PRIVATE ${CMAKE_BINARY_DIR})  # lets rc.exe find javil.ico
-set_source_files_properties(res/javil.rc PROPERTIES OBJECT_DEPENDS "${JAVIL_ICO};${CMAKE_SOURCE_DIR}/res/backdrop.bin;${JAVIL_RNNOISE_BIN};${JAVIL_DPDFNET_ONNX}")
+set_source_files_properties(res/javil.rc PROPERTIES OBJECT_DEPENDS "${JAVIL_ICO};${CMAKE_SOURCE_DIR}/res/backdrop.bin;${CMAKE_SOURCE_DIR}/res/dust.bin;${CMAKE_SOURCE_DIR}/res/fonts/DepartureMono-Regular.otf;${JAVIL_RNNOISE_BIN};${JAVIL_DPDFNET_ONNX}")
 add_dependencies(javil javil_ico)
 
 set(JAVIL_TEST_SOURCES
@@ -193,9 +194,8 @@ set(JAVIL_TEST_SOURCES
   tests/test_hotkey_registry.cpp
   tests/test_widgets.cpp
   tests/test_settings_model.cpp
-  tests/test_settings_layout.cpp
-  tests/test_card_fold.cpp
-  tests/test_settings_ctl.cpp
+  tests/test_panel_layout.cpp
+  tests/test_panel_ctl.cpp
   tests/test_selection.cpp
   tests/test_picker_logic.cpp
   tests/test_video_logic.cpp

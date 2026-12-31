@@ -1,8 +1,8 @@
 #include "check.h"
 #include "core/ipc.h"
+#include "core/panel_layout.h"
 #include "core/settings.h"
 #include "core/replay_logic.h"
-#include "core/settings_layout.h"
 #include "core/settings_model.h"
 
 using namespace javil;
@@ -80,7 +80,6 @@ TEST(rebind_clear_and_own_key) {
 }
 
 TEST(rebind_messages_fit_the_slot) {
-  // The key message slot is one 12 px line across the card: 55 characters.
   for (const wchar_t* m : {L"JAVIL IS NOT RUNNING. KEY SAVED, ACTIVE ON NEXT START.",
                            L"JAVIL DID NOT ANSWER. KEY NOT SAVED. TRY AGAIN.",
                            L"THAT KEY CAN'T BE A HOTKEY. PICK ANOTHER.", L"ANOTHER APP ALSO USES THIS KEY. BOTH MAY REACT."}) {
@@ -106,12 +105,6 @@ TEST(elide_left_keeps_the_tail) {
   CHECK(elide_left(L"C:\\Users\\user\\a-very-long-folder-name\\clips", 26).size() <= 26);
 }
 
-TEST(encoder_labels) {
-  CHECK(encoder_label(VideoEncoder::Gpu) == L"GPU (HARDWARE)");
-  CHECK(encoder_label(VideoEncoder::Cpu) == L"CPU (SOFTWARE)");
-  for (VideoEncoder e : {VideoEncoder::Gpu, VideoEncoder::Cpu}) CHECK(encoder_label(e).size() <= kEncoderLabelChars);
-}
-
 TEST(app_choice_labels) {
   CHECK_EQ(app_choice_label(L"", 38), std::wstring(L"RECORDED WINDOW'S APP"));
   CHECK_EQ(app_choice_label(L"spotify.exe", 38), std::wstring(L"spotify.exe"));
@@ -125,6 +118,8 @@ TEST(app_choices_label_for_none_one_and_many) {
   CHECK_EQ(app_choices_label({L"spotify.exe", L"vlc.exe"}, 38), std::wstring(L"spotify.exe + 1 MORE"));
   CHECK_EQ(app_choices_label({kRecordedWindowApp, L"a.exe", L"b.exe"}, 38),
            std::wstring(L"RECORDED WINDOW'S APP + 2 MORE"));
+  CHECK(app_choices_label({kRecordedWindowApp, L"a.exe"}, 24) == L"WINDOW'S APP + 1 MORE");  // too long in full
+  CHECK(app_choices_label({kRecordedWindowApp, L"a", L"b", L"c", L"d", L"e", L"f", L"g"}, 24).size() <= 24);
   // The first name is cut so the whole label fits.
   const std::wstring cut = app_choices_label({L"averyveryverylongname.exe", L"b.exe", L"c.exe"}, 20);
   CHECK_EQ(cut.size(), size_t(20));
@@ -133,7 +128,7 @@ TEST(app_choices_label_for_none_one_and_many) {
   for (size_t n = 0; n <= 8; ++n) {
     std::vector<std::wstring> v;
     for (size_t i = 0; i < n; ++i) v.push_back(i == 0 ? L"averyveryverylongprogramname.exe" : L"x" + std::to_wstring(i) + L".exe");
-    CHECK(app_choices_label(v, kPickerLabelChars).size() <= kPickerLabelChars);
+    CHECK(app_choices_label(v, panel::kPickerChars).size() <= panel::kPickerChars);
   }
 }
 
@@ -230,18 +225,9 @@ TEST(bitrate_bands) {
   CHECK(std::wstring(bitrate_band(100)) == L"NEAR LOSSLESS");
 }
 
-TEST(bitrate_info_text) {
-  CHECK(bitrate_info_text(25) == L"25 MBPS \u00b7 ABOUT 190 MB A MINUTE \u00b7 GOOD FOR MOST GAMES");
-  CHECK(bitrate_info_text(5) == L"5 MBPS \u00b7 ABOUT 40 MB A MINUTE \u00b7 DESKTOP AND SLIDES");
-  for (int m = kBitrateMinMbps; m <= kBitrateMaxMbps; m += kBitrateStepMbps) {
-    CHECK(bitrate_info_text(m).size() <= kBitrateInfoChars);
-    CHECK(bitrate_info_text(m).find(L"ABOUT") != std::wstring::npos);
-  }
-}
-
 TEST(resolution_radio_order) {
-  CHECK_EQ(std::wstring(resolution_label(resolution_at(0))), std::wstring(L"ORIGINAL"));
-  CHECK_EQ(std::wstring(resolution_label(resolution_at(5))), std::wstring(L"480"));
+  CHECK(resolution_text(resolution_at(0)) == L"ORIGINAL");
+  CHECK(resolution_text(resolution_at(5)) == L"480P");
   CHECK_EQ(resolution_index(ResolutionCap::P1080), 3);
 }
 
@@ -393,13 +379,7 @@ TEST(replay_add_game_clears_exclusion) {
   CHECK_EQ(s.replay_games.size(), size_t(1));
 }
 
-TEST(replay_step_clamps) {
-  CHECK_EQ(replay_step(15, 1), 16);
-  CHECK_EQ(replay_step(15, -1), 14);
-  CHECK_EQ(replay_step(60, 1), 60);
-  CHECK_EQ(replay_step(1, -1), 1);
-  CHECK_EQ(replay_step(59, 5), 60);
-  CHECK_EQ(replay_step(3, -9), 1);
+TEST(replay_custom_starts_at_the_current_length) {
   CHECK_EQ(replay_custom_start(15), 15);
   for (int p : {5, 10, 20}) CHECK_EQ(replay_custom_start(p), p);  // CUSTOM starts at the current length
   CHECK_EQ(replay_custom_start(1), 1);
@@ -408,7 +388,7 @@ TEST(replay_step_clamps) {
   CHECK_EQ(replay_custom_start(61), 10);
 }
 
-// What the INSTANT REPLAY card does to settings, through the ini: toggle, CUSTOM stepped to 15, a game added, then
+// What the INSTANT REPLAY controls do to settings, through the ini: toggle, CUSTOM stepped to 15, a game added, then
 // a detected game removed.
 TEST(settings_replay_card_ini_round_trip) {
   auto tmp = javil_test::tmp_path(L"replay_card.ini");
@@ -416,7 +396,7 @@ TEST(settings_replay_card_ini_round_trip) {
   Settings s = default_settings();
   s.replay = true;
   s.replay_minutes = replay_custom_start(s.replay_minutes);
-  for (int i = 0; i < 5; ++i) s.replay_minutes = replay_step(s.replay_minutes, 1);
+  s.replay_minutes += 5;
   CHECK_EQ(s.replay_minutes, 15);
   s.replay_excluded = {L"D:\\Lib\\Gone\\g.exe"};
   add_replay_game(s, L"D:\\Lib\\Gone\\g.exe");  // adding takes it off the excluded list
@@ -477,4 +457,43 @@ TEST(replay_list_after_rebuild_follows_the_games_by_path) {
   CHECK_EQ(e.sel, 0);
   CHECK_EQ(e.top, 0);
   CHECK(row(L"x") == row(L"x") && !(row(L"x") == row(L"y")));
+}
+
+TEST(mic_level_text_only_while_listening) {
+  CHECK(mic_level_text(false, true, 1.0f) == L"OFF");
+  CHECK(mic_level_text(true, false, 1.0f) == L"--");
+  CHECK(mic_level_text(true, true, 1.0f) == L"0 DB");
+  CHECK(mic_level_text(true, true, 0.0f) == L"-60 DB");
+  CHECK(mic_level_text(true, true, 0.5f) == L"-30 DB");
+  CHECK(mic_level_text(true, true, 7.0f) == L"0 DB");  // out of range is clamped
+}
+TEST(replay_dot_rows_follow_the_bitrate) {
+  CHECK_EQ(replay_dot_rows(5), 1);
+  CHECK_EQ(replay_dot_rows(15), 1);
+  CHECK_EQ(replay_dot_rows(50), 3);
+  CHECK_EQ(replay_dot_rows(100), 6);
+  CHECK_EQ(replay_dot_rows(1000), 6);
+}
+TEST(key_text_shortens_only_when_it_must) {
+  const Hotkey f10{MOD_ALT | MOD_SHIFT, VK_F10}, all{MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_WIN, VK_SCROLL};
+  CHECK(replay_key_short(f10) == L"A+S+F10");
+  CHECK(replay_key_short({}) == L"NONE");
+  CHECK(replay_key_short({0, VK_F9}) == L"F9");
+  CHECK(key_text(f10, 18) == L"ALT+SHIFT+F10");
+  CHECK(key_text({MOD_CONTROL | MOD_ALT | MOD_SHIFT, VK_F12}, 18) == L"CTRL+ALT+SHIFT+F12");
+  CHECK(key_text(all, 18) == L"C+A+S+W+SCROLLLOCK");
+  CHECK(key_text(all, 12).size() <= 12);
+}
+
+TEST(replay_dots_stay_inside) {
+  constexpr int w = 484, h = 31;
+  auto lit = [&](int x, int y, const std::vector<uint8_t>& c) { return c[size_t(y * w + x)] != 0; };
+  const auto all = replay_dots(w, h, 60, 6);
+  CHECK_EQ(all.size(), size_t(w * h));
+  CHECK_EQ(std::count(all.begin(), all.end(), uint8_t(1)), 60 * 6 * 21);  // 5 x 5 without corners, none cut or joined
+  const auto none = replay_dots(w, h, 0, 6);
+  CHECK_EQ(std::count(none.begin(), none.end(), uint8_t(1)), 60 * 6);
+  const auto ten = replay_dots(w, h, 10, 1);  // the last ten minutes, on the bottom row
+  CHECK_EQ(std::count(ten.begin(), ten.end(), uint8_t(1)), 10 * 21 + 350);
+  CHECK(lit(5 + 59 * 8 + 2, 28, ten) && lit(5 + 50 * 8 - 2, 28, ten) && !lit(5 + 49 * 8 + 1, 28, ten));
 }

@@ -13,12 +13,15 @@ using Microsoft::WRL::ComPtr;
 namespace javil {
 namespace {
 
-// Process-wide factories and the embedded Plex Mono collection, created on first use (never at start-up).
+constexpr wchar_t kPixelFamily[] = L"Departure Mono";
+
+// Process-wide factories and the embedded fonts (Plex Mono, Departure Mono), created on first use (never at start-up).
 struct Shared {
   ComPtr<ID2D1Factory> d2d;
   ComPtr<IDWriteFactory5> dwrite;
   ComPtr<IDWriteInMemoryFontFileLoader> loader;
   ComPtr<IDWriteFontCollection1> fonts;
+  ComPtr<IDWriteFontFace> pixel_face;
   ComPtr<IWICImagingFactory> wic;
   bool ok = false;
 };
@@ -28,7 +31,7 @@ bool build_fonts(Shared& s) {
   if (FAILED(s.dwrite->RegisterFontFileLoader(s.loader.Get()))) return false;
   ComPtr<IDWriteFontSetBuilder1> builder;
   if (FAILED(s.dwrite->CreateFontSetBuilder(&builder))) return false;
-  for (int id : {IDR_FONT_REGULAR, IDR_FONT_BOLD}) {
+  for (int id : {IDR_FONT_REGULAR, IDR_FONT_BOLD, IDR_FONT_PIXEL}) {
     const void* data = nullptr;
     DWORD size = 0;
     if (!load_rcdata(id, data, size)) return false;
@@ -38,7 +41,17 @@ bool build_fonts(Shared& s) {
   }
   ComPtr<IDWriteFontSet> set;
   if (FAILED(builder->CreateFontSet(&set))) return false;
-  return SUCCEEDED(s.dwrite->CreateFontCollectionFromFontSet(set.Get(), &s.fonts));
+  if (FAILED(s.dwrite->CreateFontCollectionFromFontSet(set.Get(), &s.fonts))) return false;
+  UINT32 index = 0;
+  BOOL found = FALSE;
+  ComPtr<IDWriteFontFamily> family;
+  ComPtr<IDWriteFont> font;
+  if (FAILED(s.fonts->FindFamilyName(kPixelFamily, &index, &found)) || !found) return false;
+  if (FAILED(static_cast<IDWriteFontCollection*>(s.fonts.Get())->GetFontFamily(index, &family))) return false;
+  if (FAILED(family->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STRETCH_NORMAL,
+                                          DWRITE_FONT_STYLE_NORMAL, &font)))
+    return false;
+  return SUCCEEDED(font->CreateFontFace(&s.pixel_face));
 }
 
 Shared& shared() {
@@ -116,7 +129,7 @@ bool Gfx::create_target() {
   cover_brushes_.clear();
   slots_.clear();
   video_slots_.clear();
-  grid_.bitmap.Reset();
+  grids_.clear();
   if (hwnd_) {
     // dpi 96: one DIP is one physical pixel, so every coordinate stays on whole pixels.
     D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
@@ -178,7 +191,7 @@ HRESULT Gfx::end() {
     cover_brushes_.clear();
     slots_.clear();
     video_slots_.clear();
-    grid_.bitmap.Reset();
+    grids_.clear();
   }
   return hr;
 }
@@ -241,13 +254,13 @@ void Gfx::dither_fill(RectI r, Rgb dark, Rgb light, float brightness, int dot) {
 
 IDWriteTextFormat* Gfx::format_for(const TextStyle& st) {
   const unsigned long long key = (static_cast<unsigned long long>(std::lround(st.size_px * 100.0f)) << 8) |
-                                 (st.wrap ? 8u : 0u) | (st.bold ? 4u : 0u) | static_cast<unsigned>(st.align);
+                                 (st.face == Face::Pixel ? 16u : 0u) | (st.wrap ? 8u : 0u) | (st.bold ? 4u : 0u) | static_cast<unsigned>(st.align);
   auto it = formats_.find(key);
   if (it != formats_.end()) return it->second.Get();
   Shared& s = shared();
   if (!s.ok) return nullptr;
   ComPtr<IDWriteTextFormat> f;
-  if (FAILED(s.dwrite->CreateTextFormat(L"IBM Plex Mono", s.fonts.Get(),
+  if (FAILED(s.dwrite->CreateTextFormat(st.face == Face::Pixel ? kPixelFamily : L"IBM Plex Mono", s.fonts.Get(),
                                         st.bold ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_REGULAR,
                                         DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, st.size_px, L"en-us",
                                         &f)))
@@ -260,10 +273,55 @@ IDWriteTextFormat* Gfx::format_for(const TextStyle& st) {
   return formats_.emplace(key, f).first->second.Get();
 }
 
+// One line of the pixel font, filled from its outlines: they lie on whole pixels at 11 px and its multiples, where
+// DirectWrite's own modes drop single corner pixels (aliased) or smear them (grayscale). The baseline sits one em under
+// the top of the line and a line is 14/11 em. False when the font lacks a character of `s`: DrawText then falls back
+// to another font.
+bool Gfx::pixel_line(std::wstring_view s, RectI r, Rgb c, const TextStyle& st) {
+  const auto key = std::make_pair(std::wstring(s), st.size_px);
+  auto it = pixel_lines_.find(key);
+  if (it == pixel_lines_.end()) {
+    ComPtr<ID2D1PathGeometry> path;
+    std::vector<UINT32> chars(s.begin(), s.end());
+    std::vector<UINT16> glyphs(s.size());
+    IDWriteFontFace* face = shared().pixel_face.Get();
+    if (FAILED(face->GetGlyphIndices(chars.data(), UINT32(chars.size()), glyphs.data()))) return false;
+    if (std::find(glyphs.begin(), glyphs.end(), UINT16(0)) == glyphs.end()) {
+      ComPtr<ID2D1GeometrySink> sink;
+      if (FAILED(shared().d2d->CreatePathGeometry(&path)) || FAILED(path->Open(&sink)) ||
+          FAILED(face->GetGlyphRunOutline(st.size_px, glyphs.data(), nullptr, nullptr, UINT32(glyphs.size()), FALSE,
+                                          FALSE, sink.Get())) ||
+          FAILED(sink->Close()))
+        return false;
+    }
+    if (pixel_lines_.size() >= 512) pixel_lines_.clear();
+    it = pixel_lines_.emplace(key, path).first;
+  }
+  if (!it->second) return false;
+  const int w = int(std::ceil(float(s.size()) * st.size_px * 7.0f / 11.0f)), h = int(std::lround(st.size_px * 14.0f / 11.0f));
+  int x = r.l;
+  if (st.align == TextStyle::Center) x += std::max(0, (r.w() - w) / 2);
+  if (st.align == TextStyle::Right) x = std::max(r.l, r.r - w);
+  const float y = float(r.t + (r.h() - h) / 2) + std::round(st.size_px);
+  const bool whole = std::fmod(st.size_px, 11.0f) == 0.0f, clip = w > r.w();
+  if (clip) rt_->PushAxisAlignedClip(rect_f(r), D2D1_ANTIALIAS_MODE_ALIASED);
+  D2D1_MATRIX_3X2_F old{};
+  rt_->GetTransform(&old);
+  rt_->SetTransform(D2D1::Matrix3x2F::Translation(float(x), y) * *D2D1::Matrix3x2F::ReinterpretBaseType(&old));
+  if (!whole) rt_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+  set_color(c);
+  rt_->FillGeometry(it->second.Get(), brush_.Get());
+  rt_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+  rt_->SetTransform(old);
+  if (clip) rt_->PopAxisAlignedClip();
+  return true;
+}
+
 void Gfx::text(std::wstring_view s, RectI r, Rgb c, TextStyle st) {
   if (!rt_ || s.empty() || r.w() <= 0 || r.h() <= 0) return;
   IDWriteTextFormat* f = format_for(st);
   if (!f) return;
+  if (st.face == Face::Pixel && !st.wrap && pixel_line(s, r, c, st)) return;
   set_color(c);
   rt_->DrawText(s.data(), UINT32(s.size()), f, rect_f(r), brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
@@ -322,12 +380,12 @@ void Gfx::pixel_art(const char* const* rows, int n, int x, int y, int scale, con
   }
 }
 
-void Gfx::cell_grid(int x, int y, int dot, int cols, int rows, const std::vector<uint8_t>& cells, Rgb off, Rgb on) {
-  if (!rt_ || dot < 1 || cols <= 0 || rows <= 0 || cells.size() != size_t(cols) * size_t(rows)) return;
-  CellGrid& gr = grid_;
+void Gfx::cell_grid(int slot, RectI dst, int cols, int rows, const std::vector<uint8_t>& cells, Rgb off, Rgb on) {
+  if (!rt_ || dst.w() <= 0 || dst.h() <= 0 || cols <= 0 || rows <= 0 || cells.size() != size_t(cols) * size_t(rows)) return;
+  CellGrid& gr = grids_[slot];
   if (!gr.bitmap || gr.cols != cols || gr.rows != rows || !(gr.off == off) || !(gr.on == on) || gr.cells != cells) {
     gr.bitmap.Reset();
-    // One pixel a cell; DrawBitmap scales it up by `dot` with nearest-neighbour sampling.
+    // One pixel a cell; DrawBitmap scales it up with nearest-neighbour sampling.
     std::vector<uint32_t> px(cells.size());
     const uint32_t c_off = bgra(off), c_on = bgra(on);
     for (size_t i = 0; i < cells.size(); ++i) px[i] = cells[i] ? c_on : c_off;
@@ -341,8 +399,7 @@ void Gfx::cell_grid(int x, int y, int dot, int cols, int rows, const std::vector
     gr.off = off;
     gr.on = on;
   }
-  const D2D1_RECT_F dst = D2D1::RectF(float(x), float(y), float(x + cols * dot), float(y + rows * dot));
-  rt_->DrawBitmap(gr.bitmap.Get(), dst, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+  rt_->DrawBitmap(gr.bitmap.Get(), rect_f(dst), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
 }
 
 void Gfx::pixels(int slot, int w, int h, const std::vector<uint32_t>& px, float x, float y, float scale) {

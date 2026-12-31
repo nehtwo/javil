@@ -11,16 +11,19 @@
 #include <atomic>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <thread>
 #include <type_traits>
 #include <vector>
 
 #include "core/failure_log.h"
 #include "core/format.h"
+#include "core/gabriel.h"
 #include "core/hotkey.h"
 #include "core/hotkey_catch.h"
 #include "core/hotkey_registry.h"
 #include "core/ipc.h"
+#include "core/panel_ctl.h"
 #include "core/replay_buffer.h"
 #include "core/replay_logic.h"
 #include "core/replay_watch.h"
@@ -70,6 +73,7 @@ struct Tray {
   HICON icon = nullptr;
   HANDLE recorder = nullptr;  // child process handles, waited on by the message loop
   HANDLE settings_proc = nullptr;
+  int header_line = 0;  // the line Settings shows beside its wordmark, for as long as the tray runs
   HWND recorder_wnd = nullptr;  // from the recorder's Hello
   Hotkey draw_key{};  // the DRAW key this recording took (empty: none, or drawing off); a settings reload keeps it
   HeldHotkeys held{};  // what is registered under each action id (id = action index + 1)
@@ -366,7 +370,8 @@ std::optional<TrayEvent> apply(Tray& t, const TrayAction& a) {
             PostMessageW(t.recorder_wnd, WM_JAVIL_DRAW, 0, 0);
           }
         } else if constexpr (std::is_same_v<T, SpawnSettings>) {
-          t.settings_proc = start_process(own_exe_path(), x.intro ? L"--settings --intro" : L"--settings");
+          t.settings_proc = start_process(
+              own_exe_path(), L"--settings --line " + std::to_wstring(t.header_line) + (x.intro ? L" --intro" : L""));
           if (!t.settings_proc) return SettingsExited{};
         } else if constexpr (std::is_same_v<T, SpawnShot>) {
           if (HANDLE h = start_process(own_exe_path(), L"--shot")) CloseHandle(h);  // it ends on its own
@@ -938,6 +943,7 @@ int run_tray(bool autostart) {
   const std::wstring ini = settings_path();
   const bool first_run = GetFileAttributesW(ini.c_str()) == INVALID_FILE_ATTRIBUTES;
   t.settings = load_settings(ini);
+  t.header_line = next_header_line(panel::load_header_line(ini), std::random_device{}());
   g_tray = &t;
   int code = 1;
   if (create_windows(t)) {

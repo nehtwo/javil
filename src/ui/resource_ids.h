@@ -5,3 +5,5 @@
 #define IDR_BACKDROP 103
 #define IDR_RNNOISE 104
 #define IDR_DPDFNET 105
+#define IDR_FONT_PIXEL 106
+#define IDR_DUST 107

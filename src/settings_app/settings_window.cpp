@@ -15,19 +15,21 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <random>
 #include <utility>
 
 #include "core/audio_mix.h"
 #include "core/camera_logic.h"
-#include "core/card_fold.h"
 #include "core/format.h"
+#include "core/gabriel.h"
 #include "core/ipc.h"
 #include "core/mic_denoise.h"
+#include "core/panel_ctl.h"
+#include "core/panel_layout.h"
 #include "core/replay_logic.h"
 #include "core/replay_watch.h"
 #include "core/resolution.h"
 #include "core/settings.h"
-#include "core/settings_layout.h"
 #include "core/settings_model.h"
 #include "core/widgets_logic.h"
 #include "media/audio_devices.h"
@@ -35,9 +37,10 @@
 #include "media/mic_model.h"
 #include "settings_app/intro_window.h"
 #include "settings_app/mic_test.h"
-#include "settings_app/settings_view.h"
+#include "settings_app/panel_view.h"
 #include "tray/game_watch.h"
 #include "ui/gfx.h"
+#include "ui/panel_widgets.h"
 #include "ui/sound_player.h"
 #include "ui/widgets.h"
 
@@ -46,8 +49,10 @@ using Microsoft::WRL::ComPtr;
 namespace javil {
 namespace {
 
+using namespace panel;
+
 constexpr UINT_PTR kBlinkTimer = 1;  // 500 ms repaint while a key box listens (animations on only)
-constexpr UINT_PTR kSavedTimer = 2;  // one-shot: hides [ SAVED ] after 1.5 s
+constexpr UINT_PTR kSavedTimer = 2;  // one-shot: hides SETTINGS SAVED after 1.5 s
 constexpr UINT_PTR kMeterTimer = 3;  // 33 ms while the microphone test or LISTEN runs
 constexpr UINT_PTR kCameraTimer = 4;  // 33 ms while TEST or the POSITION popup is open: takes the newest frame
 constexpr UINT_PTR kStepTimer = 5;   // one-shot: saves the replay length 500 ms after its last change
@@ -68,15 +73,14 @@ struct App {
   Gfx gfx;
   float scale = 1.0f;
   int client_h = 0;  // physical px
-  SettingsView v;
+  View v;
   std::wstring ini;
-  uint32_t auto_opened = 0;  // cards opened for this window only (a held key to show); never saved as the user's choice
   KeyBoxState key_state;
   HHOOK listen_hook = nullptr;  // WH_KEYBOARD_LL, only while a key box listens
-  int dragging = -1;  // the slider (kCtlBitrate or a kCtlSound0 + n) that has the mouse, or -1
+  int dragging = -1;  // the slider (see is_slider) that has the mouse, or -1
   int drag_start_value = 0;
   bool tracking_leave = false;
-  bool save_pending = false;  // a stepped value (replay minutes, bitrate, a volume) is not saved yet (kStepTimer)
+  bool save_pending = false;  // a stepped value is not saved yet (kStepTimer)
   int wheel_rest = 0;
   MicTest mic;
   LPARAM mic_tag = 0;      // the running test's number; messages from an earlier one are ignored
@@ -89,18 +93,18 @@ struct App {
   Camera cam;              // runs only while TEST or the POSITION popup is open
   LPARAM cam_tag = 0;      // the current start's number; messages from an earlier one are ignored
   ULONGLONG cam_start = 0;  // GetTickCount64 at the start, for TEST's time limit
-  // What the open device list's rows stand for, taken when it opened: microphones (after DEFAULT MICROPHONE),
-  // cameras, or capture sizes.
-  std::vector<AudioDevice> list_mics;
-  std::vector<CameraInfo> list_cams;
-  std::vector<Size> list_sizes;
+  // What the devices offer: read when a list opens or a stepper's arrow is first used, and kept until the window is next
+  // activated. `sizes` are the chosen camera's.
+  std::optional<std::vector<AudioDevice>> mics;
+  std::optional<std::vector<CameraInfo>> cams;
+  std::optional<std::vector<Size>> sizes;
   ULONGLONG games_scanned = 0;  // GetTickCount64 at the last game scan, for the activation throttle
   bool games_refresh_pending = false;  // an activation by a click: scan once the button is up
 };
 
 App* g_app = nullptr;
 
-ViewMetrics metrics(const App& a) { return {a.scale, a.client_h, a.v.scroll}; }
+Metrics metrics(const App& a) { return {a.scale, a.client_h, a.v.scroll}; }
 int S(const App& a, int v) { return int(std::lround(double(v) * double(a.scale))); }
 void redraw(App& a) { InvalidateRect(a.hwnd, nullptr, FALSE); }
 HWND find_tray() { return FindWindowExW(HWND_MESSAGE, nullptr, kTrayClass, nullptr); }
@@ -120,13 +124,9 @@ int max_refresh_hz() {
   return best ? best : 60;
 }
 
-void relayout(SettingsView& v) {
-  v.layout = settings_layout(v.fps_values, app_choices_label(v.s.app_exes, kPickerLabelChars).size(), v.open);
-}
-
 int max_scroll(const App& a) {
   const int visible = int(double(a.client_h) / double(a.scale));
-  return std::max(0, a.v.layout.height - visible);
+  return std::max(0, kH - visible);
 }
 
 void set_scroll(App& a, int s) {
@@ -137,25 +137,28 @@ void set_scroll(App& a, int s) {
   }
 }
 
-// Scrolls so design rect r and a focus outline round it are inside the content area; its top first.
+// Scrolls so design rect r and a focus outline round it are inside the content area; its top first. The header strip
+// never scrolls.
 void scroll_into_view(App& a, RectI r) {
-  const int top = kSettingsTitleBottom + a.v.scroll;
-  const int bottom = int(double(a.client_h) / double(a.scale)) - kSettingsBorder + a.v.scroll;
-  if (r.t - kFocusMargin < top) set_scroll(a, r.t - kFocusMargin - kSettingsTitleBottom);
+  if (r.t < kHeaderBottom) return;
+  const int top = kHeaderBottom + 1 + a.v.scroll;
+  const int bottom = int(double(a.client_h) / double(a.scale)) + a.v.scroll;
+  if (r.t - kFocusMargin < top) set_scroll(a, r.t - kFocusMargin - kHeaderBottom - 1);
   else if (r.b + kFocusMargin > bottom) set_scroll(a, a.v.scroll + (r.b + kFocusMargin - bottom));
 }
 
 void scroll_to_focus(App& a) { scroll_into_view(a, focus_rect(a.v, a.v.focus)); }
 
-// save_settings, then the tray reloads, then [ SAVED ] for 1.5 s.
+// save_settings, then the tray reloads, then SETTINGS SAVED for 1.5 s.
 void commit(App& a) {
-  a.save_pending = false;  // the save below holds the pending length too
+  a.save_pending = false;  // the save below holds the pending step too
   KillTimer(a.hwnd, kStepTimer);
   if (save_settings(a.ini, a.v.s)) {
     if (HWND tray = find_tray()) PostMessageW(tray, WM_JAVIL_RELOAD, 0, 0);
     a.v.saved_visible = true;
     SetTimer(a.hwnd, kSavedTimer, 1500, nullptr);
   }
+  relayout(a.v);  // a key's box is as wide as its text
   redraw(a);
 }
 
@@ -269,7 +272,7 @@ void feed_key(App& a, UINT vk, UINT mods) {
   redraw(a);
 }
 
-// Rows of a device list: as wide as a list under a button can show (the card's inner width less the row insets).
+// The longest device name a list shows.
 constexpr size_t kListRowChars = 47;
 
 bool same_link(const std::wstring& x, const std::wstring& y) {
@@ -328,7 +331,6 @@ void sync_camera(App& a) {
 // The app picker closes: what is ticked is stored, in one save, and with nothing ticked APPLICATION SOUND is off.
 void finish_app_popup(App& a) {
   if (!apply_app_choice(a.v.s, a.v.popup_ticked)) return;
-  relayout(a.v);
   commit(a);
 }
 
@@ -344,83 +346,108 @@ void close_popup(App& a) {
   a.v.popup_top = 0;
   a.v.popup_apps.clear();
   a.v.popup_ticked.clear();
-  a.list_mics.clear();
-  a.list_cams.clear();
-  a.list_sizes.clear();
   redraw(a);
 }
 
 // Rows in the open list, its note included, and how many show: the rest scroll.
-int popup_total(const SettingsView& v) { return int(v.popup_rows.size()) + (v.popup_note.empty() ? 0 : 1); }
+int popup_total(const View& v) { return int(v.popup_rows.size()) + (v.popup_note.empty() ? 0 : 1); }
 
 // Brings row `row` of the open list into view.
-void popup_show_row(SettingsView& v, int row) {
-  v.popup_top = list_top_for(v.popup_top, row, settings_popup(v).rows, popup_total(v));
+void popup_show_row(View& v, int row) {
+  v.popup_top = list_top_for(v.popup_top, row, popup_of(v).rows, popup_total(v));
 }
 
 // The open popup and the button above it, to scroll into view together.
-RectI popup_with_button(const SettingsView& v, RectI button) {
-  RectI r = settings_popup(v).rect;
+RectI popup_with_button(const View& v, RectI button) {
+  RectI r = popup_of(v).rect;
   r.t = std::min(r.t, button.t);
   return r;
 }
 
-// Opens a list popup with its rows taken now: the device lists are asked here, never while painting.
+// The devices a list or a stepper needs; read again only when `fresh`. Never called while painting.
+void read_devices(App& a, PopupKind kind, bool fresh) {
+  if (kind == PopupKind::MicDevice && (fresh || !a.mics)) a.mics = capture_devices();
+  if (kind == PopupKind::Camera && (fresh || !a.cams)) a.cams = list_cameras();
+  if (kind == PopupKind::CameraRes && (fresh || !a.sizes)) {
+    // The chosen camera's sizes; camera_modes falls back to the first camera, as recording does.
+    if (fresh || !a.cams) a.cams = list_cameras();
+    a.sizes.emplace();
+    if (!a.cams->empty()) a.sizes = camera_resolutions(camera_modes(a.v.s.camera_device));
+  }
+}
+
+// What a stepper steps through and its list shows: how many choices, and which one is set (-1: none of them).
+int choice_count(const App& a, PopupKind kind) {
+  switch (kind) {
+    case PopupKind::Resolution: return kResolutionCount;
+    case PopupKind::MicDevice: return int(a.mics->size()) + 1;  // after DEFAULT MICROPHONE
+    case PopupKind::Camera: return int(a.cams->size());
+    case PopupKind::CameraRes: return int(a.sizes->size());
+    case PopupKind::Position: return 4;
+    default: return 0;
+  }
+}
+int choice_set(const App& a, PopupKind kind) {
+  const Settings& s = a.v.s;
+  switch (kind) {
+    case PopupKind::Resolution: return resolution_index(s.resolution);
+    case PopupKind::MicDevice:
+      if (s.mic_device.empty()) return 0;
+      for (size_t i = 0; i < a.mics->size(); ++i)
+        if ((*a.mics)[i].id == s.mic_device) return int(i) + 1;
+      return -1;
+    case PopupKind::Camera:
+      if (s.camera_device.empty()) return a.cams->empty() ? -1 : 0;
+      for (size_t i = 0; i < a.cams->size(); ++i)
+        if (same_link((*a.cams)[i].link, s.camera_device)) return int(i);
+      return -1;
+    case PopupKind::CameraRes:
+      for (size_t i = 0; i < a.sizes->size(); ++i)
+        if ((*a.sizes)[i].w == s.camera_w && (*a.sizes)[i].h == s.camera_h) return int(i);
+      return -1;
+    case PopupKind::Position: return int(s.camera_corner);
+    default: return -1;
+  }
+}
+
+// Opens a list popup with its rows taken now.
 void open_list(App& a, PopupKind kind) {
-  SettingsView& v = a.v;
-  const Settings& s = v.s;
+  View& v = a.v;
   std::vector<std::wstring> rows;
   std::wstring note;
-  int sel = -1;
-  a.list_mics.clear();
-  a.list_cams.clear();
-  a.list_sizes.clear();
+  read_devices(a, kind, true);
+  int sel = choice_set(a, kind);
   switch (kind) {
-    case PopupKind::App:
-      v.popup_ticked = s.app_exes;
-      {
-        const std::vector<std::wstring> playing = apps_playing_sound();
-        v.popup_idle = playing.empty();
-        v.popup_apps = app_picker_entries(playing, v.popup_ticked);  // fixed while the popup is open
-      }
+    case PopupKind::Resolution:
+      for (int i = 0; i < kResolutionCount; ++i) rows.push_back(resolution_text(resolution_at(i)));
+      break;
+    case PopupKind::App: {
+      v.popup_ticked = v.s.app_exes;
+      const std::vector<std::wstring> playing = apps_playing_sound();
+      v.popup_idle = playing.empty();
+      v.popup_apps = app_picker_entries(playing, v.popup_ticked);  // fixed while the popup is open
       rows = app_picker_rows(v.popup_apps, v.popup_ticked);
       note = app_picker_note(!v.popup_idle, false);  // a last line always: the rows never move
       break;
-    case PopupKind::Encoder:
-      for (int i = 0; i < kEncoderCount; ++i) rows.emplace_back(encoder_label(VideoEncoder(i)));
-      sel = int(s.encoder);
-      break;
+    }
     case PopupKind::MicDevice:
-      a.list_mics = capture_devices();
       rows.emplace_back(kDefaultMicrophone);
-      sel = s.mic_device.empty() ? 0 : -1;
-      for (size_t i = 0; i < a.list_mics.size(); ++i) {
-        rows.push_back(device_label(a.list_mics[i].name, kListRowChars));
-        if (!s.mic_device.empty() && a.list_mics[i].id == s.mic_device) sel = int(i) + 1;
-      }
+      for (const AudioDevice& d : *a.mics) rows.push_back(device_label(d.name, kListRowChars));
       break;
     case PopupKind::Camera:
-      a.list_cams = list_cameras();
-      if (a.list_cams.empty()) note = camera_message(CameraState::NoDevice);
-      for (size_t i = 0; i < a.list_cams.size(); ++i) {
-        rows.push_back(device_label(a.list_cams[i].name, kListRowChars));
-        if (s.camera_device.empty() ? i == 0 : same_link(a.list_cams[i].link, s.camera_device)) sel = int(i);
-      }
+      if (a.cams->empty()) note = camera_message(CameraState::NoDevice);
+      for (const CameraInfo& c : *a.cams) rows.push_back(device_label(c.name, kListRowChars));
       break;
     case PopupKind::CameraRes:
-      // The chosen camera's sizes (camera_modes falls back to the first camera as recording does); without a camera
-      // or its modes, just the saved size.
-      if (!list_cameras().empty()) a.list_sizes = camera_resolutions(camera_modes(s.camera_device));
-      else note = camera_message(CameraState::NoDevice);
-      if (a.list_sizes.empty()) a.list_sizes.push_back({s.camera_w, s.camera_h});
-      for (size_t i = 0; i < a.list_sizes.size(); ++i) {
-        rows.push_back(camera_res_label(a.list_sizes[i].w, a.list_sizes[i].h));
-        if (a.list_sizes[i].w == s.camera_w && a.list_sizes[i].h == s.camera_h) sel = int(i);
+      if (a.cams->empty()) note = camera_message(CameraState::NoDevice);
+      for (const Size& z : *a.sizes) rows.push_back(camera_res_label(z.w, z.h));
+      if (rows.empty()) {  // no camera, or it does not say: just the saved size
+        rows.push_back(camera_res_label(v.s.camera_w, v.s.camera_h));
+        sel = 0;
       }
       break;
     case PopupKind::Position:
       for (int i = 0; i < 4; ++i) rows.emplace_back(camera_corner_label(CameraCorner(i)));
-      sel = int(s.camera_corner);
       break;
     case PopupKind::None:
     case PopupKind::CameraTest:
@@ -434,10 +461,10 @@ void open_list(App& a, PopupKind kind) {
   v.popup_top = 0;
   popup_show_row(v, v.popup_hover);
   if (kind == PopupKind::Position) {
-    scroll_into_view(a, popup_with_button(v, v.layout.camera_pos));
+    scroll_into_view(a, popup_with_button(v, v.layout.camera_pos.all));
     start_camera(a);
   } else {
-    scroll_into_view(a, settings_popup(v).rect);
+    scroll_into_view(a, popup_of(v).rect);
   }
   redraw(a);
 }
@@ -465,7 +492,7 @@ void camera_tick(App& a) {
 
 // A click or Space on a row of the app picker: tick or untick it; the popup stays open. A 9th tick is refused.
 void toggle_app(App& a, int row) {
-  SettingsView& v = a.v;
+  View& v = a.v;
   if (row < 0 || size_t(row) >= v.popup_apps.size()) return;
   const AppToggle t = app_picker_toggle(v.popup_ticked, v.popup_apps[size_t(row)]);
   v.popup_ticked = t.ticked;
@@ -475,12 +502,16 @@ void toggle_app(App& a, int row) {
   redraw(a);
 }
 
-void pick_encoder(App& a, int row) {
+// How a choice is stored: a row picked from a list at once (commit), a stepper's when the steps stop (save_soon).
+using SaveFn = void (*)(App&);
+void save_soon(App& a);
+
+void pick_resolution(App& a, int row, SaveFn save) {
   close_popup(a);
-  const VideoEncoder e = VideoEncoder(std::clamp(row, 0, kEncoderCount - 1));
-  if (e == a.v.s.encoder) return;
-  a.v.s.encoder = e;
-  commit(a);
+  const ResolutionCap c = resolution_at(std::clamp(row, 0, kResolutionCount - 1));
+  if (c == a.v.s.resolution) return;
+  a.v.s.resolution = c;
+  save(a);
 }
 
 void stop_mic_test(App& a, MicTestState shown);
@@ -488,17 +519,17 @@ void toggle_mic_test(App& a);
 void stop_listen(App& a);
 
 // DEFAULT MICROPHONE stores an empty id. A test running restarts on the new microphone.
-void pick_mic(App& a, int row) {
+void pick_mic(App& a, int row, SaveFn save) {
   std::wstring id, name;
-  if (row > 0 && size_t(row) <= a.list_mics.size()) {
-    id = a.list_mics[size_t(row - 1)].id;
-    name = a.list_mics[size_t(row - 1)].name;
+  if (row > 0 && size_t(row) <= a.mics->size()) {
+    id = (*a.mics)[size_t(row - 1)].id;
+    name = (*a.mics)[size_t(row - 1)].name;
   }
   close_popup(a);
   a.v.mic_name = name;
   if (id == a.v.s.mic_device) return;
   a.v.s.mic_device = id;
-  commit(a);
+  save(a);
   stop_listen(a);
   if (a.v.mic_test == MicTestState::Opening || a.v.mic_test == MicTestState::Running) {
     stop_mic_test(a, MicTestState::Off);
@@ -507,47 +538,73 @@ void pick_mic(App& a, int row) {
 }
 
 // The camera's link and name; the saved resolution is kept (recording picks the closest mode the camera has).
-void pick_camera(App& a, int row) {
-  if (row < 0 || size_t(row) >= a.list_cams.size()) return close_popup(a);
-  const CameraInfo c = a.list_cams[size_t(row)];
+void pick_camera(App& a, int row, SaveFn save) {
+  if (row < 0 || size_t(row) >= a.cams->size()) return close_popup(a);
+  const CameraInfo c = (*a.cams)[size_t(row)];
   close_popup(a);
   if (c.link == a.v.s.camera_device && c.name == a.v.s.camera_name) return;
   a.v.s.camera_device = c.link;
   a.v.s.camera_name = c.name;
-  commit(a);
+  a.sizes.reset();
+  save(a);
 }
 
-void pick_camera_res(App& a, int row) {
-  if (row < 0 || size_t(row) >= a.list_sizes.size()) return close_popup(a);
-  const Size z = a.list_sizes[size_t(row)];
+void pick_camera_res(App& a, int row, SaveFn save) {
+  if (row < 0 || size_t(row) >= a.sizes->size()) return close_popup(a);
+  const Size z = (*a.sizes)[size_t(row)];
   close_popup(a);
   if (z.w == a.v.s.camera_w && z.h == a.v.s.camera_h) return;
   a.v.s.camera_w = z.w;
   a.v.s.camera_h = z.h;
-  commit(a);
+  save(a);
 }
 
-void pick_position(App& a, int row) {
+void pick_position(App& a, int row, SaveFn save) {
   close_popup(a);
   const CameraCorner c = CameraCorner(std::clamp(row, 0, 3));
   if (c == a.v.s.camera_corner) return;
   a.v.s.camera_corner = c;
-  commit(a);
+  save(a);
+}
+
+// A row of a list or a stepper's next choice.
+void choose(App& a, PopupKind kind, int row, SaveFn save) {
+  switch (kind) {
+    case PopupKind::Resolution: pick_resolution(a, row, save); break;
+    case PopupKind::App: toggle_app(a, row); break;
+    case PopupKind::MicDevice: pick_mic(a, row, save); break;
+    case PopupKind::Camera: pick_camera(a, row, save); break;
+    case PopupKind::CameraRes: pick_camera_res(a, row, save); break;
+    case PopupKind::Position: pick_position(a, row, save); break;
+    case PopupKind::None:
+    case PopupKind::CameraTest: close_popup(a); break;
+  }
 }
 
 // A row picked in whichever list is open; with no rows (only a note), nothing is picked.
 void pick_row(App& a, int row) {
   if (a.v.popup_rows.empty()) return close_popup(a);
-  switch (a.v.popup) {
-    case PopupKind::App: toggle_app(a, row); break;
-    case PopupKind::Encoder: pick_encoder(a, row); break;
-    case PopupKind::MicDevice: pick_mic(a, row); break;
-    case PopupKind::Camera: pick_camera(a, row); break;
-    case PopupKind::CameraRes: pick_camera_res(a, row); break;
-    case PopupKind::Position: pick_position(a, row); break;
-    case PopupKind::None:
-    case PopupKind::CameraTest: close_popup(a); break;
+  choose(a, a.v.popup, row, commit);
+}
+
+// The list a stepper opens; None for any other control.
+PopupKind list_of(int ctl) {
+  switch (ctl) {
+    case kCtlRes: return PopupKind::Resolution;
+    case kCtlMicDevice: return PopupKind::MicDevice;
+    case kCtlCameraDevice: return PopupKind::Camera;
+    case kCtlCameraRes: return PopupKind::CameraRes;
+    case kCtlCameraPos: return PopupKind::Position;
+    default: return PopupKind::None;
   }
+}
+
+// A stepper's arrow, or Left / Right on it. With nothing to step through, its list says why.
+void step_choice(App& a, PopupKind kind, int delta) {
+  read_devices(a, kind, false);
+  const int n = choice_count(a, kind);
+  if (n == 0) return open_list(a, kind);
+  choose(a, kind, step_to(choice_set(a, kind), n, delta), save_soon);
 }
 
 void pick_folder(App& a) {
@@ -591,7 +648,7 @@ void scan_games(App& a) {
       replay_game_rows(a.v.replay_rules, a.v.replay_seen, a.v.s.replay_games, a.v.s.replay_excluded);
   if (rows == a.v.replay_rows) return;
   const ReplayListPos p =
-      replay_list_after_rebuild(a.v.replay_rows, rows, {a.v.replay_sel, a.v.replay_top}, kReplayListRows);
+      replay_list_after_rebuild(a.v.replay_rows, rows, {a.v.replay_sel, a.v.replay_top}, kReplayRows);
   a.v.replay_rows = std::move(rows);
   a.v.replay_sel = p.sel;
   a.v.replay_top = p.top;
@@ -600,11 +657,11 @@ void scan_games(App& a) {
   redraw(a);
 }
 
-// [ REFRESH ]: always scans.
+// REFRESH: always scans.
 void refresh_games(App& a) { scan_games(a); }
 
 // Coming back to the window: a scan, unless one ran in the last 5 s (the one at open included). A mouse button down
-// (the click that activated the window may be on the list) waits for its release, so an [ X ] cannot hit another game.
+// (the click that activated the window may be on the list) waits for its release, so an X cannot hit another game.
 constexpr ULONGLONG kActivationScanGapMs = 5000;
 void refresh_games_on_activation(App& a) {
   if (GetTickCount64() - a.games_scanned < kActivationScanGapMs) return;
@@ -615,7 +672,7 @@ void refresh_games_on_activation(App& a) {
   scan_games(a);
 }
 
-// [ ADD GAME ]: the open dialog for a program, then it joins replay_games (and leaves replay_excluded).
+// ADD GAME: the open dialog for a program, then it joins replay_games (and leaves replay_excluded).
 void add_game(App& a) {
   ComPtr<IFileOpenDialog> dlg;
   if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return;
@@ -643,15 +700,15 @@ void add_game(App& a) {
   commit(a);
 }
 
-// A run of steps (replay minutes, bitrate, a volume) is saved once, 500 ms after the last: each save reloads the tray,
-// and the tray restarts the replay for a changed length or bitrate.
+// A run of steps (a slider by key or wheel, a stepper) is saved once, 500 ms after the last: each save reloads the
+// tray, and the tray restarts the replay for a changed length, bitrate, resolution or device.
 void save_soon(App& a) {
   a.save_pending = true;
   SetTimer(a.hwnd, kStepTimer, 500, nullptr);
   redraw(a);
 }
 
-// The stepper or a radio set the length; the estimate follows when painting.
+// The slider or a segment set the length; its size on disk follows when painting.
 void set_replay_minutes(App& a, int minutes) {
   if (minutes == a.v.s.replay_minutes) return;
   a.v.s.replay_minutes = minutes;
@@ -667,38 +724,48 @@ void remove_game(App& a, int visible_row) {
   commit(a);
 }
 
-// The slider a control stop is, with its range, and the setting it edits.
-Slider slider_for(App& a, int ctl) {
-  Slider sl;
-  if (ctl == kCtlBitrate) {
-    sl.min_value = kBitrateMinMbps;
-    sl.max_value = kBitrateMaxMbps;
-    sl.step = kBitrateStepMbps;
-    sl.rect = metrics(a).content(a.v.layout.bitrate);
-  } else {
-    sl.step = 10;  // a sound's volume: 0..100
-    sl.rect = metrics(a).content(a.v.layout.sound[size_t(ctl - kCtlSound0)]);
-  }
-  return sl;
+bool is_sound_slider(int ctl) { return ctl >= kCtlSound0 && ctl <= kCtlSoundLast; }
+bool is_slider(int ctl) { return ctl == kCtlBitrate || ctl == kCtlReplaySlider || is_sound_slider(ctl); }
+
+// A slider's place (physical px) and range.
+struct SliderRange {
+  RectI rect;
+  int lo = 0, hi = 100, step = 10;  // a sound's volume
+};
+SliderRange slider_range(const App& a, int ctl) {
+  const Layout& l = a.v.layout;
+  const Metrics m = metrics(a);
+  if (ctl == kCtlBitrate) return {m.at(l.bitrate), kBitrateMinMbps, kBitrateMaxMbps, kBitrateStepMbps};
+  if (ctl == kCtlReplaySlider) return {m.at(l.replay_slider), kReplayMinMinutes, kReplayMaxMinutes, 1};
+  return {m.at(l.sound[size_t(ctl - kCtlSound0)])};
 }
 
-bool is_sound_slider(int ctl) { return ctl >= kCtlSound0 && ctl <= kCtlSoundLast; }
+int slider_value(const App& a, int ctl) {
+  if (ctl == kCtlBitrate) return a.v.s.bitrate_mbps;
+  if (ctl == kCtlReplaySlider) return clamp_replay_minutes(a.v.s.replay_minutes);
+  return sound_volume_for(a.v.s, sound_slider_sound(ctl - kCtlSound0));
+}
 
-int& slider_value(App& a, int ctl) {
-  return ctl == kCtlBitrate ? a.v.s.bitrate_mbps : sound_slider_volume(a.v.s, ctl - kCtlSound0);
+void set_slider_value(App& a, int ctl, int value) {
+  if (ctl == kCtlBitrate) {
+    a.v.s.bitrate_mbps = value;
+  } else if (ctl == kCtlReplaySlider) {
+    a.v.s.replay_minutes = value;
+    a.v.replay_custom = true;  // stays chosen while the slider passes 5, 10 and 20
+  } else {
+    sound_slider_volume(a.v.s, ctl - kCtlSound0) = value;
+  }
 }
 
 // A sound slider was set: play that sound at its new volume (a later one replaces it).
-void preview_sound(App& a, int ctl) {
-  const int i = ctl - kCtlSound0;
-  play_sound_async(sound_slider_sound(i), slider_value(a, ctl));
-}
+void preview_sound(App& a, int ctl) { play_sound_async(sound_slider_sound(ctl - kCtlSound0), slider_value(a, ctl)); }
 
 // While dragging a slider: the value follows the pointer; it is saved once, on release (end_drag).
 void set_slider(App& a, int ctl, int x) {
-  const int value = slider_for(a, ctl).value_at(x, a.scale);
+  const SliderRange r = slider_range(a, ctl);
+  const int value = slider_value_at(r.rect, x, r.lo, r.hi, r.step, a.scale);
   if (value == slider_value(a, ctl)) return;
-  slider_value(a, ctl) = value;
+  set_slider_value(a, ctl, value);
   redraw(a);
 }
 
@@ -892,54 +959,42 @@ void meter_tick(App& a) {
   }
 }
 
-SIZE window_size(const App& a, const RECT& work);
-RECT work_area_of(HMONITOR mon);
-
-// Resizes the window to the content height now laid out (as far as the work area allows), keeping its top-left; it
-// moves up only as far as needed to stay on screen.
-void fit_window_height(App& a) {
-  RECT wr{};
-  GetWindowRect(a.hwnd, &wr);
-  const RECT work = work_area_of(MonitorFromWindow(a.hwnd, MONITOR_DEFAULTTONEAREST));
-  const SIZE sz = window_size(a, work);
-  const int top = std::max<int>(work.top, std::min<int>(wr.top, work.bottom - sz.cy));
-  SetWindowPos(a.hwnd, nullptr, wr.left, top, sz.cx, sz.cy, SWP_NOZORDER | SWP_NOACTIVATE);
-  set_scroll(a, a.v.scroll);  // the new height may leave less to scroll
+// Shows a page: what the other one had open or running stops, and focus goes to the page tabs.
+void show_page(App& a, Page page) {
+  close_popup(a);
+  stop_listening(a);
+  stop_listen(a);
+  if (a.v.mic_test != MicTestState::Off) stop_mic_test(a, MicTestState::Off);
+  a.v.key_message.clear();
+  a.v.page = page;
+  a.v.focus = kCtlPage;
+  a.v.hover = {};
+  a.v.scroll = 0;
+  relayout(a.v);
+  redraw(a);
 }
 
-// The legend was clicked, or Enter / Space on it. Folding takes down what the card's controls had open (a popup, a
-// microphone test, a key box listening); focus inside it moves to the legend. The state is remembered in the ini
-// without the reload message, so the tray never restarts anything for it.
-void toggle_card(App& a, int card) {
-  const bool folding = (a.v.open & card_bit(card)) != 0;
-  if (folding) {
-    close_popup(a);
-    if (card == kCardAudio) stop_listen(a);
-    if (card == kCardAudio && (a.v.mic_test == MicTestState::Opening || a.v.mic_test == MicTestState::Running))
-      stop_mic_test(a, MicTestState::Off);
-    if (card == kCardKeybinds) {
-      stop_listening(a);
-      a.v.key_message.clear();
-    }
-  }
-  a.auto_opened &= ~card_bit(card);  // from now on the card's state is the user's
-  const int legend_y = a.v.layout.cards[size_t(card)].legend.t - a.v.scroll;  // where the legend is on screen
-  a.v.open ^= card_bit(card);
-  a.v.hover = {};
-  relayout(a.v);
-  if (folding && ctl_card(a.v.focus) == card) a.v.focus = fold_ctl(card);
-  fit_window_height(a);
-  set_scroll(a, a.v.layout.cards[size_t(card)].legend.t - legend_y);  // keep the legend where it was, as far as the content allows
-  scroll_into_view(a, a.v.layout.cards[size_t(card)].legend);
-  save_open_cards(a.ini, a.v.open & ~a.auto_opened);
-  redraw(a);
+// The user's choice of page: remembered in the ini, without the reload message, so the tray restarts nothing for it.
+void set_page(App& a, Page page) {
+  if (page == a.v.page) return;
+  show_page(a, page);
+  save_page(a.ini, page);
 }
 
 // A click or Space/Enter on a control. x is the pointer's x for the slider, or -1 from the keyboard.
 void activate(App& a, CtlRef t, int x) {
   Settings& s = a.v.s;
-  if (const int card = fold_card(t.ctl); card >= 0) {
-    toggle_card(a, card);
+  if (const PopupKind kind = list_of(t.ctl); kind != PopupKind::None) {
+    if (t.sub == kStepName) open_list(a, kind);
+    else step_choice(a, kind, t.sub == kStepNext ? 1 : -1);
+    return;
+  }
+  if (is_slider(t.ctl)) {
+    if (x < 0) return;
+    a.dragging = t.ctl;
+    a.drag_start_value = slider_value(a, t.ctl);
+    SetCapture(a.hwnd);
+    set_slider(a, t.ctl, x);
     return;
   }
   if (t.ctl >= kCtlKey0 && t.ctl < kCtlKey0 + kHotkeyActionCount) {
@@ -947,17 +1002,18 @@ void activate(App& a, CtlRef t, int x) {
     return;
   }
   switch (t.ctl) {
-    case kCtlRes:
-      if (s.resolution == resolution_at(t.sub)) return;
-      s.resolution = resolution_at(t.sub);
-      break;
+    case kCtlPage: set_page(a, t.sub == 0 ? Page::Capture : Page::ReplayKeys); return;
     case kCtlFps:
       if (s.fps == a.v.fps_values[size_t(t.sub)]) return;
       s.fps = a.v.fps_values[size_t(t.sub)];
       break;
     case kCtlTheme:
-      if (s.theme == ThemeId(t.sub)) return;
-      s.theme = ThemeId(t.sub);
+      if (s.theme == theme_in_order(t.sub)) return;
+      s.theme = theme_in_order(t.sub);
+      break;
+    case kCtlEncoder:
+      if (s.encoder == VideoEncoder(t.sub)) return;
+      s.encoder = VideoEncoder(t.sub);
       break;
     case kCtlCameraAspect:
       if (s.camera_aspect == CameraAspect(t.sub)) return;
@@ -990,16 +1046,12 @@ void activate(App& a, CtlRef t, int x) {
         redraw(a);
       }
       return;
-    case kCtlReplayMinus:
-    case kCtlReplayPlus:
-      set_replay_minutes(a, replay_step(clamp_replay_minutes(s.replay_minutes), t.ctl == kCtlReplayPlus ? 1 : -1));
-      return;
     case kCtlReplayAdd: add_game(a); return;
     case kCtlReplayList:
       if (x >= 0) {  // a click: pick the row
         a.v.replay_sel = std::clamp(a.v.replay_top + t.sub, 0, std::max(0, int(a.v.replay_rows.size()) - 1));
         redraw(a);
-      } else {  // Delete: [ X ] on the selected row
+      } else {  // Delete: X on the selected row
         remove_game(a, a.v.replay_sel - a.v.replay_top);
       }
       return;
@@ -1008,12 +1060,8 @@ void activate(App& a, CtlRef t, int x) {
     case kCtlMicTest: toggle_mic_test(a); return;
     case kCtlNoise: s.noise_suppression = !s.noise_suppression; break;
     case kCtlListen: toggle_listen(a); return;
-    case kCtlMicDevice: open_list(a, PopupKind::MicDevice); return;
     case kCtlCamera: s.camera = !s.camera; break;
-    case kCtlCameraDevice: open_list(a, PopupKind::Camera); return;
-    case kCtlCameraRes: open_list(a, PopupKind::CameraRes); return;
     case kCtlCameraTest: open_camera_test(a); return;  // while it is open, STOP is a click outside it
-    case kCtlCameraPos: open_list(a, PopupKind::Position); return;
     case kCtlCameraOnScreen: s.camera_on_screen = !s.camera_on_screen; break;
     case kCtlAppSound: set_app_sound(s, !s.app_sound); break;
     case kCtlSysSound: set_system_sound(s, !s.system_sound); break;
@@ -1021,27 +1069,7 @@ void activate(App& a, CtlRef t, int x) {
     case kCtlAutostart: s.start_with_windows = !s.start_with_windows; break;
     case kCtlSkipIntro: s.skip_intro = !s.skip_intro; break;
     case kCtlPicker: open_list(a, PopupKind::App); return;
-    case kCtlAdvanced:  // the encoder row takes its place, focused
-      a.v.advanced = true;
-      a.v.focus = kCtlEncoder;
-      a.v.hover = {};
-      redraw(a);
-      return;
-    case kCtlEncoder: open_list(a, PopupKind::Encoder); return;
     case kCtlChange: pick_folder(a); return;
-    case kCtlBitrate:
-    case kCtlSound0:
-    case kCtlSound0 + 1:
-    case kCtlSound0 + 2:
-    case kCtlSound0 + 3:
-    case kCtlSoundLast:
-      if (x >= 0) {
-        a.dragging = t.ctl;
-        a.drag_start_value = slider_value(a, t.ctl);
-        SetCapture(a.hwnd);
-        set_slider(a, t.ctl, x);
-      }
-      return;
     case kCtlClose: DestroyWindow(a.hwnd); return;
     default: return;
   }
@@ -1056,7 +1084,7 @@ void set_focus(App& a, int ctl) {
 }
 
 void move_focus(App& a, bool back) {
-  const std::vector<int> stops = focus_stops(a.v);
+  const std::vector<int> stops = stops_of(a.v);
   auto it = std::find(stops.begin(), stops.end(), a.v.focus);
   const int cur = it == stops.end() ? 0 : int(it - stops.begin());
   set_focus(a, stops[size_t(focus_next(cur, int(stops.size()), back))]);
@@ -1064,60 +1092,26 @@ void move_focus(App& a, bool back) {
   redraw(a);
 }
 
-// Arrow keys: Left/Right move within a radio group or change a slider; Up/Down move focus on a slider and elsewhere.
+// Arrow keys: all four move within a row of segments. Left and Right step a slider or a stepper, and Up and Down move
+// focus there and everywhere else.
 void arrow(App& a, int delta, bool vertical) {
-  Settings& s = a.v.s;
-  if (is_sound_slider(a.v.focus)) {  // Left/Right step the volume and play it; Up/Down move on
-    if (vertical) {
-      move_focus(a, delta < 0);
-    } else {
-      int& vol = slider_value(a, a.v.focus);
-      const int value = slider_step(vol, delta, 0, 100, 10);
-      if (value != vol) {
-        vol = value;
-        save_soon(a);
-        preview_sound(a, a.v.focus);
-      }
-    }
-    scroll_to_focus(a);
-    return;
-  }
-  switch (a.v.focus) {
-    case kCtlRes: activate(a, {kCtlRes, radio_move(resolution_index(s.resolution), kResolutionCount, delta)}, -1); break;
+  const Settings& s = a.v.s;
+  const int ctl = a.v.focus;
+  // The next of a row of segments, `current` being the chosen one.
+  auto segment = [&](int current, int count) { activate(a, {ctl, radio_move(current, count, delta)}, -1); };
+  switch (ctl) {
+    case kCtlPage: segment(int(a.v.page), 2); break;
+    case kCtlTheme: segment(theme_order(s.theme), kThemeCount); break;
     case kCtlFps: {
       auto it = std::find(a.v.fps_values.begin(), a.v.fps_values.end(), s.fps);
-      const int cur = it == a.v.fps_values.end() ? 0 : int(it - a.v.fps_values.begin());
-      activate(a, {kCtlFps, radio_move(cur, int(a.v.fps_values.size()), delta)}, -1);
+      segment(it == a.v.fps_values.end() ? 0 : int(it - a.v.fps_values.begin()), int(a.v.fps_values.size()));
       break;
     }
-    case kCtlBitrate: {
-      if (vertical) {
-        move_focus(a, delta < 0);
-        break;
-      }
-      const int value = slider_step(s.bitrate_mbps, delta, kBitrateMinMbps, kBitrateMaxMbps, kBitrateStepMbps);
-      if (value != s.bitrate_mbps) {
-        s.bitrate_mbps = value;
-        save_soon(a);
-      }
-      break;
-    }
-    case kCtlTheme: activate(a, {kCtlTheme, radio_move(int(s.theme), 5, delta)}, -1); break;
-    case kCtlCameraAspect:
-      activate(a, {kCtlCameraAspect, radio_move(int(s.camera_aspect), 3, delta)}, -1);
-      break;
-    case kCtlCameraSize: activate(a, {kCtlCameraSize, radio_move(int(s.camera_size), 3, delta)}, -1); break;
-    case kCtlReplayMinutes:
-      activate(a, {kCtlReplayMinutes, radio_move(replay_minutes_selected(a.v), 4, delta)}, -1);
-      break;
-    case kCtlReplayMode:
-      activate(a, {kCtlReplayMode, radio_move(int(s.replay_mode), 3, delta)}, -1);
-      break;
-    case kCtlReplayMinus:
-    case kCtlReplayPlus:
-      if (vertical) move_focus(a, delta < 0);
-      else activate(a, {delta < 0 ? kCtlReplayMinus : kCtlReplayPlus, 0}, -1);
-      break;
+    case kCtlEncoder: segment(int(s.encoder), kEncoderCount); break;
+    case kCtlCameraAspect: segment(int(s.camera_aspect), 3); break;
+    case kCtlCameraSize: segment(int(s.camera_size), 3); break;
+    case kCtlReplayMinutes: segment(replay_minutes_selected(a.v), 4); break;
+    case kCtlReplayMode: segment(int(s.replay_mode), 3); break;
     case kCtlReplayList:
       if (vertical) {
         replay_select(a.v, delta);
@@ -1125,12 +1119,46 @@ void arrow(App& a, int delta, bool vertical) {
       }
       break;
     default:
-      if (vertical) move_focus(a, delta < 0);
+      if (vertical) {
+        move_focus(a, delta < 0);
+      } else if (is_slider(ctl)) {
+        const SliderRange r = slider_range(a, ctl);
+        const int was = slider_value(a, ctl), value = slider_step(was, delta, r.lo, r.hi, r.step);
+        if (value == was) break;
+        set_slider_value(a, ctl, value);
+        save_soon(a);
+        if (is_sound_slider(ctl)) preview_sound(a, ctl);
+      } else if (const PopupKind kind = list_of(ctl); kind != PopupKind::None) {
+        step_choice(a, kind, delta);
+      }
   }
-  scroll_to_focus(a);
+  if (a.v.popup == PopupKind::None) scroll_to_focus(a);
+}
+
+// Space and Enter press it. A row of segments, a slider and the game list take the arrow keys instead.
+bool takes_enter(int ctl) {
+  switch (ctl) {
+    case kCtlPage:
+    case kCtlTheme:
+    case kCtlFps:
+    case kCtlEncoder:
+    case kCtlCameraAspect:
+    case kCtlCameraSize:
+    case kCtlReplayMinutes:
+    case kCtlReplayMode:
+    case kCtlReplayList: return false;
+    default: return !is_slider(ctl);
+  }
 }
 
 void on_keydown(App& a, UINT vk) {
+  if (is_modifier_vk(vk)) return;
+  if (!a.v.focus_visible) {
+    a.v.focus_visible = true;
+    redraw(a);
+  }
+  if (vk == VK_TAB && GetKeyState(VK_CONTROL) < 0)
+    return set_page(a, a.v.page == Page::Capture ? Page::ReplayKeys : Page::Capture);
   if (a.v.popup != PopupKind::None) {
     // Every row is reachable (the list scrolls); a list of just a note has none.
     const int rows = int(a.v.popup_rows.size());
@@ -1155,20 +1183,10 @@ void on_keydown(App& a, UINT vk) {
     case VK_TAB: move_focus(a, GetKeyState(VK_SHIFT) < 0); break;
     case VK_SPACE:
     case VK_RETURN:
-      if (a.v.focus != kCtlRes && a.v.focus != kCtlFps && a.v.focus != kCtlBitrate && a.v.focus != kCtlTheme &&
-          a.v.focus != kCtlCameraAspect && a.v.focus != kCtlCameraSize && !is_sound_slider(a.v.focus) &&
-          a.v.focus != kCtlReplayMinutes && a.v.focus != kCtlReplayMode && a.v.focus != kCtlReplayList)
-        activate(a, {a.v.focus, 0}, -1);
+      if (takes_enter(a.v.focus)) activate(a, {a.v.focus, 0}, -1);
       break;
     case VK_DELETE:
       if (a.v.focus == kCtlReplayList) activate(a, {kCtlReplayList, 0}, -1);
-      break;
-    case VK_OEM_MINUS:
-    case VK_SUBTRACT:
-    case VK_OEM_PLUS:
-    case VK_ADD:
-      if (a.v.focus == kCtlReplayMinus || a.v.focus == kCtlReplayPlus)
-        activate(a, {vk == VK_OEM_MINUS || vk == VK_SUBTRACT ? kCtlReplayMinus : kCtlReplayPlus, 0}, -1);
       break;
     case VK_LEFT: arrow(a, -1, false); break;
     case VK_RIGHT: arrow(a, 1, false); break;
@@ -1178,18 +1196,21 @@ void on_keydown(App& a, UINT vk) {
 }
 
 void on_lbuttondown(App& a, int x, int y) {
-  const ViewMetrics m = metrics(a);
+  const Metrics m = metrics(a);
   if (a.v.popup != PopupKind::None) {
     const int row = hit_popup(a.v, m, x, y);
     if (row >= 0) pick_row(a, row);
     else if (row == -2) close_popup(a);  // a click outside closes it and does nothing else
     return;
   }
-  const CtlRef t = hit_settings(a.v, m, x, y);
+  const CtlRef t = hit(a.v, m, x, y);
   if (a.v.listening >= 0 && t.ctl != kCtlKey0 + a.v.listening) stop_listening(a);
+  // The outline is for the keyboard; the game list keeps it, as it also shows which row Delete removes.
+  a.v.focus_visible = t.ctl == kCtlReplayList || t.ctl == kCtlReplayRemove;
+  redraw(a);
   if (t.ctl < 0) return;
   if (t.ctl != kCtlClose) {
-    if (t.ctl == kCtlReplayRemove) {  // [ X ] is no focus stop: the list takes focus, on that row
+    if (t.ctl == kCtlReplayRemove) {  // X is no focus stop: the list takes focus, on that row
       a.v.replay_sel = a.v.replay_top + t.sub;
       set_focus(a, kCtlReplayList);
     } else {
@@ -1209,7 +1230,7 @@ void on_mousemove(App& a, int x, int y) {
     set_slider(a, a.dragging, x);
     return;
   }
-  const ViewMetrics m = metrics(a);
+  const Metrics m = metrics(a);
   if (a.v.popup != PopupKind::None) {
     const int row = hit_popup(a.v, m, x, y);
     if (row >= 0 && row != a.v.popup_hover) {
@@ -1218,7 +1239,7 @@ void on_mousemove(App& a, int x, int y) {
     }
     return;
   }
-  const CtlRef t = hit_settings(a.v, m, x, y);
+  const CtlRef t = hit(a.v, m, x, y);
   if (!(t == a.v.hover)) {
     a.v.hover = t;
     redraw(a);
@@ -1227,17 +1248,17 @@ void on_mousemove(App& a, int x, int y) {
 
 // Client-area point under a design rect?
 bool over(const App& a, RectI design, int x, int y) {
-  const RectI r = metrics(a).content(design);
+  const RectI r = metrics(a).at(design);
   return x >= r.l && x < r.r && y >= r.t && y < r.b;
 }
 
 void on_wheel(App& a, int delta, int x, int y) {
-  const SettingsLayout& l = a.v.layout;
+  const Layout& l = a.v.layout;
   if (a.v.popup != PopupKind::None) {  // an open list takes the wheel: it scrolls its rows, or nothing
     a.wheel_rest += delta;
     const int notches = a.wheel_rest / WHEEL_DELTA;
     a.wheel_rest -= notches * WHEEL_DELTA;
-    const int total = popup_total(a.v), visible = settings_popup(a.v).rows;
+    const int total = popup_total(a.v), visible = popup_of(a.v).rows;
     const int top = list_clamp_top(a.v.popup_top - notches, visible, total);
     if (a.v.popup != PopupKind::CameraTest && notches && top != a.v.popup_top) {
       a.v.popup_top = top;
@@ -1245,16 +1266,16 @@ void on_wheel(App& a, int delta, int x, int y) {
     }
     return;
   }
-  const bool stepper = a.v.replay_custom && over(a, {l.replay_step_minus.l, l.replay_step_minus.t,
-                                                     l.replay_step_plus.r, l.replay_step_plus.b}, x, y);
-  const bool list = a.v.s.replay_mode != ReplayMode::Desktop && int(a.v.replay_rows.size()) > kReplayListRows && over(a, l.replay_list, x, y);
-  if (stepper || list) {
+  const bool minutes = over(a, l.replay_slider, x, y);
+  const bool list = a.v.s.replay_mode != ReplayMode::Desktop && int(a.v.replay_rows.size()) > kReplayRows && over(a, l.replay_list, x, y);
+  if (minutes || list) {
     a.wheel_rest += delta;
     const int notches = a.wheel_rest / WHEEL_DELTA;
     a.wheel_rest -= notches * WHEEL_DELTA;
-    if (notches && stepper)
-      set_replay_minutes(a, replay_step(clamp_replay_minutes(a.v.s.replay_minutes), notches));
-    else if (notches) {
+    if (notches && minutes) {
+      a.v.replay_custom = true;
+      set_replay_minutes(a, clamp_replay_minutes(clamp_replay_minutes(a.v.s.replay_minutes) + notches));
+    } else if (notches) {
       replay_scroll(a.v, -notches);
       redraw(a);
     }
@@ -1269,10 +1290,9 @@ void on_wheel(App& a, int delta, int x, int y) {
   if (notches) set_scroll(a, a.v.scroll - notches * int(lines) * kScrollStep);
 }
 
-// Window size for the current scale on the work area `work`: fixed width, as tall as the open cards need and fits
-// (the rest scrolls).
+// Window size for the current scale on the work area `work`: as tall as fits (the rest scrolls).
 SIZE window_size(const App& a, const RECT& work) {
-  return {S(a, kSettingsW), std::min<LONG>(S(a, a.v.layout.height), work.bottom - work.top)};
+  return {S(a, kW), std::min<LONG>(S(a, kH), work.bottom - work.top)};
 }
 
 RECT work_area_of(HMONITOR mon) {
@@ -1288,12 +1308,11 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   App& a = *ap;
   switch (msg) {
     case WM_NCHITTEST: {
-      const LRESULT hit = DefWindowProcW(hwnd, msg, wp, lp);
-      if (hit != HTCLIENT) return hit;
+      const LRESULT area = DefWindowProcW(hwnd, msg, wp, lp);
+      if (area != HTCLIENT) return area;
       POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
       ScreenToClient(hwnd, &pt);
-      if (pt.y < metrics(a).title_bottom() && hit_settings(a.v, metrics(a), pt.x, pt.y).ctl != kCtlClose)
-        return HTCAPTION;
+      if (pt.y < metrics(a).header_bottom() && hit(a.v, metrics(a), pt.x, pt.y).ctl < 0) return HTCAPTION;
       return HTCLIENT;
     }
     case WM_NCLBUTTONDBLCLK:
@@ -1368,6 +1387,9 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         stop_listening(a);
         close_popup(a);
       } else {
+        a.mics.reset();  // one may have been plugged in meanwhile
+        a.cams.reset();
+        a.sizes.reset();
         refresh_games_on_activation(a);  // a library scan, about 7 ms here; throttled
       }
       break;  // DefWindowProc gives the window keyboard focus on activation
@@ -1395,9 +1417,10 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       redraw(a);
       return 0;
     case WM_DPICHANGED: {
-      a.scale = float(HIWORD(wp)) / 96.0f;
       const RECT* r = reinterpret_cast<const RECT*>(lp);
-      const SIZE sz = window_size(a, work_area_of(MonitorFromRect(r, MONITOR_DEFAULTTONEAREST)));
+      const RECT work = work_area_of(MonitorFromRect(r, MONITOR_DEFAULTTONEAREST));
+      a.scale = fit_scale(float(HIWORD(wp)) / 96.0f, work.right - work.left);
+      const SIZE sz = window_size(a, work);
       SetWindowPos(hwnd, nullptr, r->left, r->top, sz.cx, sz.cy, SWP_NOZORDER | SWP_NOACTIVATE);
       a.gfx.set_scale(a.scale);
       set_scroll(a, a.v.scroll);
@@ -1410,14 +1433,14 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       PAINTSTRUCT ps;
       BeginPaint(hwnd, &ps);
       a.gfx.begin();
-      paint_settings(a.gfx, a.v, metrics(a));
+      paint(a.gfx, a.v, metrics(a));
       const HRESULT hr = a.gfx.end();
       EndPaint(hwnd, &ps);
       if (hr == D2DERR_RECREATE_TARGET) redraw(a);
       return 0;
     }
     case WM_DESTROY:
-      if (a.save_pending) {  // flush the last length step; commit() would repaint a dying window
+      if (a.save_pending) {  // flush the last step; commit() would repaint a dying window
         a.save_pending = false;
         if (save_settings(a.ini, a.v.s))
           if (HWND tray = find_tray()) PostMessageW(tray, WM_JAVIL_RELOAD, 0, 0);
@@ -1437,7 +1460,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-int run_window(App& a) {
+int run_window(App& a, int line) {
   HINSTANCE inst = GetModuleHandleW(nullptr);
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof wc;
@@ -1455,7 +1478,6 @@ int run_window(App& a) {
   a.v.s = load_settings(a.ini);
   a.v.fps_values = fps_radio_values(fps_choices(max_refresh_hz()), a.v.s.fps);
   a.v.save_dir_shown = a.v.s.save_dir.empty() ? default_save_dir() : a.v.s.save_dir;
-  a.v.advanced = a.v.s.encoder != VideoEncoder::Gpu;
   // Asked once, at open: later rebinds tell their own outcome, and a reload posted after a commit would race it.
   a.v.keys_in_use = query_keys_not_held(a.v.s);
   a.v.mic_name = mic_name_of(a.v.s.mic_device);  // once: painting never asks the devices
@@ -1465,16 +1487,14 @@ int run_window(App& a) {
   a.v.replay_seen = read_seen_file();
   rebuild_replay_rows(a.v);
   a.games_scanned = GetTickCount64();  // the first activation, just after the window shows, does not scan again
-  a.v.open = load_open_cards(a.ini);
-  if (a.v.keys_in_use) {  // the note about taken keys must be seen, but this is not the user's choice
-    a.auto_opened = card_bit(kCardKeybinds) & ~a.v.open;
-    a.v.open |= a.auto_opened;
-  }
+  // The note about taken keys must be seen, but showing its page is not the user's choice: it is not saved.
+  a.v.page = a.v.keys_in_use ? Page::ReplayKeys : load_page(a.ini);
+  a.v.focus_visible = false;
+  // The tray's line for this run; without one, another than last time. The next run picks a different one.
+  const int last_line = load_header_line(a.ini);
+  a.v.header_line = line >= 0 ? line : next_header_line(last_line, std::random_device{}());
+  if (a.v.header_line != last_line) save_header_line(a.ini, a.v.header_line);
   relayout(a.v);
-  {
-    const std::vector<int> stops = focus_stops(a.v);
-    if (std::find(stops.begin(), stops.end(), a.v.focus) == stops.end()) a.v.focus = stops.front();
-  }
 
   // Created hidden on the cursor's monitor so GetDpiForWindow gives that monitor's scale, then sized and centred.
   POINT cursor{};
@@ -1484,7 +1504,7 @@ int run_window(App& a) {
                               1, nullptr, nullptr, inst, nullptr);
   if (!hwnd) return 1;
   a.hwnd = hwnd;
-  a.scale = float(GetDpiForWindow(hwnd)) / 96.0f;
+  a.scale = fit_scale(float(GetDpiForWindow(hwnd)) / 96.0f, work.right - work.left);
   const SIZE sz = window_size(a, work);
   SetWindowPos(hwnd, nullptr, work.left + (work.right - work.left - sz.cx) / 2,
                work.top + (work.bottom - work.top - sz.cy) / 2, sz.cx, sz.cy, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -1506,13 +1526,13 @@ int run_window(App& a) {
 
 }  // namespace
 
-int run_settings(bool intro) {
+int run_settings(bool intro, int line, IntroScene scene) {
   if (HWND existing = FindWindowW(kSettingsClass, nullptr)) {  // only one settings window
     SetForegroundWindow(existing);
     return 0;
   }
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
-  if (intro && run_intro() == IntroResult::Quit) {
+  if (intro && run_intro(scene) == IntroResult::Quit) {
     CoUninitialize();
     return 0;
   }
@@ -1520,30 +1540,58 @@ int run_settings(bool intro) {
   {
     App app;  // its Gfx and COM objects are released here, before CoUninitialize
     g_app = &app;
-    rc = run_window(app);
+    rc = run_window(app, line);
     g_app = nullptr;
   }
   CoUninitialize();
   return rc;
 }
 
-bool render_settings_png(const std::wstring& path, ThemeId theme, float scale) {
-  SettingsView v;
+bool render_settings_png(const std::wstring& path, ThemeId theme, float scale, bool replay_page, int focus, int popup,
+                         bool sample) {
+  View v;
   v.s = default_settings();
   v.s.theme = theme;
+  v.page = replay_page ? Page::ReplayKeys : Page::Capture;
   v.fps_values = {24, 30, 60, 120};
-  v.save_dir_shown = default_save_dir();
-  v.open = kAllCardsOpen;  // the whole window
+  v.save_dir_shown = L"C:\\VIDEOS\\JAVIL";
+  v.focus = focus;
+  v.focus_visible = focus >= 0;
+  if (sample) {
+    v.s.mic = v.s.noise_suppression = v.s.camera = v.s.replay = v.s.app_sound = true;
+    v.replay_rows = {{L"C:\\one.exe", L"EXAMPLE GAME ONE", GameSource::Steam, false, true},
+                     {L"C:\\three.exe", L"EXAMPLE GAME THREE AND MORE", GameSource::Added, true, false},
+                     {L"C:\\two.exe", L"EXAMPLE GAME TWO", GameSource::BattleNet, false, true}};
+    v.mic_test = MicTestState::Running;
+    v.mic_level = 0.6f;
+    v.saved_visible = true;
+    v.keys_in_use = 1u << int(HotkeyAction::Window);
+  }
+  v.popup = PopupKind(popup);
+  switch (v.popup) {
+    case PopupKind::Resolution:
+      for (int i = 0; i < kResolutionCount; ++i) v.popup_rows.push_back(resolution_text(resolution_at(i)));
+      v.popup_selected = 0;
+      break;
+    case PopupKind::Position:
+      for (int i = 0; i < 4; ++i) v.popup_rows.emplace_back(camera_corner_label(CameraCorner(i)));
+      v.popup_selected = 3;
+      break;
+    case PopupKind::None:
+    case PopupKind::CameraTest: break;
+    default:
+      v.popup_rows = {L"[x] FIRST CHOICE", L"[ ] SECOND CHOICE", L"[ ] THIRD CHOICE"};
+      v.popup_hover = 1;
+      v.popup_note = L"TICK UP TO 8 PROGRAMS.";
+  }
   relayout(v);
-  const SettingsLayout& l = v.layout;
-  if (l.saved.b + 12 > l.height - kSettingsBorder) return false;  // content overflowed the window
-  const int w = int(std::lround(kSettingsW * double(scale))), h = int(std::lround(l.height * double(scale)));
+  const int w = int(std::lround(kW * double(scale))), h = int(std::lround(kH * double(scale)));
   Gfx g;
   if (!g.init_wic(UINT(w), UINT(h))) return false;
   g.set_scale(scale);
   g.set_aliased_text(true);
   g.begin();
-  paint_settings(g, v, {scale, h, 0});
+  paint(g, v, {scale, h, 0});
   if (FAILED(g.end())) return false;
   return g.save_png(path);
 }

@@ -3,7 +3,8 @@
 
 #include "check.h"
 #include "core/mic_meter.h"
-#include "core/settings_layout.h"
+#include "core/format.h"
+#include "core/panel_layout.h"
 
 using namespace javil;
 
@@ -68,19 +69,17 @@ TEST(listen_says_what_it_is_doing) {
   CHECK(listen_status(ListenState::After, 0) == L"AFTER");
   CHECK(listen_status(ListenState::NoFilter, 0) == L"NO FILTER");
   CHECK(!listen_busy(ListenState::Off) && !listen_busy(ListenState::NoFilter));
-  const SettingsLayout l = settings_layout({24, 30, 60, 120}, kPickerLabelChars);
-  for (ListenState s : {ListenState::Opening, ListenState::Speak, ListenState::Working, ListenState::Before, ListenState::After, ListenState::NoFilter})
-    CHECK(small_text_w(listen_status(s, kListenMs).size()) <= l.listen_status.w());
   for (ListenState s : {ListenState::Opening, ListenState::Speak, ListenState::Working, ListenState::Before, ListenState::After}) CHECK(listen_busy(s));
 }
 
-TEST(settings_layout_mic_test_row) {
-  const SettingsLayout l = settings_layout({24, 30, 60, 120}, kPickerLabelChars);
-  CHECK(l.mic_test.t == l.mic.t && l.mic_test.b == l.mic.b);
-  CHECK(l.mic_test.l >= l.mic.r + 8);
-  CHECK(l.mic_meter.l >= l.mic_test.r + 8);
-  CHECK(l.mic_meter.r <= l.cards[1].frame.r - 2 - 8);  // inside the AUDIO card's content
-  CHECK(l.mic_meter.t >= l.mic.t && l.mic_meter.b <= l.mic.b);
-  for (MicTestState s : {MicTestState::Blocked, MicTestState::NoDevice, MicTestState::Failed})
-    CHECK(small_text_w(mic_test_message(s).size()) <= l.mic_meter.w());
+TEST(mic_messages_fit_their_two_lines) {
+  for (panel::Page page : {panel::Page::Capture, panel::Page::ReplayKeys}) {
+    const RectI r = panel::layout(page, {24, 30, 60, 120}, {}).mic_message;
+    auto fits = [&](std::wstring_view text) { return wrap_words(std::wstring(text), size_t(r.w() / 7)).size() <= size_t(r.h() / 14); };
+    for (MicTestState s : {MicTestState::Opening, MicTestState::Blocked, MicTestState::NoDevice, MicTestState::Failed})
+      CHECK(fits(mic_test_message(s)));
+    for (ListenState s : {ListenState::Opening, ListenState::Speak, ListenState::Working, ListenState::Before, ListenState::After,
+                          ListenState::NoFilter})
+      CHECK(fits(listen_status(s, kListenMs)));
+  }
 }

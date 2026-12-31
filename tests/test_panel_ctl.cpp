@@ -1,0 +1,132 @@
+#include <algorithm>
+#include <set>
+
+#include "check.h"
+#include "core/panel_ctl.h"
+#include "core/settings.h"
+
+using namespace javil;
+namespace p = javil::panel;
+
+namespace {
+
+p::Layout lay(p::Page page) { return p::layout(page, {24, 30, 60, 120}, {11, 11, 11, 11, 5, 11, 13, 11, 11}); }
+bool has(const std::vector<int>& v, int x) { return std::find(v.begin(), v.end(), x) != v.end(); }
+int count(const std::vector<p::CtlRect>& v, int ctl) {
+  return int(std::count_if(v.begin(), v.end(), [ctl](const p::CtlRect& c) { return c.ref.ctl == ctl; }));
+}
+constexpr p::Page kPages[] = {p::Page::Capture, p::Page::ReplayKeys};
+
+}  // namespace
+
+TEST(panel_stops_and_targets_match) {
+  std::set<int> seen;
+  for (p::Page page : kPages) {
+    const auto rects = p::control_rects(lay(page), p::kReplayRows, ReplayMode::Games);
+    const auto stops = p::focus_stops(page, true, ReplayMode::Games);
+    for (int s : stops) CHECK(count(rects, s) > 0);
+    for (const p::CtlRect& c : rects) {
+      seen.insert(c.ref.ctl);
+      const bool click_only = c.ref.ctl == p::kCtlReplayRemove || c.ref.ctl == p::kCtlClose;
+      CHECK_EQ(has(stops, c.ref.ctl), !click_only);
+      const auto on = p::page_of(c.ref.ctl);
+      CHECK(!on || *on == page);
+    }
+    CHECK(std::is_sorted(stops.begin(), stops.end()));
+    CHECK(stops[0] == p::kCtlPage && stops[1] == p::kCtlTheme);
+  }
+  for (int c = 0; c <= p::kCtlClose; ++c) CHECK(seen.count(c) == 1);  // every control is on a page
+}
+
+TEST(panel_page_of) {
+  CHECK(!p::page_of(p::kCtlPage) && !p::page_of(p::kCtlTheme) && !p::page_of(p::kCtlClose));
+  CHECK(p::page_of(p::kCtlRes) == p::Page::Capture);
+  CHECK(p::page_of(p::kCtlSoundLast) == p::Page::Capture);
+  CHECK(p::page_of(p::kCtlReplay) == p::Page::ReplayKeys);
+  CHECK(p::page_of(p::kCtlKey0 + 8) == p::Page::ReplayKeys);
+}
+
+TEST(panel_desktop_mode_drops_the_games_list) {
+  const p::Layout l = lay(p::Page::ReplayKeys);
+  const auto desk = p::control_rects(l, p::kReplayRows, ReplayMode::Desktop);
+  const auto stops = p::focus_stops(p::Page::ReplayKeys, true, ReplayMode::Desktop);
+  for (int c : {int(p::kCtlReplayRefresh), int(p::kCtlReplayAdd), int(p::kCtlReplayList), int(p::kCtlReplayRemove)}) {
+    CHECK_EQ(count(desk, c), 0);
+    CHECK(!has(stops, c));
+  }
+  CHECK_EQ(count(desk, p::kCtlReplayMode), 3);
+  CHECK(p::control_rects(l, 2, ReplayMode::Auto).size() == p::control_rects(l, 2, ReplayMode::Games).size());
+  CHECK(!has(p::focus_stops(p::Page::ReplayKeys, false, ReplayMode::Games), p::kCtlReplayList));  // an empty list
+}
+
+TEST(panel_hits_say_which_part) {
+  const p::Layout l = lay(p::Page::Capture);
+  const auto rects = p::control_rects(l, 0, ReplayMode::Games);
+  auto at = [&](RectI r) { return p::hit_control(rects, (r.l + r.r) / 2, (r.t + r.b) / 2); };
+  CHECK(at(l.res.prev) == (p::CtlRef{p::kCtlRes, p::kStepPrev}));
+  CHECK(at(l.res.name) == (p::CtlRef{p::kCtlRes, p::kStepName}));
+  CHECK(at(l.res.next) == (p::CtlRef{p::kCtlRes, p::kStepNext}));
+  CHECK(at(l.theme[4]) == (p::CtlRef{p::kCtlTheme, 4}));
+  CHECK(at(l.pages[1]) == (p::CtlRef{p::kCtlPage, 1}));
+  CHECK(at(l.fps[2]) == (p::CtlRef{p::kCtlFps, 2}));
+  CHECK(at(l.close).ctl == p::kCtlClose);
+  CHECK_EQ(at(l.stage).ctl, -1);
+  const p::Layout r = lay(p::Page::ReplayKeys);
+  const auto rr = p::control_rects(r, 3, ReplayMode::Games);
+  const RectI x = r.replay_rows[2].remove, n = r.replay_rows[2].name, gone = r.replay_rows[3].name;
+  CHECK(p::hit_control(rr, x.l + 1, x.t + 1) == (p::CtlRef{p::kCtlReplayRemove, 2}));
+  CHECK(p::hit_control(rr, n.l + 1, n.t + 1) == (p::CtlRef{p::kCtlReplayList, 2}));
+  CHECK_EQ(p::hit_control(rr, gone.l + 1, gone.t + 1).ctl, -1);
+}
+
+TEST(panel_page_is_remembered) {
+  const auto tmp = javil_test::tmp_path(L"panel_page.ini");
+  DeleteFileW(tmp.c_str());
+  CHECK(p::load_page(tmp) == p::Page::Capture);  // no file
+  Settings s = default_settings();
+  s.fps = 30;
+  CHECK(save_settings(tmp, s));
+  CHECK(p::save_page(tmp, p::Page::ReplayKeys));
+  CHECK(p::load_page(tmp) == p::Page::ReplayKeys);
+  CHECK_EQ(load_settings(tmp).fps, 30);
+  CHECK(save_settings(tmp, s));  // a settings save keeps the page
+  CHECK(p::load_page(tmp) == p::Page::ReplayKeys);
+  WritePrivateProfileStringW(L"settings_ui", L"page", L"banana", tmp.c_str());
+  CHECK(p::load_page(tmp) == p::Page::Capture);
+  CHECK(p::save_page(tmp, p::Page::Capture) && p::load_page(tmp) == p::Page::Capture);
+  DeleteFileW(tmp.c_str());
+}
+
+TEST(panel_header_line_is_remembered) {
+  const auto tmp = javil_test::tmp_path(L"panel_line.ini");
+  DeleteFileW(tmp.c_str());
+  CHECK_EQ(p::load_header_line(tmp), -1);  // no file
+  CHECK(!p::save_header_line(tmp, 7));
+  CHECK(GetFileAttributesW(tmp.c_str()) == INVALID_FILE_ATTRIBUTES);  // the tray tells a first run by its absence
+  Settings s = default_settings();
+  CHECK(save_settings(tmp, s));
+  CHECK_EQ(p::load_header_line(tmp), -1);
+  CHECK(p::save_header_line(tmp, 7) && p::save_page(tmp, p::Page::ReplayKeys));
+  CHECK(save_settings(tmp, s));  // a settings save keeps it
+  CHECK_EQ(p::load_header_line(tmp), 7);
+  WritePrivateProfileStringW(L"settings_ui", L"line", L"banana", tmp.c_str());
+  CHECK_EQ(p::load_header_line(tmp), -1);
+  DeleteFileW(tmp.c_str());
+}
+
+TEST(panel_steppers_wrap_and_start_at_an_end) {
+  CHECK_EQ(p::step_to(0, 4, 1), 1);
+  CHECK_EQ(p::step_to(3, 4, 1), 0);
+  CHECK_EQ(p::step_to(0, 4, -1), 3);
+  CHECK_EQ(p::step_to(-1, 4, 1), 0);  // the saved choice is not in the list: unplugged
+  CHECK_EQ(p::step_to(-1, 4, -1), 3);
+  CHECK_EQ(p::step_to(0, 1, -1), 0);
+}
+
+TEST(panel_scale_fits_a_narrow_screen) {
+  CHECK(p::fit_scale(1.0f, 1920) == 1.0f);
+  CHECK(p::fit_scale(1.25f, 1366) == 1.25f);
+  const float s = p::fit_scale(2.0f, 1366);  // 1608 px would not fit
+  CHECK(s < 2.0f && s * p::kW <= 1366.0f && s * p::kW > 1365.0f);
+  CHECK(p::fit_scale(1.0f, 0) == 1.0f);  // no work area to go by
+}

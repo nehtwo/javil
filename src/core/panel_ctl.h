@@ -1,0 +1,100 @@
+#pragma once
+// The Settings window's controls: their focus order, click targets, and the page each is on. No Win32 windows here, so
+// tests can pin it.
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "core/panel_layout.h"
+
+namespace javil::panel {
+
+// Focus (Tab) order: each column top to bottom, left to right. A group of segments, a stepper and the game list are one
+// stop each.
+enum Ctl : int {
+  kCtlPage,   // CAPTURE / REPLAY + KEYS
+  kCtlTheme,  // the swatches (sub = place in theme_in_order)
+
+  kCtlRes,  // stepper
+  kCtlFps,
+  kCtlBitrate,
+  kCtlDrawing,
+  kCtlEncoder,
+  kCtlMic,
+  kCtlMicTest,
+  kCtlMicDevice,  // stepper
+  kCtlNoise,
+  kCtlListen,
+  kCtlAppSound,
+  kCtlPicker,
+  kCtlSysSound,
+  kCtlSeparateTracks,
+  kCtlCamera,
+  kCtlCameraTest,
+  kCtlCameraDevice,  // stepper
+  kCtlCameraRes,     // stepper
+  kCtlCameraAspect,
+  kCtlCameraSize,
+  kCtlCameraPos,  // stepper
+  kCtlCameraOnScreen,
+  kCtlChange,
+  kCtlAutostart,
+  kCtlSkipIntro,
+  kCtlSound0,  // + slider index: RECORD START, RECORD STOP, REPLAY SAVED, SCREENSHOT, GIF
+  kCtlSoundLast = kCtlSound0 + kSoundSliderCount - 1,
+
+  kCtlReplay,
+  kCtlReplayMinutes,  // 5 / 10 / 20 / CUSTOM
+  kCtlReplaySlider,   // 1 to 60 minutes
+  kCtlReplayMode,     // GAMES / DESKTOP / AUTO
+  kCtlReplayMic,
+  kCtlReplayCamera,
+  kCtlReplayList,    // Up and Down pick a row (sub = visible row)
+  kCtlReplayRemove,  // a row's X (sub = visible row); takes clicks only
+  kCtlReplayRefresh,
+  kCtlReplayAdd,
+  kCtlKey0,  // + HotkeyAction index
+  kCtlKeyLast = kCtlKey0 + kHotkeyActionCount - 1,
+
+  kCtlClose,  // takes clicks only
+};
+
+// CtlRef::sub on a stepper: its name opens the list, its arrows step.
+enum StepPart : int { kStepName = 0, kStepPrev = 1, kStepNext = 2 };
+
+// A control, and the part of it: a segment, a stepper's part or a list row.
+struct CtlRef {
+  int ctl = -1;
+  int sub = 0;
+  bool operator==(const CtlRef&) const = default;
+};
+struct CtlRect {
+  CtlRef ref;
+  RectI rect;
+};
+
+// The page a control is on; nothing for the ones on both.
+std::optional<Page> page_of(int ctl);
+
+// Every click target of the layout's page; the first match wins. `replay_rows`: game rows visible (0..kReplayRows).
+// DESKTOP leaves the game list and its buttons without targets.
+std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode mode);
+// The target under a design point, or {}.
+CtlRef hit_control(const std::vector<CtlRect>& rects, int x, int y);
+// The page's focus stops in Tab order. The game list is one only when it has rows.
+std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode);
+
+// The row a stepper's arrow moves to (delta 1 or -1), wrapping. `current` -1, a choice that is no longer in the list:
+// the first or the last.
+int step_to(int current, int count, int delta);
+
+// The page Settings opens on: [settings_ui] page = capture | replay. Anything else is CAPTURE.
+Page load_page(const std::wstring& ini_path);
+bool save_page(const std::wstring& ini_path, Page page);
+
+// The header_line() Settings last showed: [settings_ui] line. -1 when there is none.
+// Saving never makes the file: its absence is how the tray knows a first run.
+int load_header_line(const std::wstring& ini_path);
+bool save_header_line(const std::wstring& ini_path, int line);
+
+}  // namespace javil::panel
