@@ -218,6 +218,12 @@ bool result_path_ok(std::wstring_view path);
 std::wstring idle_tooltip();
 std::wstring first_run_title();
 std::wstring first_run_body(Hotkey region);
+// The one notification after migrate_track_layout, for people who use instant replay.
+std::wstring tracks_notice_title();
+std::wstring tracks_notice_body();
+// What to do about it now: Drop it unseen when SEPARATE TRACKS was turned off meanwhile, since it is not true then.
+enum class TracksNotice { Wait, Show, Drop };
+TracksNotice tracks_notice_step(bool waits, bool replay, bool separate_tracks, bool icon_added);
 
 // Pure tray state machine: at most one recorder and one settings child at a time.
 class TrayController {

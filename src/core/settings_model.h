@@ -91,7 +91,8 @@ std::wstring resolution_text(ResolutionCap cap);  // "1080P", or "ORIGINAL"
 
 // The BITRATE slider's info line, e.g. "25 MBPS . ABOUT 190 MB A MINUTE . GOOD FOR MOST GAMES" (a middle dot).
 // Video only. At most kBitrateInfoChars characters, the width of one 12 px line.
-int bitrate_mb_per_minute(int mbps);  // mbps * 60 / 8, to the nearest 5 below 100 and the nearest 10 from 100 up
+// mbps * 60 / 8 and the sound tracks after the first, to the nearest 5 below 100 and the nearest 10 from 100 up.
+int bitrate_mb_per_minute(int mbps, int tracks = 1);
 const wchar_t* bitrate_band(int mbps);
 
 inline constexpr int kEncoderCount = 2;

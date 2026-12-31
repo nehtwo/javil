@@ -28,6 +28,7 @@ constexpr const wchar_t* kKeyNames[kHotkeyActionCount] = {L"region",     L"deskt
                                                           L"save_replay", L"stop",           L"draw"};
 constexpr const wchar_t* kSoundKeys[kSoundSliderCount] = {L"record_start", L"record_stop", L"replay_saved",
                                                   L"screenshot", L"gif"};
+constexpr const wchar_t* kTrackLayout = L"2";  // [audio] track_layout; absent in files from before the sound groups
 // Distinguishes "key absent" from "key present but empty".
 constexpr const wchar_t* kMissing = L"\x01<missing>\x01";
 
@@ -290,7 +291,8 @@ Settings load_settings(const std::wstring& p) {
   s.app_sound = read_bool(p, L"audio", L"application", s.app_sound);
   s.system_sound = read_bool(p, L"audio", L"system", s.system_sound);
   s.noise_suppression = read_bool(p, L"audio", L"noise_suppression", s.noise_suppression);
-  s.separate_tracks = read_bool(p, L"audio", L"separate_tracks", s.separate_tracks);
+  if (read_raw(p, L"audio", L"track_layout"))  // without it the key says nothing: see migrate_track_layout
+    s.separate_tracks = read_bool(p, L"audio", L"separate_tracks", s.separate_tracks);
   if (s.app_sound && s.system_sound) s.app_sound = false;  // mutually exclusive: keep system
   if (auto v = read_raw(p, L"audio", L"app_exes")) {
     s.app_exes = clean_app_exes(split_paths(*v));
@@ -381,7 +383,26 @@ Settings load_settings(const std::wstring& p) {
   return s;
 }
 
-bool ensure_settings_file(const std::wstring& path) { return ensure_utf16_file(path); }
+bool migrate_track_layout(const std::wstring& p) {
+  if (GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES || read_raw(p, L"audio", L"track_layout")) return false;
+  auto w = [&](const wchar_t* key, const wchar_t* v) {
+    return WritePrivateProfileStringW(L"audio", key, v, p.c_str()) != 0;
+  };
+  // The layout goes last: if a write fails, the next start does it all again.
+  return w(L"separate_tracks", L"1") && w(L"tracks_notice", L"1") && w(L"track_layout", kTrackLayout);
+}
+
+bool tracks_notice_waits(const std::wstring& p) { return read_bool(p, L"audio", L"tracks_notice", false); }
+
+void clear_tracks_notice(const std::wstring& p) {
+  WritePrivateProfileStringW(L"audio", L"tracks_notice", nullptr, p.c_str());
+}
+
+bool ensure_settings_file(const std::wstring& p) {
+  const bool made = GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES;
+  return ensure_utf16_file(p) &&
+         (!made || WritePrivateProfileStringW(L"audio", L"track_layout", kTrackLayout, p.c_str()) != 0);
+}
 
 bool save_settings(const std::wstring& p, const Settings& s) {
   if (!ensure_utf16_file(p)) return false;
@@ -407,6 +428,7 @@ bool save_settings(const std::wstring& p, const Settings& s) {
   w(L"audio", L"system", b(s.system_sound));
   w(L"audio", L"noise_suppression", b(s.noise_suppression));
   w(L"audio", L"separate_tracks", b(s.separate_tracks));
+  w(L"audio", L"track_layout", kTrackLayout);
   w(L"audio", L"app_exes", join_paths(s.app_exes));
   WritePrivateProfileStringW(L"audio", L"app_exe", nullptr, p.c_str());  // the old key, if any
   w(L"audio", L"mic_device", s.mic_device);

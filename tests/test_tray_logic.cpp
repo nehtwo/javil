@@ -145,6 +145,24 @@ TEST(tray_first_run_notice) {
   CHECK(first_run_body(Hotkey{}) == L"It lives in the hidden icons area.");  // Region unbound
 }
 
+TEST(tracks_notice_copy) {
+  CHECK(tracks_notice_title() == L"GAME REPLAYS NOW SAVE DISCORD AND BROWSER SOUND");
+  CHECK(tracks_notice_body() ==
+        L"Each is its own track. Turn off SEPARATE TRACKS in Settings to save only the game and your mic.");
+  CHECK(tracks_notice_title().size() <= 63);  // NOTIFYICONDATA's limits
+  CHECK(tracks_notice_body().size() <= 255);
+}
+TEST(tracks_notice_steps) {
+  // waits, replay, SEPARATE TRACKS, icon
+  CHECK(tracks_notice_step(true, true, true, true) == TracksNotice::Show);
+  CHECK(tracks_notice_step(true, false, true, true) == TracksNotice::Wait);   // until instant replay is on
+  CHECK(tracks_notice_step(true, true, true, false) == TracksNotice::Wait);   // until the icon is there
+  CHECK(tracks_notice_step(true, true, false, true) == TracksNotice::Drop);   // turned off already: not true any more
+  CHECK(tracks_notice_step(true, false, false, false) == TracksNotice::Drop);
+  CHECK(tracks_notice_step(false, true, true, true) == TracksNotice::Wait);   // nothing to tell
+  CHECK(tracks_notice_step(false, true, false, true) == TracksNotice::Wait);
+}
+
 TEST(tray_startup_intro_spawns_settings_with_the_intro_once) {
   TrayController c;
   CHECK(has(c.on(StartupIntro{}), SpawnSettings{true}));

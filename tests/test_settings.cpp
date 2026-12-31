@@ -493,8 +493,7 @@ TEST(settings_separate_tracks_round_trip) {
   auto tmp = javil_test::tmp_path(L"separate_tracks_rt.ini");
   DeleteFileW(tmp.c_str());
   auto s = default_settings();
-  CHECK(!s.separate_tracks);
-  s.separate_tracks = true;
+  CHECK(s.separate_tracks);
   CHECK(save_settings(tmp, s));
   wchar_t buf[8] = {};
   GetPrivateProfileStringW(L"audio", L"separate_tracks", L"", buf, 8, tmp.c_str());
@@ -503,6 +502,76 @@ TEST(settings_separate_tracks_round_trip) {
   s.separate_tracks = false;
   CHECK(save_settings(tmp, s));
   CHECK(!load_settings(tmp).separate_tracks);
+  DeleteFileW(tmp.c_str());
+}
+
+namespace {
+std::wstring ini_value(const std::wstring& p, const wchar_t* section, const wchar_t* key) {
+  wchar_t buf[64] = {};
+  GetPrivateProfileStringW(section, key, L"(none)", buf, 64, p.c_str());
+  return buf;
+}
+}  // namespace
+
+TEST(settings_track_layout) {
+  auto tmp = javil_test::tmp_path(L"track_layout.ini");
+  DeleteFileW(tmp.c_str());
+  CHECK(load_settings(tmp).separate_tracks);  // no file
+  // Every older version wrote separate_tracks=0, chosen or not.
+  WritePrivateProfileStringW(L"audio", L"separate_tracks", L"0", tmp.c_str());
+  CHECK(load_settings(tmp).separate_tracks);
+  WritePrivateProfileStringW(L"audio", L"track_layout", L"2", tmp.c_str());
+  CHECK(!load_settings(tmp).separate_tracks);
+  DeleteFileW(tmp.c_str());
+  auto s = default_settings();
+  s.separate_tracks = false;
+  CHECK(save_settings(tmp, s));
+  CHECK(ini_value(tmp, L"audio", L"track_layout") == L"2");
+  CHECK(!load_settings(tmp).separate_tracks);
+  DeleteFileW(tmp.c_str());
+}
+
+TEST(settings_migrate_track_layout) {
+  auto tmp = javil_test::tmp_path(L"track_layout_migrate.ini");
+  DeleteFileW(tmp.c_str());
+  CHECK(!migrate_track_layout(tmp));
+  CHECK(GetFileAttributesW(tmp.c_str()) == INVALID_FILE_ATTRIBUTES);  // still no file: the first run needs that
+
+  auto s = default_settings();
+  s.system_sound = true;
+  s.fps = 30;
+  s.save_dir = L"D:\\Clips \u00e9\u4e2d";
+  s.separate_tracks = false;
+  CHECK(save_settings(tmp, s));
+  WritePrivateProfileStringW(L"audio", L"track_layout", nullptr, tmp.c_str());  // as an older version left it
+  WritePrivateProfileStringW(L"other", L"key", L"kept", tmp.c_str());
+  CHECK(migrate_track_layout(tmp));
+  CHECK(!migrate_track_layout(tmp));  // once
+  const Settings r = load_settings(tmp);
+  CHECK(r.separate_tracks && r.system_sound && r.fps == 30 && r.save_dir == s.save_dir);
+  CHECK(ini_value(tmp, L"other", L"key") == L"kept");
+  CHECK(ini_value(tmp, L"audio", L"tracks_notice") == L"1");
+  CHECK(tracks_notice_waits(tmp));
+  // Turned off afterwards it stays off, and a save keeps the notice.
+  s.separate_tracks = false;
+  CHECK(save_settings(tmp, s));
+  CHECK(!migrate_track_layout(tmp));
+  CHECK(!load_settings(tmp).separate_tracks);
+  CHECK(tracks_notice_waits(tmp));
+  clear_tracks_notice(tmp);
+  CHECK(!tracks_notice_waits(tmp));
+  CHECK(ini_value(tmp, L"audio", L"tracks_notice") == L"(none)");
+  DeleteFileW(tmp.c_str());
+
+  // A file from before SEPARATE TRACKS.
+  WritePrivateProfileStringW(L"audio", L"system", L"1", tmp.c_str());
+  CHECK(migrate_track_layout(tmp));
+  CHECK(load_settings(tmp).separate_tracks);
+  DeleteFileW(tmp.c_str());
+
+  // A file this version makes is not an older one, whatever is written to it first.
+  CHECK(ensure_settings_file(tmp));
+  CHECK(!migrate_track_layout(tmp));
   DeleteFileW(tmp.c_str());
 }
 

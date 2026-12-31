@@ -24,6 +24,7 @@ TEST(replay_estimate_from_mbps) {
   CHECK(within5(replay_estimate_bytes(100, 20), 15.02e9));
   CHECK_EQ(replay_estimate_bytes(15, 0), uint64_t(0));
   CHECK_EQ(replay_estimate_bytes(40, 1), (uint64_t(40'000'000) + 192000) * 60 / 8);
+  CHECK_EQ(replay_estimate_bytes(40, 1, 6), (uint64_t(40'000'000) + 6 * 192000) * 60 / 8);
 }
 
 TEST(replay_estimate_label_formats) {
@@ -143,6 +144,37 @@ TEST(replay_sound_settings_groups) {
       CHECK(r.app_exes.empty());
       CHECK_EQ(r.mic, mic);
     }
+}
+
+TEST(sound_track_count_by_settings) {
+  Settings s = default_settings();
+  s.separate_tracks = true;
+  for (const ReplayMode m : {ReplayMode::Games, ReplayMode::Desktop, ReplayMode::Auto}) {
+    s.replay_mode = m;
+    s.replay_mic = false;
+    CHECK_EQ(sound_track_count(s, true), 5);
+    s.replay_mic = true;
+    CHECK_EQ(sound_track_count(s, true), 6);
+  }
+  s.separate_tracks = false;
+  CHECK_EQ(sound_track_count(s, true), 1);
+
+  s = default_settings();
+  s.separate_tracks = true;
+  CHECK_EQ(sound_track_count(s, false), 0);  // no sound chosen
+  s.mic = true;
+  CHECK_EQ(sound_track_count(s, false), 1);
+  s.system_sound = true;
+  CHECK_EQ(sound_track_count(s, false), 6);
+  s.separate_tracks = false;
+  CHECK_EQ(sound_track_count(s, false), 1);
+  s.separate_tracks = true;
+  s.mic = s.system_sound = false;
+  s.app_sound = true;
+  s.app_exes = {L"game.exe", L"discord.exe"};
+  CHECK_EQ(sound_track_count(s, false), 3);
+  s.app_exes = {L"game.exe"};
+  CHECK_EQ(sound_track_count(s, false), 1);
 }
 
 TEST(replay_arg_parse) {

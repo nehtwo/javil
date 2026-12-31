@@ -4,9 +4,11 @@
 #include <cstdlib>
 #include <cwchar>
 
+#include "core/audio_mix.h"
+#include "core/sound_groups.h"
+
 namespace javil {
 namespace {
-constexpr uint64_t kAudioBitsPerSecond = 192000;
 constexpr size_t kTipChars = 127;  // NOTIFYICONDATA szTip holds 128 with the terminator
 }  // namespace
 
@@ -16,8 +18,9 @@ int clamp_replay_minutes(int m) {
 
 bool is_replay_preset(int m) { return std::find(std::begin(kReplayPresets), std::end(kReplayPresets), m) != std::end(kReplayPresets); }
 
-uint64_t replay_estimate_bytes(int bitrate_mbps, int minutes) {
-  const uint64_t bits = uint64_t(std::max(bitrate_mbps, 0)) * 1'000'000ull + kAudioBitsPerSecond;
+uint64_t replay_estimate_bytes(int bitrate_mbps, int minutes, int tracks) {
+  const uint64_t bits =
+      uint64_t(std::max(bitrate_mbps, 0)) * 1'000'000ull + uint64_t(std::max(tracks, 0)) * kTrackBitsPerSecond;
   return bits * 60 * uint64_t(std::max(minutes, 0)) / 8;
 }
 
@@ -66,6 +69,13 @@ Settings replay_sound_settings(const Settings& s, bool desktop) {
   out.system_sound = all;
   out.mic = s.replay_mic;
   return out;
+}
+
+int sound_track_count(const Settings& s, bool replay) {
+  const Settings a = replay ? replay_sound_settings(s, replay_films_screen(s.replay_mode)) : s;
+  if (!a.mic && !a.app_sound && !a.system_sound) return 0;
+  return 1 + int(stem_slots(a.separate_tracks, a.mic, a.system_sound, a.app_sound, a.app_exes.size(),
+                            uses_sound_groups(a)).size());
 }
 
 std::wstring replay_clip_game(ReplayMode mode, const ReplayGame& g, uint64_t clip_ms) {

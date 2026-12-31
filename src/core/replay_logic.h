@@ -15,8 +15,9 @@ inline constexpr int kReplayMinMinutes = 1, kReplayMaxMinutes = 60, kReplayDefau
 int clamp_replay_minutes(int m);  // outside 1-60 gives 10
 bool is_replay_preset(int m);     // 5, 10 or 20
 
-// Bytes on disk for `minutes` at this video bitrate: (bitrate + 192 kbps of audio) / 8 per second.
-uint64_t replay_estimate_bytes(int bitrate_mbps, int minutes);
+inline constexpr int kTrackBitsPerSecond = 192'000;  // each sound track
+// Bytes on disk for `minutes` at this video bitrate with this many sound tracks: all their bits / 8 per second.
+uint64_t replay_estimate_bytes(int bitrate_mbps, int minutes, int tracks = 1);
 // "3.8 GB" (GB = 1e9, one decimal); under 1 GB (as rounded to MB) "850 MB" (MB = 1e6).
 std::wstring replay_size_text(uint64_t bytes);
 // "ABOUT 3.8 GB ON DISK"
@@ -32,6 +33,9 @@ bool replay_save_space_ok(uint64_t buffer_free, uint64_t save_free, bool same_vo
 // DESKTOP: all system sound, no per-app sound. With separate_tracks both record all system sound, and the sound groups
 // (core/sound_groups.h) split it. The microphone only with replay_mic; the rest is copied.
 Settings replay_sound_settings(const Settings& s, bool desktop);
+// The sound tracks of a clip made with these settings (the mix, then the separate ones), 0 without sound: of an
+// instant replay in its chosen mode, or of a recording.
+int sound_track_count(const Settings& s, bool replay);
 
 // The replay loop waits on {game, ended, window lost, save done} (the game slot left out in DESKTOP, and in AUTO while
 // no game is held) and then on the message queue. Maps what MsgWaitForMultipleObjectsEx returned (minus

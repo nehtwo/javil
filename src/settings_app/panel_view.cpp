@@ -67,7 +67,8 @@ const wchar_t* mode_name(ReplayMode m) {
   return m == ReplayMode::Games ? L"GAMES" : m == ReplayMode::Desktop ? L"DESKTOP" : L"AUTO";
 }
 uint64_t replay_bytes(const View& v) {
-  return replay_estimate_bytes(v.s.bitrate_mbps, clamp_replay_minutes(v.s.replay_minutes));
+  return replay_estimate_bytes(v.s.bitrate_mbps, clamp_replay_minutes(v.s.replay_minutes),
+                               sound_track_count(v.s, true));
 }
 int chosen_fps(const View& v) {
   const auto it = std::find(v.fps_values.begin(), v.fps_values.end(), v.s.fps);
@@ -246,7 +247,8 @@ void Painter::screen() const {
   }
   row(L"PICTURE", resolution_text(v.s.resolution), l.ro_row[0], scr);
   row(L"BITRATE", std::to_wstring(v.s.bitrate_mbps) + L" MBPS", l.ro_row[1], scr);
-  row(L"A MINUTE", std::to_wstring(bitrate_mb_per_minute(v.s.bitrate_mbps)) + L" MB", l.ro_row[2], scr);
+  row(L"A MINUTE", std::to_wstring(bitrate_mb_per_minute(v.s.bitrate_mbps, sound_track_count(v.s, false))) + L" MB",
+      l.ro_row[2], scr);
   const std::pair<bool, const wchar_t*> on[5] = {{v.s.mic, L"MIC"},
                                                  {v.s.app_sound, L"APP SOUND"},
                                                  {v.s.system_sound, L"SYSTEM"},

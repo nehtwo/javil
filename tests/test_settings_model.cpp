@@ -210,6 +210,9 @@ TEST(bitrate_mb_per_minute) {
   CHECK_EQ(bitrate_mb_per_minute(25), 190);  // 187.5
   CHECK_EQ(bitrate_mb_per_minute(40), 300);
   CHECK_EQ(bitrate_mb_per_minute(100), 750);
+  CHECK_EQ(bitrate_mb_per_minute(15, 1), 110);
+  CHECK_EQ(bitrate_mb_per_minute(15, 0), 110);
+  CHECK_EQ(bitrate_mb_per_minute(15, 6), 120);  // 112.5, and 1.44 for each track after the first
 }
 
 TEST(bitrate_bands) {

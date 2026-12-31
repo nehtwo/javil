@@ -43,7 +43,7 @@ struct Settings {
   std::wstring mic_device;  // empty: the Windows default microphone
   bool mic = false, app_sound = false, system_sound = false;
   bool noise_suppression = false;  // the microphone goes through a noise filter, in recordings and replays
-  bool separate_tracks = false;  // recordings carry the mix as track 1, then one track per sound source
+  bool separate_tracks = true;  // recordings and replays carry the mix as track 1, then one track per sound source
   // APPLICATION SOUND: the programs whose sound is recorded, lower-case exe file names, at most kMaxAppExes. The entry
   // kRecordedWindowApp stands for the recorded window's own app. Empty: no programs (APPLICATION SOUND is off).
   std::vector<std::wstring> app_exes{kRecordedWindowApp};
@@ -102,7 +102,13 @@ std::wstring_view camera_corner_key(CameraCorner c);
 std::optional<CameraCorner> camera_corner_from_key(std::wstring_view key);
 // Missing file or invalid keys fall back to defaults, key by key.
 Settings load_settings(const std::wstring& ini_path);
-// Creates the parent folder and, if absent, an empty UTF-16LE file (so the ini API keeps it Unicode).
+// SEPARATE TRACKS is on by default since it also splits replays. Older versions always wrote it to the file, off, so
+// a file from before (no [audio] track_layout) gets it switched on once, here; true then. That also sets a notice for
+// the user, which waits in the file until it was shown. No file: nothing to do, false.
+bool migrate_track_layout(const std::wstring& ini_path);
+bool tracks_notice_waits(const std::wstring& ini_path);
+void clear_tracks_notice(const std::wstring& ini_path);
+// Creates the parent folder and, if absent, a UTF-16LE file (so the ini API keeps it Unicode) marked as this version's.
 bool ensure_settings_file(const std::wstring& ini_path);
 // Creates the parent folder; the file is UTF-16LE.
 bool save_settings(const std::wstring& ini_path, const Settings& s);

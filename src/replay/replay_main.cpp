@@ -733,7 +733,7 @@ RunResult run(const RunArgs& a) {
     }
     target = CaptureTarget{CaptureMode::Window, wr, uint64_t(reinterpret_cast<uintptr_t>(hwnd)), a.pid, {}};
   }
-  const uint64_t estimate = replay_estimate_bytes(settings.bitrate_mbps, minutes);
+  const uint64_t estimate = replay_estimate_bytes(settings.bitrate_mbps, minutes, sound_track_count(settings, true));
 
   if (a.buffer.empty() || !ensure_dir(a.buffer)) {
     if (game) CloseHandle(game);

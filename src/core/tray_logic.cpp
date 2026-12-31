@@ -52,6 +52,18 @@ std::wstring first_run_body(Hotkey region) {
   return s;
 }
 
+std::wstring tracks_notice_title() { return L"GAME REPLAYS NOW SAVE DISCORD AND BROWSER SOUND"; }
+
+std::wstring tracks_notice_body() {
+  return L"Each is its own track. Turn off SEPARATE TRACKS in Settings to save only the game and your mic.";
+}
+
+TracksNotice tracks_notice_step(bool waits, bool replay, bool separate_tracks, bool icon_added) {
+  if (!waits) return TracksNotice::Wait;
+  if (!separate_tracks) return TracksNotice::Drop;
+  return replay && icon_added ? TracksNotice::Show : TracksNotice::Wait;
+}
+
 bool startup_shows_intro(bool autostart, bool skip_intro) { return !autostart && !skip_intro; }
 
 std::vector<TrayAction> TrayController::on(const TrayEvent& e) {

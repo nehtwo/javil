@@ -115,7 +115,8 @@ struct Tray {
 // How long a replay save may run: from the clip's estimated size at the settings the child started with.
 uint64_t save_limit_ms(const Tray& t) {
   const Settings& s = t.spawn_settings;
-  const uint64_t estimate = replay_estimate_bytes(s.bitrate_mbps, clamp_replay_minutes(s.replay_minutes));
+  const uint64_t estimate = replay_estimate_bytes(s.bitrate_mbps, clamp_replay_minutes(s.replay_minutes),
+                                                  sound_track_count(s, true));
   return replay_save_limit_ms(s.replay_minutes, estimate);
 }
 
@@ -220,14 +221,16 @@ void set_tooltip(Tray& t, const std::wstring& text) {
   Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
-void show_balloon(Tray& t, const std::wstring& title, const std::wstring& body, const std::wstring& path) {
+// False: Windows did not take it.
+bool show_balloon(Tray& t, const std::wstring& title, const std::wstring& body, const std::wstring& path) {
   NOTIFYICONDATAW nid = icon_data(t);
   nid.uFlags = NIF_INFO;
   wcsncpy_s(nid.szInfoTitle, title.c_str(), _TRUNCATE);
   wcsncpy_s(nid.szInfo, body.c_str(), _TRUNCATE);
   nid.dwInfoFlags = NIIF_NONE;
-  Shell_NotifyIconW(NIM_MODIFY, &nid);
+  if (!Shell_NotifyIconW(NIM_MODIFY, &nid)) return false;
   t.balloon_path = path;
+  return true;
 }
 
 UINT current_mods() {
@@ -343,6 +346,15 @@ void warn_taken_keys(Tray& t) {
   if (!t.icon_added) return;  // no balloon can show yet (sign-in, Explorer restarting): told on the next change
   if (w) show_balloon(t, w->title, w->body, L"");
   t.keys_warned = taken;
+}
+
+// SEPARATE TRACKS was switched on for an older settings file: said once, when instant replay is on.
+void tell_tracks_notice(Tray& t) {
+  const std::wstring ini = settings_path();
+  const auto step =
+      tracks_notice_step(tracks_notice_waits(ini), t.settings.replay, t.settings.separate_tracks, t.icon_added);
+  if (step == TracksNotice::Drop || (step == TracksNotice::Show && show_balloon(t, tracks_notice_title(), tracks_notice_body(), L"")))
+    clear_tracks_notice(ini);
 }
 
 // A recording starts or ends: only Stop and Draw are registered or released; the capture keys stay held.
@@ -551,6 +563,7 @@ void reload(Tray& t) {
   t.settings = load_settings(settings_path());
   bind_hotkeys(t, t.ctl.recorder_running());  // releases every old binding before taking the new ones
   warn_taken_keys(t);
+  tell_tracks_notice(t);
   set_icon(t, t.ctl.recording());
   sync_autostart(t.settings.start_with_windows);
   t.rules_built = false;  // added and excluded games, and installs, may have changed
@@ -777,6 +790,7 @@ LRESULT CALLBACK shell_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   if (!t) return DefWindowProcW(hwnd, msg, wp, lp);
   if (t->taskbar_created && msg == t->taskbar_created) {  // Explorer (re)started: the icon is gone
     add_icon(*t);
+    tell_tracks_notice(*t);
     return 0;
   }
   switch (msg) {
@@ -942,6 +956,7 @@ int run_tray(bool autostart) {
   t.inst = GetModuleHandleW(nullptr);
   const std::wstring ini = settings_path();
   const bool first_run = GetFileAttributesW(ini.c_str()) == INVALID_FILE_ATTRIBUTES;
+  migrate_track_layout(ini);  // not without a file
   t.settings = load_settings(ini);
   t.header_line = next_header_line(panel::load_header_line(ini), std::random_device{}());
   g_tray = &t;
@@ -952,6 +967,7 @@ int run_tray(bool autostart) {
     add_icon(t);
     bind_hotkeys(t, false);
     warn_taken_keys(t);
+    tell_tracks_notice(t);
     refresh_autostart();
     if (first_run && t.icon_added) {
       // Once: the icon is easy to miss under the hidden icons arrow. Writing the defaults makes the next start a

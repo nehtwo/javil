@@ -192,8 +192,8 @@ std::wstring resolution_text(ResolutionCap cap) {
   return std::wstring(kRes[resolution_index(cap)].label) + (cap == ResolutionCap::Original ? L"" : L"P");
 }
 
-int bitrate_mb_per_minute(int mbps) {
-  const double mb = double(mbps) * 60.0 / 8.0;
+int bitrate_mb_per_minute(int mbps, int tracks) {
+  const double mb = (double(mbps) + std::max(tracks - 1, 0) * kTrackBitsPerSecond / 1e6) * 60.0 / 8.0;
   return mb >= 100.0 ? int(std::lround(mb / 10.0)) * 10 : int(std::lround(mb / 5.0)) * 5;
 }
 
