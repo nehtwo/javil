@@ -18,6 +18,7 @@
 #include "core/replay_logic.h"
 #include "core/selection.h"
 #include "core/session_logic.h"
+#include "core/track_names.h"
 #include "core/video_logic.h"
 #include "media/camera.h"
 #include "recorder/audio_capture.h"
@@ -58,6 +59,7 @@ struct VideoSession::Impl {
   AudioCapture audio;
   bool has_audio = false;  // the file has an audio stream
   std::vector<int> stems;  // mixer slots with a track of their own after the mix; set at begin()
+  std::vector<std::wstring> track_names;  // of the file's sound tracks; set at begin()
   std::vector<float> mix;  // the pacing thread's scratch
   std::vector<std::vector<float>> stem_frames;
   Camera* camera = nullptr;  // drawn into the video while set; the pacing thread's once started
@@ -73,6 +75,7 @@ struct VideoSession::Impl {
   bool finalized = false;
   bool saved = false;
   std::wstring folder;
+  std::wstring out_path;  // a recording's file; empty for a replay
   int64_t qpc_start = 0;
   int64_t qpc_freq = 1;
   EncodeChoice choice{{0, 0}, 0};
@@ -277,6 +280,7 @@ VideoSession::~VideoSession() {
 HRESULT VideoSession::start(const CaptureTarget& target, const Settings& settings, const std::wstring& out_path,
                             int64_t qpc_start, Camera* camera) {
   impl_->folder = folder_of(out_path);
+  impl_->out_path = out_path;
   video::EncoderOptions opt;
   opt.allow_hardware = settings.encoder == VideoEncoder::Gpu;
   const HRESULT hr = impl_->begin(target, settings, video::EncoderTarget{out_path}, opt, qpc_start, camera);
@@ -379,6 +383,7 @@ HRESULT VideoSession::Impl::begin(const CaptureTarget& target, const Settings& s
     s.audio.stop();
   }
   s.has_audio = !s.encoder.audio_streams().empty();
+  s.track_names = sound_track_names(s.stems, settings.app_exes, s.encoder.audio_streams().size());
   s.choice = s.encoder.choice();
   s.hardware = s.encoder.hardware();
 
@@ -431,6 +436,9 @@ void VideoSession::stop() {
     }
     s.saved = SUCCEEDED(s.encoder.finalize());
     if (!s.saved && s.disk_low()) s.warnings |= DiskFull;
+    // The clip is whole without its track names, so failing to add them is only logged.
+    if (s.saved && !s.track_names.empty() && !append_track_names(s.out_path, s.track_names))
+      log_failure(L"recording: the sound track names could not be added");
   }
 }
 
@@ -545,6 +553,7 @@ uint32_t VideoSession::warnings() const {
 }
 EncodeChoice VideoSession::choice() const { return impl_->choice; }
 bool VideoSession::hardware_encoder() const { return impl_->hardware; }
+std::vector<std::wstring> VideoSession::track_names() const { return impl_->track_names; }
 size_t VideoSession::audio_track_count() const { return impl_->encoder.audio_streams().size(); }
 bool VideoSession::saved() const { return impl_->saved; }
 int64_t VideoSession::duration_ms() const { return clip_duration_ms(impl_->video_end_tick, impl_->choice.fps); }

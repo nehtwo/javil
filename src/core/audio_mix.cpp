@@ -86,6 +86,21 @@ size_t AudioMixer::pull(int64_t up_to, std::vector<float>& out) {
   return pull(up_to, out, {}, none);
 }
 
+std::vector<std::wstring> sound_track_names(const std::vector<int>& stems,
+                                            const std::vector<std::wstring>& app_entries, size_t tracks) {
+  if (tracks == 1) return {L"Mix"};
+  if (tracks != stems.size() + 1 || tracks == 0) return {};
+  std::vector<std::wstring> names{L"Mix"};
+  for (const int key : stems) {
+    const size_t entry = size_t(key - kAppSlot0);
+    if (key == kMicSlot) names.push_back(L"Mic");
+    else if (key == kSystemSlot) names.push_back(L"System");
+    else if (entry >= app_entries.size()) return {};
+    else names.push_back(app_entries[entry] == kRecordedWindowApp ? L"Recorded window" : app_entries[entry]);
+  }
+  return names;
+}
+
 size_t AudioMixer::pull(int64_t up_to, std::vector<float>& out, const std::vector<int>& stems,
                         std::vector<std::vector<float>>& stem_out) {
   std::lock_guard lock(mu_);

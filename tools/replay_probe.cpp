@@ -30,6 +30,7 @@
 
 #include "core/fmp4.h"
 #include "core/replay_logic.h"
+#include "core/track_names.h"
 #include "recorder/video_parts.h"
 #include "replay/joiner.h"
 #include "replay/ring_stream.h"
@@ -720,7 +721,7 @@ HRESULT save_run(Source& e, const std::wstring& dir, uint32_t seconds, double pi
   const uint64_t want = want_seconds ? uint64_t(want_seconds + 5) * vts : ~uint64_t(0);
   const uint64_t target = want_seconds ? uint64_t(want_seconds) * vts : ~uint64_t(0);
   const std::wstring out = dir + L"\\clip.mp4";
-  const auto res = javil::replay::join(s, want, target, dir, out);
+  const auto res = javil::replay::join(s, want, target, dir, out, {L"Mix"});
   check(SUCCEEDED(res.hr), "join succeeded");
   check(count_files(dir) == s.piece_paths.size() + 2, "after join: header, pieces and the clip only");
   check(!exists(dir + L"\\cut.mp4") && !exists(out + L".part"), "cut and part deleted");
@@ -904,8 +905,9 @@ HRESULT check_three_tracks(Source& e, const std::wstring& dir) {
   check(s.ring.evicted_audio().size() == 3 && s.ring.evicted_audio()[2] != s.ring.evicted_audio()[0],
         "the late track has its own evicted total");
   const std::wstring out = dir + L"\\clip3.mp4";
-  const auto res = javil::replay::join(s, ~uint64_t(0), ~uint64_t(0), dir, out);
+  const auto res = javil::replay::join(s, ~uint64_t(0), ~uint64_t(0), dir, out, {L"Mix", L"Mic"});  // one name short
   ring->end_save();
+  check(SUCCEEDED(res.hr) && javil::read_track_names(out).empty(), "names that do not fit the tracks are left out");
   std::vector<StreamSpan> spans;
   HRESULT hr = SUCCEEDED(res.hr) ? stream_spans(out, spans) : res.hr;
   size_t videos = 0, audios = 0;
@@ -940,13 +942,15 @@ HRESULT check_three_tracks(Source& e, const std::wstring& dir) {
 // fragmented writer into the ring and the plain writer: ten sound traks in moov order, mix first, each with its own
 // tone and ending with the video.
 HRESULT check_ten_tracks(Source& e, const std::wstring& dir) {
+  std::vector<std::wstring> names{L"Mix"};
+  for (int i = 2; i <= 10; ++i) names.push_back(L"Track " + std::to_wstring(i));
   ComPtr<RingStream> ring;
   HR(javil::replay::create_ring_stream(dir, 20.0, 10.0, ~uint64_t(0), ring));
   HR(run(e, ring.Get(), 8, 0, 10));
   const Snapshot s = ring->begin_save();
   check(s.audio_track_ids.size() == 10, "ring stream sees ten sound tracks");
   const std::wstring out = dir + L"\\clip10.mp4";
-  const auto res = javil::replay::join(s, ~uint64_t(0), ~uint64_t(0), dir, out);
+  const auto res = javil::replay::join(s, ~uint64_t(0), ~uint64_t(0), dir, out, names);
   ring->end_save();
   std::vector<StreamSpan> spans;
   HRESULT hr = SUCCEEDED(res.hr) ? stream_spans(out, spans) : res.hr;
@@ -955,6 +959,7 @@ HRESULT check_ten_tracks(Source& e, const std::wstring& dir) {
     if (sp.video) vend = sp.end;
   std::printf("ten audio tracks (fragmented): join hr=0x%08lx\n", static_cast<unsigned long>(hr));
   check(SUCCEEDED(hr), "ten tracks: clip joined");
+  check(javil::read_track_names(out) == names, "ten tracks: the clip names each track");
   if (SUCCEEDED(hr)) check_track_order(out, dir + L"\\trak.mp4", "ten-track clip", vend, 0, 10);
   DeleteFileW(out.c_str());
   ring->delete_all();
@@ -991,6 +996,8 @@ HRESULT check_ten_tracks(Source& e, const std::wstring& dir) {
     }
     HR(enc.finalize());
   }
+  check(javil::append_track_names(path, names) && javil::read_track_names(path) == names,
+        "ten tracks: a recording takes the names");
   check_track_order(path, dir + L"\\trak.mp4", "plain 10-track recording", 0, 0, 10);
   DeleteFileW(path.c_str());
   return S_OK;
@@ -1041,7 +1048,7 @@ HRESULT failed_save(Source& e, const std::wstring& dir) {
   const Snapshot s = ring->begin_save();
   check(!s.piece_paths.empty() && DeleteFileW(s.piece_paths.front().c_str()), "piece file deleted");
   const std::wstring out = dir + L"\\clip.mp4";
-  const auto res = javil::replay::join(s, ~uint64_t(0), ~uint64_t(0), dir, out);
+  const auto res = javil::replay::join(s, ~uint64_t(0), ~uint64_t(0), dir, out, {});
   const bool ok = FAILED(res.hr) && !exists(out + L".part") && !exists(dir + L"\\cut.mp4") && !exists(out);
   check(ok, "failed save leaves nothing behind");
   ring->end_save();
@@ -1062,7 +1069,7 @@ HRESULT save_probe() {
   Source e;
   HR(make_source(e));
   {
-    const auto res = javil::replay::join(Snapshot{}, 1, 1, dir, dir + L"\\none.mp4");
+    const auto res = javil::replay::join(Snapshot{}, 1, 1, dir, dir + L"\\none.mp4", {});
     check(res.hr == HRESULT_FROM_WIN32(ERROR_NO_DATA) && res.bytes == 0 && count_files(dir) == 0,
           "empty snapshot refused, nothing written");
     std::printf("empty snapshot refused %s\n", g_ok ? "ok" : "FAIL");
@@ -1132,7 +1139,7 @@ HRESULT big_run(Source& e, const std::wstring& dir) {
               frames_kept);
   const std::wstring out = dir + L"\\big.mp4";
   const ULONGLONG j0 = GetTickCount64();
-  const auto res = javil::replay::join(s, ~uint64_t(0), ~uint64_t(0), dir, out);
+  const auto res = javil::replay::join(s, ~uint64_t(0), ~uint64_t(0), dir, out, {});
   ring->end_save();
   enc.abandon();
   std::printf("big: join hr=0x%08lx bytes=%llu duration_ms=%lld in %llu s\n", static_cast<unsigned long>(res.hr),

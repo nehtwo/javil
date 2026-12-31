@@ -200,6 +200,7 @@ struct SaveJob {
   // no restart), `sound_volume` when the key is missing. An empty ini: no sound (test mode).
   std::wstring sound_ini;
   int sound_volume = 0;
+  std::vector<std::wstring> track_names;  // of the clip's sound tracks, in file order
   std::wstring game;  // the game the clip is of, for its folder; empty: none
 };
 
@@ -236,7 +237,7 @@ SaveOutcome save_clip(const SaveJob& job) {
   const uint64_t vts = snap.ring.video_timescale();
   const uint64_t target = uint64_t(job.minutes) * 60 * vts;
   const uint64_t want = target + uint64_t(kCutExtraSeconds) * vts;
-  const replay::JoinResult r = replay::join(snap, want, target, job.buffer_dir, path);
+  const replay::JoinResult r = replay::join(snap, want, target, job.buffer_dir, path, job.track_names);
   job.ring->end_save();
   o.hr = r.hr;
   if (SUCCEEDED(r.hr))
@@ -448,6 +449,7 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
       }
       seen.ended_ms_ago = GetTickCount64() - seen_until;
       SaveJob job = job_base;
+      job.track_names = session.track_names();
       job.game = replay_clip_game(a.mode, seen, uint64_t(minutes) * 60'000);
       saver.start(std::move(job));
     };

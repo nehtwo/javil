@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "core/picker_logic.h"  // CaptureTarget
 #include "core/resolution.h"    // EncodeChoice
@@ -113,6 +114,9 @@ class VideoSession {
   // The video goes through a hardware encoder (false: the software one, by setting or as the fallback).
   bool hardware_encoder() const;
   size_t audio_track_count() const;  // audio tracks in the file; 0 when it has no sound
+  // Their names in file order (sound_track_names); empty without sound. stop() writes them into a recording's file; a
+  // replay's caller hands them to replay::join. From start() or start_replay() until abandon().
+  std::vector<std::wstring> track_names() const;
   // The recording ended on its own: the window closed, a monitor went away, the disk is full or a write failed.
   bool ended_by_source() const;
   // Signalled when ended_by_source() becomes true; owned by the session.

@@ -42,6 +42,12 @@ enum AudioSlot : int { kMicSlot, kSystemSlot, kAppSlot0, kAudioSlots = kAppSlot0
 // `separate` is off or fewer than two tracks would result. `app_entries` is capped at 8.
 std::vector<int> stem_slots(bool separate, bool mic, bool system, bool app, size_t app_entries);
 
+// The names of a file's `tracks` sound tracks, in file order: "Mix", then one per stem ("Mic", "System", "Recorded
+// window" or the entry's exe name). Just "Mix" when the file has one track; empty when it has none, or a number that
+// does not fit the stems.
+std::vector<std::wstring> sound_track_names(const std::vector<int>& stems,
+                                            const std::vector<std::wstring>& app_entries, size_t tracks);
+
 // Mixes several sources, each pushed in its own pieces at their timeline positions, into one interleaved stereo float
 // stream at kMixRate. Thread-safe: capture threads push while the encoder side pulls.
 class AudioMixer {

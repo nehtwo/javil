@@ -10,9 +10,11 @@
 #include <deque>
 #include <vector>
 
+#include "core/failure_log.h"
 #include "core/fmp4.h"
 #include "core/replay_logic.h"
 #include "core/replay_ring.h"
+#include "core/track_names.h"
 
 namespace javil::replay {
 
@@ -188,10 +190,11 @@ HRESULT scan_keyframes(const std::wstring& cut_path, LONGLONG skip_video, std::v
 }
 
 // Source Reader (native types, no decoder) -> MP4 Sink Writer (same types, no encoder), starting at the IDR at stream
-// time `start_at` (skip added). Every COM object is released on return, so both files can be deleted or renamed
+// time `start_at` (skip added). `sound_tracks` is how many the clip has. Every COM object is released on return, so both files can be deleted or renamed
 // afterwards.
 HRESULT remux(const std::wstring& cut_path, const std::wstring& part_path, LONGLONG skip_video,
-              const std::vector<LONGLONG>& skip_audio, LONGLONG start_at, int64_t& video_end) {
+              const std::vector<LONGLONG>& skip_audio, LONGLONG start_at, int64_t& video_end,
+              size_t& sound_tracks) {
   HRESULT hr;
   ComPtr<IMFAttributes> ra;
   if (FAILED(hr = MFCreateAttributes(&ra, 1))) return hr;
@@ -253,6 +256,7 @@ HRESULT remux(const std::wstring& cut_path, const std::wstring& part_path, LONGL
     tracks.push_back(t);
   }
   if (!have_video) return kBadData;
+  sound_tracks = audio_streams;
   if (FAILED(hr = writer->BeginWriting())) return hr;
 
   bool started = false;
@@ -319,7 +323,8 @@ HRESULT remux(const std::wstring& cut_path, const std::wstring& part_path, LONGL
 }  // namespace
 
 JoinResult join(const Snapshot& snap, uint64_t want_video_units, uint64_t target_video_units,
-                const std::wstring& temp_dir, const std::wstring& out_path) {
+                const std::wstring& temp_dir, const std::wstring& out_path,
+                const std::vector<std::wstring>& names) {
   // Nothing buffered yet (no header, no complete fragment) is ERROR_NO_DATA, unless the stream had failed.
   const HRESULT refused = FAILED(snap.error) ? snap.error : HRESULT_FROM_WIN32(ERROR_NO_DATA);
   const auto& pieces = snap.ring.pieces();
@@ -360,6 +365,7 @@ JoinResult join(const Snapshot& snap, uint64_t want_video_units, uint64_t target
 
   const std::wstring cut_path = temp_dir + L"\\cut.mp4", part_path = out_path + L".part";
   int64_t video_end = 0;
+  size_t sound_tracks = 0;
   const LONGLONG skip_video = to_hns(cut.skipped_video, vts->second);
   // A target past any real length (over ~11 days) means everything: start at the first keyframe.
   const int64_t target = target_video_units / vts->second > 1'000'000 ? INT64_MAX
@@ -371,8 +377,11 @@ JoinResult join(const Snapshot& snap, uint64_t want_video_units, uint64_t target
   const int64_t start_at = clip_start(idrs, end, target);
   if (SUCCEEDED(hr) && start_at < 0) hr = kBadData;  // no keyframe in the cut
   if (SUCCEEDED(hr))
-    hr = remux(cut_path, part_path, skip_video, skip_audio, start_at, video_end);
+    hr = remux(cut_path, part_path, skip_video, skip_audio, start_at, video_end, sound_tracks);
   DeleteFileW(cut_path.c_str());
+  // The clip is whole without its track names, so failing to add them is only logged.
+  if (SUCCEEDED(hr) && sound_tracks > 0 && names.size() == sound_tracks && !append_track_names(part_path, names))
+    log_failure(L"replay: the sound track names could not be added");
   uint64_t bytes = 0;
   if (SUCCEEDED(hr)) {
     WIN32_FILE_ATTRIBUTE_DATA a{};

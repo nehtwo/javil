@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "replay/ring_stream.h"
 
@@ -24,9 +25,12 @@ struct JoinResult {
 // is 0 and audio keeps its offset to it. Writes `out_path + L".part"` and renames it to `out_path` after Finalize.
 // cut.mp4 is always deleted, the .part on failure. Fails with HRESULT_FROM_WIN32(ERROR_DISK_FULL) and writes nothing
 // when the buffer and save drives lack room for the cut and the clip (replay_save_space_ok). The caller creates
-// out_path's folder first. Video samples are marked as keyframes only where they hold an IDR.
+// out_path's folder first. `names` are the sound tracks' names in file order: written into the clip
+// (append_track_names) when there is one for each track, else left out; failing to add them never fails the clip.
+// Video samples are marked as keyframes only where they hold an IDR.
 // An empty snapshot (nothing buffered yet) fails with HRESULT_FROM_WIN32(ERROR_NO_DATA), a failed one with its error.
 JoinResult join(const Snapshot& snap, uint64_t want_video_units, uint64_t target_video_units,
-                const std::wstring& temp_dir, const std::wstring& out_path);
+                const std::wstring& temp_dir, const std::wstring& out_path,
+                const std::vector<std::wstring>& names);
 
 }  // namespace javil::replay
