@@ -22,6 +22,7 @@
 #include "recorder/recorder_main.h"
 #include "recorder/session_ui.h"
 #include "recorder/video_session.h"
+#include "tray/game_watch.h"
 #include "ui/sound_player.h"
 
 namespace javil {
@@ -172,7 +173,17 @@ int record(CaptureMode initial, TrayLink& link) {
   if (dir.fell_back) warnings |= SaveDirFallback;
   SYSTEMTIME now{};
   GetLocalTime(&now);
-  const std::wstring path = unique_clip_path(dir.dir, now, file_exists);
+  // A game's clips go in a folder of their own: the picked window's game, or the one under the middle of the area.
+  const GameRules rules = build_game_rules(settings);
+  const RectI& area = target->rect;
+  const std::wstring game = target->mode == CaptureMode::Window
+                                ? game_of_process(rules, target->pid)
+                                : game_at_point(rules, {area.l + area.w() / 2, area.t + area.h() / 2});
+  const std::wstring clips = clip_dir(dir.dir, game_folder_name(game), ensure_dir);
+  const std::wstring path = unique_clip_path(clips, now, file_exists);
+  const auto drop_empty_folder = [&] {  // nothing was saved: only an empty game folder goes
+    if (clips != dir.dir) RemoveDirectoryW(clips.c_str());
+  };
 
   // Before the bar, which hands it the live drawing marks (and is destroyed before it).
   VideoSession session;
@@ -184,6 +195,7 @@ int record(CaptureMode initial, TrayLink& link) {
   if (!ui.has_bar() && !link.tray) {  // nothing could stop the recording: do not start it
     OutputDebugStringW(L"javil: no control bar and no tray, not recording\n");
     log_failure(L"recording: the control bar could not be shown and no tray is running");
+    drop_empty_folder();
     return 3;
   }
   // The webcam on screen, over the rectangle it is drawn into in the video.
@@ -207,6 +219,7 @@ int record(CaptureMode initial, TrayLink& link) {
     warnings |= session.warnings();
     if (!session.saved()) {
       log_failure(L"recording: nothing was saved, " + failure_detail(0, warnings));
+      drop_empty_folder();
       link.send_result(failed_result(warnings, path));
       rc = 5;
       return;
@@ -238,6 +251,7 @@ int record(CaptureMode initial, TrayLink& link) {
     swprintf_s(msg, L"javil: recording failed to start, hr=0x%08lX\n", static_cast<unsigned long>(hr));
     OutputDebugStringW(msg);
     log_failure(L"recording: could not start, " + failure_detail(hr, warnings | session.warnings()));
+    drop_empty_folder();
     finished = true;
     cam_window.destroy();
     ui.destroy();

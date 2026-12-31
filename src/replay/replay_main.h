@@ -30,7 +30,7 @@ struct ReplayTestArgs {
   int minutes = 0;  // 1-60
   std::wstring buffer;
   double save_after = 0;  // seconds
-  std::wstring out;
+  std::wstring out;       // the clip; empty: the save folder in `settings`, or its game's folder in there
   std::wstring settings;  // the settings file to read; empty: settings.ini
   uint32_t exclude_pid = 0;  // desktop and AUTO: this process's sounds (and its children's) are left out, as the tray's are
 };

@@ -374,6 +374,31 @@ TEST(replay_seconds_parse) {
   CHECK(!parse_replay_seconds(L"nan"));
 }
 
+TEST(replay_clip_game_by_mode) {
+  constexpr uint64_t kMin = 60'000;
+  ReplayGame g;
+  g.tracked = L"Fortnite";
+  g.on_screen = L"Portal";
+  CHECK(replay_clip_game(ReplayMode::Games, g, 5 * kMin) == L"Fortnite");
+  CHECK(replay_clip_game(ReplayMode::Desktop, g, 5 * kMin) == L"Portal");
+  g.on_screen.clear();
+  CHECK(replay_clip_game(ReplayMode::Desktop, g, 5 * kMin).empty());  // `tracked` is not for the desktop
+}
+TEST(replay_clip_game_auto_after_the_game) {
+  constexpr uint64_t kMin = 60'000;
+  ReplayGame g;
+  g.on_screen = L"Portal";
+  CHECK(replay_clip_game(ReplayMode::Auto, g, 5 * kMin).empty());  // no game filmed yet
+  g.tracked = L"Fortnite";
+  g.filming = true;
+  CHECK(replay_clip_game(ReplayMode::Auto, g, 5 * kMin) == L"Fortnite");
+  g.filming = false;
+  g.ended_ms_ago = 4 * kMin;
+  CHECK(replay_clip_game(ReplayMode::Auto, g, 5 * kMin) == L"Fortnite");  // the clip still shows it
+  CHECK(replay_clip_game(ReplayMode::Auto, g, 3 * kMin).empty());
+  CHECK(replay_clip_game(ReplayMode::Auto, g, 4 * kMin).empty());  // ended as the clip begins
+}
+
 TEST(replay_wait_slot_maps_both_modes) {
   // With a game: objects 0-3 are slots 0-3, the queue is 4.
   for (uint32_t i = 0; i < 4; ++i) CHECK_EQ(replay_wait_slot(i, true), int(i));

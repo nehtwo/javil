@@ -347,7 +347,8 @@ std::wstring settings_ini(int argc, wchar_t** argv) {
 
 // Headless instant replay (testing): --replay-test (--pid <pid> | --desktop [--monitor <i>] [--exclude-pid <pid>] |
 // --auto [--game-at <s> --pid <pid>] [--desktop-at <s>] [--exclude-pid <pid>]) --minutes <n> --buffer <dir>
-// --save-after <s> --out <file> [--settings <ini>]. --exclude-pid leaves that process's sounds (and its children's) out,
+// --save-after <s> [--out <file>] [--settings <ini>]. Without --out (only with --settings) the clip goes where the
+// tray's would: the ini's save folder, or its game's folder in there. --exclude-pid leaves that process's sounds (and its children's) out,
 // as a tray-started desktop replay leaves out javil's own. --auto films the main monitor as --desktop, and after
 // --game-at seconds films process <pid>'s window instead (as if the tray named that game), after --desktop-at seconds
 // the main monitor again. Captures the process's window (--desktop: the main monitor, or monitor <i>, with system sound) into a buffer in <dir> (never the tray's), saves
@@ -371,7 +372,8 @@ int run_replay_headless(int argc, wchar_t** argv) {
   flags.exclude_pid = exclude_arg != nullptr;
   flags.game_at = game_at_arg != nullptr;
   flags.desktop_at = desktop_at_arg != nullptr;
-  if (!replay_test_flags_ok(flags) || !minutes_arg || !buffer_arg || !save_arg || !out_arg) return 1;
+  if (!replay_test_flags_ok(flags) || !minutes_arg || !buffer_arg || !save_arg) return 1;
+  if (!out_arg && !arg_value(argc, argv, L"--settings")) return 1;  // never the user's own folder by accident
   ReplayTestArgs a;
   a.mode = flags.autom ? ReplayMode::Auto : flags.desktop ? ReplayMode::Desktop : ReplayMode::Games;
   if (monitor_arg) {
@@ -400,10 +402,10 @@ int run_replay_headless(int argc, wchar_t** argv) {
   a.minutes = int(std::wcstol(minutes_arg, nullptr, 10));
   a.save_after = std::wcstod(save_arg, nullptr);
   a.buffer = full_path(buffer_arg);
-  a.out = full_path(out_arg);
+  if (out_arg) a.out = full_path(out_arg);
   a.settings = settings_ini(argc, argv);
   if ((pid_arg != nullptr) != (a.pid != 0) || a.minutes < 1 || a.minutes > 60 || !(a.save_after >= 0 && a.save_after <= 4 * 3600) ||
-      a.buffer.empty() || a.out.empty())
+      a.buffer.empty() || (out_arg && a.out.empty()))
     return 1;
   int rc = 3;
   const std::wstring line = run_replay_test(a, rc);

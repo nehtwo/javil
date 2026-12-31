@@ -5,6 +5,8 @@
 #include <string_view>
 #include <vector>
 
+#include "recorder/recorder_main.h"  // enumerate_windows
+
 namespace javil {
 namespace {
 
@@ -174,22 +176,43 @@ GameRules build_game_rules(const Settings& s) {
   return r;
 }
 
+std::wstring exe_path_of(uint32_t pid) {
+  if (pid == 0) return {};
+  // Only the image path, nothing more: no wider rights on a game's process (anti-cheat).
+  const HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!h) return {};
+  std::wstring path(32768, L'\0');
+  DWORD len = DWORD(path.size());
+  const bool ok = QueryFullProcessImageNameW(h, 0, path.data(), &len) != FALSE;
+  CloseHandle(h);
+  path.resize(ok ? len : 0);
+  return path;
+}
+
+std::wstring game_of_process(const GameRules& rules, uint32_t pid) {
+  const std::wstring path = exe_path_of(pid);
+  return !path.empty() && classify_game(rules, path) ? game_display_name(rules, path) : std::wstring();
+}
+
+std::wstring game_at_point(const GameRules& rules, PointI p) {
+  std::vector<WindowInfo> windows = enumerate_windows(nullptr);
+  while (const std::optional<size_t> i = pick_window(p, windows)) {
+    const std::wstring path = exe_path_of(windows[*i].pid);
+    if (_wcsicmp(path.substr(path.find_last_of(L'\\') + 1).c_str(), L"javil.exe") != 0)
+      return !path.empty() && classify_game(rules, path) ? game_display_name(rules, path) : std::wstring();
+    windows[*i].own = true;  // another javil process: look at what is behind it
+  }
+  return {};
+}
+
 std::optional<FrontGame> poll_front(const GameRules& rules) {
   const HWND w = GetForegroundWindow();
   if (!w) return std::nullopt;
   DWORD pid = 0;
   GetWindowThreadProcessId(w, &pid);
   if (pid == 0 || pid == GetCurrentProcessId()) return std::nullopt;
-  // Only the image path, nothing more: no wider rights on a game's process (anti-cheat).
-  const HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-  if (!h) return std::nullopt;
-  std::wstring path(32768, L'\0');
-  DWORD len = DWORD(path.size());
-  const bool ok = QueryFullProcessImageNameW(h, 0, path.data(), &len) != FALSE;
-  CloseHandle(h);
-  if (!ok || len == 0) return std::nullopt;
-  path.resize(len);
-  if (!classify_game(rules, path)) return std::nullopt;
+  std::wstring path = exe_path_of(pid);
+  if (path.empty() || !classify_game(rules, path)) return std::nullopt;
   FrontGame g;
   g.pid = pid;
   g.name = game_display_name(rules, path);

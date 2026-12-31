@@ -65,6 +65,15 @@ Settings replay_sound_settings(const Settings& s, bool desktop) {
   return out;
 }
 
+std::wstring replay_clip_game(ReplayMode mode, const ReplayGame& g, uint64_t clip_ms) {
+  switch (mode) {
+    case ReplayMode::Games: return g.tracked;
+    case ReplayMode::Desktop: return g.on_screen;
+    case ReplayMode::Auto: return g.filming || g.ended_ms_ago < clip_ms ? g.tracked : std::wstring();
+  }
+  return {};
+}
+
 int replay_wait_slot(uint32_t signalled, bool has_game) {
   const uint32_t first = has_game ? 0 : 1, count = uint32_t(kReplayWaitSlots) - first;
   if (signalled < count) return int(signalled + first);

@@ -37,6 +37,15 @@ Settings replay_sound_settings(const Settings& s, bool desktop);
 inline constexpr int kReplayWaitSlots = 4, kReplayWaitMessage = kReplayWaitSlots;
 int replay_wait_slot(uint32_t signalled, bool has_game);
 
+// Which game a clip is of, for its folder: the name, or empty for none.
+struct ReplayGame {        // what a save knows about the game
+  std::wstring tracked;    // GAMES: the game; AUTO: the one filmed now or last
+  bool filming = false;    // AUTO: it is filmed now
+  uint64_t ended_ms_ago = 0;  // AUTO, not filming: since it was last filmed
+  std::wstring on_screen;  // DESKTOP: the game under the middle of the screen
+};
+std::wstring replay_clip_game(ReplayMode mode, const ReplayGame& g, uint64_t clip_ms);
+
 // The argument after `--replay`: "desktop" (the main monitor, no game), "auto" or a game's process id (decimal, not 0).
 // "auto" is the third mode (the main monitor, or a game's window while one is in front).
 struct ReplayArg {

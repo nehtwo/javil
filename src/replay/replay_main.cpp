@@ -33,6 +33,7 @@
 #include "recorder/window_rect.h"
 #include "replay/joiner.h"
 #include "replay/ring_stream.h"
+#include "tray/game_watch.h"
 #include "ui/sound_player.h"
 
 namespace javil {
@@ -199,6 +200,7 @@ struct SaveJob {
   // no restart), `sound_volume` when the key is missing. An empty ini: no sound (test mode).
   std::wstring sound_ini;
   int sound_volume = 0;
+  std::wstring game;  // the game the clip is of, for its folder; empty: none
 };
 
 struct SaveOutcome {
@@ -211,7 +213,7 @@ struct SaveOutcome {
 SaveOutcome save_clip(const SaveJob& job) {
   SaveOutcome o;
   uint32_t warnings = 0;
-  std::wstring path = job.out;
+  std::wstring path = job.out, game_dir;  // game_dir: the game's folder, when the clip goes in one
   if (path.empty()) {
     const SaveDirChoice dir = choose_save_dir(job.save_dir, default_save_dir(), ensure_dir);
     if (!dir.usable) {
@@ -222,7 +224,9 @@ SaveOutcome save_clip(const SaveJob& job) {
     if (dir.fell_back) warnings |= SaveDirFallback;
     SYSTEMTIME now{};
     GetLocalTime(&now);
-    path = unique_replay_clip_path(dir.dir, now, file_exists);
+    const std::wstring clips = clip_dir(dir.dir, game_folder_name(job.game), ensure_dir);
+    if (clips != dir.dir) game_dir = clips;
+    path = unique_replay_clip_path(clips, now, file_exists);
   } else if (!ensure_dir(folder_of(path))) {
     o.msg = failed_result(SaveFailed, L"");
     o.hr = HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
@@ -243,6 +247,7 @@ SaveOutcome save_clip(const SaveJob& job) {
     o.msg = failed_result(warnings | NothingBuffered, L"");
   else
     o.msg = failed_result(warnings | WriteFailed, L"");
+  if (FAILED(r.hr) && !game_dir.empty()) RemoveDirectoryW(game_dir.c_str());  // only when it is empty
   return o;
 }
 
@@ -327,6 +332,38 @@ struct RunResult {
   SaveOutcome save;
 };
 
+// Names games by the library folders, which are read at the start and again (at most once a minute, as the tray does)
+// when a lookup finds no game: one may have been installed since.
+class GameNames {
+ public:
+  explicit GameNames(const Settings& s) : settings_(s) { rebuild(); }
+  template <class Lookup>
+  std::wstring find(const Lookup& lookup) {
+    std::wstring name = lookup(rules_);
+    if (name.empty() && GetTickCount64() - built_ >= kRebuildMs) {
+      rebuild();
+      name = lookup(rules_);
+    }
+    return name;
+  }
+  std::wstring of_process(uint32_t pid) {
+    return find([&](const GameRules& r) { return game_of_process(r, pid); });
+  }
+  std::wstring at_point(PointI p) {
+    return find([&](const GameRules& r) { return game_at_point(r, p); });
+  }
+
+ private:
+  static constexpr ULONGLONG kRebuildMs = 60'000;
+  void rebuild() {
+    rules_ = build_game_rules(settings_);
+    built_ = GetTickCount64();
+  }
+  const Settings& settings_;
+  GameRules rules_;
+  ULONGLONG built_ = 0;
+};
+
 uint32_t start_failure_state(HRESULT hr, uint32_t warnings) {
   if (hr == MF_E_TOPO_CODEC_NOT_FOUND) return kReplayNoGpu;
   if (warnings & (WindowClosed | GpuFailed)) return kReplayCantCapture;
@@ -396,12 +433,30 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
     bool framed = false, save_asked = false;
     ULONGLONG last_primary_check = GetTickCount64();
     uint64_t recorded_monitor = monitor_id;  // desktop: the monitor being recorded
+    // Which game a save is of, for its folder.
+    GameNames names(settings);
+    ReplayGame seen;
+    if (a.mode == ReplayMode::Games) seen.tracked = names.of_process(a.pid);
+    uint32_t seen_pid = 0;      // AUTO: the game `seen` names while it is filmed
+    ULONGLONG seen_until = 0;   // AUTO: when it was last filmed
+    const auto start_save = [&] {
+      if (a.mode == ReplayMode::Desktop && a.out.empty()) {
+        RectI screen_rect = target.rect;
+        for (const MonitorInfo& m : enumerate_monitors(false))
+          if (m.id == recorded_monitor) screen_rect = m.bounds;
+        seen.on_screen = names.at_point({screen_rect.l + screen_rect.w() / 2, screen_rect.t + screen_rect.h() / 2});
+      }
+      seen.ended_ms_ago = GetTickCount64() - seen_until;
+      SaveJob job = job_base;
+      job.game = replay_clip_game(a.mode, seen, uint64_t(minutes) * 60'000);
+      saver.start(std::move(job));
+    };
     ULONGLONG lost_deadline = 0, last_search = 0;  // lost_deadline != 0: looking for the game's next window
     for (;;) {
       if (g_requests.stop) break;
       if (g_requests.save) {
         g_requests.save = false;
-        if (!saver.busy()) saver.start(job_base);  // pressed again while saving: ignored
+        if (!saver.busy()) start_save();  // pressed again while saving: ignored
       }
       // Desktop, or AUTO with no game held: no game to wait for, so the first wait slot is left out
       // (replay_wait_slot maps the result back). AUTO's game changes with the requests, so the list is made each pass.
@@ -542,6 +597,9 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
         }
         if (step == AutoStep::FilmDesktop) {
           on_game = false;
+          if (seen.filming) seen_until = now;
+          seen.filming = false;
+          seen_pid = 0;
           const HRESULT rh = session.film_screen();
           if (SUCCEEDED(rh)) {
             main_monitor_taken();
@@ -555,7 +613,14 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
           }
         }
         // GAME only once the window has sent a frame: one that cannot be captured goes back to the desktop instead.
-        if (on_game && aim.framed) report_phase(kReplayAutoGame);
+        if (on_game && aim.framed) {
+          report_phase(kReplayAutoGame);
+          if (seen_pid != held.pid()) {  // its clips go in its folder from its first frame on
+            seen_pid = held.pid();
+            seen.tracked = names.of_process(seen_pid);
+            seen.filming = true;
+          }
+        }
       }
       // Another monitor became the main one: no lost event for that, so look now and then.
       if (screen && !a.monitor && now - last_primary_check >= kPrimaryCheckMs) {
@@ -588,7 +653,7 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
     if (a.link && g_requests.stop) a.link->state(kReplayReleased);
     if (g_requests.save && res.state == 0 && !saver.busy() && !ring->failed()) {  // what was buffered until now
       g_requests.save = false;
-      saver.start(job_base);
+      start_save();
     }
     saver.wait();
     if (saver.busy()) report(saver.take());
