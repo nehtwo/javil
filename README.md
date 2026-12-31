@@ -346,7 +346,7 @@ list. Esc closes the list, then Settings.
 - **Frame rate:** 24, 30, 60 (default), 120. 120 is only offered when a monitor runs at 120 Hz or more.
 - **Bitrate:** a slider from 5 to 100 Mbps in steps of 5 (default 15): the H.264 video bitrate the encoder aims for,
   whatever the size or frame rate. Drag it, or press Left and Right while it has focus. The figure, the
-  megabytes a minute (video only, so a little more with sound) and what it is good for are shown as you drag. It is an average, so still screens use less. Higher keeps fast games sharper, with bigger files. Instant
+  megabytes a minute (the video and any separate sound tracks, about 1.4 MB each) and what it is good for are shown as you drag. It is an average, so still screens use less. Higher keeps fast games sharper, with bigger files. Instant
   replay uses the same bitrate. Older settings files that chose Standard, High or Max keep the bitrate they had: it is worked out once from the old
   formula at your resolution and frame rate (for Original, your main monitor's size), rounded to 5 Mbps.
 - **Drawing while recording:** **DRAWING WHILE REC.** (on by default) puts **[ DRAW ]** on the REC bar and holds
@@ -354,9 +354,9 @@ list. Esc closes the list, then Settings.
   for games for example, and recordings show no `[ DRAW ]`, the key is not taken and nothing extra is drawn. It
   applies from the next recording.
 - **Audio:** Microphone, Application Sound (the audio of the programs you tick) and All System Sounds. All are off
-  by default. Everything is mixed into one AAC track, unless SEPARATE TRACKS is on.
-  With SEPARATE TRACKS ticked, track 1 is still the full mix and each sound source (Microphone, system sound, or
-  each ticked program) gets its own track after it, for editors; this works in recordings and instant replay clips.
+  by default. Track 1 of a clip is always the full mix, which is what players and chat apps play.
+  **SEPARATE TRACKS** (on by default) adds more tracks after it, for editors, in recordings and instant replay clips:
+  see [Sound tracks](#sound-tracks). Turn it off to get the mix alone.
   The button under Application Sound opens a list of programs with tick boxes: **RECORDED WINDOW'S APP** (ticked
   by default), the programs playing sound right now, and any program you ticked earlier that is quiet at the moment.
   Click a row or press Space to tick it; the list stays open. Enter, Esc or a click outside closes it, and the choice
@@ -421,9 +421,24 @@ SAVED message to find the file. It never grows past 64 KB.
 
 ## Where clips go
 
-`%USERPROFILE%\Videos\javil\`, unless you change it in Settings. Files are named
+`%USERPROFILE%\Videos\javil\`, unless you change it in Settings. A clip of a game goes in a folder of its own inside
+that one, named after the game; anything else goes in the save folder itself. Files are named
 `javil_2026-11-30_14-03-22.mp4`. The **CLIP SAVED** notification shows the name, length and size; click it to open
 the folder with the file selected.
+
+Which game a clip is of:
+
+| Clip | Game |
+|---|---|
+| Record window | the window's program |
+| Record region, desktop region or full screen | the game under the middle of the area when the recording starts |
+| Instant replay, GAMES | the game being kept |
+| Instant replay, AUTO | the game filmed when you save, or the last one filmed within the clip |
+| Instant replay, DESKTOP | the game under the middle of the main monitor when you save |
+
+Games are recognised as for [instant replay](#instant-replay), and one you added by hand counts too (its folder has the
+name of its exe). Clips you already have stay where they are. If the game's folder can't be made, the clip goes in the
+save folder.
 
 If the output is too large for the encoder, javil steps the resolution down (never wider than 4096 pixels), then the
 frame rate, until it is accepted, and says so in the notification. Some graphics cards only take sizes that are
@@ -438,17 +453,42 @@ If a recording fails, the **RECORDING FAILED** notification says why when javil 
 cannot be written, graphics capture is not available, or the Media Feature Pack is missing. Windows N editions do not
 include it; install it from Settings > Apps > Optional features.
 
+## Sound tracks
+
+With **SEPARATE TRACKS** on (the default), clips with all system sound, which includes every instant replay, have these
+tracks:
+
+1. **Mix:** everything you hear, plus the microphone if it is on
+2. **Mic:** only when the microphone is on
+3. **Game:** recognised games
+4. **Discord**
+5. **Browser:** Chrome, Edge, Firefox, Brave, Opera, Vivaldi, Arc and Zen
+6. **Other:** every other program
+
+A track with nothing to play is silent. javil's own sounds are never recorded. Up to 16 programs are kept apart at once; Windows' own
+sounds, and anything past 16 programs, are in the mix only. Most video editors show the tracks as Audio 1, 2, 3 and so
+on, in this order. A recording with Application Sound has the mix, then the microphone if it is on, then one track for
+each ticked program.
+
+**Game replays include Discord and browser sound** while SEPARATE TRACKS is on, in the mix too. Turn it off in Settings
+to keep only the game and your microphone. It used to be off by default: if you
+update from a version without these tracks, the first start turns it on once and, if instant replay is on, says so in a
+notification. After that your choice stays.
+
+Each track adds about 1.4 MB a minute.
+
 ## Instant replay
 
 While a game is in front (or, with DESKTOP or AUTO below, as long as replay is on), javil keeps the last 5, 10 or 20 minutes on disk, or a custom 1 to 60 minutes. Press
-**SAVE REPLAY** (**Alt+Shift+F10** by default) and the kept part is saved as an MP4 in your save folder.
+**SAVE REPLAY** (**Alt+Shift+F10** by default) and the kept part is saved as an MP4 in your save folder, in the [game's own folder](#where-clips-go).
 
 Games are recognised from their Steam, Epic, GOG, Xbox, Battle.net and Riot (League of Legends, VALORANT) installs.
 Games can be added or removed in Settings, under GAMES on the REPLAY + KEYS page. It is off by default. **REFRESH**, beside **ADD GAME**, looks for games again, so
 a game you just installed or ran shows up without restarting javil. The list also refreshes when you come back to
 the Settings window.
 
-Sound is the game's own sound, plus the microphone if **MIC IN REPLAYS** is on. Replay needs a hardware (GPU) video
+Sound is every program's, each kind on [its own track](#sound-tracks), plus the microphone if **MIC IN REPLAYS** is on.
+With **SEPARATE TRACKS** off, a game replay has only the game's own sound, plus that microphone. Replay needs a hardware (GPU) video
 encoder.
 
 MODE has three choices. **GAMES** films a recognised game's window, as above. **DESKTOP** films your main monitor all
@@ -457,11 +497,9 @@ follows your default playback device when you change it, and javil's own sounds 
 The games list is not used in that mode, and says so.
 
 **AUTO** films your main monitor like DESKTOP and, within about 3 seconds of a recognised game coming to the front,
-switches to just that game's window and the game's own sound. When you leave the game it goes back to the
-monitor and every program's sound. It is one continuous replay: the video keeps the monitor's size (a game window of
-another shape is fitted into it with bars), and one saved clip can hold both the desktop and the game. With
-**SEPARATE TRACKS** on, the tracks stay the same in both phases: the mix, then the microphone (if on), then the
-program track, which is every program's sound on the desktop and the game's sound in the game. The games list works
+switches to just that game's window. When you leave the game it goes back to the monitor. It is one continuous replay: the video keeps the monitor's size (a game window of
+another shape is fitted into it with bars), and one saved clip can hold both the desktop and the game. The sound is
+every program's all the time; with **SEPARATE TRACKS** off, it is only the game's while the game is filmed. The games list works
 as in GAMES, and the tray tooltip says whether AUTO is filming the game or the desktop.
 
 Tick **WEBCAM IN REPLAYS** (off by default) to draw your webcam into replays too. It uses the camera, size and corner
@@ -472,7 +510,7 @@ without it and tries again after 10 seconds, then 30, then every minute, up to 5
 camera **TEST** may say it is in use.
 
 The buffer lives in `%LOCALAPPDATA%\javil\replay\` and is deleted when replay stops. Settings shows the disk use (for
-example about 3.8 GB for 20 minutes at 25 Mbps). Replay won't start without enough free disk space.
+example about 3.9 GB for 20 minutes at 25 Mbps with five sound tracks). Replay won't start without enough free disk space.
 
 Anti-cheat: javil only reads which program is in front and waits for it to close. It never injects into, hooks or
 reads the memory of a game. Capture uses the same Windows screen capture as normal recordings.
