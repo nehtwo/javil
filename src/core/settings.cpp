@@ -398,6 +398,16 @@ void clear_tracks_notice(const std::wstring& p) {
   WritePrivateProfileStringW(L"audio", L"tracks_notice", nullptr, p.c_str());
 }
 
+bool refresh_game_lists(const std::wstring& p, Settings& s) {
+  if (GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES) return false;
+  const auto list = [&](const wchar_t* key) { return split_paths(read_raw(p, L"replay", key).value_or(L"")); };
+  std::vector<std::wstring> games = list(L"replay_games"), excluded = list(L"replay_excluded");
+  if (games == s.replay_games && excluded == s.replay_excluded) return false;
+  s.replay_games = std::move(games);
+  s.replay_excluded = std::move(excluded);
+  return true;
+}
+
 bool ensure_settings_file(const std::wstring& p) {
   const bool made = GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES;
   return ensure_utf16_file(p) &&

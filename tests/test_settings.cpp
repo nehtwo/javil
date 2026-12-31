@@ -513,6 +513,31 @@ std::wstring ini_value(const std::wstring& p, const wchar_t* section, const wcha
 }
 }  // namespace
 
+TEST(settings_refresh_game_lists) {
+  auto tmp = javil_test::tmp_path(L"game_lists.ini");
+  DeleteFileW(tmp.c_str());
+  auto s = default_settings();
+  s.replay_games = {L"C:\\Games\\a.exe"};
+  Settings held = s;
+  CHECK(!refresh_game_lists(tmp, held));  // no file says nothing about the lists
+  CHECK(held.replay_games == s.replay_games);
+  CHECK(save_settings(tmp, s));
+  CHECK(!refresh_game_lists(tmp, held));  // the same
+  s.replay_games.push_back(L"C:\\Games\\b.exe");
+  s.fps = 30;
+  CHECK(save_settings(tmp, s));
+  CHECK(refresh_game_lists(tmp, held));
+  CHECK(held.replay_games == s.replay_games);
+  CHECK_EQ(held.fps, default_settings().fps);  // the lists only
+  CHECK(!refresh_game_lists(tmp, held));
+  s.replay_games.clear();
+  s.replay_excluded = {L"C:\\Games\\c.exe"};
+  CHECK(save_settings(tmp, s));
+  CHECK(refresh_game_lists(tmp, held));
+  CHECK(held.replay_games.empty() && held.replay_excluded == s.replay_excluded);
+  DeleteFileW(tmp.c_str());
+}
+
 TEST(settings_track_layout) {
   auto tmp = javil_test::tmp_path(L"track_layout.ini");
   DeleteFileW(tmp.c_str());

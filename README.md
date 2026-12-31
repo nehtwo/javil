@@ -465,8 +465,9 @@ tracks:
 5. **Browser:** Chrome, Edge, Firefox, Brave, Opera, Vivaldi, Arc and Zen
 6. **Other:** every other program
 
-A track with nothing to play is silent. javil's own sounds are never recorded. Up to 16 programs are kept apart at once; Windows' own
-sounds, and anything past 16 programs, are in the mix only. Most video editors show the tracks as Audio 1, 2, 3 and so
+A track with nothing to play is silent. javil's own sounds are never recorded. Up to 16 programs are kept apart at once. Windows' own
+sounds, anything past 16 programs, and the sounds of a program that started another one with its own track (Steam's, while
+a Steam game runs) are in the mix only. Most video editors show the tracks as Audio 1, 2, 3 and so
 on, in this order. A recording with Application Sound has the mix, then the microphone if it is on, then one track for
 each ticked program.
 

@@ -214,7 +214,8 @@ struct SaveOutcome {
 SaveOutcome save_clip(const SaveJob& job) {
   SaveOutcome o;
   uint32_t warnings = 0;
-  std::wstring path = job.out, game_dir;  // game_dir: the game's folder, when the clip goes in one
+  std::wstring path = job.out, clips;
+  bool new_folder = false;  // `clips` is the game's folder, and was made for this clip
   if (path.empty()) {
     const SaveDirChoice dir = choose_save_dir(job.save_dir, default_save_dir(), ensure_dir);
     if (!dir.usable) {
@@ -225,8 +226,7 @@ SaveOutcome save_clip(const SaveJob& job) {
     if (dir.fell_back) warnings |= SaveDirFallback;
     SYSTEMTIME now{};
     GetLocalTime(&now);
-    const std::wstring clips = clip_dir(dir.dir, game_folder_name(job.game), ensure_dir);
-    if (clips != dir.dir) game_dir = clips;
+    clips = clip_dir(dir.dir, game_folder_name(job.game), ensure_dir, &new_folder);
     path = unique_replay_clip_path(clips, now, file_exists);
   } else if (!ensure_dir(folder_of(path))) {
     o.msg = failed_result(SaveFailed, L"");
@@ -248,7 +248,7 @@ SaveOutcome save_clip(const SaveJob& job) {
     o.msg = failed_result(warnings | NothingBuffered, L"");
   else
     o.msg = failed_result(warnings | WriteFailed, L"");
-  if (FAILED(r.hr) && !game_dir.empty()) RemoveDirectoryW(game_dir.c_str());  // only when it is empty
+  if (FAILED(r.hr) && new_folder) RemoveDirectoryW(clips.c_str());  // only when it is empty
   return o;
 }
 
@@ -334,12 +334,14 @@ struct RunResult {
 };
 
 // Names games by the library folders, which are read at the start and again (at most once a minute, as the tray does)
-// when a lookup finds no game: one may have been installed since.
+// when a lookup finds no game: one may have been installed since. The games added and excluded in Settings are read
+// again from `ini` at every lookup, since a change there does not restart the replay.
 class GameNames {
  public:
-  explicit GameNames(const Settings& s) : settings_(s) { rebuild(); }
+  GameNames(const Settings& s, std::wstring ini) : settings_(s), ini_(std::move(ini)) { rebuild(); }
   template <class Lookup>
   std::wstring find(const Lookup& lookup) {
+    if (refresh_game_lists(ini_, settings_)) rebuild();
     std::wstring name = lookup(rules_);
     if (name.empty() && GetTickCount64() - built_ >= kRebuildMs) {
       rebuild();
@@ -360,7 +362,8 @@ class GameNames {
     rules_ = build_game_rules(settings_);
     built_ = GetTickCount64();
   }
-  const Settings& settings_;
+  Settings settings_;
+  std::wstring ini_;
   GameRules rules_;
   ULONGLONG built_ = 0;
 };
@@ -391,6 +394,8 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
     Camera camera;
     const bool want_camera = settings.replay_camera && a.link;
     VideoSession session;
+    const std::wstring ini = a.settings.empty() ? settings_path() : a.settings;
+    session.watch_game_lists(ini);
     const ULONGLONG started = GetTickCount64();  // the 5 s for a first frame count from here
     LARGE_INTEGER qpc{};
     QueryPerformanceCounter(&qpc);
@@ -435,7 +440,7 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
     ULONGLONG last_primary_check = GetTickCount64();
     uint64_t recorded_monitor = monitor_id;  // desktop: the monitor being recorded
     // Which game a save is of, for its folder.
-    GameNames names(settings);
+    GameNames names(settings, ini);
     ReplayGame seen;
     if (a.mode == ReplayMode::Games) seen.tracked = names.of_process(a.pid);
     uint32_t seen_pid = 0;      // AUTO: the game `seen` names while it is filmed

@@ -51,6 +51,9 @@ class AudioCapture {
   // its sound. `pid` is the game a replay was told of (it and its children go in Game), 0: none. Before open() or
   // later, any thread; never waits on the audio stack.
   void set_game(uint32_t pid);
+  // The sound groups again, before open(): a replay runs for hours, so games added or excluded in Settings meanwhile are
+  // read from this settings file when it changes. Without it the lists stay as open() got them.
+  void watch_game_lists(const std::wstring& ini);
   uint32_t warnings() const;  // Warning bits: MicBlocked, MicFallback, AudioFailed, and AppNotRunning when no chosen program ran during the recording
   AudioMixer& mixer();
 

@@ -108,6 +108,8 @@ Settings load_settings(const std::wstring& ini_path);
 bool migrate_track_layout(const std::wstring& ini_path);
 bool tracks_notice_waits(const std::wstring& ini_path);
 void clear_tracks_notice(const std::wstring& ini_path);
+// Reads the lists of added and excluded games again into `s`; true when they changed. No file: nothing is read.
+bool refresh_game_lists(const std::wstring& ini_path, Settings& s);
 // Creates the parent folder and, if absent, a UTF-16LE file (so the ini API keeps it Unicode) marked as this version's.
 bool ensure_settings_file(const std::wstring& ini_path);
 // Creates the parent folder; the file is UTF-16LE.

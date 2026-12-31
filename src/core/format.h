@@ -81,9 +81,10 @@ bool ensure_dir(const std::wstring&);  // creates nested folders, verifies a tem
 // nothing usable is left.
 std::wstring game_folder_name(std::wstring_view display_name);
 // The folder a clip goes in: `base\folder`, or `base` when `folder` is empty, cannot be made or written, or would leave
-// no room for a clip's name below MAX_PATH.
+// no room for a clip's name below MAX_PATH. `made`: the folder is new; only then may it be removed again if no clip
+// gets into it.
 std::wstring clip_dir(const std::wstring& base, const std::wstring& folder,
-                      const std::function<bool(const std::wstring&)>& ensure);
+                      const std::function<bool(const std::wstring&)>& ensure, bool* made = nullptr);
 
 // Standard base64 with padding (the screenshot editor embeds a PNG in a page for Google Lens).
 std::string base64_encode(const std::vector<uint8_t>& in);

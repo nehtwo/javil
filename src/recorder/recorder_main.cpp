@@ -179,10 +179,11 @@ int record(CaptureMode initial, TrayLink& link) {
   const std::wstring game = target->mode == CaptureMode::Window
                                 ? game_of_process(rules, target->pid)
                                 : game_at_point(rules, {area.l + area.w() / 2, area.t + area.h() / 2});
-  const std::wstring clips = clip_dir(dir.dir, game_folder_name(game), ensure_dir);
+  bool new_folder = false;
+  const std::wstring clips = clip_dir(dir.dir, game_folder_name(game), ensure_dir, &new_folder);
   const std::wstring path = unique_clip_path(clips, now, file_exists);
-  const auto drop_empty_folder = [&] {  // nothing was saved: only an empty game folder goes
-    if (clips != dir.dir) RemoveDirectoryW(clips.c_str());
+  const auto drop_empty_folder = [&] {  // nothing was saved: the game folder goes, if it is new and empty
+    if (new_folder) RemoveDirectoryW(clips.c_str());
   };
 
   // Before the bar, which hands it the live drawing marks (and is destroyed before it).

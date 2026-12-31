@@ -139,6 +139,22 @@ TEST(clip_dir_leaves_room_for_the_clip_name) {
   CHECK(!asked);  // and no folder was made
   CHECK(clip_dir(fits, L"Game", ensure) == fits + L"\\Game");
 }
+// Only a folder clip_dir made itself may be removed again when nothing was saved in it: the user may have made the
+// game's folder, as a link to another drive even, and RemoveDirectory takes a link whatever is behind it.
+TEST(clip_dir_says_if_it_made_the_folder) {
+  const std::wstring base = javil_test::tmp_path(L"clip-dir-made");
+  CHECK(ensure_dir(base));
+  bool made = false;
+  const std::wstring dir = clip_dir(base, L"Game", ensure_dir, &made);
+  CHECK(dir == base + L"\\Game" && made);
+  CHECK(clip_dir(base, L"Game", ensure_dir, &made) == dir && !made);  // it was there
+  made = true;
+  CHECK(clip_dir(base, L"", ensure_dir, &made) == base && !made);
+  made = true;
+  CHECK(clip_dir(base, L"Other", [](const std::wstring&) { return false; }, &made) == base && !made);
+  RemoveDirectoryW(dir.c_str());
+  RemoveDirectoryW(base.c_str());
+}
 TEST(ensure_dir_creates_nested) {
   std::wstring base = javil_test::tmp_path(L"fmt");
   std::wstring nested = base + L"\\a\\b";

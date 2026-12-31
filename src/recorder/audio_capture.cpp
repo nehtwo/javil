@@ -21,6 +21,7 @@
 #include "core/failure_log.h"
 #include "core/format.h"
 #include "core/mic_denoise.h"
+#include "core/replay_watch.h"
 #include "core/sound_groups.h"
 #include "media/audio_devices.h"
 #include "media/mic_model.h"
@@ -357,7 +358,12 @@ struct AudioCapture::Impl : std::enable_shared_from_this<AudioCapture::Impl> {
     uint64_t created;
     std::optional<SoundGroup> group;
   };
-  std::vector<KnownProgram> known;  // poll()'s own: the group of each program with a session
+  std::wstring group_ini;           // watch_game_lists, set before open()
+  // poll()'s own: the group of each program with a session, what recognises a game, and since when.
+  std::vector<KnownProgram> known;
+  GameRules rules;
+  ULONGLONG rules_built = 0;
+  FILETIME ini_written{};
   std::thread poll_thread;
   HANDLE poll_exited = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   std::atomic<bool> app_wanted{false};  // APPLICATION SOUND with programs chosen
@@ -373,7 +379,9 @@ struct AudioCapture::Impl : std::enable_shared_from_this<AudioCapture::Impl> {
   // process's source covers or whose process is gone. `is_late`: while recording.
   void refresh_apps(bool is_late);
   // The same for the sound groups. True: a program waits for a free slot, look again soon.
-  bool refresh_groups(SessionWatch& watch, const GameRules& rules);
+  bool refresh_groups(SessionWatch& watch);
+  void build_rules();
+  void refresh_rules();  // after a change of the lists in Settings
   void poll();
   // Under app_mu. Joins and drops the sources of `srcs` that ended, and remembers in `hist` the processes whose source
   // ended on its own; then what runs, and what must not be opened again.
@@ -463,7 +471,23 @@ void AudioCapture::Impl::refresh_apps(bool is_late) {
   }
 }
 
-bool AudioCapture::Impl::refresh_groups(SessionWatch& watch, const GameRules& rules) {
+void AudioCapture::Impl::build_rules() {
+  rules = build_game_rules(group_settings);
+  rules_built = GetTickCount64();
+}
+
+void AudioCapture::Impl::refresh_rules() {
+  WIN32_FILE_ATTRIBUTE_DATA file{};
+  if (group_ini.empty() || !GetFileAttributesExW(group_ini.c_str(), GetFileExInfoStandard, &file) ||
+      CompareFileTime(&file.ftLastWriteTime, &ini_written) == 0)
+    return;
+  ini_written = file.ftLastWriteTime;
+  if (!refresh_game_lists(group_ini, group_settings)) return;
+  build_rules();
+  known.clear();  // sorted again
+}
+
+bool AudioCapture::Impl::refresh_groups(SessionWatch& watch) {
   // Slow calls first, outside the lock; the processes after the sessions, so that every session's process is listed.
   const std::optional<std::vector<uint32_t>> pids = watch.pids();
   if (!pids) return false;
@@ -471,12 +495,22 @@ bool AudioCapture::Impl::refresh_groups(SessionWatch& watch, const GameRules& ru
   if (procs.empty()) return false;
   std::vector<SoundProgram> playing;
   std::vector<KnownProgram> seen;
+  const auto group_of = [&](const ProcessEntry& p) {
+    const std::wstring path = exe_path_of(p.pid);
+    auto group = sound_group(rules, path, p.exe);
+    // It may be a game installed since the library folders were read.
+    if (group == SoundGroup::Other && rules_rebuild_due(GetTickCount64(), rules_built)) {
+      build_rules();
+      group = sound_group(rules, path, p.exe);
+    }
+    return group;
+  };
   for (const uint32_t pid : *pids) {
     const ProcessEntry* p = find_process(procs, pid);
     if (!p || std::any_of(seen.begin(), seen.end(), [&](const KnownProgram& k) { return k.pid == pid; })) continue;
     const auto k = std::find_if(known.begin(), known.end(),
                                 [&](const KnownProgram& o) { return o.pid == pid && o.created == p->created; });
-    seen.push_back(k != known.end() ? *k : KnownProgram{pid, p->created, sound_group(rules, exe_path_of(pid), p->exe)});
+    seen.push_back(k != known.end() ? *k : KnownProgram{pid, p->created, group_of(*p)});
     if (seen.back().group) playing.push_back({pid, *seen.back().group});
   }
   known = std::move(seen);
@@ -515,10 +549,9 @@ void AudioCapture::Impl::poll() {
   const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
   {
     std::optional<SessionWatch> watch;  // gone before COM is
-    GameRules rules;                    // read here, so that opening never waits for the disk
     if (groups) {
       watch.emplace(wake);
-      rules = build_game_rules(group_settings);
+      build_rules();  // here, so that opening never waits for the disk
     }
     const HANDLE waits[] = {stop_event, wake};  // stop() wakes it at once
     DWORD wait = groups ? 0 : kLatePollMs;      // the groups have not been looked for yet
@@ -528,7 +561,8 @@ void AudioCapture::Impl::poll() {
       wait = kLatePollMs;
       if (app_polling) refresh_apps(true);
       // After a new session once more soon: it can be reported before it is listed.
-      if (watch && (refresh_groups(*watch, rules) || r == WAIT_OBJECT_0 + 1)) wait = kSoonMs;
+      if (watch) refresh_rules();
+      if (watch && (refresh_groups(*watch) || r == WAIT_OBJECT_0 + 1)) wait = kSoonMs;
       std::lock_guard lock(app_mu);
       const ULONGLONG now = GetTickCount64();
       for (auto& src : late)
@@ -826,6 +860,8 @@ void AudioCapture::set_program(uint32_t include_pid) {
   s.programs.push_back(src);
   src->thread = std::thread([self = impl_, src] { self->run(*src); });
 }
+
+void AudioCapture::watch_game_lists(const std::wstring& ini) { impl_->group_ini = ini; }
 
 void AudioCapture::set_game(uint32_t pid) {
   impl_->game_pid = pid;

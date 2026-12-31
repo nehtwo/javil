@@ -545,6 +545,8 @@ void VideoSession::set_program(uint32_t include_pid) {
   s.audio.set_program(include_pid);
 }
 
+void VideoSession::watch_game_lists(const std::wstring& ini) { impl_->audio.watch_game_lists(ini); }
+
 void VideoSession::set_game(uint32_t pid) {
   Impl& s = *impl_;
   if (s.replay && s.running && s.groups) s.audio.set_game(pid);

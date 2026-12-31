@@ -65,6 +65,8 @@ class VideoSession {
   HRESULT start_replay(const CaptureTarget& window, const Settings& settings, IMFByteStream* ring, int64_t qpc_start,
                        const std::wstring& buffer_dir, Camera* camera = nullptr, ReplayMode mode = ReplayMode::Games,
                        uint32_t exclude_pid = 0);
+  // Before start_replay: AudioCapture::watch_game_lists.
+  void watch_game_lists(const std::wstring& ini);
   // Replay only, on the thread that called start_replay: stops the window capture and starts a new one on `hwnd` into
   // the same compositor (the canvas keeps its size; the new window's content is letterboxed into it). On failure the
   // old capture stays stopped and the last frame keeps repeating.

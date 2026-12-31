@@ -204,10 +204,13 @@ std::wstring game_folder_name(std::wstring_view display_name) {
 }
 
 std::wstring clip_dir(const std::wstring& base, const std::wstring& folder,
-                      const std::function<bool(const std::wstring&)>& ensure) {
+                      const std::function<bool(const std::wstring&)>& ensure, bool* made) {
+  if (made) *made = false;
   if (folder.empty()) return base;
   const std::wstring dir = join_path(base, folder);
+  const bool there = GetFileAttributesW(dir.c_str()) != INVALID_FILE_ATTRIBUTES;  // a link too, even a broken one
   if (dir.size() + 1 + kClipNameRoom >= MAX_PATH || !ensure(dir)) return base;
+  if (made) *made = !there;
   return dir;
 }
 
