@@ -118,6 +118,42 @@ std::vector<std::wstring> sound_track_names(const std::vector<int>& stems,
   return names;
 }
 
+void AudioMixer::fill_holes(int64_t frames) {
+  if (queued_.size() <= size_t(kSystemSlot)) return;
+  std::vector<const std::vector<float>*> apart;  // the sources that are not in the mix
+  for (size_t src = 0; src < queued_.size(); ++src)
+    if (!in_mix_[src] && !queued_[src].empty()) apart.push_back(&queued_[src]);
+  if (apart.empty()) return;
+  std::vector<float>& sys = queued_[size_t(kSystemSlot)];
+  const int64_t end = int64_t(sys.size() / 2);
+  auto quiet = [&](int64_t i) { return sys[size_t(i) * 2] == 0.0f && sys[size_t(i) * 2 + 1] == 0.0f; };
+  auto sum = [&](size_t sample) {
+    float v = 0.0f;
+    for (const std::vector<float>* q : apart)
+      if (sample < q->size()) v += (*q)[sample];
+    return v;
+  };
+  // A hole is filled at the last moment, when its first fade is about to be pulled: the sources have come furthest then.
+  for (int64_t from = 1; from < end && from - kHoleFadeFrames < frames; ++from) {
+    if (!quiet(from) || quiet(from - 1)) continue;
+    int64_t to = from;
+    while (to < end && quiet(to)) ++to;
+    if (to == end) return;  // no sound after it, or not yet
+    int64_t playing = 0;
+    if (to - from >= kMinHoleFrames && to - from <= kMaxHoleFrames)
+      for (int64_t i = from; i < to; ++i) playing += sum(size_t(i) * 2) != 0.0f || sum(size_t(i) * 2 + 1) != 0.0f;
+    if (playing * 4 >= (to - from) * 3) {
+      const int64_t last = std::min(end, to + kHoleFadeFrames);
+      for (int64_t i = std::max<int64_t>(0, from - kHoleFadeFrames); i < last; ++i) {
+        const int64_t away = i < from ? from - i : i >= to ? i - to + 1 : 0;  // frames outside the hole
+        const float keep = float(away) / float(kHoleFadeFrames + 1);
+        for (size_t s = size_t(i) * 2; s < size_t(i) * 2 + 2; ++s) sys[s] = sys[s] * keep + sum(s) * (1.0f - keep);
+      }
+    }
+    from = to;
+  }
+}
+
 size_t AudioMixer::pull(int64_t up_to, std::vector<float>& out, const std::vector<int>& stems,
                         std::vector<std::vector<float>>& stem_out) {
   std::lock_guard lock(mu_);
@@ -125,6 +161,7 @@ size_t AudioMixer::pull(int64_t up_to, std::vector<float>& out, const std::vecto
   stem_out.assign(stems.size(), {});
   if (up_to <= position_) return 0;
   const size_t n = size_t(up_to - position_);
+  fill_holes(int64_t(n));
   out.assign(n * 2, 0.0f);
   for (size_t k = 0; k < stems.size(); ++k) {
     std::vector<float>& s = stem_out[k];

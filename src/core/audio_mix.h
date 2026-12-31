@@ -60,6 +60,15 @@ std::vector<int> stem_slots(bool separate, bool mic, bool system, bool app, size
 std::vector<std::wstring> sound_track_names(const std::vector<int>& stems,
                                             const std::vector<std::wstring>& app_entries, size_t tracks);
 
+// Windows' capture of all programs goes silent for 31.4 ms whenever a program starts or stops playing; the capture of
+// a single program does not. The mix takes such a hole of kSystemSlot from the sources that are not in the mix (the
+// sound groups'). Silence is a hole only if it is this long, has system sound on both sides, and those sources play
+// during most of it: they run up to about 20 ms ahead or behind, so they alone do not tell a hole from a pause.
+constexpr int64_t kMinHoleFrames = kMixRate * 15 / 1000;
+constexpr int64_t kMaxHoleFrames = kMixRate * 60 / 1000;
+// The mix fades over to them, and back, in this many frames on each side of the hole.
+constexpr int64_t kHoleFadeFrames = kMixRate * 3 / 1000;
+
 // Mixes several sources, each pushed in its own pieces at their timeline positions, into one interleaved stereo float
 // stream at kMixRate. Thread-safe: capture threads push while the encoder side pulls.
 class AudioMixer {
@@ -85,6 +94,7 @@ class AudioMixer {
   bool slot_empty(int slot) const;
 
  private:
+  void fill_holes(int64_t frames);  // under mu_: the holes of the system sound that reach the next `frames` frames
   mutable std::mutex mu_;
   int64_t position_;
   std::vector<int> keys_;                   // per source: its stem key

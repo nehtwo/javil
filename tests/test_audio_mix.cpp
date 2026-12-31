@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 
 #include "check.h"
 #include "core/audio_mix.h"
@@ -371,4 +372,68 @@ TEST(mix_program_activation) {
   a = program_activation(0, 0);
   CHECK(a.kind == ProgramLoopback::Endpoint);
   CHECK_EQ(a.pid, 0u);
+}
+
+namespace {
+
+// The mix (left) of `total` frames: system sound of 0.5 but for `quiet`, one group program of 0.25 over `group`,
+// pulled in pieces of `piece` frames. `stem` gets the program's own track.
+struct Span {
+  int64_t from, to;
+};
+std::vector<float> mix_with_hole(int64_t total, Span quiet, Span group, int64_t piece, std::vector<float>* stem = nullptr,
+                                 bool in_mix = false) {
+  AudioMixer m(kAudioSlots);
+  m.set_in_mix(kGroupSlot0, in_mix);
+  std::vector<float> sys(size_t(total) * 2, 0.5f), prog(size_t(group.to - group.from) * 2, 0.25f), left, out;
+  std::fill(sys.begin() + ptrdiff_t(quiet.from * 2), sys.begin() + ptrdiff_t(quiet.to * 2), 0.0f);
+  m.push(kSystemSlot, 0, sys.data(), size_t(total));
+  m.push(kGroupSlot0, group.from, prog.data(), size_t(group.to - group.from));
+  std::vector<std::vector<float>> st;
+  for (int64_t at = 0; at < total; at = m.position()) {
+    m.pull(std::min(at + piece, total), out, {kGroupSlot0}, st);
+    for (size_t i = 0; i < out.size(); i += 2) {
+      left.push_back(out[i]);
+      if (stem) stem->push_back(st[0][i]);
+    }
+  }
+  return left;
+}
+
+}  // namespace
+
+// Windows' capture of all programs goes silent for 31 ms when a program starts or stops playing.
+TEST(mix_hole_filled_from_groups) {
+  std::vector<float> stem;
+  const std::vector<float> left = mix_with_hole(9600, {4000, 5508}, {0, 9600}, 9600, &stem);
+  CHECK(left[4000] == 0.25f && left[4700] == 0.25f && left[5507] == 0.25f);
+  CHECK(left[3000] == 0.5f && left[6500] == 0.5f);
+  CHECK(std::all_of(stem.begin(), stem.end(), [](float v) { return v == 0.25f; }));  // the track itself is as it was
+}
+TEST(mix_hole_joins_fade) {
+  const std::vector<float> left = mix_with_hole(9600, {4000, 5508}, {0, 9600}, 9600);
+  float step = 0.0f;
+  for (size_t i = 1; i < left.size(); ++i) step = std::max(step, std::abs(left[i] - left[i - 1]));
+  CHECK(step > 0.0f && step < 0.01f);  // never the whole 0.25 at once
+}
+TEST(mix_hole_same_in_any_pieces) {
+  const std::vector<float> whole = mix_with_hole(9600, {4000, 5508}, {0, 9600}, 9600);
+  CHECK(whole[4700] == 0.25f);
+  for (const int64_t piece : {1, 480, 800, 1003}) CHECK(mix_with_hole(9600, {4000, 5508}, {0, 9600}, piece) == whole);
+}
+TEST(mix_silence_that_is_no_hole_stays) {
+  auto quiet_at = [](Span quiet, Span group, int64_t at) {
+    return mix_with_hole(9600, quiet, group, 480)[size_t(at)] == 0.0f;
+  };
+  CHECK(quiet_at({0, 1508}, {0, 9600}, 700));        // before the first sound: the program's capture may run ahead
+  CHECK(quiet_at({8092, 9600}, {0, 9600}, 9000));    // after the last: it may run behind
+  CHECK(quiet_at({3000, 7000}, {0, 9600}, 5000));    // too long
+  CHECK(quiet_at({4000, 4300}, {0, 9600}, 4100));    // too short
+  CHECK(quiet_at({4000, 5508}, {0, 4480}, 4200));    // the program is silent too, 10 ms behind
+  CHECK(quiet_at({4000, 5508}, {5028, 9600}, 5200)); // and 10 ms ahead
+}
+TEST(mix_hole_needs_group_sound) {
+  // Sources that are in the mix are added to it anyway, and fill nothing.
+  const std::vector<float> left = mix_with_hole(9600, {4000, 5508}, {0, 9600}, 480, nullptr, true);
+  CHECK(left[3000] == 0.75f && left[3999] == 0.75f && left[4000] == 0.25f && left[5508] == 0.75f);
 }
