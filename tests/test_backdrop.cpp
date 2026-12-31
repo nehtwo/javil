@@ -80,3 +80,39 @@ TEST(backdrop_covers_the_grid) {
   }
   CHECK(backdrop_cells(t, 0, 4, 1.0f).empty());
 }
+
+TEST(art_cells_follow_tone_and_ground) {
+  const auto paper = flat_map(8, 8, 0), ink = flat_map(8, 8, 15);
+  const ToneMap tp = *parse_tone_map(paper.data(), paper.size());
+  const ToneMap ti = *parse_tone_map(ink.data(), ink.size());
+  // Of the 16 thresholds, 14 are under 0.9 and 14 are under 0.85.
+  CHECK_EQ(inked(art_cells(ti, 0, 0, 16, 16, true)), 14 * 16);
+  CHECK_EQ(inked(art_cells(tp, 0, 0, 16, 16, true)), 0);
+  CHECK_EQ(inked(art_cells(ti, 0, 0, 16, 16, false)), 0);
+  CHECK_EQ(inked(art_cells(tp, 0, 0, 16, 16, false)), 14 * 16);
+}
+TEST(art_cells_share_one_picture) {
+  std::vector<uint8_t> b = flat_map(60, 340, 0);
+  for (size_t i = 8; i < b.size(); ++i) b[i] = uint8_t(i * 37);
+  const ToneMap t = *parse_tone_map(b.data(), b.size());
+  const auto all = art_cells(t, 0, 0, 60, 80, true);
+  const auto part = art_cells(t, 21, 54, 30, 20, true);
+  CHECK_EQ(part.size(), size_t(600));
+  for (int y = 0; y < 20; ++y)
+    for (int x = 0; x < 30; ++x) CHECK_EQ(int(part[size_t(y * 30 + x)]), int(all[size_t((y + 54) * 60 + x + 21)]));
+}
+TEST(art_cells_start_at_the_art_origin) {
+  // One solid pixel at the map pixel under the window's inner top-left: it fills cells (0..1, 0..1) and no others.
+  std::vector<uint8_t> b = flat_map(60, 340, 0);
+  const size_t i = size_t(kArtMapY) * 60 + size_t(kArtMapX);
+  b[8 + i / 2] = i % 2 ? 0x0F : 0xF0;
+  const auto cells = art_cells(*parse_tone_map(b.data(), b.size()), 0, 0, 4, 4, true);
+  CHECK_EQ(inked(cells), 4);
+  CHECK(cells[0] && cells[1] && cells[4] && cells[5]);
+}
+TEST(art_cells_clamp_past_the_map) {
+  const auto ink = flat_map(4, 4, 15);
+  const ToneMap t = *parse_tone_map(ink.data(), ink.size());
+  CHECK_EQ(inked(art_cells(t, 5000, 5000, 16, 16, true)), 14 * 16);
+  CHECK(art_cells(t, 0, 0, 0, 5, true).empty());
+}

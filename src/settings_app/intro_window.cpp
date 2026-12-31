@@ -12,7 +12,7 @@
 #include "core/ipc.h"
 #include "core/settings.h"
 #include "settings_app/intro_view.h"
-#include "settings_app/settings_view.h"
+#include "settings_app/backdrop_art.h"
 #include "ui/gfx.h"
 #include "ui/widgets.h"
 
@@ -26,10 +26,12 @@ struct Intro {
   HWND hwnd = nullptr;
   Gfx gfx;
   float scale = 1.0f;
+  IntroScene scene = IntroScene::Annunciation;
   IntroView v;
   IntroGeometry g;
   ULONGLONG start = 0, last = 0, quote_start = 0, zoom_start = 0;
   bool hovered = false;
+  TabletPress press;  // the Dust scene's slab
   bool tracking_leave = false;
   bool frames_on = false;
   uint32_t rng = 0;
@@ -45,10 +47,12 @@ uint32_t next_random(uint32_t& s) {  // xorshift32
   return s;
 }
 
+const ToneMap* art_of(IntroScene s) { return s == IntroScene::Dust ? dust_art() : backdrop_art(); }
+
 void relayout(Intro& a) {
   RECT rc{};
   GetClientRect(a.hwnd, &rc);
-  a.g = intro_geometry(rc.right, rc.bottom, a.scale, backdrop_art());
+  a.g = intro_geometry(rc.right, rc.bottom, a.scale, art_of(a.scene), a.scene);
 }
 
 void tick(Intro& a) {
@@ -59,7 +63,10 @@ void tick(Intro& a) {
   a.v.quote_ms = int64_t(now - a.quote_start);
   if (a.v.zooming) a.v.zoom_ms = int64_t(now - a.zoom_start);
   if (a.v.hover > 0.0f) a.v.pulse_ms += dt;
-  a.v.hover = approach_hover(a.v.hover, a.hovered && intro_loaded(a.v) && !a.v.zooming, dt);
+  const bool lit = a.press.chosen || (a.hovered && !a.v.zooming);  // a chosen slab stays dark as it opens
+  a.v.hover = approach_hover(a.v.hover, lit && intro_loaded(a.v), dt);
+  a.press.step(a.hovered, dt, a.v.animate);
+  a.v.press = a.press.amount;
   if (a.v.hover == 0.0f) a.v.pulse_ms = 0;
 }
 
@@ -67,7 +74,8 @@ bool needs_frames(const Intro& a) {
   const IntroView& v = a.v;
   if (v.zooming || v.ms < kIntroLoadMs + kIntroOnwardMs) return true;
   if (v.quote_ms < kIntroQuoteFadeMs) return true;
-  const bool settling = v.hover != (a.hovered ? 1.0f : 0.0f);
+  const bool settling = v.hover != (a.hovered ? 1.0f : 0.0f) || a.press.moving(a.hovered) || a.press.chosen;
+  if (a.scene == IntroScene::Dust) return settling;  // the slab does not pulse
   return settling || (v.hover > 0.0f && v.animate);  // the pulse runs while hovered
 }
 
@@ -98,6 +106,14 @@ void start_zoom(Intro& a) {
   a.v.zoom_ms = int64_t(GetTickCount64() - a.zoom_start);
   ensure_frames(a);
   redraw(a);
+}
+
+// Onward by click or key: the scroll at once, the slab once it has sunk into the stone.
+void choose_onward(Intro& a) {
+  if (a.v.zooming || !intro_loaded(a.v)) return;
+  if (a.scene != IntroScene::Dust) return start_zoom(a);
+  a.press.choose();
+  ensure_frames(a);
 }
 
 void finish(Intro& a, IntroResult r) {
@@ -155,13 +171,34 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_LBUTTONDOWN: {
       const int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
-      if (hit_intro_scroll(a.v, a.g, x, y)) start_zoom(a);
-      else if (hit_intro_quote(a.v, a.g, x, y)) new_quote(a);
+      if (hit_intro_scroll(a.v, a.g, x, y)) {
+        if (a.scene == IntroScene::Dust) {
+          a.hovered = true;
+          a.press.down();
+          SetCapture(hwnd);
+          ensure_frames(a);
+        } else {
+          start_zoom(a);
+        }
+      } else if (hit_intro_quote(a.v, a.g, x, y)) {
+        new_quote(a);
+      }
       return 0;
     }
+    case WM_LBUTTONUP:
+      if (a.press.held) {
+        a.press.up(hit_intro_scroll(a.v, a.g, GET_X_LPARAM(lp), GET_Y_LPARAM(lp)));
+        ReleaseCapture();
+        ensure_frames(a);
+      }
+      return 0;
+    case WM_CAPTURECHANGED:
+      a.press.up(false);  // nothing left to do after a release; lost to another window, it springs back
+      ensure_frames(a);
+      return 0;
     case WM_KEYDOWN:
       if (wp == VK_ESCAPE) finish(a, IntroResult::OpenSettings);
-      else if (wp == VK_RETURN || wp == VK_SPACE) start_zoom(a);
+      else if (wp == VK_RETURN || wp == VK_SPACE) choose_onward(a);
       return 0;
     case WM_SYSKEYDOWN:
       if (wp == VK_F4) {
@@ -175,6 +212,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
       if (wp == kFrameTimer) {
         tick(a);
+        if (a.press.go()) start_zoom(a);
         redraw(a);
         if (intro_finished(a.v)) {
           finish(a, IntroResult::OpenSettings);
@@ -272,7 +310,7 @@ IntroResult run_window(Intro& a) {
   a.quote_start -= ULONGLONG(kIntroQuoteFadeMs);
   ShowWindow(hwnd, SW_SHOW);
   SetForegroundWindow(hwnd);
-  SetTimer(hwnd, kQuoteTimer, kIntroQuoteMs, nullptr);
+  if (a.scene != IntroScene::Dust) SetTimer(hwnd, kQuoteTimer, kIntroQuoteMs, nullptr);  // that one keeps its quote
   ensure_frames(a);
 
   MSG msg;
@@ -286,8 +324,9 @@ IntroResult run_window(Intro& a) {
 
 }  // namespace
 
-IntroResult run_intro() {
+IntroResult run_intro(IntroScene scene) {
   Intro intro;  // its Gfx is released here, before the Settings window creates its own
+  intro.scene = scene;
   g_intro = &intro;
   const IntroResult r = run_window(intro);
   g_intro = nullptr;
@@ -295,7 +334,7 @@ IntroResult run_intro() {
 }
 
 bool render_intro_png(const std::wstring& path, ThemeId theme, float scale, int64_t ms, float hover, int64_t zoom_ms,
-                      int quote) {
+                      int quote, IntroScene scene, float press) {
   const Size work{int(std::lround(1920.0 * scale)), int(std::lround(1040.0 * scale))};
   const Size sz = intro_window_size(work, dot_size_px(scale));
   IntroView v;
@@ -303,10 +342,11 @@ bool render_intro_png(const std::wstring& path, ThemeId theme, float scale, int6
   v.ms = ms;
   v.hover = std::clamp(hover, 0.0f, 1.0f);
   v.pulse_ms = 0;
+  v.press = std::clamp(press, 0.0f, 1.0f);
   v.quote = std::clamp(quote, 0, int(gabriel_quotes().size()) - 1);
   v.zooming = zoom_ms >= 0;
   v.zoom_ms = std::max<int64_t>(zoom_ms, 0);
-  const IntroGeometry g = intro_geometry(sz.w, sz.h, scale, backdrop_art());
+  const IntroGeometry g = intro_geometry(sz.w, sz.h, scale, art_of(scene), scene);
   Gfx gfx;
   if (!gfx.init_wic(UINT(sz.w), UINT(sz.h))) return false;
   gfx.set_scale(scale);

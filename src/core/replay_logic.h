@@ -17,7 +17,9 @@ bool is_replay_preset(int m);     // 5, 10 or 20
 
 // Bytes on disk for `minutes` at this video bitrate: (bitrate + 192 kbps of audio) / 8 per second.
 uint64_t replay_estimate_bytes(int bitrate_mbps, int minutes);
-// "ABOUT 3.8 GB ON DISK" (GB = 1e9, one decimal); under 1 GB (as rounded to MB) "ABOUT 850 MB ON DISK" (MB = 1e6).
+// "3.8 GB" (GB = 1e9, one decimal); under 1 GB (as rounded to MB) "850 MB" (MB = 1e6).
+std::wstring replay_size_text(uint64_t bytes);
+// "ABOUT 3.8 GB ON DISK"
 std::wstring replay_estimate_label(uint64_t bytes);
 
 bool replay_start_space_ok(uint64_t free_bytes, uint64_t estimate);  // free >= 2 * estimate + 1 GB

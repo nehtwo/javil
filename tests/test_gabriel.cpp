@@ -2,7 +2,9 @@
 #include <string>
 
 #include "check.h"
+#include "core/format.h"
 #include "core/gabriel.h"
+#include "core/panel_layout.h"
 
 using namespace javil;
 
@@ -41,4 +43,45 @@ TEST(next_quote_never_repeats_and_reaches_all) {
   CHECK_EQ(int(seen.size()), n);
   CHECK_EQ(next_quote(0, 1, 7), 0);
   CHECK(next_quote(-1, n, 5) >= 0);
+}
+
+TEST(header_lines_fit_beside_the_wordmark) {
+  const panel::Layout l = panel::layout(panel::Page::Capture, {24, 30, 60, 120}, {});
+  const size_t cols = size_t(l.tagline.w() / panel::text_w(1));
+  std::set<std::wstring> seen;
+  CHECK(kHeaderLineCount >= 15);
+  for (int i = 0; i < kHeaderLineCount; ++i) {
+    const std::wstring s(header_line(i));
+    CHECK(!s.empty() && wrap_words(s, cols).size() <= 2);
+    seen.insert(s);
+  }
+  CHECK_EQ(int(seen.size()), kHeaderLineCount);
+  CHECK(header_line(kBreakfastLine) == L"I'd really love a full english breakfast right now :P");
+}
+
+TEST(header_line_is_breakfast_once_in_fifty) {
+  int breakfast = 0;
+  std::set<int> seen;
+  for (uint32_t r = 0; r < 5000; ++r) {
+    const int next = next_header_line(3, r);
+    CHECK(next >= 0 && next < kHeaderLineCount);
+    breakfast += next == kBreakfastLine;
+    seen.insert(next);
+  }
+  CHECK_EQ(breakfast, 100);
+  CHECK_EQ(int(seen.size()), kHeaderLineCount - 1);  // all but the last one shown
+}
+
+TEST(header_line_differs_from_the_last_one) {
+  for (int last = 0; last < kHeaderLineCount; ++last)
+    for (uint32_t r = 0; r < 2000; ++r) {
+      const int next = next_header_line(last, r);
+      CHECK(next >= 0 && next < kHeaderLineCount && next != last);
+    }
+}
+
+TEST(header_line_argument) {
+  CHECK_EQ(parse_header_line(L"0"), 0);
+  CHECK_EQ(parse_header_line(L"18"), 18);
+  for (const wchar_t* bad : {L"", L"19", L"-1", L"x", L"3x", L" 3", L"99999999999"}) CHECK_EQ(parse_header_line(bad), -1);
 }

@@ -1,0 +1,128 @@
+#include "core/panel_ctl.h"
+
+#include <windows.h>
+
+#include <algorithm>
+
+#include "core/gabriel.h"
+#include "core/widgets_logic.h"
+
+namespace javil::panel {
+namespace {
+constexpr wchar_t kSection[] = L"settings_ui", kPageKey[] = L"page", kLineKey[] = L"line",
+                  kCapture[] = L"capture", kReplay[] = L"replay";
+}
+
+std::optional<Page> page_of(int ctl) {
+  if (ctl >= kCtlRes && ctl <= kCtlSoundLast) return Page::Capture;
+  if (ctl >= kCtlReplay && ctl <= kCtlKeyLast) return Page::ReplayKeys;
+  return std::nullopt;
+}
+
+std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode mode) {
+  std::vector<CtlRect> v;
+  auto one = [&](int ctl, RectI r, int sub = 0) {
+    if (r.w() > 0 && r.h() > 0) v.push_back({{ctl, sub}, r});  // the other page's rects are empty
+  };
+  auto many = [&](int ctl, const auto& rects) {
+    for (size_t i = 0; i < rects.size(); ++i) one(ctl, rects[i], int(i));
+  };
+  auto step = [&](int ctl, const StepperRects& s) {
+    one(ctl, s.prev, kStepPrev);
+    one(ctl, s.name, kStepName);
+    one(ctl, s.next, kStepNext);
+  };
+  one(kCtlClose, l.close);
+  many(kCtlPage, l.pages);
+  many(kCtlTheme, l.theme);
+
+  step(kCtlRes, l.res);
+  many(kCtlFps, l.fps);
+  one(kCtlBitrate, l.bitrate);
+  one(kCtlDrawing, l.drawing);
+  many(kCtlEncoder, l.encoder);
+  one(kCtlMic, l.mic);
+  one(kCtlMicTest, l.mic_test);
+  step(kCtlMicDevice, l.mic_device);
+  one(kCtlNoise, l.noise);
+  one(kCtlListen, l.listen);
+  one(kCtlAppSound, l.app_sound);
+  one(kCtlPicker, l.picker);
+  one(kCtlSysSound, l.sys_sound);
+  one(kCtlSeparateTracks, l.separate);
+  one(kCtlCamera, l.camera);
+  one(kCtlCameraTest, l.camera_test);
+  step(kCtlCameraDevice, l.camera_device);
+  step(kCtlCameraRes, l.camera_res);
+  many(kCtlCameraAspect, l.camera_aspect);
+  many(kCtlCameraSize, l.camera_size);
+  step(kCtlCameraPos, l.camera_pos);
+  one(kCtlCameraOnScreen, l.camera_on_screen);
+  one(kCtlChange, l.change);
+  one(kCtlAutostart, l.autostart);
+  one(kCtlSkipIntro, l.skip_intro);
+  for (int i = 0; i < kSoundSliderCount; ++i) one(kCtlSound0 + i, l.sound[size_t(i)]);
+
+  one(kCtlReplay, l.replay);
+  many(kCtlReplayMinutes, l.replay_minutes);
+  one(kCtlReplaySlider, l.replay_slider);
+  many(kCtlReplayMode, l.replay_mode);
+  one(kCtlReplayMic, l.replay_mic);
+  one(kCtlReplayCamera, l.replay_camera);
+  if (replay_follows_games(mode)) {
+    const int rows = std::clamp(replay_rows, 0, kReplayRows);
+    for (int i = 0; i < rows; ++i) one(kCtlReplayRemove, l.replay_rows[size_t(i)].remove, i);
+    for (int i = 0; i < rows; ++i) one(kCtlReplayList, l.replay_rows[size_t(i)].row, i);
+    one(kCtlReplayRefresh, l.replay_refresh);
+    one(kCtlReplayAdd, l.replay_add);
+  }
+  for (int i = 0; i < kHotkeyActionCount; ++i) one(kCtlKey0 + i, l.key_box[size_t(i)]);
+  return v;
+}
+
+CtlRef hit_control(const std::vector<CtlRect>& rects, int x, int y) {
+  for (const CtlRect& c : rects)
+    if (x >= c.rect.l && x < c.rect.r && y >= c.rect.t && y < c.rect.b) return c.ref;
+  return {};
+}
+
+std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode) {
+  const bool games = replay_follows_games(mode);
+  std::vector<int> v;
+  for (int c = 0; c < kCtlClose; ++c) {
+    if (const auto on = page_of(c); on && *on != page) continue;
+    if (c == kCtlReplayRemove || (c == kCtlReplayList && !(games && replay_has_rows))) continue;
+    if (!games && (c == kCtlReplayRefresh || c == kCtlReplayAdd)) continue;
+    v.push_back(c);
+  }
+  return v;
+}
+
+int step_to(int current, int count, int delta) {
+  if (current < 0) return delta > 0 ? 0 : std::max(0, count - 1);
+  return radio_move(current, count, delta);
+}
+
+Page load_page(const std::wstring& ini_path) {
+  wchar_t buf[32];
+  GetPrivateProfileStringW(kSection, kPageKey, kCapture, buf, 32, ini_path.c_str());
+  return CompareStringOrdinal(buf, -1, kReplay, -1, TRUE) == CSTR_EQUAL ? Page::ReplayKeys : Page::Capture;
+}
+
+bool save_page(const std::wstring& ini_path, Page page) {
+  return ensure_settings_file(ini_path) &&
+         WritePrivateProfileStringW(kSection, kPageKey, page == Page::ReplayKeys ? kReplay : kCapture, ini_path.c_str());
+}
+
+int load_header_line(const std::wstring& ini_path) {
+  wchar_t buf[16];
+  GetPrivateProfileStringW(kSection, kLineKey, L"", buf, 16, ini_path.c_str());
+  return parse_header_line(buf);
+}
+
+bool save_header_line(const std::wstring& ini_path, int line) {
+  return GetFileAttributesW(ini_path.c_str()) != INVALID_FILE_ATTRIBUTES &&
+         WritePrivateProfileStringW(kSection, kLineKey, std::to_wstring(line).c_str(), ini_path.c_str());
+}
+
+}  // namespace javil::panel

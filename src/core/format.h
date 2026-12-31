@@ -20,6 +20,9 @@ std::wstring unique_replay_clip_path(const std::wstring& dir, const SYSTEMTIME& 
 std::wstring format_duration(int64_t ms);
 std::wstring format_size(uint64_t bytes);
 
+// `s` in lines of at most `cols` characters, broken at spaces; a longer word is cut. At least one character a line.
+std::vector<std::wstring> wrap_words(const std::wstring& s, size_t cols);
+
 enum Warning : uint32_t {
   MicBlocked = 1,
   AppNotRunning = 2,

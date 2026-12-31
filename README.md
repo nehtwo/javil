@@ -12,11 +12,11 @@ C:\> JAVIL.EXE
 Idle cost: no CPU time, about 2 MB of private bytes. Recording cost: measured below. Editing: not included.
 ```
 
-Latest version: [1.12.0](https://github.com/nehtwo/javil/releases/tag/v1.12.0)
+Latest version: [1.13.0](https://github.com/nehtwo/javil/releases/tag/v1.13.0)
 
 javil is one portable `.exe` of about 14 MB. It has no installer, no runtime to install, no network access and no
-telemetry. It draws its own interface in the QRush style: three flat colours per theme, dithering, IBM Plex Mono,
-square corners.
+telemetry. It draws its own interface in the QRush style: flat colours from your theme, dithering, square corners,
+Departure Mono in Settings and IBM Plex Mono everywhere else.
 
 ## javil and Snipping Tool
 
@@ -100,10 +100,12 @@ When you start javil yourself, a short intro plays before Settings opens. It doe
 Windows, or when you open Settings from the tray. Tick **SKIP INTRO** in Settings, under GENERAL, to turn it off: javil
 then starts quietly into the tray, like it does with Windows, and Settings does not open.
 
-- The Annunciation woodcut fills the window, dithered in your theme's colours (Monochrome on a first run).
+- The Annunciation woodcut fills the window, dithered in your theme's colours (Monochrome on a first run). Once in 25
+  starts it is a 1642 engraving instead: Death with his hourglass, leaning on a stone that reads "Remember that you are
+  dust, and to dust you shall return". There, Javil is carved above those words and "Memento Mori" is on a worn slab of
+  the same stone in place of the scroll below; it sinks into the stone when you press it.
 - Words of the angel Gabriel, from the Douay-Rheims Bible, sit in the middle with their verse, the Javil wordmark
-  above them. A new one
-  appears every 7 seconds, at random; click the quote for another.
+  above them. A new one appears every 7 seconds, at random; click the quote for another.
 - A parchment scroll below the quote unrolls as a loading bar (about 2.5 seconds; nothing is really loading) and then reads
   **Onward**. Point at it and it grows and pulses; click it (or press Enter) and the view zooms into the wordmark
   while the rest dissolves, then Settings opens.
@@ -136,8 +138,8 @@ While recording, a border marks the area and a small bar shows `REC` and the ela
 With **WEBCAM** on in Settings, the camera is drawn into the video, in the corner and at the size you chose (in a
 window recording, in the corner of the window). GIFs and screenshots never include it. While recording, the same
 picture also sits on screen exactly where it is in the video, so you can see yourself; that copy is not recorded
-(so the video never shows you twice), and clicks go straight through it. Turn off **SHOW ME ON SCREEN WHILE
-RECORDING** to keep the camera in the video without showing it on screen. If the camera is missing, in use, blocked
+(so the video never shows you twice), and clicks go straight through it. Turn off **SHOW ME ON
+SCREEN** to keep the camera in the video without showing it on screen. If the camera is missing, in use, blocked
 by Windows privacy settings or stops working, the clip is recorded without it, and the notification says so.
 
 ### Drawing while recording
@@ -173,7 +175,7 @@ window when it moves. The toolbar, its menus, the eraser's ring and the drawing 
 GIF. Marks are not kept after the recording ends, and in a GIF they are part of the frames, so the GIF editor cannot
 take them off.
 
-Recording a game, or never want it? Turn off **DRAWING WHILE RECORDING** in Settings. Recordings then have no
+Recording a game, or never want it? Turn off **DRAWING WHILE REC.** in Settings. Recordings then have no
 `[ DRAW ]`, the DRAW ON SCREEN key is not taken, and the recorder does no drawing work at all. The change applies from
 the next recording.
 
@@ -325,23 +327,29 @@ GIFs there an hour later.
 
 Open Settings from the tray menu (or launch `javil.exe` a second time). Changes save instantly.
 
-Every section folds. Click a section's title (or Tab to it and press Enter or Space) to open or close it: `[-]` means
-open, `[+]` folded. RECORDING and AUDIO start open, the rest folded. javil remembers what you open.
+There are two pages, **CAPTURE** (recording, audio, camera, general, sounds) and **REPLAY + KEYS** (instant replay, games,
+keybinds). Click a page's name at the top or press Ctrl+Tab to switch; javil opens the page you used last. The theme
+arches are at the top right of both pages, and the picture in the middle shows what is set now: frame rate, picture
+size, bitrate, which sources are on, the microphone level during a TEST, and how much replay is kept. Drag the top strip
+to move the window. On a screen too short for it, the mouse wheel scrolls everything below that strip.
 
-A drop-down list opens under its button, or over it when there is no room, and scrolls with the mouse wheel or the Up
-and Down keys when it has more rows than fit. On a slider, Left and Right change the value and Up and Down move to
-the next control.
+The line beside the Javil name stays the same until you quit javil, and is a different one the next time javil starts:
+short words of the angel Gabriel, or verses about being watched over.
+
+A setting with an arrow on each side steps through its choices. Click its name instead to open the whole list, which
+scrolls with the mouse wheel or the Up and Down keys when it has more rows than fit. With the keyboard, Tab moves
+between controls. Left and Right change a slider, a row of choices or a setting with arrows; Enter or Space opens the
+list. Esc closes the list, then Settings.
 
 - **Resolution:** Original (default), 2160p, 1440p, 1080p, 720p, 480p. This caps the output height, keeps the aspect
   ratio and never upscales.
 - **Frame rate:** 24, 30, 60 (default), 120. 120 is only offered when a monitor runs at 120 Hz or more.
 - **Bitrate:** a slider from 5 to 100 Mbps in steps of 5 (default 15): the H.264 video bitrate the encoder aims for,
-  whatever the size or frame rate. Drag it, or press Left and Right while it has focus. A line under it shows the
-  figure live, for example `25 MBPS · ABOUT 190 MB A MINUTE · GOOD FOR MOST GAMES` (video only, so a little more with
-  sound). It is an average, so still screens use less. Higher keeps fast games sharper, with bigger files. Instant
+  whatever the size or frame rate. Drag it, or press Left and Right while it has focus. The figure, the
+  megabytes a minute (video only, so a little more with sound) and what it is good for are shown as you drag. It is an average, so still screens use less. Higher keeps fast games sharper, with bigger files. Instant
   replay uses the same bitrate. Older settings files that chose Standard, High or Max keep the bitrate they had: it is worked out once from the old
   formula at your resolution and frame rate (for Original, your main monitor's size), rounded to 5 Mbps.
-- **Drawing while recording:** **DRAWING WHILE RECORDING** (on by default) puts **[ DRAW ]** on the REC bar and holds
+- **Drawing while recording:** **DRAWING WHILE REC.** (on by default) puts **[ DRAW ]** on the REC bar and holds
   the DRAW ON SCREEN key during video recordings (see [Drawing while recording](#drawing-while-recording)). Turn it off,
   for games for example, and recordings show no `[ DRAW ]`, the key is not taken and nothing extra is drawn. It
   applies from the next recording.
@@ -349,7 +357,7 @@ the next control.
   by default. Everything is mixed into one AAC track, unless SEPARATE TRACKS is on.
   With SEPARATE TRACKS ticked, track 1 is still the full mix and each sound source (Microphone, system sound, or
   each ticked program) gets its own track after it, for editors; this works in recordings and instant replay clips.
-  The button next to Application Sound opens a list of programs with tick boxes: **RECORDED WINDOW'S APP** (ticked
+  The button under Application Sound opens a list of programs with tick boxes: **RECORDED WINDOW'S APP** (ticked
   by default), the programs playing sound right now, and any program you ticked earlier that is quiet at the moment.
   Click a row or press Space to tick it; the list stays open. Enter, Esc or a click outside closes it, and the choice
   is saved then. You can tick up to 8 programs; a 9th is refused with a note. The button shows **NO PROGRAMS**, the
@@ -359,12 +367,12 @@ the next control.
   program's process tree is recorded once, through the topmost one. If none of
   the ticked programs runs during the whole recording, the notification says so. All System Sounds includes every
   program, so it cannot be on together with Application Sound.
-  The drop-down next to Microphone picks **DEFAULT MICROPHONE** (whatever Windows uses) or one microphone by name. If
+  The setting under Microphone picks **DEFAULT MICROPHONE** (whatever Windows uses) or one microphone by name. If
   the chosen one is not there when you record, the default is used and the notification says so.
-  **TEST** listens to the chosen microphone for 15 seconds (or until STOP) and shows its level on a bar that goes
-  from green through yellow to red as it gets louder. If Windows has no microphone or its privacy settings block
-  microphone access, the bar says so.
-  **NOISE SUPPRESSION** (off by default) cleans the microphone in recordings and in instant replay, on your PC, with
+  **TEST** listens to the chosen microphone for 15 seconds (or until STOP) and shows its level on the MIC
+  LEVEL bar in the picture. If Windows has no microphone or its privacy settings block microphone access, a line in
+  the picture says so.
+  **NOISE SUPPR.** (noise suppression, off by default) cleans the microphone in recordings and in instant replay, on your PC, with
   DPDFNet, which runs on the machine learning engine that is part of Windows. It takes out fans, hum, hiss and key
   clicks, but not other people's voices, and it can slightly dull a voice that is already clean. A PC whose Windows
   can't run it, or whose processor is too slow, uses RNNoise instead: far lighter, but weaker at key clicks and other
@@ -373,17 +381,18 @@ the next control.
   restarts a running replay that records the microphone, which empties its buffer. **LISTEN** records you for 5 seconds,
   then plays it back twice: BEFORE, as the microphone gave it, and AFTER, cleaned (WORKING, in between, takes a second
   or so). The sample stays in memory and is never saved.
-- **Camera:** **WEBCAM** (off by default) draws your webcam into recordings. The drop-down next to it picks a camera by
-  name; until you pick one, javil uses the first camera it finds. **RESOLUTION** lists the sizes that camera offers
+- **Camera:** **WEBCAM** (off by default) draws your webcam into recordings. The setting under it picks a camera by
+  name; until you pick one, javil uses the first camera it finds. **RES.** lists the sizes that camera offers
   (1280 x 720 by default). **TEST** shows the camera for 15 seconds, cropped as it will be recorded, with its size and
   frame rate, or says why it can't (no camera, in use by another app, blocked by Windows privacy settings). **ASPECT**
-  is 16:9 (default), 4:3 or 1:1, **SIZE** is SMALL, MEDIUM (default) or LARGE, and **POSITION** picks a corner (bottom
-  right by default) from a list that previews the camera, live, where it would sit. **SHOW ME ON SCREEN WHILE
-  RECORDING** (on by default) also shows the camera on screen while you record.
+  is 16:9 (default), 4:3 or 1:1, **SIZE** is SMALL, MEDIUM (default) or LARGE, and the setting under it picks a
+  corner (bottom right by default); its list previews the camera, live, where it would sit. **SHOW ME ON SCREEN** (on
+  by default) also shows the camera on screen while you record.
 - **Keybinds:** click a box, press the new combination. Esc cancels, Backspace clears. DRAW ON SCREEN (Alt+Shift+P
   by default) is the key for drawing while recording.
-- **Theme:** Monochrome (default), Blue Screen, Terminal, Radiation and Paper (light). The window's background
-  art, an Annunciation woodcut, is dithered in the theme's own colours, so it changes with the theme.
+- **Theme:** Monochrome (default), Blue Screen, Terminal, Radiation, Paper (light), Acid (bone and acid green) and Blood
+  (the same bone with red). Settings has a few more shades of each theme, for its picture, an Annunciation woodcut; the
+  recording bar and the editors use the theme's three colours.
 - **Save to:** the folder for clips.
 - **Start with Windows:** off by default.
 - **Skip intro:** off by default. When on, starting javil by hand shows no intro and does not open Settings; open
@@ -399,11 +408,10 @@ the next control.
   the REPLAY SAVED jingle is skipped when replay was stopped to make way for a recording, so none of them can get
   into it. REPLAY SAVED changes apply at once, without restarting replay. If you had turned on the old save chime,
   its volume becomes RECORD STOP and REPLAY SAVED.
-- **Encoder:** hidden until you click **[ ADVANCED ]** under the cards, so it isn't changed by accident. Its
-  drop-down has GPU (HARDWARE), the default, and CPU (SOFTWARE). GPU uses the graphics card's H.264 encoder (NVENC on
+- **Encoder:** GPU (default) or CPU. GPU uses the graphics card's H.264 encoder (NVENC on
   NVIDIA, AMF on AMD, Quick Sync on Intel) and switches to the software encoder by itself if the card refuses. CPU
   always uses the Windows software encoder, which loads the processor more and may not keep up at high resolutions and
-  frame rates. While CPU is chosen, Settings opens with the drop-down already showing.
+  frame rates.
 
 Settings are stored in `%APPDATA%\javil\settings.ini`.
 
@@ -436,7 +444,7 @@ While a game is in front (or, with DESKTOP or AUTO below, as long as replay is o
 **SAVE REPLAY** (**Alt+Shift+F10** by default) and the kept part is saved as an MP4 in your save folder.
 
 Games are recognised from their Steam, Epic, GOG, Xbox, Battle.net and Riot (League of Legends, VALORANT) installs.
-Games can be added or removed in Settings, under INSTANT REPLAY. It is off by default. **REFRESH**, beside **ADD GAME**, looks for games again, so
+Games can be added or removed in Settings, under GAMES on the REPLAY + KEYS page. It is off by default. **REFRESH**, beside **ADD GAME**, looks for games again, so
 a game you just installed or ran shows up without restarting javil. The list also refreshes when you come back to
 the Settings window.
 
@@ -446,7 +454,7 @@ encoder.
 MODE has three choices. **GAMES** films a recognised game's window, as above. **DESKTOP** films your main monitor all
 the time, with all system sound (and the microphone if **MIC IN REPLAYS** is on), while INSTANT REPLAY is on. The sound
 follows your default playback device when you change it, and javil's own sounds (such as REPLAY SAVED) are left out.
-The games list is greyed out in that mode.
+The games list is not used in that mode, and says so.
 
 **AUTO** films your main monitor like DESKTOP and, within about 3 seconds of a recognised game coming to the front,
 switches to just that game's window and the game's own sound. When you leave the game it goes back to the
@@ -478,15 +486,15 @@ Measured on one Windows 11 desktop with an NVIDIA graphics card, a 1440p monitor
 
 | | Measured |
 |---|---|
-| Executable size | 13.6 MB (14,298,112 bytes), 11.3 MB of it the noise filters' data |
-| NOISE SUPPRESSION, while the microphone is recorded | about 20 % of one CPU core and 50 MB of private bytes |
+| Executable size | 14.3 MB (15,023,104 bytes), 11.3 MB of it the noise filters' data |
+| Noise suppression, while the microphone is recorded | about 20 % of one CPU core and 50 MB of private bytes |
 | Idle: CPU time used over 60 s | none (the total does not change) |
 | Idle: private bytes | about 2 MB (1.8 to 2.3 MB) |
 | Idle: threads | 1 (Windows briefly adds up to 3 or 4 after start-up) |
 | Idle after 3 recordings and 3 Settings sessions | same as above |
 | Recording, full screen 1440p at 60 fps | 1 to 3.6 % of one CPU core in the recorder process |
 | Recording: private bytes | about 200 MB, released when it stops |
-| Settings open | about 62 MB, released when it closes |
+| Settings open | about 70 MB, released when it closes |
 
 Memory figures are private bytes (`Get-Process` PrivateMemorySize64, Process Explorer's Private Bytes). Task
 Manager's Memory column shows a different measure (the private working set), so its numbers will not match these.
@@ -520,7 +528,7 @@ alongside `javil.exe` (see `docs/gpu-test-checklist.md`).
 
 | Command | What it does |
 |---|---|
-| `javil.exe --settings [--intro]` | Opens Settings (as the tray menu does); with `--intro`, the intro plays first. |
+| `javil.exe --settings [--intro [--scene <annunciation\|dust>]] [--line <n>]` | Opens Settings (as the tray menu does); with `--intro`, the intro plays first, with `--scene` that picture instead of a random one. `--line` picks the line beside the Javil name (0 to 18). |
 | `javil.exe --shot` | Takes a screenshot, as Print Screen does. |
 | `javil.exe --gif` | Records a GIF, as Alt+Shift+G does. Run again while recording, it stops the recording. |
 | `javil.exe --autostart` | Starts the tray without the intro, as Windows does at sign-in when Start with Windows is on. |
@@ -530,20 +538,20 @@ alongside `javil.exe` (see `docs/gpu-test-checklist.md`).
 | `javil.exe --record-gif <file.gif> --target rect:<l>,<t>,<r>,<b> --seconds <n> [--low]` | Records a GIF of that area without the editor and writes it at HIGH (or LOW). Prints `saved=<path> frames=<n> written=<n> out=<W>x<H> fps=<n> ...`, or `failed...` (exit code 3). |
 | `javil.exe --pick <mode> [--out <file>] [--capturable]` | Runs the picker only and prints what was picked. `--capturable` lets screenshots show the overlay. |
 | `javil.exe --render-test <file.png> --theme <key> --scale <f>` | Draws the widget sampler into a PNG. |
-| `javil.exe --render-settings <file.png> --theme <key> --scale <f>` | Draws the Settings window into a PNG. |
+| `javil.exe --render-settings <file.png> --theme <key> --scale <f> [--page <capture\|replay>]` | Draws a page of the Settings window into a PNG. |
 | `javil.exe --render-shot <file.png> --theme <key> --scale <f> [--tool <draw\|marker\|text\|shape\|eraser\|fonts>]` | Draws the screenshot editor over a made-up screen, with that tool's options open, into a PNG. With `eraser`, parts of the sample drawings are erased. |
 | `javil.exe --render-gif <file.png> --theme <key> --scale <f> [--tool <draw\|marker\|text\|shape\|eraser>]` | The same for the GIF editor, over a made-up recording. |
-| `javil.exe --render-intro <file.png> --theme <key> --scale <f> --ms <n> [--hover <0..1>] [--zoom-ms <n>] [--quote <i>]` | Draws one frame of the intro, `--ms` after it opened (2500 and later: unrolled), into a PNG. |
+| `javil.exe --render-intro <file.png> --theme <key> --scale <f> --ms <n> [--hover <0..1>] [--zoom-ms <n>] [--quote <i>] [--scene dust [--press <0..1>]]` | Draws one frame of the intro, `--ms` after it opened (2500 and later: unrolled), into a PNG. |
 
-Theme keys: `mono`, `bluescreen`, `terminal`, `radiation`, `paper`. The `warnings` value is the sum of the
+Theme keys: `mono`, `bluescreen`, `terminal`, `radiation`, `paper`, `acid`, `blood`. The `warnings` value is the sum of the
 notification bits in `src/core/format.h`.
 
 ## Licences
 
 javil is released under the MIT License. See `LICENSE`.
 
-javil embeds IBM Plex Mono (regular and bold) under the SIL Open Font License 1.1. See `THIRD_PARTY_NOTICES.md` and
-`res/fonts/IBMPlexMono-LICENSE.txt`. The Settings background art comes from Pixabay under the Pixabay Content
-License. The Javil wordmark and the intro's "Onward" are set in Jacquard 24 (SIL Open Font License 1.1), and the
-intro's quotes are from the Douay-Rheims Bible (public domain). NOISE SUPPRESSION uses
+javil embeds IBM Plex Mono (regular and bold) and Departure Mono under the SIL Open Font License 1.1. See
+`THIRD_PARTY_NOTICES.md`, `res/fonts/IBMPlexMono-LICENSE.txt` and `res/fonts/DepartureMono-LICENSE.txt`. The Settings background art comes from Pixabay under the Pixabay Content
+License. The Javil wordmark and the intro's "Onward" and "Memento Mori" are set in Jacquard 24 (SIL Open Font License 1.1), and the
+quotes in the intro and Settings are from the Douay-Rheims Bible (public domain). Noise suppression uses
 DPDFNet (Apache License 2.0) and RNNoise (BSD 3-Clause). See `THIRD_PARTY_NOTICES.md`.

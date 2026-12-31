@@ -240,4 +240,25 @@ std::string base64_encode(const std::vector<uint8_t>& in) {
   return out;
 }
 
+std::vector<std::wstring> wrap_words(const std::wstring& s, size_t cols) {
+  if (cols == 0) cols = 1;
+  std::vector<std::wstring> out;
+  size_t at = 0;
+  while (at < s.size()) {
+    if (s.size() - at <= cols) {
+      out.push_back(s.substr(at));
+      break;
+    }
+    const size_t space = s.rfind(L' ', at + cols);  // the character after a full line may be the space
+    if (space == std::wstring::npos || space <= at) {
+      out.push_back(s.substr(at, cols));
+      at += cols;
+    } else {
+      out.push_back(s.substr(at, space - at));
+      at = space + 1;
+    }
+  }
+  return out;
+}
+
 }  // namespace javil

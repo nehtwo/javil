@@ -78,7 +78,10 @@ std::wstring app_choices_label(const std::vector<std::wstring>& entries, size_t 
   if (entries.empty()) return kNoPrograms;
   if (entries.size() == 1) return app_choice_label(entries[0], max_chars);
   const std::wstring more = L" + " + std::to_wstring(entries.size() - 1) + L" MORE";
-  return app_choice_label(entries[0], max_chars > more.size() ? max_chars - more.size() : 0) + more;
+  const size_t room = max_chars > more.size() ? max_chars - more.size() : 0;
+  std::wstring first = app_choice_label(entries[0], room);
+  if (first == kRecordedWindowsApp && first.size() > room) first = L"WINDOW'S APP";
+  return first + more;
 }
 
 std::wstring device_label(const std::wstring& name, size_t max_chars) {
@@ -185,10 +188,8 @@ int resolution_index(ResolutionCap cap) {
   return 0;
 }
 
-std::wstring_view resolution_label(ResolutionCap cap) { return kRes[resolution_index(cap)].label; }
-
-std::wstring_view encoder_label(VideoEncoder e) {
-  return e == VideoEncoder::Cpu ? L"CPU (SOFTWARE)" : L"GPU (HARDWARE)";
+std::wstring resolution_text(ResolutionCap cap) {
+  return std::wstring(kRes[resolution_index(cap)].label) + (cap == ResolutionCap::Original ? L"" : L"P");
 }
 
 int bitrate_mb_per_minute(int mbps) {
@@ -202,11 +203,6 @@ const wchar_t* bitrate_band(int mbps) {
   if (mbps <= 35) return L"GOOD FOR MOST GAMES";
   if (mbps <= 60) return L"FAST GAMES";
   return L"NEAR LOSSLESS";
-}
-
-std::wstring bitrate_info_text(int mbps) {
-  return std::to_wstring(mbps) + L" MBPS \u00b7 ABOUT " + std::to_wstring(bitrate_mb_per_minute(mbps)) +
-         L" MB A MINUTE \u00b7 " + bitrate_band(mbps);
 }
 
 std::vector<ReplayGameRow> replay_game_rows(const GameRules& rules, const std::vector<std::wstring>& seen,
@@ -305,8 +301,42 @@ ReplayListPos replay_list_after_rebuild(const std::vector<ReplayGameRow>& old_ro
   return replay_list_select(p, int(new_rows.size()), rows, 0);
 }
 
-int replay_step(int minutes, int delta) { return std::clamp(minutes + delta, kReplayMinMinutes, kReplayMaxMinutes); }
-
 int replay_custom_start(int minutes) { return clamp_replay_minutes(minutes); }
+
+std::wstring mic_level_text(bool mic_on, bool running, float level) {
+  if (!mic_on) return L"OFF";
+  if (!running) return L"--";
+  return std::to_wstring(std::lround(60.0f * std::clamp(level, 0.0f, 1.0f)) - 60) + L" DB";
+}
+
+int replay_dot_rows(int mbps) { return std::clamp(int(std::lround(mbps * 6 / 100.0)), 1, 6); }
+
+std::vector<uint8_t> replay_dots(int w, int h, int minutes, int rows) {
+  std::vector<uint8_t> cells(size_t(w * h), 0);
+  for (int c = 0; c < 60; ++c)
+    for (int r = 0; r < 6; ++r) {
+      const int x = 5 + c * 8, y = h - 3 - r * 5;
+      const int reach = c >= 60 - minutes && r < rows ? 2 : 0;
+      for (int dy = -reach; dy <= reach; ++dy)
+        for (int dx = -reach; dx <= reach; ++dx)
+          if (std::abs(dx) + std::abs(dy) < 4) cells[size_t((y + dy) * w + x + dx)] = 1;  // no corners
+    }
+  return cells;
+}
+
+std::wstring replay_key_short(const Hotkey& h) {
+  if (h.empty()) return hotkey_to_string(h);
+  std::wstring s;
+  if (h.mods & MOD_CONTROL) s += L"C+";
+  if (h.mods & MOD_ALT) s += L"A+";
+  if (h.mods & MOD_SHIFT) s += L"S+";
+  if (h.mods & MOD_WIN) s += L"W+";
+  return s + hotkey_to_string(Hotkey{0, h.vk});
+}
+
+std::wstring key_text(const Hotkey& h, size_t max_chars) {
+  const std::wstring full = hotkey_to_string(h);
+  return full.size() <= max_chars ? full : replay_key_short(h).substr(0, max_chars);
+}
 
 }  // namespace javil

@@ -18,6 +18,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "core/pixelart.h"
@@ -29,12 +30,15 @@ namespace javil {
 // An RCDATA resource embedded in javil.exe; false when it is missing or empty.
 bool load_rcdata(int id, const void*& data, DWORD& size);
 
+enum class Face { Plex, Pixel };  // IBM Plex Mono; Departure Mono (Settings), whose native size is 11 px
+
 struct TextStyle {
   enum Align { Left, Center, Right };
   float size_px = 14;
   bool bold = false;
   Align align = Left;
   bool wrap = false;  // word-wrap inside the rect (lines centred vertically as a block)
+  Face face = Face::Plex;
 };
 
 class Gfx {
@@ -67,9 +71,9 @@ class Gfx {
   Size measure_wrapped(std::wstring_view s, TextStyle st, int max_w);
   void pixel_text(std::string_view s, int x, int y, int scale, Rgb c);
   void pixel_art(const char* const* rows, int n, int x, int y, int scale, const Palette& p);
-  // A cols x rows grid of dot x dot cells from (x, y): `on` where cells[i] is nonzero, else `off`. The bitmap is
-  // kept until the arguments change, so repainting the same grid is a single draw call.
-  void cell_grid(int x, int y, int dot, int cols, int rows, const std::vector<uint8_t>& cells, Rgb off, Rgb on);
+  // A cols x rows grid of cells stretched over `dst` (nearest neighbour): `on` where cells[i] is nonzero, else `off`.
+  // The bitmap for `slot` is kept until the arguments change, so repainting the same grid is a single draw call.
+  void cell_grid(int slot, RectI dst, int cols, int rows, const std::vector<uint8_t>& cells, Rgb off, Rgb on);
   // A w x h premultiplied-BGRA image (0 = transparent) drawn at (x, y), each pixel `scale` px square, nearest
   // neighbour. The bitmap for `slot` is kept until `px` changes, so a still image costs one draw call.
   void pixels(int slot, int w, int h, const std::vector<uint32_t>& px, float x, float y, float scale);
@@ -105,6 +109,7 @@ class Gfx {
   void set_color(Rgb c);
   IDWriteTextFormat* format_for(const TextStyle& st);
   void apply_text_mode();
+  bool pixel_line(std::wstring_view s, RectI r, Rgb c, const TextStyle& st);
 
   HWND hwnd_ = nullptr;
   UINT w_ = 0, h_ = 0;
@@ -116,6 +121,7 @@ class Gfx {
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;
   Microsoft::WRL::ComPtr<IDWriteRenderingParams> aliased_params_;
   std::map<unsigned long long, Microsoft::WRL::ComPtr<IDWriteTextFormat>> formats_;
+  std::map<std::pair<std::wstring, float>, Microsoft::WRL::ComPtr<ID2D1PathGeometry>> pixel_lines_;  // null: other font
   std::map<DitherKey, Microsoft::WRL::ComPtr<ID2D1BitmapBrush>> dither_brushes_;
   std::map<DitherKey, Microsoft::WRL::ComPtr<ID2D1BitmapBrush>> cover_brushes_;  // light = transparent
   struct PixelSlot {
@@ -134,7 +140,8 @@ class Gfx {
     std::vector<uint8_t> cells;
     int cols = 0, rows = 0;
     Rgb off{}, on{};
-  } grid_;
+  };
+  std::map<int, CellGrid> grids_;
 };
 
 }  // namespace javil

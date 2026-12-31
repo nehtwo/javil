@@ -429,3 +429,9 @@ TEST(replay_wait_slot_maps_both_modes) {
   CHECK_EQ(replay_wait_slot(258, false), -1);  // WAIT_TIMEOUT
   CHECK_EQ(replay_wait_slot(0xFFFFFFFFu, true), -1);  // WAIT_FAILED
 }
+
+TEST(replay_size_is_the_estimate_without_its_words) {
+  CHECK(replay_size_text(3800000000ull) == L"3.8 GB");
+  CHECK(replay_size_text(850000000ull) == L"850 MB");
+  CHECK(replay_size_text(999600000ull) == L"1.0 GB");
+}

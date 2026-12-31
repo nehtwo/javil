@@ -34,7 +34,7 @@ int run_render_test(int argc, wchar_t** argv) {
   const Palette pal = palette_for(*theme);
 
   auto S = [&](int v) { return int(std::lround(double(v) * double(scale))); };
-  const int W = S(480), H = S(330) + 140 + S(400);
+  const int W = S(480), H = S(330) + 140 + S(476);
 
   Gfx g;
   if (!g.init_wic(UINT(W), UINT(H))) return 3;
@@ -80,10 +80,20 @@ int run_render_test(int argc, wchar_t** argv) {
   g.text(L"LEFT", {in.l, in.t, in.r, in.t + lh}, pal.highlight, aligned(reg14, TextStyle::Left));
   g.text(L"CENTER", {in.l, in.t + lh, in.r, in.t + 2 * lh}, pal.highlight, aligned(reg14, TextStyle::Center));
   g.text(L"RIGHT", {in.l, in.t + 2 * lh, in.r, in.t + 3 * lh}, pal.highlight, aligned(bold14, TextStyle::Right));
+  // The Settings window's pixel font: ten characters are exactly 70 px at its native 11 px.
+  TextStyle pixel11{11.0f}, pixel22{22.0f};
+  pixel11.face = pixel22.face = Face::Pixel;
+  if (g.measure(L"MMMMMMMMMM", pixel11).w != 70 || g.measure(L"MMMMMMMMMM", pixel22).w != 140) return 8;
   const Size m = g.measure(L"LEFT", reg14);
   if (m.w <= 0 || m.h <= 0) return 4;
   g.fill({in.l, in.t + lh - S(2), in.l + m.w, in.t + lh}, pal.dither);
   y = box.b + S(8);
+  pixel11.size_px *= scale;
+  pixel22.size_px *= scale;
+  g.text(L"DEPARTURE MONO 11 JAVIL 0123456789 % M W @ lives in the tray", {gut, y, W - gut, y + S(16)}, pal.highlight, pixel11);
+  g.text(L"RESOLUTION + - . , : ' < > [ ] ( ) / \\", {gut, y + S(16), W - gut, y + S(32)}, pal.highlight, pixel11);
+  g.text(L"22 PX 60 FPS", {gut, y + S(36), W - gut, y + S(64)}, pal.highlight, pixel22);
+  y += S(72);
 
   // Widgets: normal, hover, focus and checked/selected states.
   const int rowh = S(24), step = S(36), cw = S(100), cg = S(16);
@@ -104,50 +114,7 @@ int run_render_test(int argc, wchar_t** argv) {
   pr.label = L"PRESSED"; pr.pressed = true; pr.rect = cell(1, 1);
   pr.paint(g, pal, scale);
 
-  Checkbox c0, c1, c2, c3;
-  c0.label = L"OFF";
-  c1.label = L"ON";  c1.checked = true;
-  c2.label = L"HOVER"; c2.checked = true; c2.hover = true;
-  c3.label = L"FOCUS"; c3.focus = true;
-  Checkbox* cbs[4] = {&c0, &c1, &c2, &c3};
-  for (int i = 0; i < 4; ++i) { cbs[i]->rect = cell(i, 2); cbs[i]->paint(g, pal, scale); }
-
-  Radio r0, r1, r2, r3;
-  r0.label = L"OFF";
-  r1.label = L"ON";  r1.selected = true;
-  r2.label = L"HOVER"; r2.hover = true;
-  r3.label = L"FOCUS"; r3.selected = true; r3.focus = true;
-  Radio* rbs[4] = {&r0, &r1, &r2, &r3};
-  for (int i = 0; i < 4; ++i) { rbs[i]->rect = cell(i, 3); rbs[i]->paint(g, pal, scale); }
-
-  KeyBox k0, k1, k2;
-  k0.hotkey = {MOD_ALT | MOD_SHIFT, 'R'};
-  k1.state.phase = KeyBoxState::Listening; k1.focus = true; k1.listen_ms = 0;
-  k2.hotkey = {MOD_ALT | MOD_SHIFT, 'D'}; k2.hover = true;
-  k2.error = L"IN USE BY STOP";
-  KeyBox* kbs[3] = {&k0, &k1, &k2};
-  const int kw = (W - 2 * gut - 2 * cg - S(8)) / 3;
-  for (int i = 0; i < 3; ++i) {
-    kbs[i]->rect = {gut + S(4) + i * (kw + cg), y + 4 * step, gut + S(4) + i * (kw + cg) + kw, y + 4 * step + rowh};
-    kbs[i]->paint(g, pal, scale);
-  }
-
-  Slider s0, s1, s2;
-  s0.value = 0;
-  s1.value = 60; s1.hover = true;
-  s2.value = 100; s2.focus = true;
-  Slider* sls[3] = {&s0, &s1, &s2};
-  for (int i = 0; i < 3; ++i) {
-    sls[i]->rect = {gut + S(4) + i * (kw + cg), y + 5 * step + S(20), gut + S(4) + i * (kw + cg) + kw, y + 5 * step + S(20) + rowh};
-    sls[i]->paint(g, pal, scale);
-  }
-
-  ListPopup lp;
-  lp.rows = {L"ORIGINAL", L"1080P", L"720P"};
-  lp.selected = 1;
-  lp.rect = {gut + S(4), y + 6 * step + S(20), gut + S(4) + S(160), y + 6 * step + S(20) + 3 * S(24) + S(4)};
-  lp.paint(g, pal, scale);
-  y = lp.rect.b + gut;
+  y += 2 * step + gut;
 
   // Dither strips: five brightnesses with base/dither, then dither/highlight.
   const int dot = dot_size_px(scale);

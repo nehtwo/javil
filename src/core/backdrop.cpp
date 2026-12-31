@@ -58,4 +58,17 @@ std::vector<uint8_t> backdrop_cells(const ToneMap& t, int cols, int rows, float 
   return cells;
 }
 
+std::vector<uint8_t> art_cells(const ToneMap& t, int x, int y, int cols, int rows, bool light_ground) {
+  if (cols <= 0 || rows <= 0) return {};
+  std::vector<uint8_t> cells(size_t(cols) * size_t(rows), 0);
+  if (t.w <= 0 || t.h <= 0 || !t.packed) return cells;
+  size_t i = 0;
+  for (int cy = y; cy < y + rows; ++cy)
+    for (int cx = x; cx < x + cols; ++cx) {
+      const float tone = float(t.tone(kArtMapX + cx / 2, kArtMapY + cy / 2)) / 15.0f;
+      cells[i++] = dither_is_light(cx, cy, light_ground ? tone * 0.9f : (1.0f - tone) * 0.85f) ? 1 : 0;
+    }
+  return cells;
+}
+
 }  // namespace javil

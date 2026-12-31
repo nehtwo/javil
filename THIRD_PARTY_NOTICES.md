@@ -12,6 +12,15 @@ under its own licence.
 - **Source:** https://github.com/IBM/plex
 - **Licence:** SIL Open Font License 1.1. Full text: `res/fonts/IBMPlexMono-LICENSE.txt`
 
+## Departure Mono
+
+- **Used for:** the Settings window's font.
+- **File:** `res/fonts/DepartureMono-Regular.otf` from the 1.500 release, unmodified, embedded in `javil.exe`. SHA-256:
+  `4d53f663155cf8bf7ffc8e688776e719625f7bbb80a8d90073438b249261a2e0`.
+- **Author:** Helena Zhang.
+- **Source:** https://github.com/rektdeckard/departure-mono
+- **Licence:** SIL Open Font License 1.1. Full text: `res/fonts/DepartureMono-LICENSE.txt`
+
 The fonts are registered in memory for javil's own windows only. They are not installed into Windows.
 
 ## Annunciation artwork
@@ -25,10 +34,20 @@ The fonts are registered in memory for javil's own windows only. They are not in
 - **Licence:** Pixabay Content License (https://pixabay.com/service/license-summary/). Free to use and modify,
   attribution not required.
 
+## Winged Skeleton engraving
+
+- **Used for:** the intro's rare picture.
+- **File:** `res/dust.bin`, a 905 x 1280 tone map made by `scripts/make-backdrop.ps1`, dithered like the one above. The
+  paper was whitened, the Latin verse, the publisher's lines and specks were taken out, and the print cropped to its border.
+  The English quote is set in the engraving's own letters; only its r, h, l, y and comma are new.
+- **Original:** a winged skeleton with an hourglass on a gravestone, engraving published by Hendrick Hondius, The Hague, 1642.
+- **Source:** Rijksmuseum, Amsterdam, object RP-P-1996-324, http://hdl.handle.net/10934/RM0001.COLLECT.353829
+- **Licence:** public domain; the museum offers its scan under CC0 1.0. Attribution not required.
+
 ## Jacquard 24 (lettering only)
 
-- **Used for:** the Javil wordmark (Settings header, intro and the README banner) and the intro's "Onward".
-- **Files:** `src/core/wordmark.cpp` holds the two words as pixel grids read off the font's own 43-per-em pixel grid;
+- **Used for:** the Javil wordmark (Settings header, intro and the README banner) and the intro's "Onward" and "Memento Mori".
+- **Files:** `src/core/wordmark.cpp` holds the words as pixel grids read off the font's own 43-per-em pixel grid;
   the font file itself is not included.
 - **Author:** The Soft Type Project Authors.
 - **Source:** https://github.com/scfried/soft-type-jacquard
@@ -36,7 +55,8 @@ The fonts are registered in memory for javil's own windows only. They are not in
 
 ## Douay-Rheims Bible
 
-- **Used for:** the angel Gabriel's words in the intro (`src/core/gabriel.cpp`), from Luke 1 and Daniel 8 and 9.
+- **Used for:** the angel Gabriel's words in the intro, from Luke 1 and Daniel 8 and 9, and the short lines in the
+  Settings header, from those and from Exodus, Numbers and the Psalms (`src/core/gabriel.cpp`).
 - **Text:** the Douay-Rheims Bible, Challoner revision, as published at https://www.drbo.org.
 - **Licence:** public domain.
 

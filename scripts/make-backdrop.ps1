@@ -5,6 +5,9 @@
 # pass its path. Output format: "JTM1", width (u16 LE), height (u16 LE), then width*height 4-bit tones, two per byte,
 # high nibble first, rows top to bottom. Tone 0 is bare paper, 15 is solid ink.
 #
+# res/dust.bin, the intro's rare picture, is made the same way (-Out res\dust.bin -Width 905) from a cleaned 905 x 1280 copy
+# of the engraving named in THIRD_PARTY_NOTICES.md.
+#
 #   powershell -File scripts\make-backdrop.ps1 -Source C:\path\to\virgin-mary-6370414_1280.png
 param(
   [Parameter(Mandatory = $true)][string]$Source,

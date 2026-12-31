@@ -15,7 +15,7 @@
 
 namespace javil {
 
-// The key message slot under the key boxes holds one 12 px line across the card.
+// The message under the key boxes: at most this long (REPLAY + KEYS breaks it over two lines).
 inline constexpr size_t kKeyMessageChars = 55;
 
 struct RebindVerdict {
@@ -32,7 +32,7 @@ RebindVerdict decide_rebind(const std::array<Hotkey, kHotkeyActionCount>& keys, 
 // Capture actions (bit = HotkeyAction index) bound in `keys` that the tray does not hold, from its
 // WM_JAVIL_QUERY_HELD reply: another app had the key when the tray registered it. 0 without kQueryHeldValid. SAVE REPLAY is only counted when `replay_on`: the tray does not hold it otherwise.
 uint32_t keys_not_held(const std::array<Hotkey, kHotkeyActionCount>& keys, LRESULT reply, bool replay_on);
-// The card-wide line for those keys (fits kKeyMessageChars); empty for 0.
+// The message for those keys (fits kKeyMessageChars); empty for 0.
 std::wstring keys_in_use_message(uint32_t not_held);
 
 // The frame-rate radios: the offered choices, plus the saved value if it isn't among them (sorted), so a 120 fps
@@ -47,7 +47,7 @@ std::wstring elide_left(const std::wstring& s, size_t max_chars);
 std::wstring app_choice_label(const std::wstring& entry, size_t max_chars);
 inline constexpr wchar_t kNoPrograms[] = L"NO PROGRAMS";
 // The button's text for the chosen entries: NO PROGRAMS, the one entry, or "FIRST + N MORE" with the first cut so
-// the whole fits max_chars.
+// the whole fits max_chars (at least 21, the shortest text for the recorded window).
 std::wstring app_choices_label(const std::vector<std::wstring>& entries, size_t max_chars);
 
 inline constexpr size_t kMicDeviceChars = 38, kCameraDeviceChars = 29;  // what fits in the device buttons
@@ -87,19 +87,15 @@ std::vector<std::wstring> normalize_exe_names(const std::vector<std::wstring>& p
 inline constexpr int kResolutionCount = 6;
 ResolutionCap resolution_at(int i);
 int resolution_index(ResolutionCap cap);
-std::wstring_view resolution_label(ResolutionCap cap);
+std::wstring resolution_text(ResolutionCap cap);  // "1080P", or "ORIGINAL"
 
 // The BITRATE slider's info line, e.g. "25 MBPS . ABOUT 190 MB A MINUTE . GOOD FOR MOST GAMES" (a middle dot).
 // Video only. At most kBitrateInfoChars characters, the width of one 12 px line.
-inline constexpr size_t kBitrateInfoChars = 55;
 int bitrate_mb_per_minute(int mbps);  // mbps * 60 / 8, to the nearest 5 below 100 and the nearest 10 from 100 up
 const wchar_t* bitrate_band(int mbps);
-std::wstring bitrate_info_text(int mbps);
 
-// The encoder drop-down's rows, in VideoEncoder order: GPU (HARDWARE), CPU (SOFTWARE).
 inline constexpr int kEncoderCount = 2;
-inline constexpr size_t kEncoderLabelChars = 14;  // the longest row
-std::wstring_view encoder_label(VideoEncoder e);
+
 // One line of the INSTANT REPLAY game list.
 struct ReplayGameRow {
   std::wstring path;  // full exe path, as stored
@@ -133,9 +129,20 @@ ReplayListPos replay_list_scroll(ReplayListPos p, int count, int rows, int delta
 ReplayListPos replay_list_after_rebuild(const std::vector<ReplayGameRow>& old_rows,
                                         const std::vector<ReplayGameRow>& new_rows, ReplayListPos old, int rows);
 
-// The CUSTOM stepper: minutes + delta, kept in 1-60.
-int replay_step(int minutes, int delta);
-// Where the stepper starts when CUSTOM is picked: the current length (1-60; out of range gives 10).
+// Where the slider starts when CUSTOM is picked: the current length (1-60; out of range gives 10).
 int replay_custom_start(int minutes);
+
+// The level beside the microphone meter: OFF with the microphone unticked, -- until TEST or LISTEN runs, then dBFS from
+// the meter's position (0..1 is -60..0).
+std::wstring mic_level_text(bool mic_on, bool running, float level);
+// How many of the replay strip's 6 rows a minute fills at this bitrate, 1..6.
+int replay_dot_rows(int mbps);
+// The strip's cells, w x h: a column a minute for an hour and six rows. The last `minutes` columns have 5 x 5 dots in
+// their lowest `rows`; every other place has a single cell. Needs w >= 480 and h >= 31.
+std::vector<uint8_t> replay_dots(int w, int h, int minutes, int rows);
+// A key with its modifiers as one letter each: "A+S+F10".
+std::wstring replay_key_short(const Hotkey& h);
+// A key's full name, or the short one when that is over max_chars (cut if even that is too long).
+std::wstring key_text(const Hotkey& h, size_t max_chars);
 
 }  // namespace javil

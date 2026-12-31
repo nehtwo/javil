@@ -21,18 +21,20 @@ uint64_t replay_estimate_bytes(int bitrate_mbps, int minutes) {
   return bits * 60 * uint64_t(std::max(minutes, 0)) / 8;
 }
 
-std::wstring replay_estimate_label(uint64_t bytes) {
+std::wstring replay_size_text(uint64_t bytes) {
   wchar_t buf[48];
   const uint64_t mb = (bytes + 500000ull) / 1000000ull;  // round to MB first, so 999.6 MB is not shown as 1000 MB
   if (mb >= 1000) {
     const uint64_t tenths = (bytes + 50000000ull) / 100000000ull;  // half up
-    std::swprintf(buf, 48, L"ABOUT %llu.%llu GB ON DISK", (unsigned long long)(tenths / 10),
+    std::swprintf(buf, 48, L"%llu.%llu GB", (unsigned long long)(tenths / 10),
                   (unsigned long long)(tenths % 10));
   } else {
-    std::swprintf(buf, 48, L"ABOUT %llu MB ON DISK", (unsigned long long)mb);
+    std::swprintf(buf, 48, L"%llu MB", (unsigned long long)mb);
   }
   return buf;
 }
+
+std::wstring replay_estimate_label(uint64_t bytes) { return L"ABOUT " + replay_size_text(bytes) + L" ON DISK"; }
 
 bool replay_start_space_ok(uint64_t free_bytes, uint64_t estimate) { return free_bytes >= 2 * estimate + 1000000000ull; }
 
