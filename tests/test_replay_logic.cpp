@@ -96,14 +96,14 @@ TEST(replay_sound_games_records_the_window_app) {
   s.system_sound = true;
   s.mic = false;
   s.replay_mic = true;
-  s.separate_tracks = true;
+  s.separate_tracks = false;
   s.fps = 45;
   const Settings r = replay_sound_settings(s, false);
   CHECK(r.app_sound);
   CHECK(r.app_exes == std::vector<std::wstring>{kRecordedWindowApp});
   CHECK(!r.system_sound);
   CHECK(r.mic);
-  CHECK(r.separate_tracks);
+  CHECK(!r.separate_tracks);
   CHECK_EQ(r.fps, 45);
 }
 
@@ -114,17 +114,35 @@ TEST(replay_sound_desktop_records_system_sound) {
   s.system_sound = false;
   s.mic = true;
   s.replay_mic = false;
-  s.separate_tracks = true;
+  s.separate_tracks = false;
   s.fps = 45;
   const Settings r = replay_sound_settings(s, true);
   CHECK(!r.app_sound);
   CHECK(r.app_exes.empty());
   CHECK(r.system_sound);
   CHECK(!r.mic);
-  CHECK(r.separate_tracks);
+  CHECK(!r.separate_tracks);
   CHECK_EQ(r.fps, 45);
   s.replay_mic = true;
   CHECK(replay_sound_settings(s, true).mic);
+}
+
+TEST(replay_sound_settings_groups) {
+  // SEPARATE TRACKS: the mix is every program's sound in every mode, the groups split it.
+  Settings s = default_settings();
+  s.separate_tracks = true;
+  s.system_sound = false;
+  s.app_sound = true;
+  s.app_exes = {L"spotify.exe"};
+  for (const bool desktop : {false, true})
+    for (const bool mic : {false, true}) {
+      s.replay_mic = mic;
+      s.mic = !mic;
+      const Settings r = replay_sound_settings(s, desktop);
+      CHECK(r.separate_tracks && r.system_sound && !r.app_sound);
+      CHECK(r.app_exes.empty());
+      CHECK_EQ(r.mic, mic);
+    }
 }
 
 TEST(replay_arg_parse) {

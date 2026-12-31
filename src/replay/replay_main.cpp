@@ -323,7 +323,7 @@ struct RunArgs {
   std::wstring settings;    // test: the settings file to read; empty: settings.ini
   double save_after = -1;   // test: save after this many seconds, then stop (< 0: only on WM_JAVIL_SAVE_REPLAY)
   TrayLink* link = nullptr;  // null in test mode
-  uint32_t tray_pid = 0;     // desktop and AUTO: the tray's process, whose sounds (and its children's) the clip leaves out
+  uint32_t tray_pid = 0;     // the tray's process: with system sound, its sounds (and its children's) are left out
 };
 
 struct RunResult {
@@ -541,7 +541,10 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
           if (SUCCEEDED(rh)) {
             lost_deadline = 0;
             main_monitor_taken();
-            if (autom) session.set_program(0);  // the desktop's sound with its picture
+            if (autom) {
+              session.set_program(0);  // the desktop's sound with its picture
+              session.set_game(0);
+            }
             report_phase(kReplayAutoDesktop);
           } else if ((rh == VideoSession::kResized && !autom) || now >= lost_deadline) {
             // Not a failure: the tray restarts it. AUTO keeps trying until the deadline even on a new size: leaving a
@@ -590,6 +593,7 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
           if (SUCCEEDED(session.film_window(reinterpret_cast<HWND>(uintptr_t(aim.window))))) {
             on_game = true;
             session.set_program(held.pid());  // the game's sound alone while its window is filmed
+            session.set_game(held.pid());     // or, with SEPARATE TRACKS, on the Game track
           } else {
             // Not filmed: retried on the next passes while the retry window lasts. film_window left the old capture
             // running (or went back to the monitor itself), so only a game that was being filmed needs leaving.
@@ -606,6 +610,7 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
           if (SUCCEEDED(rh)) {
             main_monitor_taken();
             session.set_program(0);  // every program's sound again
+            session.set_game(0);
             report_phase(kReplayAutoDesktop);
           } else {
             // Looked for as after a lost monitor, a new size too (a fullscreen game's display mode still being put

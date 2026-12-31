@@ -58,9 +58,10 @@ std::wstring fit_tip(const std::wstring& prefix, std::wstring_view game) {
 
 Settings replay_sound_settings(const Settings& s, bool desktop) {
   Settings out = s;
-  out.app_sound = !desktop;
-  out.app_exes = desktop ? std::vector<std::wstring>{} : std::vector<std::wstring>{kRecordedWindowApp};
-  out.system_sound = desktop;
+  const bool all = desktop || s.separate_tracks;
+  out.app_sound = !all;
+  out.app_exes = all ? std::vector<std::wstring>{} : std::vector<std::wstring>{kRecordedWindowApp};
+  out.system_sound = all;
   out.mic = s.replay_mic;
   return out;
 }

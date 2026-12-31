@@ -15,9 +15,11 @@
 #include "core/camera_logic.h"
 #include "core/failure_log.h"
 #include "core/format.h"
+#include "core/ipc.h"
 #include "core/replay_logic.h"
 #include "core/selection.h"
 #include "core/session_logic.h"
+#include "core/sound_groups.h"
 #include "core/track_names.h"
 #include "core/video_logic.h"
 #include "media/camera.h"
@@ -89,7 +91,8 @@ struct VideoSession::Impl {
   bool replay = false;
   bool file_opened = false;  // the encoder opened its output (a normal recording's file exists)
   uint32_t replay_pid = 0;
-  uint32_t audio_exclude_pid = 0;  // replay desktop: system sound without this process tree
+  uint32_t audio_exclude_pid = 0;  // replay: system sound without this process tree
+  bool groups = false;             // the sound groups have the tracks after the mix (uses_sound_groups)
   bool replay_desktop = false;  // a replay of the main monitor (no game window), DESKTOP or AUTO
   bool replay_auto = false;     // AUTO: film_window / film_screen switch between the monitor and a game's window
   RectI replay_rect{};          // desktop replay: the monitor rect the canvas was made for
@@ -298,11 +301,12 @@ HRESULT VideoSession::start_replay(const CaptureTarget& window, const Settings& 
     return E_INVALIDARG;
   s.replay = true;
   s.replay_desktop = desktop;
-  s.audio_exclude_pid = desktop ? exclude_pid : 0;
   s.replay_rect = even_rect(window.rect);
   s.replay_pid = window.pid;
   s.folder = buffer_dir;
   const Settings sound = replay_sound_settings(settings, desktop);
+  s.audio_exclude_pid = sound.system_sound ? exclude_pid : 0;
+  if (!desktop) s.audio.set_game(window.pid);
   video::EncoderTarget target;
   target.fragmented = ring;
   video::EncoderOptions opt;
@@ -329,6 +333,16 @@ HRESULT VideoSession::Impl::begin(const CaptureTarget& target, const Settings& s
   // Sound first, so the timeline from qpc_start is real sound. The sources open while the GPU, capture and Media
   // Foundation are set up below; only the encoder waits for them (it needs to know whether there is sound), so a
   // slow or hung audio device never delays those steps. Stopped again if anything below fails.
+  // With the sound groups the mix must have every program that gets a track, so it needs the process loopback, which
+  // hears every playback device (the endpoint's hears the default one only): without the tray's sounds, or this
+  // process's own when no tray runs.
+  s.groups = uses_sound_groups(settings);
+  if (s.groups && s.audio_exclude_pid == 0) {
+    DWORD pid = 0;
+    if (const HWND tray = FindWindowExW(HWND_MESSAGE, nullptr, kTrayClass, nullptr))
+      GetWindowThreadProcessId(tray, &pid);
+    s.audio_exclude_pid = pid != 0 ? pid : GetCurrentProcessId();
+  }
   s.audio.open(settings, target, start, s.audio_exclude_pid);
   bool started = false;
   struct StopAudioUnlessStarted {
@@ -370,8 +384,9 @@ HRESULT VideoSession::Impl::begin(const CaptureTarget& target, const Settings& s
   if (FAILED(hr = MFStartup(MF_VERSION, MFSTARTUP_LITE))) return hr;
   s.mf.started = true;
   s.has_audio = s.audio.wait_open() == S_OK;
+  if (!s.has_audio) s.audio.stop();  // nothing will empty the mixer, which the groups' programs would go on filling
   s.stems = stem_slots(settings.separate_tracks, settings.mic, settings.system_sound, settings.app_sound,
-                       settings.app_exes.size(), false);
+                       settings.app_exes.size(), s.groups);
   bool stepped = false;
   const EncodeChoice want{output_size(canvas, settings.resolution), settings.fps, settings.bitrate_mbps};
   const int tracks = s.has_audio ? 1 + int(s.stems.size()) : 0;
@@ -526,8 +541,13 @@ HRESULT VideoSession::film_screen() {
 
 void VideoSession::set_program(uint32_t include_pid) {
   Impl& s = *impl_;
-  if (!s.replay || !s.replay_auto || !s.running || !s.has_audio) return;
+  if (!s.replay || !s.replay_auto || !s.running || !s.has_audio || s.groups) return;
   s.audio.set_program(include_pid);
+}
+
+void VideoSession::set_game(uint32_t pid) {
+  Impl& s = *impl_;
+  if (s.replay && s.running && s.groups) s.audio.set_game(pid);
 }
 
 HANDLE VideoSession::window_lost_event() const { return impl_->window_lost; }

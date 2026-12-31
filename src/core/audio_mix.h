@@ -55,8 +55,8 @@ static_assert(kGroupKey0 >= kAudioSlots);
 std::vector<int> stem_slots(bool separate, bool mic, bool system, bool app, size_t app_entries, bool groups);
 
 // The names of a file's `tracks` sound tracks, in file order: "Mix", then one per stem ("Mic", "System", "Recorded
-// window" or the entry's exe name, or a group's "Game", "Discord", "Browser", "Other"). Just "Mix" when the file has one
-// track; empty when it has none, or a number that does not fit the stems.
+// window" or the entry's exe name, or a group's "Game", "Discord", "Browser", "Other"). Just "Mix" when the file has
+// one track; empty when it has none, or a number that does not fit the stems.
 std::vector<std::wstring> sound_track_names(const std::vector<int>& stems,
                                             const std::vector<std::wstring>& app_entries, size_t tracks);
 

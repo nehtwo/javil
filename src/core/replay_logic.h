@@ -27,7 +27,8 @@ bool replay_start_space_ok(uint64_t free_bytes, uint64_t estimate);  // free >= 
 bool replay_save_space_ok(uint64_t buffer_free, uint64_t save_free, bool same_volume, uint64_t cut_bytes);
 
 // The settings a replay session records with. GAMES: the game window's own sound (by its pid), no system sound.
-// DESKTOP: all system sound, no per-app sound. Both: the microphone only with replay_mic; the rest is copied.
+// DESKTOP: all system sound, no per-app sound. With separate_tracks both record all system sound, and the sound groups
+// (core/sound_groups.h) split it. The microphone only with replay_mic; the rest is copied.
 Settings replay_sound_settings(const Settings& s, bool desktop);
 
 // The replay loop waits on {game, ended, window lost, save done} (the game slot left out in DESKTOP, and in AUTO while

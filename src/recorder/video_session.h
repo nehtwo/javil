@@ -48,8 +48,8 @@ class VideoSession {
   // Instant replay (the --replay process): captures `window` (Window mode) into a fragmented MP4 written to `ring`,
   // which the caller keeps alive until abandon(). The GPU encoder only, through the usual step-down choices
   // (MF_E_TOPO_CODEC_NOT_FOUND when no hardware encoder opens), one keyframe a second. Sound: the game's own
-  // (process loopback of window.pid) always, the microphone only with settings.replay_mic, never system sound; no
-  // marks. With `camera` (the caller's, not started; only with settings.replay_camera) the session starts it once
+  // (process loopback of window.pid) always, the microphone only with settings.replay_mic, never system sound (but see
+  // separate_tracks below); no marks. With `camera` (the caller's, not started; only with settings.replay_camera) the session starts it once
   // everything else has, draws its newest frame into every frame at the camera_* settings, and, when it fails or
   // stalls, closes it and opens it again after a back-off (camera_retry_delay_ms), without a warning. The caller
   // stops it after stop(). A closed window does not end it: window_lost_event() is signalled, and the pacing thread
@@ -60,6 +60,8 @@ class VideoSession {
   // out). AUTO starts exactly as DESKTOP (the main monitor, the same sound), and film_window / film_screen then switch
   // what it films for as long as it runs; the canvas and the encoder keep the monitor's size throughout. set_program
   // switches its sound the same way.
+  // With settings.separate_tracks every mode records all system sound without `exclude_pid`'s, and the sound groups
+  // (core/sound_groups.h) get a track each after the mix and the microphone.
   HRESULT start_replay(const CaptureTarget& window, const Settings& settings, IMFByteStream* ring, int64_t qpc_start,
                        const std::wstring& buffer_dir, Camera* camera = nullptr, ReplayMode mode = ReplayMode::Games,
                        uint32_t exclude_pid = 0);
@@ -84,7 +86,11 @@ class VideoSession {
   // AUTO replay only (a no-op otherwise, and without sound): the PROGRAM sound, kept in the system sound's slot and
   // track, becomes `include_pid`'s process tree alone, or with 0 again every program but `exclude_pid`'s tree
   // (AudioCapture::set_program). Called with film_window and film_screen; never waits, never a warning.
+  // Nothing with the sound groups: the mix keeps every program's sound then, and set_game sorts the tracks.
   void set_program(uint32_t include_pid);
+  // Replay with the sound groups only (AudioCapture::set_game): `pid` is the game now, 0: none. start_replay starts
+  // with window.pid in GAMES. Never waits, never a warning.
+  void set_game(uint32_t pid);
   // Replay only: signalled (manual reset) when the captured window closes; retarget() resets it.
   HANDLE window_lost_event() const;
   // The current capture has delivered a frame.

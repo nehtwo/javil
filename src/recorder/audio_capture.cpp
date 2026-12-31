@@ -14,14 +14,17 @@
 #include <atomic>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <thread>
 #include <vector>
 
 #include "core/failure_log.h"
 #include "core/format.h"
 #include "core/mic_denoise.h"
+#include "core/sound_groups.h"
 #include "media/audio_devices.h"
 #include "media/mic_model.h"
+#include "tray/game_watch.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -34,6 +37,7 @@ constexpr DWORD kOpenTimeoutMs = 3000;       // process loopback activation
 constexpr ULONGLONG kOpenDeadlineMs = 6000;  // all sources together: start() gives up on the rest after this
 constexpr int kSettlePackets = 8;           // packets of a late source placed by timestamp alone
 constexpr DWORD kLatePollMs = 2000;         // how often the chosen programs are looked for again
+constexpr DWORD kSoonMs = 250;              // the next look after a new session, or with no free slot for a program
 constexpr DWORD kPollExitWaitMs = 300;       // stop() waits this long for that thread, then leaves it behind
 static_assert(kGroupSlot0 == kAppSlot0 + int(kMaxAppExes), "mixer slots follow Settings::app_exes");
 
@@ -104,6 +108,118 @@ std::vector<uint32_t> playing_pids() {
   }
   return pids;
 }
+
+// Signals an event when a program opens a sound session. Agile: it is called on a worker thread.
+class SessionCreated final : public IAudioSessionNotification, public IAgileObject {
+ public:
+  explicit SessionCreated(HANDLE wake) {  // its own handle: a late call never signals a closed one
+    DuplicateHandle(GetCurrentProcess(), wake, GetCurrentProcess(), &wake_, 0, FALSE, DUPLICATE_SAME_ACCESS);
+  }
+  STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
+    if (riid == __uuidof(IUnknown) || riid == __uuidof(IAudioSessionNotification)) {
+      *ppv = static_cast<IAudioSessionNotification*>(this);
+    } else if (riid == __uuidof(IAgileObject)) {
+      *ppv = static_cast<IAgileObject*>(this);
+    } else {
+      *ppv = nullptr;
+      return E_NOINTERFACE;
+    }
+    AddRef();
+    return S_OK;
+  }
+  STDMETHODIMP_(ULONG) AddRef() override { return ++refs_; }
+  STDMETHODIMP_(ULONG) Release() override {
+    const ULONG n = --refs_;
+    if (n == 0) delete this;
+    return n;
+  }
+  STDMETHODIMP OnSessionCreated(IAudioSessionControl*) override {
+    if (wake_) SetEvent(wake_);
+    return S_OK;
+  }
+
+ private:
+  ~SessionCreated() {
+    if (wake_) CloseHandle(wake_);
+  }
+  std::atomic<ULONG> refs_{1};
+  HANDLE wake_ = nullptr;
+};
+
+// The programs with a sound session, playing or not, on every active playback device; signals `wake` when a new one
+// appears. One MTA thread's, which destroys it before it leaves COM.
+class SessionWatch {
+ public:
+  explicit SessionWatch(HANDLE wake) { created_.Attach(new SessionCreated(wake)); }
+  ~SessionWatch() {
+    for (Device& d : devices_) d.manager->UnregisterSessionNotification(created_.Get());
+  }
+  SessionWatch(const SessionWatch&) = delete;
+  SessionWatch& operator=(const SessionWatch&) = delete;
+
+  // nullopt: the devices could not be listed, which says nothing about the programs.
+  std::optional<std::vector<uint32_t>> pids() {
+    ComPtr<IMMDeviceCollection> list;
+    UINT count = 0;
+    if ((!enumerator_ && FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER,
+                                                 IID_PPV_ARGS(&enumerator_)))) ||
+        FAILED(enumerator_->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &list)) || FAILED(list->GetCount(&count)))
+      return std::nullopt;
+    std::vector<Device> now;
+    for (UINT i = 0; i < count; ++i) {
+      ComPtr<IMMDevice> device;
+      LPWSTR id = nullptr;
+      if (FAILED(list->Item(i, &device)) || FAILED(device->GetId(&id))) continue;
+      Device d{id, nullptr};
+      CoTaskMemFree(id);
+      const auto known = std::find_if(devices_.begin(), devices_.end(), [&](const Device& o) { return o.id == d.id; });
+      if (known != devices_.end()) {
+        d.manager = std::move(known->manager);
+        devices_.erase(known);
+      } else if (FAILED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_INPROC_SERVER, nullptr,
+                                         reinterpret_cast<void**>(d.manager.GetAddressOf())))) {
+        continue;
+      } else {
+        d.manager->RegisterSessionNotification(created_.Get());  // when refused, the regular look finds them
+      }
+      now.push_back(std::move(d));
+    }
+    for (Device& gone : devices_) gone.manager->UnregisterSessionNotification(created_.Get());
+    devices_ = std::move(now);
+
+    std::vector<uint32_t> pids;
+    for (auto it = devices_.begin(); it != devices_.end();) {
+      ComPtr<IAudioSessionEnumerator> sessions;
+      int n = 0;
+      if (FAILED(it->manager->GetSessionEnumerator(&sessions)) || FAILED(sessions->GetCount(&n))) {
+        it->manager->UnregisterSessionNotification(created_.Get());  // set up again on the next look
+        it = devices_.erase(it);
+        continue;
+      }
+      for (int i = 0; i < n; ++i) {
+        ComPtr<IAudioSessionControl> control;
+        ComPtr<IAudioSessionControl2> control2;
+        AudioSessionState state = AudioSessionStateExpired;
+        DWORD pid = 0;
+        if (SUCCEEDED(sessions->GetSession(i, &control)) && SUCCEEDED(control->GetState(&state)) &&
+            state != AudioSessionStateExpired && SUCCEEDED(control.As(&control2)) &&
+            SUCCEEDED(control2->GetProcessId(&pid)) && pid != 0)
+          pids.push_back(pid);
+      }
+      ++it;
+    }
+    return pids;
+  }
+
+ private:
+  struct Device {
+    std::wstring id;
+    ComPtr<IAudioSessionManager2> manager;
+  };
+  ComPtr<IMMDeviceEnumerator> enumerator_;
+  ComPtr<SessionCreated> created_;
+  std::vector<Device> devices_;
+};
 
 // Signals an event when ActivateAudioInterfaceAsync completes. Agile: it is called on a worker thread.
 class ActivateHandler final : public IActivateAudioInterfaceCompletionHandler, public IAgileObject {
@@ -179,8 +295,8 @@ struct AudioCapture::Impl : std::enable_shared_from_this<AudioCapture::Impl> {
     uint32_t pid = 0;  // App only
     uint64_t created = 0;    // App only: creation time of the process
     bool late = false;       // opened while recording, not at the start (App, or a System source of set_program)
+    bool quiet = false;      // never sets a warning: made by set_program, or for a sound group (the mix has its sound)
     uint32_t include_pid = 0;  // System only: record this process tree alone (set_program); 0: the session's own
-    bool swap = false;         // System only: made by set_program, so it never sets a warning
     std::atomic<bool> finished{false};  // the thread is done
     std::atomic<bool> retired{false};   // stopped on purpose: a source of a parent process records it
     HANDLE stop_ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);  // stops this source alone
@@ -215,7 +331,7 @@ struct AudioCapture::Impl : std::enable_shared_from_this<AudioCapture::Impl> {
   bool running = false;
 
   // APPLICATION SOUND: one source per process tree, looked for again every few seconds while recording.
-  std::mutex app_mu;  // guards everything below up to poll_exited
+  std::mutex app_mu;  // guards everything below up to poll_exited, except what poll() is said to own
   std::vector<std::wstring> app_entries;  // Settings::app_exes
   std::vector<std::shared_ptr<Source>> app_srcs;  // every app source made, those of the start included
   std::vector<std::shared_ptr<Source>> late;      // the ones made while recording (for stop())
@@ -228,6 +344,20 @@ struct AudioCapture::Impl : std::enable_shared_from_this<AudioCapture::Impl> {
   std::shared_ptr<Source> program;
   uint32_t program_pid = 0;
   std::vector<std::shared_ptr<Source>> programs;
+  // Sound groups: each program with a sound session is captured alone, for its group's track only.
+  bool groups = false;                              // set by open(), before poll() runs
+  Settings group_settings;                          // the same: what the game rules are built from
+  std::vector<std::shared_ptr<Source>> group_srcs;  // the ones made and not yet dropped; in `late` as well
+  std::vector<LiveSource> group_tried;              // as tried_hist
+  std::atomic<uint32_t> game_pid{0};                // set_game
+  std::atomic<bool> group_logged{false};            // one failure is logged, not one per program
+  HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);  // poll() looks again now
+  struct KnownProgram {
+    uint32_t pid;
+    uint64_t created;
+    std::optional<SoundGroup> group;
+  };
+  std::vector<KnownProgram> known;  // poll()'s own: the group of each program with a session
   std::thread poll_thread;
   HANDLE poll_exited = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   std::atomic<bool> app_wanted{false};  // APPLICATION SOUND with programs chosen
@@ -236,17 +366,66 @@ struct AudioCapture::Impl : std::enable_shared_from_this<AudioCapture::Impl> {
   ~Impl() {
     CloseHandle(stop_event);
     CloseHandle(poll_exited);
+    CloseHandle(wake);
   }
 
   // Compares the chosen programs with the running sources: opens what is missing, stops a source that a parent
   // process's source covers or whose process is gone. `is_late`: while recording.
   void refresh_apps(bool is_late);
+  // The same for the sound groups. True: a program waits for a free slot, look again soon.
+  bool refresh_groups(SessionWatch& watch, const GameRules& rules);
   void poll();
+  // Under app_mu. Joins and drops the sources of `srcs` that ended, and remembers in `hist` the processes whose source
+  // ended on its own; then what runs, and what must not be opened again.
+  void settle(std::vector<std::shared_ptr<Source>>& srcs, std::vector<LiveSource>& hist, std::vector<LiveSource>& live,
+              std::vector<LiveSource>& tried);
+  void retire(const std::vector<std::shared_ptr<Source>>& srcs, uint32_t pid);  // under app_mu
+  void start_late(const std::shared_ptr<Source>& src);                          // under app_mu
 
   HRESULT open(Source& src, HANDLE packet, ComPtr<IAudioClient>& client, ComPtr<IAudioCaptureClient>& capture);
   HRESULT pump(Source& src, HANDLE packet, IAudioCaptureClient* capture, Denoiser clean);
   void run(Source& src);
 };
+
+void AudioCapture::Impl::settle(std::vector<std::shared_ptr<Source>>& srcs, std::vector<LiveSource>& hist,
+                                std::vector<LiveSource>& live, std::vector<LiveSource>& tried) {
+  // Joined and dropped, so a program that keeps restarting does not pile up threads and handles.
+  for (auto it = srcs.begin(); it != srcs.end();) {
+    const std::shared_ptr<Source> s = *it;
+    if (!s->finished) {
+      ++it;
+      continue;
+    }
+    if (s->thread.joinable()) s->thread.join();  // finished is its last act
+    if (!s->retired) hist.push_back({s->pid, s->created});
+    late.erase(std::remove(late.begin(), late.end(), s), late.end());
+    it = srcs.erase(it);
+  }
+  tried = hist;
+  for (const auto& s : srcs) {
+    if (s->retired) continue;
+    if (s->state == Source::State::Abandoned) {
+      tried.push_back({s->pid, s->created});  // given up on: not opened again
+    } else {
+      live.push_back({s->pid, s->created, s->state == Source::State::Ready && SUCCEEDED(s->hr.load())});
+    }
+  }
+}
+
+void AudioCapture::Impl::retire(const std::vector<std::shared_ptr<Source>>& srcs, uint32_t pid) {
+  for (const auto& s : srcs)
+    if (s->pid == pid && !s->retired && !s->finished) {
+      s->retired = true;
+      SetEvent(s->stop_ev);
+    }
+}
+
+void AudioCapture::Impl::start_late(const std::shared_ptr<Source>& src) {
+  src->late = true;
+  src->deadline = GetTickCount64() + kOpenDeadlineMs;
+  late.push_back(src);
+  src->thread = std::thread([self = shared_from_this(), src] { self->run(*src); });
+}
 
 void AudioCapture::Impl::refresh_apps(bool is_late) {
   bool named = false;  // a program chosen by name needs the sessions that play sound to pick among its processes
@@ -256,36 +435,11 @@ void AudioCapture::Impl::refresh_apps(bool is_late) {
   std::lock_guard lock(app_mu);
   if (app_stopping) return;
   if (procs.empty()) return;  // the snapshot failed: skip the round, never retire on a bad one
-  // Sources that ended: joined and dropped, so a program that keeps restarting does not pile up threads and handles.
-  // A source that ended on its own is remembered (tried_hist) so its process is not opened again.
-  for (auto it = app_srcs.begin(); it != app_srcs.end();) {
-    const std::shared_ptr<Source> s = *it;
-    if (!s->finished) {
-      ++it;
-      continue;
-    }
-    if (s->thread.joinable()) s->thread.join();  // finished is its last act
-    if (!s->retired) tried_hist.push_back({s->pid, s->created});
-    late.erase(std::remove(late.begin(), late.end(), s), late.end());
-    it = app_srcs.erase(it);
-  }
-  std::vector<LiveSource> live, tried = tried_hist;
-  for (const auto& s : app_srcs) {
-    if (s->retired) continue;
-    if (s->state == Source::State::Abandoned) {
-      tried.push_back({s->pid, s->created});  // given up on: not opened again
-    } else {
-      live.push_back({s->pid, s->created, s->state == Source::State::Ready && SUCCEEDED(s->hr.load())});
-    }
-  }
+  std::vector<LiveSource> live, tried;
+  settle(app_srcs, tried_hist, live, tried);
   const AppPlan plan = plan_app_sources(app_entries, window_pid, procs, playing, live, tried);
   if (plan.found) app_found = true;
-  for (uint32_t pid : plan.retire)
-    for (const auto& s : app_srcs)
-      if (s->pid == pid && !s->retired && !s->finished) {
-        s->retired = true;
-        SetEvent(s->stop_ev);
-      }
+  for (uint32_t pid : plan.retire) retire(app_srcs, pid);
   for (const AppPick& pick : plan.open) {
     if (pick.entry >= kMaxAppExes) continue;
     // Any free app slot: a program may have several sources (two instances), all on its entry's track.
@@ -301,28 +455,87 @@ void AudioCapture::Impl::refresh_apps(bool is_late) {
     src->pid = pick.pid;
     for (const ProcessEntry& p : procs)
       if (p.pid == pick.pid) src->created = p.created;
-    src->late = is_late;
     app_srcs.push_back(src);
-    if (is_late) {
-      src->deadline = GetTickCount64() + kOpenDeadlineMs;
-      src->thread = std::thread([self = shared_from_this(), src] { self->run(*src); });
-      late.push_back(std::move(src));
-    } else {
+    if (is_late)
+      start_late(src);
+    else
       sources.push_back(std::move(src));  // started by open() with the others
-    }
   }
+}
+
+bool AudioCapture::Impl::refresh_groups(SessionWatch& watch, const GameRules& rules) {
+  // Slow calls first, outside the lock; the processes after the sessions, so that every session's process is listed.
+  const std::optional<std::vector<uint32_t>> pids = watch.pids();
+  if (!pids) return false;
+  const std::vector<ProcessEntry> procs = running_processes();
+  if (procs.empty()) return false;
+  std::vector<SoundProgram> playing;
+  std::vector<KnownProgram> seen;
+  for (const uint32_t pid : *pids) {
+    const ProcessEntry* p = find_process(procs, pid);
+    if (!p || std::any_of(seen.begin(), seen.end(), [&](const KnownProgram& k) { return k.pid == pid; })) continue;
+    const auto k = std::find_if(known.begin(), known.end(),
+                                [&](const KnownProgram& o) { return o.pid == pid && o.created == p->created; });
+    seen.push_back(k != known.end() ? *k : KnownProgram{pid, p->created, sound_group(rules, exe_path_of(pid), p->exe)});
+    if (seen.back().group) playing.push_back({pid, *seen.back().group});
+  }
+  known = std::move(seen);
+
+  std::lock_guard lock(app_mu);
+  if (app_stopping) return false;
+  std::vector<LiveSource> live, tried;
+  settle(group_srcs, group_tried, live, tried);
+  const GroupPlan plan = plan_group_sources(playing, game_pid, procs, live, tried);
+  for (const uint32_t pid : plan.retire) retire(group_srcs, pid);
+  for (const SoundProgram& p : plan.keep)  // a program may have become the game, or stopped being it
+    for (const auto& s : group_srcs)
+      if (s->pid == p.pid && !s->retired) mixer.set_stem_key(s->slot, kGroupKey0 + int(p.group));
+  for (const SoundProgram& p : plan.open) {
+    // A slot whose source is gone and whose sound has all been written: a new key would move what is left of it.
+    int slot = -1;
+    for (int cand = kGroupSlot0; cand < kGroupSlot0 + kMaxGroupSources && slot < 0; ++cand)
+      if (mixer.slot_empty(cand) &&
+          std::none_of(group_srcs.begin(), group_srcs.end(), [&](const auto& s) { return s->slot == cand; }))
+        slot = cand;
+    if (slot < 0) return true;
+    mixer.set_stem_key(slot, kGroupKey0 + int(p.group));
+    auto src = std::make_shared<Source>();
+    src->kind = AudioSource::App;
+    src->slot = slot;
+    src->pid = p.pid;
+    src->created = find_process(procs, p.pid)->created;
+    src->quiet = true;
+    group_srcs.push_back(src);
+    start_late(src);
+  }
+  return false;
 }
 
 void AudioCapture::Impl::poll() {
   const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-  while (WaitForSingleObject(stop_event, kLatePollMs) == WAIT_TIMEOUT) {  // stop() wakes it at once
-    refresh_apps(true);
-    std::lock_guard lock(app_mu);
-    const ULONGLONG now = GetTickCount64();
-    for (auto& src : late)
-      if (src->state == Source::State::Opening && now > src->deadline &&
-          src->leave_opening(Source::State::Abandoned))  // given up on: never pumps
-        warnings |= audio_open_warning(AudioSource::App, HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+  {
+    std::optional<SessionWatch> watch;  // gone before COM is
+    GameRules rules;                    // read here, so that opening never waits for the disk
+    if (groups) {
+      watch.emplace(wake);
+      rules = build_game_rules(group_settings);
+    }
+    const HANDLE waits[] = {stop_event, wake};  // stop() wakes it at once
+    DWORD wait = groups ? 0 : kLatePollMs;      // the groups have not been looked for yet
+    for (;;) {
+      const DWORD r = WaitForMultipleObjects(2, waits, FALSE, wait);
+      if (r != WAIT_TIMEOUT && r != WAIT_OBJECT_0 + 1) break;
+      wait = kLatePollMs;
+      if (app_polling) refresh_apps(true);
+      // After a new session once more soon: it can be reported before it is listed.
+      if (watch && (refresh_groups(*watch, rules) || r == WAIT_OBJECT_0 + 1)) wait = kSoonMs;
+      std::lock_guard lock(app_mu);
+      const ULONGLONG now = GetTickCount64();
+      for (auto& src : late)
+        if (src->state == Source::State::Opening && now > src->deadline &&
+            src->leave_opening(Source::State::Abandoned) && !src->quiet)  // given up on: never pumps
+          warnings |= audio_open_warning(AudioSource::App, HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+    }
   }
   if (SUCCEEDED(co)) CoUninitialize();
   SetEvent(poll_exited);
@@ -445,14 +658,23 @@ void AudioCapture::Impl::run(Source& src) {
     src.hr = hr;
     const bool kept = src.leave_opening(Impl::Source::State::Ready);  // false: given up on, so never pump
     SetEvent(src.settled);
-    // wait_open() does not see a late source. One of set_program is never a warning: the slot is silent until the
-    // next switch.
-    if (FAILED(hr) && kept && src.late && !src.swap && !src.retired && process_alive(src.pid)) warnings |= audio_open_warning(src.kind, hr);
+    // wait_open() does not see a late source. A quiet one is never a warning: a slot of set_program is silent until the
+    // next switch, and a program of a sound group is still in the mix.
+    if (FAILED(hr) && kept && src.late && !src.retired && process_alive(src.pid)) {
+      if (!src.quiet) warnings |= audio_open_warning(src.kind, hr);
+      if (src.quiet && src.kind == AudioSource::App && !group_logged.exchange(true)) {
+        wchar_t msg[96];
+        swprintf_s(msg, L"sound: a program could not be put on its own track, hr=0x%08lX",
+                   static_cast<unsigned long>(hr));
+        log_failure(msg);
+      }
+    }
     if (SUCCEEDED(hr) && kept) {
       if (src.fell_back) warnings |= MicFallback;  // only once the default actually runs
       SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
       // e.g. the device was unplugged; a program that quit is no failure, nor a game whose sound set_program took
-      if (FAILED(pump(src, packet, capture.Get(), std::move(clean))) && !src.swap && !(src.kind == AudioSource::App && !process_alive(src.pid)))
+      if (FAILED(pump(src, packet, capture.Get(), std::move(clean))) && !src.quiet &&
+          !(src.kind == AudioSource::App && !process_alive(src.pid)))
         warnings |= AudioFailed;
     }
     if (client) client->Stop();
@@ -498,6 +720,12 @@ void AudioCapture::open(const Settings& settings, const CaptureTarget& target, i
     if (s.app_wanted) s.refresh_apps(false);
   }
 
+  if (uses_sound_groups(settings)) {
+    s.groups = true;
+    s.group_settings = settings;
+    for (int i = 0; i < kMaxGroupSources; ++i) s.mixer.set_in_mix(kGroupSlot0 + i, false);
+  }
+
   // All sources open in parallel. Each thread shares ownership of everything it touches, so one stuck in the audio
   // stack can be left behind (detached) without blocking stop() or touching freed memory.
   s.open_deadline = GetTickCount64() + kOpenDeadlineMs;
@@ -507,7 +735,7 @@ void AudioCapture::open(const Settings& settings, const CaptureTarget& target, i
   // that can only be the recorded window's process are settled at the start: nothing to wait for.
   for (const std::wstring& e : s.app_entries)
     if (e != kRecordedWindowApp) s.app_polling = true;
-  if (s.app_polling) s.poll_thread = std::thread([self = impl_] { self->poll(); });
+  if (s.app_polling || s.groups) s.poll_thread = std::thread([self = impl_] { self->poll(); });
 }
 
 HRESULT AudioCapture::wait_open() {
@@ -592,11 +820,16 @@ void AudioCapture::set_program(uint32_t include_pid) {
   src->slot = kSystemSlot;
   src->include_pid = include_pid;
   src->late = true;
-  src->swap = true;
+  src->quiet = true;
   s.program = src;
   s.program_pid = include_pid;
   s.programs.push_back(src);
   src->thread = std::thread([self = impl_, src] { self->run(*src); });
+}
+
+void AudioCapture::set_game(uint32_t pid) {
+  impl_->game_pid = pid;
+  SetEvent(impl_->wake);
 }
 
 uint32_t AudioCapture::warnings() const {

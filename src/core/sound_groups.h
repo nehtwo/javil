@@ -34,8 +34,8 @@ struct GroupPlan {
 //  - An Other program above one of another group (Explorer or Steam above a game) is left out; it stays in the mix.
 //  - Any other program below a recorded one is recorded by that one, in its group.
 // Then the first kMaxGroupSources by group, creation time and pid are wanted: `retire` is what is live and not wanted,
-// `open` what is wanted and not live, `keep` what is both. `tried` are the instances whose source ended or failed: never opened again, and
-// they cover no child. A parent counts when it runs and is not known to be newer than its child. An empty `procs` (a
+// `open` what is wanted and not live, `keep` what is both. `tried` are the instances whose source ended or failed:
+// never opened again, and they cover no child. A parent counts when it runs and is not known to be newer than its child. An empty `procs` (a
 // failed snapshot) changes nothing.
 GroupPlan plan_group_sources(const std::vector<SoundProgram>& programs, uint32_t game_pid,
                              const std::vector<ProcessEntry>& procs, const std::vector<LiveSource>& live,

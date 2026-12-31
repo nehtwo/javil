@@ -45,6 +45,12 @@ class AudioCapture {
   // that moment, with silence in between. Never sets a warning, never waits on the audio stack, does nothing for the
   // pid already recorded, without SYSTEM SOUND, or from stop() on. Any thread.
   void set_program(uint32_t include_pid);
+  // The sound groups (SEPARATE TRACKS with SYSTEM SOUND, core/sound_groups.h): beside the system sound, every program
+  // with a sound session on any playback device is captured alone, into its group's track and not the mix. Programs are
+  // looked for when Windows reports a new session and every 2 s. One that cannot be captured is no warning: the mix has
+  // its sound. `pid` is the game a replay was told of (it and its children go in Game), 0: none. Before open() or
+  // later, any thread; never waits on the audio stack.
+  void set_game(uint32_t pid);
   uint32_t warnings() const;  // Warning bits: MicBlocked, MicFallback, AudioFailed, and AppNotRunning when no chosen program ran during the recording
   AudioMixer& mixer();
 
