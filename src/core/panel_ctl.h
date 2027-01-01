@@ -62,6 +62,7 @@ enum Ctl : int {
 
   kCtlClipGroup,  // the games (sub = visible row)
   kCtlClipGrid,   // sub = visible cell
+  kCtlCellDelete,  // DELETE on a clip there (sub = visible cell); takes clicks only
   kCtlOpenFolder,
   kCtlPlay,  // from here on: a clip is open
   kCtlSeek,
@@ -108,6 +109,8 @@ std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode 
 int theme_slot(int place, int chosen);
 // The target under a design point, or {}.
 CtlRef hit_control(const std::vector<CtlRect>& rects, int x, int y);
+// The grid's cell a target is on, or -1.
+int cell_of(CtlRef t);
 // What Esc closes, with no list open.
 enum class EscStep { Themes, Clip, Window };
 EscStep esc_step(bool themes_open, bool clip_open);

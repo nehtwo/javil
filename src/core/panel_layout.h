@@ -42,6 +42,7 @@ struct GameRowRects {  // the row, its game's name, where it was found, and X
 struct ClipRects {  // a clip: where a click counts, its picture and the lines under it (line2 only in the grid)
   RectI all, picture, line1, line2;
 };
+RectI cell_delete(const ClipRects& c);  // DELETE, over a clip's picture in the grid
 
 // The rects of the pages that are not shown are empty.
 struct Layout {

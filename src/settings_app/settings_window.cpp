@@ -1251,14 +1251,14 @@ void on_lbuttondown(App& a, int x, int y) {
   a.v.focus_visible = t.ctl == kCtlReplayList || t.ctl == kCtlReplayRemove;
   redraw(a);
   if (t.ctl != kCtlTheme) show_themes(a, false);
-  if (t.ctl != kCtlClipDelete) a.clips.forget_question();
+  if (t.ctl != kCtlClipDelete && t.ctl != kCtlCellDelete) a.clips.forget_question();
   if (t.ctl < 0) return;
   if (t.ctl != kCtlClose) {
     if (t.ctl == kCtlReplayRemove) {  // X is no focus stop: the list takes focus, on that row
       a.v.replay_sel = a.v.replay_top + t.sub;
       set_focus(a, kCtlReplayList);
     } else {
-      set_focus(a, t.ctl);
+      set_focus(a, t.ctl == kCtlCellDelete ? int(kCtlClipGrid) : t.ctl);
     }
     redraw(a);
   }

@@ -30,7 +30,9 @@ TEST(panel_layout_fixed_places) {
     CHECK(l.close == (RectI{760, 15, 789, 44}));  // as far from the frame above and beside it as from the rule below
     CHECK(l.wordmark == (RectI{22, 17, 100, 48}));
     CHECK(l.close.w() == kCross && l.close.h() == kCross && l.close.b < 48);
-    CHECK(l.pages[0].r == l.pages[1].l && l.pages[1].r == l.pages[2].l && l.pages[2].r == 540 && l.tagline.r + 3 < l.pages[0].l);
+    CHECK(l.pages[0].r == l.pages[1].l && l.pages[1].r == l.pages[2].l && l.wordmark.r + 3 < l.pages[0].l);
+    CHECK(l.pages[0].l == 113 && l.pages[2].r == 325 && l.pages[0].b < 48);
+    CHECK(l.tagline.l == 429 && l.tagline.r == 639 && l.tagline.r + 3 < l.theme_arrow.l);
     // The chosen theme's arch and the arrow before it keep their place; the others open to their left.
     CHECK(l.theme_shown == (RectI{730, 15, 747, 39}));
     CHECK(l.theme_shown.r + 3 < l.close.l);  // its ring stays clear of the cross
@@ -74,6 +76,9 @@ TEST(panel_layout_clip_grid) {
     CHECK(inside(c.all, l.screen) && inside(c.picture, c.all) && inside(c.line1, c.all) && inside(c.line2, c.all));
     CHECK(c.line1.b == c.line2.t && c.picture.b < c.line1.t);
     CHECK(c.line1.w() >= p::text_w(19));  // TODAY 21:14 1:02:05
+    const RectI del = p::cell_delete(c);
+    CHECK(del == (RectI{c.picture.r - 58, c.picture.t + 3, c.picture.r - 3, c.picture.t + 19}));
+    CHECK(del.l - 3 > c.picture.l + 5 + p::text_w(8));  // clear of 1:02:05, where it plays
     for (int j = 0; j < i; ++j) CHECK(!overlap(c.all, l.cell[size_t(j)].all));
   }
   for (int i = 0; i < p::kGroupRows; ++i) {
@@ -112,8 +117,9 @@ TEST(panel_layout_controls_inside_and_apart) {
     for (size_t i = 0; i < rects.size(); ++i) {
       CHECK(inside(rects[i].rect, kFrame));
       for (size_t j = i + 1; j < rects.size(); ++j) {
-        const bool list = rects[i].ref.ctl == p::kCtlReplayRemove && rects[j].ref.ctl == p::kCtlReplayList;
-        if (!list) CHECK(!overlap(rects[i].rect, rects[j].rect));  // a row lies under its own X
+        const bool list = (rects[i].ref.ctl == p::kCtlReplayRemove && rects[j].ref.ctl == p::kCtlReplayList) ||
+                          (rects[i].ref.ctl == p::kCtlCellDelete && rects[j].ref.ctl == p::kCtlClipGrid);
+        if (!list) CHECK(!overlap(rects[i].rect, rects[j].rect));  // a row or a clip lies under its own X or DELETE
       }
     }
   }

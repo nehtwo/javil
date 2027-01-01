@@ -87,7 +87,10 @@ std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode 
   for (int i = 0; i < std::min(clips.recent, kRecentClips); ++i) one(kCtlRecent, l.recent[size_t(i)].all, i);
   one(kCtlAllClips, l.all_clips);
   for (int i = 0; i < std::min(clips.groups, kGroupRows); ++i) one(kCtlClipGroup, l.group[size_t(i)], i);
-  for (int i = 0; i < std::min(clips.cells, kGridCells); ++i) one(kCtlClipGrid, l.cell[size_t(i)].all, i);
+  for (int i = 0; i < std::min(clips.cells, kGridCells); ++i) {
+    one(kCtlCellDelete, l.cell[size_t(i)].all.w() > 0 ? cell_delete(l.cell[size_t(i)]) : RectI{}, i);
+    one(kCtlClipGrid, l.cell[size_t(i)].all, i);
+  }
   one(kCtlOpenFolder, l.open_folder);
   one(kCtlPlay, l.play);
   one(kCtlSeek, l.seek);
@@ -104,6 +107,8 @@ CtlRef hit_control(const std::vector<CtlRect>& rects, int x, int y) {
   return {};
 }
 
+int cell_of(CtlRef t) { return t.ctl == kCtlClipGrid || t.ctl == kCtlCellDelete ? t.sub : -1; }
+
 EscStep esc_step(bool themes_open, bool clip_open) {
   return themes_open ? EscStep::Themes : clip_open ? EscStep::Clip : EscStep::Window;
 }
@@ -113,7 +118,7 @@ std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, c
   std::vector<int> v;
   for (int c = 0; c < kCtlClose; ++c) {
     if (const auto on = page_of(c); on && *on != page) continue;
-    if (c == kCtlReplayRemove || (c == kCtlReplayList && !(games && replay_has_rows))) continue;
+    if (c == kCtlReplayRemove || c == kCtlCellDelete || (c == kCtlReplayList && !(games && replay_has_rows))) continue;
     if ((grid || clips.recent == 0) && c == kCtlRecent) continue;
     if (grid && (c == kCtlAllClips || c >= kCtlPlay)) continue;
     if (!grid && c >= kCtlClipGroup && c <= kCtlOpenFolder) continue;

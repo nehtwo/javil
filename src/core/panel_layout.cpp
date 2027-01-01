@@ -181,13 +181,15 @@ Popup place(RectI button, int left, int w, int fixed, int rows) {
 
 int text_w(size_t chars) { return int(chars) * 7; }
 
+RectI cell_delete(const ClipRects& c) { return button(c.picture.r - 58, c.picture.t + 3, c.picture.r - 3); }
+
 Layout layout(Page page, const std::vector<int>& fps_values, const std::array<size_t, kHotkeyActionCount>& key_chars,
               bool clip_open) {
   Layout l{};
   l.header = {11, 11, 793, kHeaderBottom};
   l.wordmark = {22, 17, 100, 48};
-  l.tagline = line(113, 17, 323);  // 30 characters, and a second line under it
-  l.pages = {button(328, 22, 389), button(389, 22, 491), button(491, 22, 540)};
+  l.tagline = line(429, 17, 639);  // 30 characters, and a second line under it
+  l.pages = {button(113, 22, 174), button(174, 22, 276), button(276, 22, 325)};
   for (int i = 0; i < kThemeCount - 1; ++i) l.theme[size_t(i)] = {582 + 22 * i, 15, 582 + 22 * i + kArchW, 15 + kArchH};
   l.theme_shown = {730, 15, 730 + kArchW, 15 + kArchH};
   l.theme_arrow = {717, 20, 723, 34};

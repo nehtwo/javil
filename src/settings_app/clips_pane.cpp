@@ -253,7 +253,7 @@ void ClipsPane::on_timer(UINT_PTR id) {
   } else if (id == kGoneTimer) {
     close_clip();
     look();
-  } else if (id == kHoverTimer && under_.ctl == kCtlClipGrid && v_.page == Page::Clips && !v_.shown.open) {
+  } else if (id == kHoverTimer && cell_of(under_) >= 0 && v_.page == Page::Clips && !v_.shown.open) {
     const ClipFile* f = grid_clip(v_, under_.sub);
     if (!f || under_.sub >= v_.shown.cells) return;
     previewed_ = f->path;
@@ -273,13 +273,16 @@ void ClipsPane::stop_preview() {
 }
 
 void ClipsPane::await_preview() {
-  if (under_.ctl == kCtlClipGrid) SetTimer(hwnd_, kHoverTimer, kHoverMs, nullptr);
+  if (cell_of(under_) >= 0) SetTimer(hwnd_, kHoverTimer, kHoverMs, nullptr);
 }
 
 void ClipsPane::hover(CtlRef t) {
-  if (v_.clips.sure && !asked_by_key_ && t.ctl != kCtlClipDelete) forget_question();
+  const int cell = cell_of(t);
+  const bool on_asked = t.ctl == kCtlClipDelete || (cell >= 0 && cell == v_.clips.at.sel - v_.clips.at.grid_top * kGridCols);
+  if (v_.clips.sure && !asked_by_key_ && !on_asked) forget_question();
+  const bool same = cell >= 0 && cell == cell_of(under_);  // onto or off its DELETE: the clip goes on playing
   under_ = t;
-  if (!hwnd_) return;
+  if (!hwnd_ || same) return;
   stop_preview();
   await_preview();
 }
@@ -437,6 +440,18 @@ void ClipsPane::press(CtlRef t, int x) {
       if (mouse) c.at.sel = c.at.grid_top * kGridCols + t.sub;
       if (const ClipFile* f = grid_clip(v_, c.at.sel - c.at.grid_top * kGridCols)) open(*f, Page::Clips);
       return;
+    }
+    case kCtlCellDelete: {
+      const int i = c.at.grid_top * kGridCols + t.sub;
+      const ClipFile* f = grid_clip(v_, t.sub);
+      if (!f) return;
+      if (c.sure && !asked_by_key_ && i == c.at.sel) {
+        if (answered()) remove(*f);
+        return;
+      }
+      forget_question();
+      c.at.sel = i;
+      return ask(false);
     }
     case kCtlOpenFolder:
       SHCreateDirectoryExW(nullptr, dir_.c_str(), nullptr);

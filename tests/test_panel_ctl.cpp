@@ -36,7 +36,7 @@ TEST(panel_stops_and_targets_match) {
     for (int s : stops) CHECK(count(rects, s) > 0);
     for (const p::CtlRect& c : rects) {
       seen.insert(c.ref.ctl);
-      const bool click_only = c.ref.ctl == p::kCtlReplayRemove || c.ref.ctl == p::kCtlClose;
+      const bool click_only = c.ref.ctl == p::kCtlReplayRemove || c.ref.ctl == p::kCtlCellDelete || c.ref.ctl == p::kCtlClose;
       CHECK_EQ(has(stops, c.ref.ctl), !click_only);
       const auto on = p::page_of(c.ref.ctl);
       CHECK(!on || *on == sc.page);
@@ -60,6 +60,12 @@ TEST(panel_clip_stops) {
   CHECK(has(p::focus_stops(p::Page::Capture, false, ReplayMode::Games, {}), p::kCtlAllClips));
   const Screen two{p::Page::Clips, {false, 0, 2, 3, 0}};
   CHECK_EQ(count(p::control_rects(lay(two), 0, ReplayMode::Games, -1, two.clips), p::kCtlClipGrid), 3);
+  const auto grid = p::control_rects(lay(two), 0, ReplayMode::Games, -1, two.clips);
+  CHECK_EQ(count(grid, p::kCtlCellDelete), 3);
+  const RectI del = p::cell_delete(lay(two).cell[2]);
+  CHECK(p::hit_control(grid, del.l + 1, del.t + 1) == (p::CtlRef{p::kCtlCellDelete, 2}));
+  CHECK(p::hit_control(grid, del.l - 1, del.t + 1) == (p::CtlRef{p::kCtlClipGrid, 2}));
+  CHECK(p::cell_of({p::kCtlCellDelete, 2}) == 2 && p::cell_of({p::kCtlClipGrid, 1}) == 1 && p::cell_of({p::kCtlRecent, 1}) == -1);
   CHECK_EQ(count(p::control_rects(lay(two), 0, ReplayMode::Games, -1, two.clips), p::kCtlClipGroup), 2);
 }
 

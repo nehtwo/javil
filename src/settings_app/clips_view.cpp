@@ -59,6 +59,7 @@ struct Cell {
   const ClipPictures::Entry* entry;  // null: being read
   bool selected, hover, focus;
   bool sure = false;
+  int del = 0;  // DELETE: 0 hidden, 1 shown, 2 under the mouse
   const ClipFrame* playing = nullptr;
   int64_t playing_ms = 0;
 };
@@ -90,6 +91,7 @@ void paint_cell(const PaintKit& k, const ClipRects& r, int slot, const Cell& c) 
   if (c.selected) k.g.frame(k.m.at({d.l - 3, d.t - 3, d.r + 3, d.b + 3}), k.pc.screen_ink, 2 * u);
   else if (c.hover) k.g.frame(k.m.at({d.l - 2, d.t - 2, d.r + 2, d.b + 2}), k.pc.screen_ink, u);
 
+  if (c.del) button(k.g, k.m.at(cell_delete(r)), c.sure ? L"SURE?" : L"DELETE", {c.del == 2, false, 0}, k.scr, k.sc);
   const Ink ink = c.selected ? Ink{k.pc.screen_ink, k.pc.screen} : k.scr;
   if (c.selected) k.g.fill(k.m.at({r.all.l, r.line1.t, r.all.r, r.all.b}), k.pc.screen_ink);
   const bool read = c.entry && c.entry->facts.ms > 0;
@@ -165,12 +167,13 @@ void paint_grid(const PaintKit& k) {
   const int first = c.at.grid_top * kGridCols;
   label(k.g, std::to_wstring(first + 1) + L"-" + std::to_wstring(first + v.shown.cells), k.m.at(l.grid_range), k.scr, k.sc,
         TextStyle::Right);
-  const State st = k.state(kCtlClipGrid);
+  const State st = k.state(kCtlClipGrid), over = k.state(kCtlCellDelete);
   for (int i = 0; i < v.shown.cells; ++i) {
     const bool selected = first + i == c.at.sel, plays = i == c.playing_cell && c.playing;
+    const bool on_delete = over.hover && over.hover_part == i, hover = on_delete || (st.hover && st.hover_part == i);
     paint_cell(k, l.cell[size_t(i)], kCellSlot + i,
-               {*grid_clip(v, i), c.cell[size_t(i)].get(), selected, st.hover && st.hover_part == i, selected && st.focus,
-                selected && c.sure, plays ? c.playing.get() : nullptr, c.playing_ms});
+               {*grid_clip(v, i), c.cell[size_t(i)].get(), selected, hover, selected && st.focus,
+                selected && c.sure, on_delete ? 2 : hover || (selected && (st.focus || c.sure)) ? 1 : 0, plays ? c.playing.get() : nullptr, c.playing_ms});
   }
 }
 
