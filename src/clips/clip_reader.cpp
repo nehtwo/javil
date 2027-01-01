@@ -191,13 +191,13 @@ HRESULT ClipSource::open(const std::wstring& path, IMFDXGIDeviceManager* manager
   return reader_->SetStreamSelection(DWORD(MF_SOURCE_READER_ALL_STREAMS), FALSE);
 }
 
-HRESULT ClipSource::select_video(Size fit) {
+HRESULT ClipSource::select_video(const GUID& format, const Size* fit) {
   const auto v = std::find_if(tracks_.begin(), tracks_.end(), [](const MfTrack& t) { return t.video; });
   if (v == tracks_.end()) return MF_E_INVALIDSTREAMNUMBER;
   const Size shape = shown_size(v->type.Get());
   if (shape.w <= 0) return MF_E_INVALIDMEDIATYPE;
   video_ = v->index;
-  out_ = fit_inside(shape, fit);
+  out_ = fit ? fit_inside(shape, *fit) : shape;
   UINT32 num = 0, den = 0;
   if (SUCCEEDED(MFGetAttributeRatio(v->type.Get(), MF_MT_FRAME_RATE, &num, &den)) && num && den)
     frame_length_ = std::clamp<int64_t>(kHns * den / num, kHns / 1000, kHns);
@@ -205,9 +205,11 @@ HRESULT ClipSource::select_video(Size fit) {
   HRESULT hr = MFCreateMediaType(&t);
   if (FAILED(hr)) return hr;
   t->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-  t->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
-  MFSetAttributeSize(t.Get(), MF_MT_FRAME_SIZE, UINT32(out_.w), UINT32(out_.h));
-  MFSetAttributeRatio(t.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+  t->SetGUID(MF_MT_SUBTYPE, format);
+  if (fit) {
+    MFSetAttributeSize(t.Get(), MF_MT_FRAME_SIZE, UINT32(out_.w), UINT32(out_.h));
+    MFSetAttributeRatio(t.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+  }
   if (FAILED(hr = reader_->SetCurrentMediaType(video_, nullptr, t.Get()))) return hr;
   keep_times(reader_.Get(), video_);
   return reader_->SetStreamSelection(video_, TRUE);
@@ -217,11 +219,30 @@ HRESULT ClipSource::open_video(const std::wstring& path, const ClipDevice& devic
   HRESULT hr = E_FAIL;
   if (device.manager) {
     hr = open(path, device.manager.Get());
-    if (SUCCEEDED(hr)) hr = select_video(fit);
+    if (SUCCEEDED(hr)) hr = select_video(MFVideoFormat_RGB32, &fit);
     if (SUCCEEDED(hr)) return hr;
   }
-  if (SUCCEEDED(hr = open(path, nullptr))) hr = select_video(fit);
+  if (SUCCEEDED(hr = open(path, nullptr))) hr = select_video(MFVideoFormat_RGB32, &fit);
   return hr;
+}
+
+HRESULT ClipSource::open_frames(const std::wstring& path, IMFDXGIDeviceManager* manager) {
+  const HRESULT hr = open(path, manager);
+  return FAILED(hr) ? hr : select_video(MFVideoFormat_NV12, nullptr);
+}
+
+HRESULT ClipSource::next_frame(ComPtr<IMFSample>& out, int64_t& at) {
+  for (;;) {
+    out.Reset();
+    DWORD stream = 0, flags = 0;
+    LONGLONG t = 0;
+    const HRESULT hr = reader_->ReadSample(video_, 0, &stream, &flags, &t, &out);
+    if (FAILED(hr)) return hr;
+    if (flags & MF_SOURCE_READERF_ERROR) return E_FAIL;
+    if (flags & MF_SOURCE_READERF_ENDOFSTREAM) return S_FALSE;
+    at = t;
+    if (out) return S_OK;
+  }
 }
 
 HRESULT ClipSource::open_sound(const std::wstring& path) {

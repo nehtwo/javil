@@ -32,6 +32,7 @@ set(JAVIL_CORE_SOURCES
   src/core/format.cpp
   src/core/clip_list.cpp
   src/core/clip_play.cpp
+  src/core/clip_edit.cpp
   src/core/pixelart.cpp
   src/core/tray_logic.cpp
   src/core/hotkey_registry.cpp
@@ -91,7 +92,7 @@ target_link_libraries(javil_replay_probe PRIVATE javil_core d3d11 mf mfplat mfre
 
 # Makes test clips (synthetic pictures and sounds) and checks the clip player on them; not shipped.
 add_executable(javil_clip_probe tools/clip_probe.cpp src/media/mf_start.cpp src/clips/clip_reader.cpp
-  src/clips/clip_pictures.cpp src/clips/clip_player.cpp)
+  src/clips/clip_pictures.cpp src/clips/clip_player.cpp src/clips/clip_export.cpp)
 target_link_libraries(javil_clip_probe PRIVATE javil_core d3d11 mfplat mfreadwrite mfuuid ole32 winmm)
 
 # NOISE SUPPRESSION over a .wav file, for comparing and timing it; not shipped.
@@ -169,6 +170,7 @@ add_executable(javil WIN32
   src/clips/clip_pictures.cpp
   src/clips/clip_player.cpp
   src/clips/clip_delete.cpp
+  src/clips/clip_export.cpp
   res/javil.manifest
   res/javil.rc)
 # runtimeobject, not windowsapp: windowsapp.lib would also re-route kernel32/user32 imports through api-set DLLs.
@@ -209,6 +211,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_format.cpp
   tests/test_clip_list.cpp
   tests/test_clip_play.cpp
+  tests/test_clip_edit.cpp
   tests/test_pixelart.cpp
   tests/test_tray_logic.cpp
   tests/test_hotkey_registry.cpp

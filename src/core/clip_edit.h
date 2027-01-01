@@ -1,0 +1,90 @@
+#pragma once
+// What can be done to a clip before it is saved as a new one: the rules, without any video in it.
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "core/resolution.h"
+
+namespace javil {
+
+// Discord's limit without Nitro, in bytes. The aim leaves room for what the encoder misses by.
+inline constexpr uint64_t kShareLimit = 20'000'000, kShareAim = 19'200'000;
+inline constexpr int64_t kMinTrimMs = 1000;
+inline constexpr int kMinCrop = 128;
+inline constexpr int kSoundBps = 192'000, kShareSoundBps = 128'000;  // of one sound track
+
+// The kept part, in ms. A clip shorter than the shortest one is kept whole.
+struct Trim {
+  int64_t from = 0, to = 0;
+  bool operator==(const Trim&) const = default;
+};
+Trim move_start(Trim t, int64_t ms, int64_t length);
+Trim move_end(Trim t, int64_t ms, int64_t length);
+
+enum class CropShape { Off, Wide, Tall, Square, Classic, Free };  // OFF, 16:9, 9:16, 1:1, 4:3, FREE
+// Crops have even places and sizes and stay inside the clip.
+RectI crop_start(CropShape s, Size clip);  // the largest in the middle; FREE: eight tenths of each side
+RectI crop_move(RectI r, int dx, int dy, Size clip);
+// A corner (0 top left, 1 top right, 2 bottom left, 3 bottom right) dragged to x, y; the one across from it stays.
+RectI crop_corner(RectI r, int corner, int x, int y, CropShape s, Size clip);
+
+enum class SaveSize { Original, Custom, Share };
+struct ClipShape {  // of the clip on disk
+  Size size;
+  int fps = 0;
+  int64_t ms = 0;
+  uint64_t bytes = 0;
+  int tracks = 0;  // sound
+};
+struct SaveTarget {
+  Size size;
+  int fps = 0;
+  int64_t video_bps = 0;
+  int sound_bps = kSoundBps;
+  uint64_t bytes = 0;    // expected
+  bool poor = false;     // fewer bits than a good picture needs
+  bool refused = false;  // too long for the size asked for
+};
+// `part`: the size of what the crop keeps. `ms`: of what the trim keeps. `tracks`: sound tracks in the new clip.
+SaveTarget save_target(SaveSize s, uint64_t custom_bytes, const ClipShape& clip, Size part, int64_t ms, int tracks);
+// What CUSTOM can be set to, from 5 MB or what the sound needs to ORIGINAL's size. Equal: nothing to choose.
+struct SizeRange {
+  uint64_t lo = 0, hi = 0;
+};
+SizeRange custom_range(const ClipShape& clip, Size part, int64_t ms, int tracks);
+// What to try next after UNDER 20 MB came out at `bytes`: fewer bits and a smaller picture. Nothing when it fits.
+std::optional<SaveTarget> save_again(SaveTarget t, uint64_t bytes);
+
+// The new clip's sound tracks. `on` is by the clip's tracks, the mix first; up to two tracks are switched by on[0] alone,
+// as in track_ticks(). `after`: the clip's tracks that follow the mix as tracks of their own.
+struct SoundPlan {
+  bool any = false;
+  std::vector<int> after;
+  int count() const { return any ? 1 + int(after.size()) : 0; }
+};
+SoundPlan sound_plan(size_t tracks, const std::vector<bool>& on, bool separate);
+
+// `<name> edit.mp4` beside the clip, then ` edit 2`, ` edit 3`... An edited clip's name is not lengthened again.
+std::wstring edit_name(const std::wstring& path, const std::function<bool(const std::wstring&)>& exists);
+// An unfinished one: `<name> edit.mp4.javil-part` or `<name> edit 2.mp4.javil-part`, in any case.
+inline constexpr wchar_t kEditPart[] = L".javil-part";
+bool is_edit_part_name(const std::wstring& name);
+
+// What a process that saves a clip is asked to do, as its command line (--export <clip> ...).
+struct ExportRequest {
+  std::wstring clip;
+  Trim trim;             // to 0: the end
+  RectI crop{};          // empty: all of it
+  std::vector<bool> on;  // empty: every sound track
+  SaveSize size = SaveSize::Original;
+  uint64_t custom_bytes = 0;
+  bool operator==(const ExportRequest&) const = default;
+};
+std::wstring export_arguments(const ExportRequest& r);
+std::optional<ExportRequest> parse_export(int argc, const wchar_t* const* argv);
+
+}  // namespace javil

@@ -11,6 +11,9 @@
 // check <clip.mp4> <the arguments it was made with> [--fit <w>x<h>]: its facts and pictures. --broken: expects errors.
 // play <clip.mp4> <the same arguments> [--only <part>]: plays it at volume 0 and checks the pictures against the sound.
 //   Parts: sync, seek, step, ticks, pause, files, lost, moved, again, rounds, loop, end; with --gap only: gaps.
+// export <clip.mp4> <the same arguments> --to <new.mp4> [--from <ms>] [--until <ms>] [--crop <l>,<t>,<r>,<b>]
+//      [--out-size <w>x<h>] [--out-fps <n>] [--bps <n>] [--ticks 1,0,1...] [--mix] [--cpu] [--strict] [--stop <permille>]:
+//   saves part of it as a new clip and reads that back: every picture, the beeps, the tones, its length and its names.
 #include <windows.h>
 
 #include <codecapi.h>
@@ -32,9 +35,12 @@
 #include <string>
 #include <vector>
 
+#include "clips/clip_export.h"
 #include "clips/clip_pictures.h"
 #include "clips/clip_player.h"
 #include "clips/clip_reader.h"
+#include "clips/clip_tracks.h"
+#include "core/clip_edit.h"
 #include "core/track_names.h"
 
 using Microsoft::WRL::ComPtr;
@@ -58,6 +64,7 @@ constexpr double kPi = 3.14159265358979323846;
 struct MakeArgs {
   std::wstring out;
   int seconds = 5, w = 1280, h = 720, fps = 60, tracks = 6, gop = 60, rate = 48000, channels = 2, quiet = 0, gap = 0;
+  int noise = 0;  // see noise()
 };
 
 const wchar_t* arg(int argc, wchar_t** argv, const wchar_t* name) {
@@ -142,6 +149,17 @@ HRESULT audio_type(const MakeArgs& a, const GUID& subtype, ComPtr<IMFMediaType>&
   return t->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
 }
 
+// The lower half full of blocks that all change `a.noise` times a second: as hard to compress as a picture gets.
+void noise(const MakeArgs& a, int64_t n, uint8_t* px) {
+  uint32_t v = uint32_t(n * a.noise / a.fps) * 2654435761u + 1;
+  for (int y = a.h / 2; y < a.h; y += 4)
+    for (int x = 0; x < a.w; x += 4) {
+      v ^= v << 13, v ^= v >> 17, v ^= v << 5;
+      for (int i = 0; i < 4 && y + i < a.h; ++i)
+        std::memset(px + size_t(y + i) * size_t(a.w) + size_t(x), 30 + int(v % 190), size_t(std::min(4, a.w - x)));
+    }
+}
+
 HRESULT make(const MakeArgs& a) {
   ComPtr<IMFAttributes> at;
   HR(MFCreateAttributes(&at, 2));
@@ -178,6 +196,7 @@ HRESULT make(const MakeArgs& a) {
   std::vector<int16_t> pcm;
   for (int64_t n = 0; n < frames; ++n) {
     draw(a, n, px.data());
+    if (a.noise) noise(a, n, px.data());
     const LONGLONG t0 = n * 10'000'000 / a.fps, t1 = (n + 1) * 10'000'000 / a.fps;
     if (const int64_t i = n % a.fps; i <= 10 || i > 10 + a.gap) HR(put(w.Get(), video, px.data(), px.size(), t0, t1 - t0));
     const int64_t i0 = n * a.rate / a.fps, i1 = (n + 1) * a.rate / a.fps;
@@ -620,10 +639,190 @@ int play(const MakeArgs& a, const wchar_t* only) {
   return bad ? 1 : 0;
 }
 
+// Reads every picture of `path`: its number, by where the squares are once cropped and scaled, and when it starts.
+struct Seen {
+  int number;
+  double ms, white;  // white: how bright a flash is, 0 to 255
+};
+HRESULT read_all(const std::wstring& path, const MakeArgs& a, javil::RectI part, Size size, std::vector<Seen>& out) {
+  javil::ClipSource s;
+  HR(s.open_video(path, {}, size));
+  const double cell = std::min(a.w, a.h) / (kBits + 2), sx = double(size.w) / part.w(), sy = double(size.h) / part.h();
+  javil::ClipFrame f;
+  for (;;) {
+    int64_t at = 0;
+    bool got = false;
+    const HRESULT hr = s.next_picture(0, f, at, got);
+    HR(hr);
+    if (hr == S_FALSE) return S_OK;
+    if (!got) continue;
+    if (f.w != size.w || f.h != size.h) return E_FAIL;
+    auto bright = [&](double x, double y) {
+      const int px = std::clamp(int((x - part.l) * sx), 0, f.w - 1), py = std::clamp(int((y - part.t) * sy), 0, f.h - 1);
+      return double(f.px[size_t(py) * size_t(f.w) + size_t(px)] >> 8 & 255);
+    };
+    int n = 0;
+    for (int b = 0; b < kBits; ++b)
+      if (bright(cell * (b + 1.5), cell * 1.5) > 125) n |= 1 << b;
+    out.push_back({n, double(at) / 10000, bright(part.l + part.w() * 0.5, part.t + part.h() * 0.9)});
+  }
+}
+
+int save(const MakeArgs& a, int argc, wchar_t** argv) {
+  int bad = 0;
+  auto expect = [&](bool ok, const char* what) {
+    if (!ok) std::printf("FAIL %s\n", what), ++bad;
+  };
+  const wchar_t* to = arg(argc, argv, L"--to");
+  if (!to) return 2;
+  javil::ClipEdit e;
+  e.from_ms = number(argc, argv, L"--from", 0);
+  e.to_ms = number(argc, argv, L"--until", 0);
+  javil::RectI part{0, 0, a.w, a.h};
+  if (const wchar_t* c = arg(argc, argv, L"--crop")) {
+    if (swscanf_s(c, L"%d,%d,%d,%d", &part.l, &part.t, &part.r, &part.b) != 4) return 2;
+    e.crop = part;
+  }
+  e.size = {part.w(), part.h()};
+  if (const wchar_t* z = arg(argc, argv, L"--out-size"); z && swscanf_s(z, L"%dx%d", &e.size.w, &e.size.h) != 2) return 2;
+  e.fps = number(argc, argv, L"--out-fps", 0);
+  e.video_bps = number(argc, argv, L"--bps", 16'000'000);
+  e.separate = !flag(argc, argv, L"--mix");
+  e.strict = flag(argc, argv, L"--strict");
+  e.on.assign(size_t(a.tracks), true);
+  if (const wchar_t* t = arg(argc, argv, L"--ticks"))
+    for (size_t i = 0; i < e.on.size() && i * 2 < std::wcslen(t); ++i) e.on[i] = t[i * 2] == L'1';
+  const int stop_at = number(argc, argv, L"--stop", -1);
+  std::atomic<bool> stop{stop_at == 0};
+  int last = 0;
+  bool rises = true;
+  auto times = [] {
+    FILETIME made, gone, kernel, user;
+    GetProcessTimes(GetCurrentProcess(), &made, &gone, &kernel, &user);
+    return double((uint64_t(kernel.dwHighDateTime) << 32 | kernel.dwLowDateTime) +
+                  (uint64_t(user.dwHighDateTime) << 32 | user.dwLowDateTime)) / 1e7;
+  };
+  const double cpu = times();
+  const ULONGLONG t0 = GetTickCount64();
+  const javil::ExportResult r = javil::export_clip(a.out, to, e, !flag(argc, argv, L"--cpu"), [&](int p) {
+    rises = rises && p >= last && p <= 1000;
+    last = p;
+    if (stop_at >= 0 && p >= stop_at) stop = true;
+  }, stop);
+  const double took = double(GetTickCount64() - t0) / 1000;
+  const int64_t whole = int64_t(a.seconds) * 1000, to_ms = e.to_ms ? std::min(e.to_ms, whole) : whole, ms = to_ms - e.from_ms;
+  std::printf("%s hr=%08lx %llu bytes in %.2f s, %.0f%% of one processor, %.2f Mbps\n", r.hardware ? "card" : "processor", r.hr,
+              static_cast<unsigned long long>(r.bytes), took, 100 * (times() - cpu) / std::max(took, 0.001),
+              double(r.bytes) * 8 / double(ms) / 1000);
+  if (FAILED(r.card)) std::printf("the card failed with %08lx\n", r.card);
+  expect(movable(a.out), "the original is free");
+  if (stop_at >= 0) {
+    expect(r.hr == E_ABORT && GetFileAttributesW(to) == INVALID_FILE_ATTRIBUTES, "stopped, and no file left");
+    std::printf(bad ? "%d failed\n" : "all good\n", bad);
+    return bad ? 1 : 0;
+  }
+  expect(SUCCEEDED(r.hr), "saved");
+  if (FAILED(r.hr)) return 1;
+  expect(rises && last >= 990, "progress");
+
+  javil::ClipFacts f;
+  expect(SUCCEEDED(javil::read_facts(to, f)), "facts");
+  const int fps = e.fps && e.fps < a.fps ? e.fps : a.fps;
+  const double frame = 1000.0 / a.fps;
+  expect(f.w == e.size.w && f.h == e.size.h && (f.fps == fps || a.gap), "size and frame rate");
+  // The new clip starts where the picture on screen at --from does.
+  auto made = [&](int n) { return n % a.fps <= 10 || n % a.fps > 10 + a.gap; };
+  int first = int((double(e.from_ms) + 0.1) / frame);
+  while (!made(first)) --first;
+  // In a gap it starts one picture before the time asked for, by the clip's own rate.
+  const double origin = std::max(first * frame, double(e.from_ms) - 1000.0 / (a.fps - a.gap));
+  expect(std::abs(double(f.ms) - double(to_ms) + origin) <= std::max(1000.0 / fps, 22.0) + 1, "length");
+
+  if (flag(argc, argv, L"--tail")) {
+    std::vector<Seen> made_up;
+    read_all(a.out, a, {0, 0, a.w, a.h}, {a.w, a.h}, made_up);
+    for (size_t i = 8; i < std::min<size_t>(made_up.size(), 22); ++i)
+      std::printf("  source %zu: number %d at %.2f\n", i, made_up[i].number, made_up[i].ms);
+  }
+  std::vector<Seen> seen;
+  expect(SUCCEEDED(read_all(to, a, part, e.size, seen)), "pictures");
+  std::vector<std::pair<int, double>> want;
+  for (int n = first, slot = -1; n * frame < double(to_ms) - 0.1; ++n) {
+    if (!made(n)) continue;
+    const int step = int((n - first) * double(fps) / a.fps + 0.001);
+    if (step == slot) continue;
+    slot = step;
+    want.push_back({n, std::max(0.0, n * frame - origin)});
+  }
+  int wrong = 0;
+  double late = 0, white = 255;
+  for (size_t i = 0; i < std::min(seen.size(), want.size()); ++i) {
+    wrong += seen[i].number != want[i].first;
+    late = std::max(late, std::abs(seen[i].ms - want[i].second));
+    if (want[i].first % a.fps == 0) white = std::min(white, seen[i].white);
+  }
+  std::printf("pictures %zu of %zu, %d wrong, first %d (want %d), %.1f ms off at most, white %.0f\n", seen.size(), want.size(),
+              wrong, seen.empty() ? -1 : seen[0].number, first, late, white);
+  for (size_t i = want.size() > 2 ? want.size() - 2 : 0; i < seen.size() && flag(argc, argv, L"--tail"); ++i)
+    std::printf("  %zu: number %d at %.2f\n", i, seen[i].number, seen[i].ms);
+  expect(seen.size() == want.size() && wrong == 0, "the right pictures");
+  expect(late < 1.5, "at the right times");
+  expect(white > 240, "white stays white");
+
+  const javil::SoundPlan plan = javil::sound_plan(size_t(a.tracks), e.on, e.separate);
+  expect(int(f.tracks.size()) == plan.count(), "sound tracks");
+  std::vector<std::wstring> names;
+  if (plan.count() > 1) {
+    const auto all = javil::read_track_names(a.out);
+    names.push_back(all[0]);
+    for (int k : plan.after) names.push_back(all[size_t(k)]);
+  }
+  expect(javil::read_track_names(to) == names, "names");
+  if (plan.any) {
+    javil::ClipSource s;
+    expect(SUCCEEDED(s.open_sound(to)), "sound");
+    javil::ClipTracks tracks(s);
+    tracks.start(0);
+    std::vector<std::vector<float>> heard(s.sounds());
+    std::vector<const float*> run;
+    for (int64_t left = ms * 48; left > 0; left -= 4800) {
+      tracks.take(4800, run);
+      for (size_t k = 0; k < run.size(); ++k)
+        for (size_t i = 0; i < 4800; ++i) heard[k].push_back(run[k][i * 2]);
+    }
+    double off = 0;
+    for (size_t k = 0; k < heard.size(); ++k) {
+      // The beeps: where their loudness is greatest.
+      for (int64_t second = e.from_ms / 1000 + 1; second * 1000 + 100 < to_ms; ++second) {
+        const int64_t at = std::llround((double(second) * 1000 - origin) * 48);
+        double best = 0;
+        int64_t where = -99999;
+        for (int64_t d = -960; d <= 960; d += 12)
+          if (at + d >= 0)
+            if (const double v = strength(heard[k], size_t(at + d), 960, 3000); v > best) best = v, where = d;
+        off = std::max(off, std::abs(double(where)) / 48);
+        expect(best > 0.03, "a beep");
+      }
+      // The tones between the beeps: only those of the ticked tracks.
+      const int64_t quiet = (1000 - int64_t(origin) % 1000) % 1000 + 100;
+      if (quiet + 400 < ms)
+        for (int t = a.tracks == 1 ? 0 : 1; t < a.tracks; ++t) {
+          const bool in = a.tracks <= 2 || (k == 0 ? e.on[size_t(t)] : plan.after[k - 1] == t);
+          const double v = strength(heard[k], size_t(quiet * 48), 400 * 48, 400 * (t + 1));
+          expect(in ? std::abs(v - 0.05) < 0.01 : v < 0.002, "the right tones");
+        }
+    }
+    std::printf("sound %zu tracks, beeps %.2f ms off at most\n", heard.size(), off);
+    expect(off <= 3, "beeps in their place");
+  }
+  std::printf(bad ? "%d failed\n" : "all good\n", bad);
+  return bad ? 1 : 0;
+}
+
 int run(int argc, wchar_t** argv) {
   if (argc < 3) return 2;
   if (std::wcscmp(argv[1], L"make") == 0 || std::wcscmp(argv[1], L"check") == 0 ||
-      std::wcscmp(argv[1], L"play") == 0) {
+      std::wcscmp(argv[1], L"play") == 0 || std::wcscmp(argv[1], L"export") == 0) {
     MakeArgs a;
     a.out = argv[2];
     a.seconds = number(argc, argv, L"--seconds", a.seconds);
@@ -634,9 +833,11 @@ int run(int argc, wchar_t** argv) {
     a.rate = number(argc, argv, L"--rate", a.rate);
     a.quiet = number(argc, argv, L"--quiet", 0);
     a.gap = number(argc, argv, L"--gap", 0);
+    a.noise = number(argc, argv, L"--noise", 0);
     if (flag(argc, argv, L"--mono")) a.channels = 1;
     if (a.seconds < 1 || a.fps < 1 || a.tracks < 0 || a.w < 64 || a.h < 64 || a.w % 2 || a.h % 2) return 2;
     if (argv[1][0] == L'm') return FAILED(make(a)) ? 1 : 0;
+    if (argv[1][0] == L'e') return save(a, argc, argv);
     if (argv[1][0] == L'p') return play(a, arg(argc, argv, L"--only"));
     Size fit{272, 156};
     if (const wchar_t* f = arg(argc, argv, L"--fit"); f && swscanf_s(f, L"%dx%d", &fit.w, &fit.h) != 2) return 2;
