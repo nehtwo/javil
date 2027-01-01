@@ -207,3 +207,20 @@ TEST(release_channel_folder_names_the_game_above_it) {
   const wchar_t* exe = L"C:\\Riot Games\\VALORANT\\live\\ShooterGame\\Binaries\\Win64\\VALORANT-Win64-Shipping.exe";
   CHECK(game_display_name(r, exe) == L"VALORANT");
 }
+
+TEST(playing_game_is_the_tracked_or_the_front_one) {
+  GameRules r;
+  r.folders = {{L"d:\\steam\\steamapps\\common\\", GameSource::Steam, false}};
+  const std::wstring lib = L"D:\\Steam\\steamapps\\common\\";
+  const std::vector<RunningApp> apps{{10, L"C:\\Windows\\explorer.exe"},
+                                     {20, lib + L"First Game\\first.exe"},
+                                     {30, lib + L"Second Game\\bin\\second.exe"}};
+  CHECK(playing_game(r, apps, 0) == L"First Game");    // the one nearest the front
+  CHECK(playing_game(r, apps, 30) == L"Second Game");  // the one instant replay follows
+  CHECK(playing_game(r, apps, 99) == L"First Game");   // that one is gone
+  CHECK(playing_game(r, apps, 10) == L"First Game");   // not a game
+  r.excluded = {lib + L"First Game\\first.exe"};
+  CHECK(playing_game(r, apps, 20) == L"Second Game");
+  CHECK(playing_game(r, {{10, L"C:\\Windows\\explorer.exe"}}, 0).empty());
+  CHECK(playing_game(r, {}, 0).empty());
+}

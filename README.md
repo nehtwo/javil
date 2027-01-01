@@ -328,10 +328,15 @@ GIFs there an hour later.
 Open Settings from the tray menu (or launch `javil.exe` a second time). Changes save instantly.
 
 There are two pages, **CAPTURE** (recording, audio, camera, general, sounds) and **REPLAY + KEYS** (instant replay, games,
-keybinds). Click a page's name at the top or press Ctrl+Tab to switch; javil opens the page you used last. The theme
-arches are at the top right of both pages, and the picture in the middle shows what is set now: frame rate, picture
-size, bitrate, which sources are on, the microphone level during a TEST, and how much replay is kept. Drag the top strip
-to move the window. On a screen too short for it, the mouse wheel scrolls everything below that strip.
+keybinds). Click a page's name at the top or press Ctrl+Tab to switch; javil opens the page you used last. The arch at
+the top right of both pages is the theme in use; click it to show the others and their names, and click one to pick it. The picture in
+the middle shows what is set now: frame rate, picture size, bitrate, which sources are on, the microphone level during a
+TEST, and how much replay is kept. Drag the top strip to move the window. On a screen too short for it, the mouse wheel
+scrolls everything below that strip.
+
+**NOW PLAYING**, on the picture, is the recognised game that is running, whether instant replay is on or not. With more
+than one, it is the game instant replay follows, else the one nearest the front. It is looked up every 3 seconds while
+Settings is open.
 
 The line beside the Javil name stays the same until you quit javil, and is a different one the next time javil starts:
 short words of the angel Gabriel, or verses about being watched over.
@@ -339,7 +344,7 @@ short words of the angel Gabriel, or verses about being watched over.
 A setting with an arrow on each side steps through its choices. Click its name instead to open the whole list, which
 scrolls with the mouse wheel or the Up and Down keys when it has more rows than fit. With the keyboard, Tab moves
 between controls. Left and Right change a slider, a row of choices or a setting with arrows; Enter or Space opens the
-list. Esc closes the list, then Settings.
+list or the themes. Esc closes those, then Settings.
 
 - **Resolution:** Original (default), 2160p, 1440p, 1080p, 720p, 480p. This caps the output height, keeps the aspect
   ratio and never upscales.
@@ -391,7 +396,7 @@ list. Esc closes the list, then Settings.
 - **Keybinds:** click a box, press the new combination. Esc cancels, Backspace clears. DRAW ON SCREEN (Alt+Shift+P
   by default) is the key for drawing while recording.
 - **Theme:** Monochrome (default), Blue Screen, Terminal, Radiation, Paper (light), Acid (bone and acid green) and Blood
-  (the same bone with red). Settings has a few more shades of each theme, for its picture, an Annunciation woodcut; the
+  (black and red, with white text). Settings has a few more shades of each theme, for its picture, an Annunciation woodcut; the
   recording bar and the editors use the theme's three colours.
 - **Save to:** the folder for clips.
 - **Start with Windows:** off by default.
@@ -513,8 +518,8 @@ camera **TEST** may say it is in use.
 The buffer lives in `%LOCALAPPDATA%\javil\replay\` and is deleted when replay stops. Settings shows the disk use (for
 example about 3.9 GB for 20 minutes at 25 Mbps with five sound tracks). Replay won't start without enough free disk space.
 
-Anti-cheat: javil only reads which program is in front and waits for it to close. It never injects into, hooks or
-reads the memory of a game. Capture uses the same Windows screen capture as normal recordings.
+Anti-cheat: javil only reads which program is in front (while Settings is open, also which programs have a window) and
+waits for it to close. It never injects into, hooks or reads the memory of a game. Capture uses the same Windows screen capture as normal recordings.
 
 Recordings and GIFs pause replay while they run (replay stops and lets go of the capture and the webcam), and replay
 resumes afterwards.
@@ -577,7 +582,7 @@ alongside `javil.exe` (see `docs/gpu-test-checklist.md`).
 | `javil.exe --record-gif <file.gif> --target rect:<l>,<t>,<r>,<b> --seconds <n> [--low]` | Records a GIF of that area without the editor and writes it at HIGH (or LOW). Prints `saved=<path> frames=<n> written=<n> out=<W>x<H> fps=<n> ...`, or `failed...` (exit code 3). |
 | `javil.exe --pick <mode> [--out <file>] [--capturable]` | Runs the picker only and prints what was picked. `--capturable` lets screenshots show the overlay. |
 | `javil.exe --render-test <file.png> --theme <key> --scale <f>` | Draws the widget sampler into a PNG. |
-| `javil.exe --render-settings <file.png> --theme <key> --scale <f> [--page <capture\|replay>]` | Draws a page of the Settings window into a PNG. |
+| `javil.exe --render-settings <file.png> --theme <key> --scale <f> [--page <capture\|replay>] [--sample] [--themes]` | Draws a page of the Settings window into a PNG; `--sample` fills in made-up games, `--themes` shows every theme's arch. |
 | `javil.exe --render-shot <file.png> --theme <key> --scale <f> [--tool <draw\|marker\|text\|shape\|eraser\|fonts>]` | Draws the screenshot editor over a made-up screen, with that tool's options open, into a PNG. With `eraser`, parts of the sample drawings are erased. |
 | `javil.exe --render-gif <file.png> --theme <key> --scale <f> [--tool <draw\|marker\|text\|shape\|eraser>]` | The same for the GIF editor, over a made-up recording. |
 | `javil.exe --render-intro <file.png> --theme <key> --scale <f> --ms <n> [--hover <0..1>] [--zoom-ms <n>] [--quote <i>] [--scene dust [--press <0..1>]]` | Draws one frame of the intro, `--ms` after it opened (2500 and later: unrolled), into a PNG. |

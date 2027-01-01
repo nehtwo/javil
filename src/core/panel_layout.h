@@ -18,8 +18,10 @@ inline constexpr int kFocusMargin = 2;    // the focus outline paints up to 2 px
 inline constexpr int kReplayRows = 5;     // game list rows shown; more scroll
 inline constexpr int kPopupRow = 16;
 
-// Characters that fit: device names, the program button, the save path, a game's name, a key.
-inline constexpr size_t kDeviceChars = 20, kPickerChars = 24, kPathChars = 24, kGameNameChars = 18, kKeyChars = 18;
+// Characters that fit: device names, the program button, the save path, a game's name, a key, the running
+// game's title.
+inline constexpr size_t kDeviceChars = 20, kPickerChars = 24, kPathChars = 24, kGameNameChars = 18, kKeyChars = 18,
+                        kPlayingChars = 41;
 
 int text_w(size_t chars);
 
@@ -38,13 +40,16 @@ struct Layout {
   RectI header;  // drags the window
   RectI wordmark, tagline, theme_name, close;
   std::array<RectI, 2> pages{};
-  std::array<RectI, kThemeCount> theme{};  // in theme_in_order order
+  std::array<RectI, size_t(kThemeCount - 1)> theme{};  // the themes not chosen, in theme_in_order order, while open
+  // The chosen theme's arch and an arrow: one button that opens and closes the picker and never moves. The name
+  // (theme_name) shows only while open, before the other arches.
+  RectI theme_shown, theme_arrow, theme_button;
   RectI screen, stage, saved;
-  RectI ro_fps, mic_level, meter, replay_disk, replay_bar, mic_message;
+  RectI playing_head, playing, no_game;  // the running game's title, at twice the usual size, or that there is none
+  RectI ro_fps, mic_level, meter, replay_kept, replay_bar, mic_message;
   std::array<RectI, 3> ro_row{};    // PICTURE, BITRATE, A MINUTE
   std::array<RectI, 5> ro_state{};  // MIC, APP SOUND, SYSTEM, WEBCAM, REPLAY
-  std::array<RectI, 3> strip_left{}, strip_right{};
-  RectI dots, dots_scale;
+  std::array<RectI, 5> ro_more{};   // ON DISK, MODE, SAVE; FILE, ENCODER
   std::vector<RectI> rules;  // 1 px lines
 
   // CAPTURE

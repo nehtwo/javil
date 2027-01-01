@@ -16,7 +16,7 @@ $palettes = @{
   radiation  = @('171200', 'E6B800', 'FFF0A6')
   paper      = @('F4F1E8', '666666', '000000')
   acid       = @('E3E5DE', '5A6310', '161616')
-  blood      = @('E3E5DE', 'B8141F', '161616')
+  blood      = @('000000', 'E4202B', 'FFFFFF')
 }
 # ground, ink, screen, screen ink, picture on the ground, picture on the screen
 $panels = @{
@@ -26,7 +26,7 @@ $panels = @{
   radiation  = @('171200', 'E6B800', 'E6B800', '171200', '7F6500', '665100')
   paper      = @('F4F1E8', '000000', '1B1A17', 'F4F1E8', '7A7974', 'A29F99')
   acid       = @('E3E5DE', '161616', 'C3D428', '171A08', '7D7E7A', '586114')
-  blood      = @('E3E5DE', '161616', 'B8141F', 'E3E5DE', '7D7E7A', 'D39695')
+  blood      = @('000000', 'FFFFFF', 'B8141F', 'FFFFFF', '5C0A10', '46080C')
 }
 $swatches = @('B8141F', 'C3D428', '161616', 'FFFFFF', '000000', 'C6CAD6', '0000AA', '22CC44', '001100', 'E6B800', '171200', 'F4F1E8', '1B1A17')
 $key = $Theme.ToLowerInvariant()

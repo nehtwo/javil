@@ -115,30 +115,23 @@ TEST(arch_glass_darkens_to_the_bottom_right) {
   CHECK(arch_glass_dark(4, 16) == arch_glass_dark(5, 17));  // 2 x 2 cells
 }
 
-TEST(trim_is_a_band_with_marks_all_round) {
-  for (const auto& [w, h] : {std::pair{766, 358}, {75, 48}}) {
-    int marks = 0, inside = 0;
+TEST(trim_is_a_thin_double_line_all_round) {
+  for (auto [w, h] : {std::pair{766, 406}, {101, 60}}) {
     for (int y = 0; y < h; ++y)
       for (int x = 0; x < w; ++x) {
         const Trim t = trim_at(x, y, w, h);
         CHECK(t == trim_at(w - 1 - x, y, w, h) && t == trim_at(x, h - 1 - y, w, h));
-        const int edge = std::min({x, y, w - 1 - x, h - 1 - y});
-        const bool corner = std::min(x, w - 1 - x) < kTrimCorner && std::min(y, h - 1 - y) < kTrimCorner;
-        CHECK((t == Trim::None) == (edge >= kTrim && !corner));
-        if (edge == 0 && !corner) CHECK(t == Trim::Band);
-        if (edge == kTrim - 1 && !corner) CHECK(t == Trim::Line);  // all along the inside
-        marks += t == Trim::Mark;
-        inside += t == Trim::None;
+        const int dx = std::min(x, w - 1 - x), dy = std::min(y, h - 1 - y), edge = std::min(dx, dy);
+        if (dx < kTrimCorner && dy < kTrimCorner) {
+          CHECK(t != Trim::None);
+          if (edge == 0 || std::max(dx, dy) == kTrimCorner - 1) CHECK(t == Trim::Line);  // a closed square
+        } else {
+          CHECK(t == (edge >= kTrim ? Trim::None : edge == 0 || edge == kTrim - 1 ? Trim::Line : Trim::Ground));
+        }
       }
-    CHECK(marks > 0 && inside > 0);
   }
-  // The Settings window's: whole lozenges all along, the middle one of the long sides 1 px wider.
-  auto row = [](int x) { return trim_at(x, 3, 766, 358) == Trim::Mark; };
-  int lozenges = 0;
-  for (int x = kTrimCorner; x < 766 - kTrimCorner; ++x) lozenges += row(x) && row(x + 1) && !row(x + 2) && !row(x - 1);
-  CHECK_EQ(lozenges, 2 * 93);  // each is pierced: two marks either side of its hole
-  CHECK(trim_at(-1, 5, 100, 100) == Trim::None);
-  CHECK(trim_at(5, 100, 100, 100) == Trim::None);
+  CHECK(trim_at(kTrimCorner / 2, kTrimCorner / 2, 766, 406) == Trim::Line);  // something in the square
+  CHECK(trim_at(-1, 0, 766, 406) == Trim::None);
 }
 
 TEST(maltese_cross_has_eight_points) {

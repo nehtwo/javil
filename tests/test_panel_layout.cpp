@@ -25,16 +25,20 @@ p::Layout lay(p::Page page) { return p::layout(page, kFps, kKeys); }
 TEST(panel_layout_fixed_places) {
   for (p::Page page : {p::Page::Capture, p::Page::ReplayKeys}) {
     const p::Layout l = lay(page);
-    CHECK(l.stage == (RectI{31, 84, 635, 398}));
-    CHECK(l.close == (RectI{753, 14, 782, 43}));
-    CHECK(l.screen == (RectI{22, 55, 782, 407}));
+    CHECK(l.stage == (RectI{31, 84, 635, 446}));
+    CHECK(l.close == (RectI{760, 15, 789, 44}));  // as far from the frame above and beside it as from the rule below
+    CHECK(l.screen == (RectI{22, 55, 782, 455}));
     CHECK(l.wordmark == (RectI{22, 17, 100, 48}));
-    CHECK_EQ(l.theme.size(), size_t(kThemeCount));
-    CHECK(l.theme[0] == (RectI{586, 15, 603, 39}));
-    CHECK(l.theme.back() == (RectI{730, 15, 747, 39}));
-    CHECK(l.theme.back().r + 3 < l.close.l);  // the chosen one's ring stays clear of the cross
     CHECK(l.close.w() == kCross && l.close.h() == kCross && l.close.b < 48);
     CHECK(l.pages[0].r == l.pages[1].l && l.pages[1].r == 491 && l.tagline.r + 3 < l.pages[0].l);
+    // The chosen theme's arch and the arrow before it keep their place; the others open to their left.
+    CHECK(l.theme_shown == (RectI{730, 15, 747, 39}));
+    CHECK(l.theme_shown.r + 3 < l.close.l);  // its ring stays clear of the cross
+    CHECK(inside(l.theme_shown, l.theme_button) && inside(l.theme_arrow, l.theme_button));
+    CHECK(l.theme_arrow.r + 3 < l.theme_shown.l);
+    CHECK_EQ(l.theme.size(), size_t(kThemeCount - 1));
+    for (size_t i = 1; i < l.theme.size(); ++i) CHECK(l.theme[i - 1].r + 3 < l.theme[i].l);
+    for (RectI r : l.theme) CHECK(!overlap(r, l.theme_button) && r.t == 15 && r.w() == kArchW && r.h() == kArchH);
     CHECK(l.theme_name.r + 3 < l.theme[0].l && l.theme_name.l > l.pages[1].r);
     CHECK(l.theme_name.w() >= p::text_w(11));  // BLUE SCREEN
   }
@@ -137,9 +141,10 @@ TEST(panel_layout_messages_fit_two_lines) {
 
 TEST(panel_layout_readouts_right_of_the_stage) {
   const p::Layout l = lay(p::Page::Capture);
-  std::vector<RectI> v{l.ro_fps, l.mic_level, l.meter, l.replay_disk, l.replay_bar, l.mic_message};
+  std::vector<RectI> v{l.ro_fps, l.mic_level, l.meter, l.replay_kept, l.replay_bar, l.mic_message};
   v.insert(v.end(), l.ro_row.begin(), l.ro_row.end());
   v.insert(v.end(), l.ro_state.begin(), l.ro_state.end());
+  v.insert(v.end(), l.ro_more.begin(), l.ro_more.end());
   for (size_t i = 0; i < v.size(); ++i) {
     CHECK(inside(v[i], l.screen));
     CHECK(v[i].l > l.stage.r);
@@ -147,7 +152,15 @@ TEST(panel_layout_readouts_right_of_the_stage) {
   }
   CHECK(inside(l.stage, l.screen));
   CHECK(l.saved.b < l.stage.t && l.saved.t >= l.screen.t);
-  CHECK(l.dots.l > l.strip_left[0].r && l.dots.r < l.strip_right[0].l);
+  CHECK(l.ro_more[0].t > l.replay_bar.b);
+}
+
+TEST(panel_layout_game_title_is_in_the_stage) {
+  const p::Layout l = lay(p::Page::Capture);
+  for (RectI r : {l.playing_head, l.playing, l.no_game}) CHECK(inside(r, l.stage));
+  CHECK(!overlap(l.playing_head, l.playing));
+  CHECK(l.playing.h() == 24 && l.playing.w() >= 2 * p::text_w(p::kPlayingChars));  // twice the usual size
+  CHECK(p::kPlayingChars >= 40);
 }
 
 TEST(panel_layout_game_rows) {

@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <string_view>
 #include <vector>
 
@@ -161,6 +162,15 @@ void add_riot(GameRules& r) {
   }
 }
 
+// The owners of the visible top-level windows, front to back, each once.
+BOOL CALLBACK add_window_pid(HWND w, LPARAM out) {
+  auto& pids = *reinterpret_cast<std::vector<DWORD>*>(out);
+  DWORD pid = 0;
+  if (IsWindowVisible(w)) GetWindowThreadProcessId(w, &pid);
+  if (pid != 0 && pid != GetCurrentProcessId() && std::find(pids.begin(), pids.end(), pid) == pids.end()) pids.push_back(pid);
+  return TRUE;
+}
+
 }  // namespace
 
 GameRules build_game_rules(const Settings& s) {
@@ -218,6 +228,15 @@ std::optional<FrontGame> poll_front(const GameRules& rules) {
   g.name = game_display_name(rules, path);
   g.path = std::move(path);
   return g;
+}
+
+std::wstring find_playing_game(const GameRules& rules, uint32_t tracked) {
+  std::vector<DWORD> pids;
+  EnumWindows(add_window_pid, reinterpret_cast<LPARAM>(&pids));
+  std::vector<RunningApp> apps;
+  for (DWORD pid : pids)
+    if (std::wstring path = exe_path_of(pid); !path.empty()) apps.push_back({pid, std::move(path)});
+  return playing_game(rules, apps, tracked);
 }
 
 }  // namespace javil

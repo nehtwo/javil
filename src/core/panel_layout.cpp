@@ -144,29 +144,30 @@ Layout layout(Page page, const std::vector<int>& fps_values, const std::array<si
   l.wordmark = {22, 17, 100, 48};
   l.tagline = line(113, 17, 323);  // 30 characters, and a second line under it
   l.pages = {button(328, 22, 389), button(389, 22, 491)};
-  l.theme_name = line(503, 20, 580);
-  for (int i = 0; i < kThemeCount; ++i) l.theme[size_t(i)] = {586 + 24 * i, 15, 586 + 24 * i + kArchW, 15 + kArchH};
-  l.close = {782 - kCross, 14, 782, 14 + kCross};
+  l.theme_name = line(499, 20, 576);
+  for (int i = 0; i < kThemeCount - 1; ++i) l.theme[size_t(i)] = {582 + 22 * i, 15, 582 + 22 * i + kArchW, 15 + kArchH};
+  l.theme_shown = {730, 15, 730 + kArchW, 15 + kArchH};
+  l.theme_arrow = {717, 20, 723, 34};
+  l.theme_button = {714, l.theme_shown.t, l.theme_shown.r, l.theme_shown.b};
+  l.close = {789 - kCross, 15, 789, 15 + kCross};
   for (const auto& [a, b] : {std::pair{22, 182}, {190, 464}, {472, 782}}) l.rules.push_back({a, 48, b, 49});
   for (const auto& [a, b] : {std::pair{22, 296}, {304, 594}, {602, 782}}) l.rules.push_back({a, 461, b, 462});
 
-  l.screen = {22, 55, 782, 407};
-  l.stage = {31, 84, 635, 398};
+  l.screen = {22, 55, 782, 455};
+  l.stage = {31, 84, 635, 446};
   l.saved = line(31, 61, 145);
+  l.playing_head = line(41, 397, 623);
+  l.playing = {41, 412, 623, 436};
+  l.no_game = line(41, 422, 623);
   l.ro_fps = {644, 83, 773, 107};
   for (int i = 0; i < 3; ++i) l.ro_row[size_t(i)] = line(644, 107 + i * kLine, 773);
   for (int i = 0; i < 5; ++i) l.ro_state[size_t(i)] = line(644, 161 + i * kLine, 773);
   l.mic_level = line(644, 243, 773);
   l.meter = {644, 260, 773, 272};
-  l.replay_disk = line(644, 277, 773);
+  l.replay_kept = line(644, 277, 773);
   l.replay_bar = {644, 294, 773, 307};
-  l.mic_message = {644, 312, 773, 340};
-  for (int i = 0; i < 3; ++i) {
-    l.strip_left[size_t(i)] = line(22, 413 + i * kLine, 134);
-    l.strip_right[size_t(i)] = line(658, 413 + i * kLine, 782);
-  }
-  l.dots = {153, 413, 637, 444};
-  l.dots_scale = line(153, 444, 637);
+  for (int i = 0; i < 5; ++i) l.ro_more[size_t(i)] = line(644, (i < 3 ? 312 : 319) + i * kLine, 773);
+  l.mic_message = {644, 410, 773, 438};
 
   if (page == Page::Capture) capture_page(l, fps_values);
   else replay_page(l, key_chars);

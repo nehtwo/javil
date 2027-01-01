@@ -92,7 +92,7 @@ TEST(art_cells_follow_tone_and_ground) {
   CHECK_EQ(inked(art_cells(tp, 0, 0, 16, 16, false)), 14 * 16);
 }
 TEST(art_cells_share_one_picture) {
-  std::vector<uint8_t> b = flat_map(60, 340, 0);
+  std::vector<uint8_t> b = flat_map(140, 690, 0);
   for (size_t i = 8; i < b.size(); ++i) b[i] = uint8_t(i * 37);
   const ToneMap t = *parse_tone_map(b.data(), b.size());
   const auto all = art_cells(t, 0, 0, 60, 80, true);
@@ -102,13 +102,13 @@ TEST(art_cells_share_one_picture) {
     for (int x = 0; x < 30; ++x) CHECK_EQ(int(part[size_t(y * 30 + x)]), int(all[size_t((y + 54) * 60 + x + 21)]));
 }
 TEST(art_cells_start_at_the_art_origin) {
-  // One solid pixel at the map pixel under the window's inner top-left: it fills cells (0..1, 0..1) and no others.
-  std::vector<uint8_t> b = flat_map(60, 340, 0);
-  const size_t i = size_t(kArtMapY) * 60 + size_t(kArtMapX);
+  // One solid pixel at the map pixel under the window's inner top-left: it fills the first cell and no other.
+  std::vector<uint8_t> b = flat_map(140, 690, 0);
+  const size_t i = size_t(kArtMapY) * 140 + size_t(kArtMapX);
   b[8 + i / 2] = i % 2 ? 0x0F : 0xF0;
   const auto cells = art_cells(*parse_tone_map(b.data(), b.size()), 0, 0, 4, 4, true);
-  CHECK_EQ(inked(cells), 4);
-  CHECK(cells[0] && cells[1] && cells[4] && cells[5]);
+  CHECK_EQ(inked(cells), 1);
+  CHECK(cells[0]);
 }
 TEST(art_cells_clamp_past_the_map) {
   const auto ink = flat_map(4, 4, 15);

@@ -13,7 +13,7 @@ namespace javil::panel {
 // stop each.
 enum Ctl : int {
   kCtlPage,   // CAPTURE / REPLAY + KEYS
-  kCtlTheme,  // the swatches (sub = place in theme_in_order)
+  kCtlTheme,  // the swatches (sub = place in theme_in_order, or kThemeToggle)
 
   kCtlRes,  // stepper
   kCtlFps,
@@ -61,6 +61,8 @@ enum Ctl : int {
 
 // CtlRef::sub on a stepper: its name opens the list, its arrows step.
 enum StepPart : int { kStepName = 0, kStepPrev = 1, kStepNext = 2 };
+// CtlRef::sub on the theme picker's button, which opens and closes it.
+inline constexpr int kThemeToggle = kThemeCount;
 
 // A control, and the part of it: a segment, a stepper's part or a list row.
 struct CtlRef {
@@ -77,8 +79,11 @@ struct CtlRect {
 std::optional<Page> page_of(int ctl);
 
 // Every click target of the layout's page; the first match wins. `replay_rows`: game rows visible (0..kReplayRows).
-// DESKTOP leaves the game list and its buttons without targets.
-std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode mode);
+// DESKTOP leaves the game list and its buttons without targets. `chosen_theme`: its place in
+// theme_in_order while the theme picker is open, or -1: closed, only its button is a target.
+std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode mode, int chosen_theme = -1);
+// Which of Layout::theme holds the theme at `place` while `chosen` (another one) has the button.
+int theme_slot(int place, int chosen);
 // The target under a design point, or {}.
 CtlRef hit_control(const std::vector<CtlRect>& rects, int x, int y);
 // The page's focus stops in Tab order. The game list is one only when it has rows.

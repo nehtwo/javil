@@ -309,21 +309,6 @@ std::wstring mic_level_text(bool mic_on, bool running, float level) {
   return std::to_wstring(std::lround(60.0f * std::clamp(level, 0.0f, 1.0f)) - 60) + L" DB";
 }
 
-int replay_dot_rows(int mbps) { return std::clamp(int(std::lround(mbps * 6 / 100.0)), 1, 6); }
-
-std::vector<uint8_t> replay_dots(int w, int h, int minutes, int rows) {
-  std::vector<uint8_t> cells(size_t(w * h), 0);
-  for (int c = 0; c < 60; ++c)
-    for (int r = 0; r < 6; ++r) {
-      const int x = 5 + c * 8, y = h - 3 - r * 5;
-      const int reach = c >= 60 - minutes && r < rows ? 2 : 0;
-      for (int dy = -reach; dy <= reach; ++dy)
-        for (int dx = -reach; dx <= reach; ++dx)
-          if (std::abs(dx) + std::abs(dy) < 4) cells[size_t((y + dy) * w + x + dx)] = 1;  // no corners
-    }
-  return cells;
-}
-
 std::wstring replay_key_short(const Hotkey& h) {
   if (h.empty()) return hotkey_to_string(h);
   std::wstring s;

@@ -22,11 +22,11 @@ std::optional<ToneMap> parse_tone_map(const void* data, size_t size);
 // beats the cell's Bayer threshold.
 std::vector<uint8_t> backdrop_cells(const ToneMap& t, int cols, int rows, float strength);
 
-// The Settings window's picture: one cell is one design px, 2 x 2 cells to a map pixel, and the window's inner top-left
-// cell shows map pixel (kArtMapX, kArtMapY). Returns cells x..x+cols, y..y+rows of that one big grid, so two regions
+// The Settings window's picture: one cell is one design px and one map pixel, and the window's inner top-left cell
+// shows map pixel (kArtMapX, kArtMapY). Returns cells x..x+cols, y..y+rows of that one big grid, so two regions
 // drawn apart still show one picture and one dither pattern. `light_ground`: the ink is darker than the ground and
 // follows the tone; otherwise it is lighter and fills where the tone does not, so faces stay light either way.
-inline constexpr int kArtMapX = 36, kArtMapY = 301;
+inline constexpr int kArtMapX = 72, kArtMapY = 602;
 std::vector<uint8_t> art_cells(const ToneMap& t, int x, int y, int cols, int rows, bool light_ground);
 
 }  // namespace javil

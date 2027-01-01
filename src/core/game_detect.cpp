@@ -213,6 +213,16 @@ std::wstring game_display_name(const GameRules& r, std::wstring_view exe_path) {
   return stem();
 }
 
+std::wstring playing_game(const GameRules& r, const std::vector<RunningApp>& apps, uint32_t tracked) {
+  const RunningApp* found = nullptr;
+  for (const RunningApp& a : apps) {
+    if ((found && a.pid != tracked) || !classify_game(r, a.path)) continue;
+    found = &a;
+    if (a.pid == tracked) break;
+  }
+  return found ? game_display_name(r, found->path) : std::wstring();
+}
+
 std::vector<std::wstring> parse_seen(std::wstring_view text) {
   std::vector<std::wstring> out, keys;
   size_t i = 0;

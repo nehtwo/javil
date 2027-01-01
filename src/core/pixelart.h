@@ -38,10 +38,10 @@ enum class Cross { None, Halo, Edge, Fill };
 // What the pixel is: the cross, its 1 px edge, or the 2 px of ground round it.
 Cross cross_at(int x, int y);
 
-// The trim round the Settings window's picture: a kTrim px band just inside a w x h outline, set with pierced lozenges
-// and closed by a 1 px line on the picture's side, with a kTrimCorner px square with a quatrefoil at each corner.
-inline constexpr int kTrim = 7, kTrimCorner = 11;
-enum class Trim { None, Band, Mark, Line };
+// The trim round the Settings window's picture, just inside a w x h outline: two 1 px lines, kTrim px together, and a small
+// square with a cross at each corner.
+inline constexpr int kTrim = 4, kTrimCorner = 7;
+enum class Trim { None, Ground, Line };
 Trim trim_at(int x, int y, int w, int h);
 
 // Opaque BGRA (premultiplication is the identity); transparent is 0.

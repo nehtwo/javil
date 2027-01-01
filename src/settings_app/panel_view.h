@@ -36,6 +36,8 @@ struct View {
   std::wstring key_message;  // the last rebind's outcome; cleared when focus moves
   uint32_t keys_in_use = 0;  // capture keys (bit = HotkeyAction) another app held when the tray registered them
   bool saved_visible = false;
+  bool themes_open = false;  // every theme's arch shows, not just the chosen one
+  std::wstring game;         // the running game's name; empty: none
   PopupKind popup = PopupKind::None;
   std::vector<std::wstring> popup_apps;    // the app picker's entries (see app_picker_entries), fixed while it is open
   bool popup_idle = true;                  // nothing but ticked programs and the window entry is playing sound

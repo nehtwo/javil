@@ -136,11 +136,6 @@ int replay_custom_start(int minutes);
 // The level beside the microphone meter: OFF with the microphone unticked, -- until TEST or LISTEN runs, then dBFS from
 // the meter's position (0..1 is -60..0).
 std::wstring mic_level_text(bool mic_on, bool running, float level);
-// How many of the replay strip's 6 rows a minute fills at this bitrate, 1..6.
-int replay_dot_rows(int mbps);
-// The strip's cells, w x h: a column a minute for an hour and six rows. The last `minutes` columns have 5 x 5 dots in
-// their lowest `rows`; every other place has a single cell. Needs w >= 480 and h >= 31.
-std::vector<uint8_t> replay_dots(int w, int h, int minutes, int rows);
 // A key with its modifiers as one letter each: "A+S+F10".
 std::wstring replay_key_short(const Hotkey& h);
 // A key's full name, or the short one when that is over max_chars (cut if even that is too long).

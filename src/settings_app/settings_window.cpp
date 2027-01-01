@@ -56,6 +56,8 @@ constexpr UINT_PTR kSavedTimer = 2;  // one-shot: hides SETTINGS SAVED after 1.5
 constexpr UINT_PTR kMeterTimer = 3;  // 33 ms while the microphone test or LISTEN runs
 constexpr UINT_PTR kCameraTimer = 4;  // 33 ms while TEST or the POSITION popup is open: takes the newest frame
 constexpr UINT_PTR kStepTimer = 5;   // one-shot: saves the replay length 500 ms after its last change
+constexpr UINT_PTR kGameTimer = 6;   // looks for a running game every kGameLookMs
+constexpr UINT kGameLookMs = 3000;
 constexpr int kScrollStep = 20;      // design px per wheel line
 // Posted by the listening hook: wParam the virtual key, lParam the MOD_* bits held with it.
 constexpr UINT kMsgListenKey = WM_APP + 20;
@@ -159,6 +161,28 @@ void commit(App& a) {
     SetTimer(a.hwnd, kSavedTimer, 1500, nullptr);
   }
   relayout(a.v);  // a key's box is as wide as its text
+  redraw(a);
+}
+
+// Opens the theme picker, or closes it to the chosen theme's arch.
+void show_themes(App& a, bool open) {
+  if (a.v.themes_open == open) return;
+  a.v.themes_open = open;
+  a.v.hover = {};  // what it pointed at may be gone; the next mouse move says
+  redraw(a);
+}
+
+// The running game's title: the one instant replay follows, else one that has a window open.
+void look_for_game(App& a) {
+  DWORD_PTR tracked = 0;
+  if (HWND tray = find_tray())
+    if (!SendMessageTimeoutW(tray, WM_JAVIL_QUERY_GAME, 0, 0, SMTO_ABORTIFHUNG, 200, &tracked)) tracked = 0;
+  GameRules rules = a.v.replay_rules;
+  rules.added = a.v.s.replay_games;
+  rules.excluded = a.v.s.replay_excluded;
+  std::wstring game = find_playing_game(rules, uint32_t(tracked));
+  if (game == a.v.game) return;
+  a.v.game = std::move(game);
   redraw(a);
 }
 
@@ -961,6 +985,7 @@ void meter_tick(App& a) {
 
 // Shows a page: what the other one had open or running stops, and focus goes to the page tabs.
 void show_page(App& a, Page page) {
+  show_themes(a, false);
   close_popup(a);
   stop_listening(a);
   stop_listen(a);
@@ -1008,6 +1033,11 @@ void activate(App& a, CtlRef t, int x) {
       s.fps = a.v.fps_values[size_t(t.sub)];
       break;
     case kCtlTheme:
+      if (t.sub == kThemeToggle) {
+        show_themes(a, !a.v.themes_open);
+        return;
+      }
+      if (x >= 0) show_themes(a, false);  // a click picks one; the arrow keys may go on
       if (s.theme == theme_in_order(t.sub)) return;
       s.theme = theme_in_order(t.sub);
       break;
@@ -1081,6 +1111,7 @@ void set_focus(App& a, int ctl) {
   if (ctl == a.v.focus) return;
   a.v.focus = ctl;
   a.v.key_message.clear();
+  if (ctl != kCtlTheme) show_themes(a, false);
 }
 
 void move_focus(App& a, bool back) {
@@ -1139,7 +1170,6 @@ void arrow(App& a, int delta, bool vertical) {
 bool takes_enter(int ctl) {
   switch (ctl) {
     case kCtlPage:
-    case kCtlTheme:
     case kCtlFps:
     case kCtlEncoder:
     case kCtlCameraAspect:
@@ -1179,11 +1209,14 @@ void on_keydown(App& a, UINT vk) {
     return;
   }
   switch (vk) {
-    case VK_ESCAPE: DestroyWindow(a.hwnd); break;
+    case VK_ESCAPE:
+      if (a.v.themes_open) show_themes(a, false);
+      else DestroyWindow(a.hwnd);
+      break;
     case VK_TAB: move_focus(a, GetKeyState(VK_SHIFT) < 0); break;
     case VK_SPACE:
     case VK_RETURN:
-      if (takes_enter(a.v.focus)) activate(a, {a.v.focus, 0}, -1);
+      if (takes_enter(a.v.focus)) activate(a, {a.v.focus, a.v.focus == kCtlTheme ? kThemeToggle : 0}, -1);
       break;
     case VK_DELETE:
       if (a.v.focus == kCtlReplayList) activate(a, {kCtlReplayList, 0}, -1);
@@ -1208,6 +1241,7 @@ void on_lbuttondown(App& a, int x, int y) {
   // The outline is for the keyboard; the game list keeps it, as it also shows which row Delete removes.
   a.v.focus_visible = t.ctl == kCtlReplayList || t.ctl == kCtlReplayRemove;
   redraw(a);
+  if (t.ctl != kCtlTheme) show_themes(a, false);
   if (t.ctl < 0) return;
   if (t.ctl != kCtlClose) {
     if (t.ctl == kCtlReplayRemove) {  // X is no focus stop: the list takes focus, on that row
@@ -1315,6 +1349,9 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (pt.y < metrics(a).header_bottom() && hit(a.v, metrics(a), pt.x, pt.y).ctl < 0) return HTCAPTION;
       return HTCLIENT;
     }
+    case WM_NCLBUTTONDOWN:  // the header, to drag the window
+      show_themes(a, false);
+      break;
     case WM_NCLBUTTONDBLCLK:
       if (wp == HTCAPTION) return 0;  // fixed size: no maximise
       break;
@@ -1386,6 +1423,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (LOWORD(wp) == WA_INACTIVE) {
         stop_listening(a);
         close_popup(a);
+        show_themes(a, false);
       } else {
         a.mics.reset();  // one may have been plugged in meanwhile
         a.cams.reset();
@@ -1404,6 +1442,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       } else if (wp == kStepTimer) {
         KillTimer(hwnd, kStepTimer);
         if (a.save_pending) commit(a);
+      } else if (wp == kGameTimer) {
+        if (!IsIconic(hwnd)) look_for_game(a);
       } else if (wp == kSavedTimer) {
         KillTimer(hwnd, kSavedTimer);
         a.v.saved_visible = false;
@@ -1454,6 +1494,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       KillTimer(hwnd, kMeterTimer);
       KillTimer(hwnd, kCameraTimer);
       KillTimer(hwnd, kSavedTimer);
+      KillTimer(hwnd, kGameTimer);
       PostQuitMessage(0);
       return 0;
   }
@@ -1513,6 +1554,8 @@ int run_window(App& a, int line) {
     return 1;
   }
   a.gfx.set_scale(a.scale);
+  look_for_game(a);
+  SetTimer(hwnd, kGameTimer, kGameLookMs, nullptr);
   ShowWindow(hwnd, SW_SHOW);
   SetForegroundWindow(hwnd);
 
@@ -1548,8 +1591,9 @@ int run_settings(bool intro, int line, IntroScene scene) {
 }
 
 bool render_settings_png(const std::wstring& path, ThemeId theme, float scale, bool replay_page, int focus, int popup,
-                         bool sample) {
+                         bool sample, bool themes) {
   View v;
+  v.themes_open = themes;
   v.s = default_settings();
   v.s.theme = theme;
   v.page = replay_page ? Page::ReplayKeys : Page::Capture;
@@ -1558,6 +1602,7 @@ bool render_settings_png(const std::wstring& path, ThemeId theme, float scale, b
   v.focus = focus;
   v.focus_visible = focus >= 0;
   if (sample) {
+    v.game = L"Example Game One";
     v.s.mic = v.s.noise_suppression = v.s.camera = v.s.replay = v.s.app_sound = true;
     v.replay_rows = {{L"C:\\one.exe", L"EXAMPLE GAME ONE", GameSource::Steam, false, true},
                      {L"C:\\three.exe", L"EXAMPLE GAME THREE AND MORE", GameSource::Added, true, false},

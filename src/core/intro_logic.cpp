@@ -54,6 +54,13 @@ float scroll_scale(float hover, int64_t pulse_ms, bool animate) {
   return s;
 }
 
+int intro_dot(int window_w) { return std::max(1, int(std::lround(float(window_w) / 452.0f))); }
+
+int intro_art_dot(int window_w, IntroScene scene) {
+  if (scene == IntroScene::Dust) return intro_dot(window_w);
+  return std::max(1, int(std::lround(float(window_w) / float(kArtW))));
+}
+
 Size intro_window_size(Size work, int dot) {
   dot = std::max(dot, 1);
   double h = 0.88 * work.h, w = h * kArtW / kArtH;

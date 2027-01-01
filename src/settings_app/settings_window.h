@@ -15,9 +15,10 @@ int run_settings(bool intro, int line, IntroScene scene);
 
 // --render-settings: a page of the window from default settings in `theme`, at `scale`, with fixed content (all four
 // frame rates, no live device query). `focus`: a control stop shown focused (-1: none). `popup`: a panel::PopupKind
-// shown open (0: none). `sample`: made-up games, a clashing key and a running microphone test. Caller owns COM (STA).
+// shown open (0: none). `sample`: made-up games, a clashing key and a running microphone test. `themes`: the theme picker
+// open. Caller owns COM (STA).
 bool render_settings_png(const std::wstring& path, ThemeId theme, float scale, bool replay_page, int focus, int popup,
-                         bool sample);
+                         bool sample, bool themes);
 
 // audio_apps.cpp: lower-case exe names of the processes with an active session on the default playback device,
 // unique, sorted, without javil.exe. Needs COM on the calling thread.

@@ -470,13 +470,6 @@ TEST(mic_level_text_only_while_listening) {
   CHECK(mic_level_text(true, true, 0.5f) == L"-30 DB");
   CHECK(mic_level_text(true, true, 7.0f) == L"0 DB");  // out of range is clamped
 }
-TEST(replay_dot_rows_follow_the_bitrate) {
-  CHECK_EQ(replay_dot_rows(5), 1);
-  CHECK_EQ(replay_dot_rows(15), 1);
-  CHECK_EQ(replay_dot_rows(50), 3);
-  CHECK_EQ(replay_dot_rows(100), 6);
-  CHECK_EQ(replay_dot_rows(1000), 6);
-}
 TEST(key_text_shortens_only_when_it_must) {
   const Hotkey f10{MOD_ALT | MOD_SHIFT, VK_F10}, all{MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_WIN, VK_SCROLL};
   CHECK(replay_key_short(f10) == L"A+S+F10");
@@ -486,17 +479,4 @@ TEST(key_text_shortens_only_when_it_must) {
   CHECK(key_text({MOD_CONTROL | MOD_ALT | MOD_SHIFT, VK_F12}, 18) == L"CTRL+ALT+SHIFT+F12");
   CHECK(key_text(all, 18) == L"C+A+S+W+SCROLLLOCK");
   CHECK(key_text(all, 12).size() <= 12);
-}
-
-TEST(replay_dots_stay_inside) {
-  constexpr int w = 484, h = 31;
-  auto lit = [&](int x, int y, const std::vector<uint8_t>& c) { return c[size_t(y * w + x)] != 0; };
-  const auto all = replay_dots(w, h, 60, 6);
-  CHECK_EQ(all.size(), size_t(w * h));
-  CHECK_EQ(std::count(all.begin(), all.end(), uint8_t(1)), 60 * 6 * 21);  // 5 x 5 without corners, none cut or joined
-  const auto none = replay_dots(w, h, 0, 6);
-  CHECK_EQ(std::count(none.begin(), none.end(), uint8_t(1)), 60 * 6);
-  const auto ten = replay_dots(w, h, 10, 1);  // the last ten minutes, on the bottom row
-  CHECK_EQ(std::count(ten.begin(), ten.end(), uint8_t(1)), 10 * 21 + 350);
-  CHECK(lit(5 + 59 * 8 + 2, 28, ten) && lit(5 + 50 * 8 - 2, 28, ten) && !lit(5 + 49 * 8 + 1, 28, ten));
 }

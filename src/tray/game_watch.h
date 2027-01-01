@@ -28,5 +28,7 @@ std::wstring game_of_process(const GameRules& rules, uint32_t pid);
 std::wstring game_at_point(const GameRules& rules, PointI p);
 // The foreground window's process, when it is a recognised game.
 std::optional<FrontGame> poll_front(const GameRules& rules);
+// playing_game() over the programs that have a window open, minimised ones included.
+std::wstring find_playing_game(const GameRules& rules, uint32_t tracked);
 
 }  // namespace javil

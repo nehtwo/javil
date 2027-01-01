@@ -780,6 +780,8 @@ LRESULT CALLBACK msg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_JAVIL_QUERY_HELD:  // Settings: which capture keys did RegisterHotKey give us
       return held_reply(t->held);
+    case WM_JAVIL_QUERY_GAME:  // Settings shows its title
+      return t->game ? LRESULT(t->game_pid) : 0;
   }
   return DefWindowProcW(hwnd, msg, wp, lp);
 }

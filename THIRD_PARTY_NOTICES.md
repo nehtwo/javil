@@ -27,8 +27,8 @@ The fonts are registered in memory for javil's own windows only. They are not in
 
 - **Used for:** the intro's picture, the dithered picture behind the Settings window, and the README banner
   (`docs/banner.png`).
-- **File:** `res/backdrop.bin`, a 452 x 639 tone map (16 grey levels) made from the 1280 px PNG by
-  `scripts/make-backdrop.ps1`. javil dithers it into the current theme's colours when it draws a window.
+- **File:** `res/backdrop.bin`, a 905 x 1280 tone map (16 grey levels) made from the 1280 px PNG by
+  `scripts/make-backdrop.ps1` with its contrast raised. javil dithers it into the current theme's colours when it draws a window.
 - **Original:** "Annunciation with Virgin Mary and Gabriel" line art, uploaded to Pixabay by GDJ.
 - **Source:** https://pixabay.com/vectors/virgin-mary-annunciation-madonna-6370414/
 - **Licence:** Pixabay Content License (https://pixabay.com/service/license-summary/). Free to use and modify,

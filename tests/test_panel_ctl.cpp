@@ -66,7 +66,18 @@ TEST(panel_hits_say_which_part) {
   CHECK(at(l.res.prev) == (p::CtlRef{p::kCtlRes, p::kStepPrev}));
   CHECK(at(l.res.name) == (p::CtlRef{p::kCtlRes, p::kStepName}));
   CHECK(at(l.res.next) == (p::CtlRef{p::kCtlRes, p::kStepNext}));
-  CHECK(at(l.theme[4]) == (p::CtlRef{p::kCtlTheme, 4}));
+  // The theme picker: one button while closed; open, the same button in the same place and the six other themes.
+  CHECK(at(l.theme_shown) == (p::CtlRef{p::kCtlTheme, p::kThemeToggle}));
+  CHECK_EQ(at(l.theme[0]).ctl, -1);
+  for (int chosen = 0; chosen < kThemeCount; ++chosen) {
+    const auto open = p::control_rects(l, 0, ReplayMode::Games, chosen);
+    CHECK_EQ(count(open, p::kCtlTheme), kThemeCount);
+    CHECK(p::hit_control(open, l.theme_button.l, l.theme_button.t) == (p::CtlRef{p::kCtlTheme, p::kThemeToggle}));
+    CHECK(p::hit_control(open, l.theme_shown.l + 3, l.theme_shown.t + 3) == (p::CtlRef{p::kCtlTheme, p::kThemeToggle}));
+    std::set<int> places;
+    for (RectI r : l.theme) places.insert(p::hit_control(open, r.l + 3, r.t + 3).sub);
+    CHECK(places.size() == size_t(kThemeCount - 1) && places.count(chosen) == 0 && places.count(p::kThemeToggle) == 0);
+  }
   CHECK(at(l.pages[1]) == (p::CtlRef{p::kCtlPage, 1}));
   CHECK(at(l.fps[2]) == (p::CtlRef{p::kCtlFps, 2}));
   CHECK(at(l.close).ctl == p::kCtlClose);

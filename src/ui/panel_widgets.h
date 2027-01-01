@@ -30,6 +30,8 @@ void heading(Gfx& g, std::wstring_view s, RectI r, Ink c, float scale);  // inve
 // Rects that touch, drawn as one framed row with the chosen one inverted (-1: none).
 void segments(Gfx& g, const std::vector<RectI>& r, const std::vector<std::wstring>& labels, int chosen, State st, Ink c,
               float scale);
+// A solid arrowhead in the middle of r, pointing left or right.
+void arrow(Gfx& g, RectI r, bool left, Rgb c, float scale);
 // < NAME >: `r`'s parts from left to right are the arrow, the name and the arrow.
 void stepper(Gfx& g, RectI prev, RectI name, RectI next, std::wstring_view text, State st, Ink c, float scale);
 void tick(Gfx& g, RectI r, std::wstring_view text, bool on, State st, Ink c, float scale);

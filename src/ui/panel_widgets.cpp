@@ -10,6 +10,9 @@ Ink inverse(Ink c) { return {c.ink, c.ground}; }
 RectI grow(RectI r, int by) { return {r.l - by, r.t - by, r.r + by, r.b + by}; }
 
 // A 4 x 7 design px triangle centred in r.
+
+}  // namespace
+
 void arrow(Gfx& g, RectI r, bool left, Rgb c, float scale) {
   const int u = design_px(1, scale), x0 = (r.l + r.r - 4 * u) / 2, y0 = (r.t + r.b - 7 * u) / 2;
   for (int i = 0; i < 4; ++i) {
@@ -17,8 +20,6 @@ void arrow(Gfx& g, RectI r, bool left, Rgb c, float scale) {
     g.fill({x, y0 + i * u, x + u, y0 + (7 - i) * u}, c);
   }
 }
-
-}  // namespace
 
 int design_px(int v, float scale) {
   const int n = int(std::lround(double(v) * double(scale)));

@@ -8,11 +8,14 @@
 # res/dust.bin, the intro's rare picture, is made the same way (-Out res\dust.bin -Width 905) from a cleaned 905 x 1280 copy
 # of the engraving named in THIRD_PARTY_NOTICES.md.
 #
-#   powershell -File scripts\make-backdrop.ps1 -Source C:\path\to\virgin-mary-6370414_1280.png
+# -Contrast c: tones up to c become bare paper and those from 1 - c solid ink, so thin lines stay lines when dithered.
+#
+#   powershell -File scripts\make-backdrop.ps1 -Source C:\path\to\virgin-mary-6370414_1280.png -Width 905 -Contrast 0.25
 param(
   [Parameter(Mandatory = $true)][string]$Source,
   [string]$Out = '',
   [int]$Width = 160,
+  [ValidateRange(0.0, 0.45)][double]$Contrast = 0,
   [string]$Preview = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -43,7 +46,7 @@ public static class Backdrop {
     return ink;
   }
 
-  public static byte[] Tones(string path, int w, out int h) {
+  public static byte[] Tones(string path, int w, double contrast, out int h) {
     using (var src = new Bitmap(path)) {
       h = (int)Math.Round((double)w * src.Height / src.Width);
       var ink = Ink(src);
@@ -65,6 +68,7 @@ public static class Backdrop {
       var tones = new byte[h * w];
       for (int i = 0; i < tones.Length; ++i) {
         double v = Math.Min(1.0, Math.Max(0.0, (avg[i] - lo) / Math.Max(hi - lo, 1e-6)));
+        v = Math.Min(1.0, Math.Max(0.0, (v - contrast) / (1.0 - 2.0 * contrast)));
         tones[i] = (byte)Math.Round(v * 15.0);
       }
       return tones;
@@ -74,7 +78,7 @@ public static class Backdrop {
 '@
 
 $h = 0
-$tones = [Backdrop]::Tones((Resolve-Path $Source).Path, $Width, [ref]$h)
+$tones = [Backdrop]::Tones((Resolve-Path $Source).Path, $Width, $Contrast, [ref]$h)
 $bytes = New-Object System.Collections.Generic.List[byte]
 $bytes.AddRange([Text.Encoding]::ASCII.GetBytes('JTM1'))
 $bytes.Add([byte]($Width -band 0xFF)); $bytes.Add([byte]($Width -shr 8))

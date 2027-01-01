@@ -65,7 +65,7 @@ std::vector<uint8_t> art_cells(const ToneMap& t, int x, int y, int cols, int row
   size_t i = 0;
   for (int cy = y; cy < y + rows; ++cy)
     for (int cx = x; cx < x + cols; ++cx) {
-      const float tone = float(t.tone(kArtMapX + cx / 2, kArtMapY + cy / 2)) / 15.0f;
+      const float tone = float(t.tone(kArtMapX + cx, kArtMapY + cy)) / 15.0f;
       cells[i++] = dither_is_light(cx, cy, light_ground ? tone * 0.9f : (1.0f - tone) * 0.85f) ? 1 : 0;
     }
   return cells;

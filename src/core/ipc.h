@@ -29,6 +29,8 @@ inline constexpr UINT WM_JAVIL_QUERY_HELD = WM_APP + 4;
 inline constexpr UINT WM_JAVIL_DRAW = WM_APP + 5;  // tray -> recorder: toggle drawing on the screen
 inline constexpr UINT WM_JAVIL_SAVE_REPLAY = WM_APP + 6;  // tray -> replay: save the last minutes (ignored if saving)
 inline constexpr UINT WM_JAVIL_REPLAY_TARGET = WM_APP + 7;  // tray -> AUTO replay: wParam = the front game's pid, or 0
+// settings -> tray (SendMessageTimeout): the process id of the game instant replay follows, or 0.
+inline constexpr UINT WM_JAVIL_QUERY_GAME = WM_APP + 8;
 inline constexpr LRESULT kQueryHeldValid = LRESULT(0x80000000u);
 
 // WM_COPYDATA dwData values (child -> tray).

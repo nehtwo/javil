@@ -38,16 +38,18 @@ TEST(theme_acid) {
   CHECK(p.highlight == Rgb{0x16, 0x16, 0x16});
   CHECK(default_settings().theme == ThemeId::Monochrome);
 }
-TEST(theme_blood_is_acid_in_red) {
+TEST(theme_blood_is_black_and_red_with_white_text) {
   CHECK(theme_from_key(L"blood") == ThemeId::Blood);
   CHECK(theme_label(ThemeId::Blood) == L"BLOOD");
-  const PanelColours acid = panel_colours(ThemeId::Acid), blood = panel_colours(ThemeId::Blood);
-  CHECK(blood.ground == acid.ground && blood.ink == acid.ink && blood.art == acid.art);
-  CHECK(blood.screen == Rgb{0xB8, 0x14, 0x1F});
-  CHECK(blood.swatch_light == blood.screen && blood.swatch_dark == acid.swatch_dark);
+  const Rgb black{0, 0, 0}, white{0xFF, 0xFF, 0xFF}, red{0xB8, 0x14, 0x1F};
+  const PanelColours c = panel_colours(ThemeId::Blood);
+  CHECK(c.ground == black && c.ink == white && c.screen == red && c.screen_ink == white);
+  CHECK(c.art == (Rgb{0x5C, 0x0A, 0x10}));         // the picture is red on the black ground
+  CHECK(c.screen_art == (Rgb{0x46, 0x08, 0x0C}));  // and black on the red one, though the text is white
+  CHECK(c.swatch_light == red && c.swatch_dark == black);
   const Palette p = palette_for(ThemeId::Blood);
-  CHECK(p.base == palette_for(ThemeId::Acid).base && p.highlight == palette_for(ThemeId::Acid).highlight);
-  CHECK(p.dither == blood.screen);
+  CHECK(p.base == black && p.highlight == white);
+  CHECK(p.dither == (Rgb{0xE4, 0x20, 0x2B}));  // brighter: it has to be read on black
 }
 TEST(theme_panel_colours) {
   for (int i = 0; i < kThemeCount; ++i) {

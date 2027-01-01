@@ -51,7 +51,7 @@ const wchar_t* arg_value(int argc, wchar_t** argv, const wchar_t* name) {
   return nullptr;
 }
 
-// --render-settings <png> --theme <key> --scale <f> [--page capture|replay] [--focus <n>] [--popup <n>] [--sample]
+// --render-settings <png> --theme <key> --scale <f> [--page capture|replay] [--focus <n>] [--popup <n>] [--sample] [--themes]
 int run_render_settings(int argc, wchar_t** argv) {
   const wchar_t* png = arg_value(argc, argv, L"--render-settings");
   const wchar_t* theme_arg = arg_value(argc, argv, L"--theme");
@@ -67,7 +67,7 @@ int run_render_settings(int argc, wchar_t** argv) {
   const wchar_t* focus = arg_value(argc, argv, L"--focus");
   const wchar_t* popup = arg_value(argc, argv, L"--popup");
   const bool ok = render_settings_png(png, *theme, scale, replay, focus ? _wtoi(focus) : -1,
-                                      popup ? std::clamp(_wtoi(popup), 0, 7) : 0, has_arg(argc, argv, L"--sample"));
+                                      popup ? std::clamp(_wtoi(popup), 0, 7) : 0, has_arg(argc, argv, L"--sample"), has_arg(argc, argv, L"--themes"));
   CoUninitialize();
   return ok ? 0 : 3;
 }

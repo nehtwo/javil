@@ -20,7 +20,7 @@ constexpr int kPreviewW = 240, kPreviewH = 135;  // the corner popup's screen (d
 constexpr int kTestLineH = 16;                    // the TEST popup's status line
 constexpr int kCameraSlot = 0;                    // Gfx::video_frame slot (one popup at a time)
 constexpr int kWordSlot = 1, kTrimSlot = 2, kSwatchSlot = 10, kCrossSlot = 20;  // Gfx::pixels slots
-constexpr int kGroundGrid = 0, kScreenGrid = 1, kDotGrid = 2;  // Gfx::cell_grid slots
+constexpr int kGroundGrid = 0, kScreenGrid = 1;  // Gfx::cell_grid slots
 constexpr RectI kGround{1, 1, kW - 1, kH - 1};
 
 template <size_t N>
@@ -51,8 +51,8 @@ const std::vector<uint8_t>& picture(RectI r, bool light_ground, int which) {
   return v;
 }
 
-void paint_picture(Gfx& g, const Metrics& m, RectI r, Rgb ground, Rgb ink, Rgb art, int grid) {
-  const auto& cells = picture(r, luma(ground) > luma(ink), grid);
+void paint_picture(Gfx& g, const Metrics& m, RectI r, Rgb ground, Rgb art, int grid) {
+  const auto& cells = picture(r, luma(ground) > luma(art), grid);
   if (cells.empty()) g.fill(m.at(r), ground);
   else g.cell_grid(grid, m.at(r), r.w(), r.h(), cells, ground, art);
 }
@@ -117,6 +117,14 @@ struct Painter {
     if (a == TextStyle::Right && w < d.w()) d.l = d.r - w;
     if (!under(d, c)) label(g, s, m.at(d), c, sc, a);
   }
+  // On the picture, at twice the usual size.
+  void big_text(std::wstring_view s, RectI d) const {
+    d.r = d.l + 2 * text_w(s.size());
+    if (under(d, scr)) return;
+    TextStyle big = pixel_style(sc);
+    big.size_px *= 2;
+    g.text(s, m.at(d), pc.screen_ink, big);
+  }
   // NAME          VALUE
   void row(std::wstring_view name, std::wstring_view value, RectI d, Ink c) const {
     text(name, d, c);
@@ -143,7 +151,6 @@ struct Painter {
   void trim(RectI r) const;
   void header() const;
   void screen() const;
-  void strip() const;
   void capture_page() const;
   void replay_page() const;
   void popup() const;
@@ -156,8 +163,8 @@ struct Painter {
 void Painter::picture_and_frames() const {
   const Layout& l = v.layout;
   g.fill(m.at({0, 0, kW, kH}), pc.ground);
-  paint_picture(g, m, kGround, pc.ground, pc.ink, pc.art, kGroundGrid);
-  paint_picture(g, m, l.screen, pc.screen, pc.screen_ink, pc.screen_art, kScreenGrid);
+  paint_picture(g, m, kGround, pc.ground, pc.art, kGroundGrid);
+  paint_picture(g, m, l.screen, pc.screen, pc.screen_art, kScreenGrid);
   trim({l.screen.l - 3, l.screen.t - 3, l.screen.r + 3, l.screen.b + 3});
   const int u = design_px(1, sc);
   for (int inset : {0, 7, 10}) g.frame(m.at({inset, inset, kW - inset, kH - inset}), pc.ink, u);
@@ -172,9 +179,6 @@ void Painter::picture_and_frames() const {
 // The picture's border, over its edge: four strips as deep as the corner squares, sampled on the window's own pixels and
 // mirrored, so that at any scale they meet without a gap and opposite sides match.
 void Painter::trim(RectI r) const {
-  // The band takes whichever of the picture's two colours stands out from the window's ground.
-  const bool inked = contrast_ratio(pc.screen_ink, pc.ground) > contrast_ratio(pc.screen, pc.ground);
-  const Rgb band = inked ? pc.screen_ink : pc.screen, mark = inked ? pc.screen : pc.screen_ink;
   const RectI d = m.at(r);
   const int w = d.w(), h = d.h(), k = std::min({design_px(kTrimCorner, sc) + 1, w / 2, h / 2});
   auto col = [&](int x) { return std::min(x, w - 1 - x) * r.w() / w; };
@@ -188,7 +192,7 @@ void Painter::trim(RectI r) const {
     for (int y = s.t; y < s.b; ++y)
       for (int x = s.l; x < s.r; ++x) {
         const Trim t = trim_at(col(x), row(y), r.w(), r.h());
-        px.push_back(t == Trim::None ? 0u : bgra(t == Trim::Band ? band : t == Trim::Mark ? mark : pc.screen_ink));
+        px.push_back(t == Trim::None ? 0u : bgra(t == Trim::Line ? pc.ink : pc.ground));
       }
     g.pixels(kTrimSlot + i, s.w(), s.h(), px, float(d.l + s.l), float(d.t + s.t), 1.0f);
   }
@@ -196,7 +200,7 @@ void Painter::trim(RectI r) const {
 
 void Painter::header() const {
   const Layout& l = v.layout;
-  const RectI swatches = around(l.theme);
+  const RectI swatches = v.themes_open ? RectI{l.theme[0].l, l.theme_shown.t, l.theme_shown.r, l.theme_shown.b} : l.theme_shown;
   if (plates) {
     plate(g, m.at({l.wordmark.l, l.wordmark.t, l.wordmark.r, l.wordmark.b - 2}), win, sc);
     g.fill(m.at({swatches.l - 4, swatches.t - 4, swatches.r + 4, swatches.b + 4}), pc.ground);
@@ -221,12 +225,17 @@ void Painter::header() const {
   pick(kCtlPage, l.pages, {L"CAPTURE", L"REPLAY + KEYS"}, int(v.page));
 
   const State ts = state(kCtlTheme);
-  const ThemeId named = ts.hover ? theme_in_order(ts.hover_part) : v.s.theme;
-  text(theme_label(named), l.theme_name, win, TextStyle::Right);
+  const bool over_one = ts.hover && ts.hover_part < kThemeCount;
+  const ThemeId named = over_one ? theme_in_order(ts.hover_part) : v.s.theme;
+  if (v.themes_open) text(theme_label(named), l.theme_name, win, TextStyle::Right);
+  if (!under(l.theme_arrow, win)) arrow(g, m.at(l.theme_arrow), !v.themes_open, pc.ink, sc);
   for (int i = 0; i < kThemeCount && !plates; ++i) {
-    const PanelColours c = panel_colours(theme_in_order(i));
-    swatch(g, kSwatchSlot + i, m.at(l.theme[size_t(i)]), c.swatch_light, c.swatch_dark, theme_in_order(i) == v.s.theme, win,
-           sc);
+    const ThemeId id = theme_in_order(i);
+    const bool chosen = id == v.s.theme;
+    if (!chosen && !v.themes_open) continue;
+    const PanelColours c = panel_colours(id);
+    const RectI r = chosen ? l.theme_shown : l.theme[size_t(theme_slot(i, theme_order(v.s.theme)))];
+    swatch(g, kSwatchSlot + i, m.at(r), c.swatch_light, c.swatch_dark, chosen && (v.themes_open || ts.hover), win, sc);
   }
   if (ts.focus && !plates) focus_outline(g, m.at(swatches), win, sc, 3);
   if (!plates) close_cross(g, kCrossSlot, m.at(l.close), state(kCtlClose), win, sc);
@@ -237,13 +246,12 @@ void Painter::screen() const {
   g.frame(m.at(l.stage), pc.screen_ink, design_px(1, sc));
   if (v.saved_visible) text(L"SETTINGS SAVED", l.saved, scr);
 
-  {
-    const std::wstring fps = std::to_wstring(v.s.fps) + L" FPS";
-    const RectI d{l.ro_fps.l, l.ro_fps.t, l.ro_fps.l + 2 * text_w(fps.size()), l.ro_fps.b};
-    under(d, scr);
-    TextStyle big = pixel_style(sc);
-    big.size_px *= 2;
-    g.text(fps, m.at(d), pc.screen_ink, big);
+  big_text(std::to_wstring(v.s.fps) + L" FPS", l.ro_fps);
+  if (v.game.empty()) {
+    text(L"NO GAME RUNNING", l.no_game, scr);
+  } else {
+    text(L"NOW PLAYING", l.playing_head, scr);
+    big_text(device_label(v.game, kPlayingChars), l.playing);
   }
   row(L"PICTURE", resolution_text(v.s.resolution), l.ro_row[0], scr);
   row(L"BITRATE", std::to_wstring(v.s.bitrate_mbps) + L" MBPS", l.ro_row[1], scr);
@@ -259,9 +267,15 @@ void Painter::screen() const {
   const bool running = mic_running(v);
   row(L"MIC LEVEL", mic_level_text(v.s.mic || running, running, v.mic_level), l.mic_level, scr);
   if (!under(l.meter, scr)) meter(g, m.at(l.meter), running ? v.mic_level : 0.0f, scr, sc);
-  row(L"REPLAY", v.s.replay ? replay_size_text(replay_bytes(v)) : L"OFF", l.replay_disk, scr);
+  const int minutes = clamp_replay_minutes(v.s.replay_minutes);
+  row(L"REPLAY", v.s.replay ? std::to_wstring(minutes) + L" MIN" : L"OFF", l.replay_kept, scr);
   if (!under(l.replay_bar, scr))
-    fill_bar(g, m.at(l.replay_bar), v.s.replay ? float(clamp_replay_minutes(v.s.replay_minutes)) / 60.0f : 0.0f, scr, sc);
+    fill_bar(g, m.at(l.replay_bar), v.s.replay ? float(minutes) / 60.0f : 0.0f, scr, sc);
+  row(L"ON DISK", v.s.replay ? replay_size_text(replay_bytes(v)) : L"OFF", l.ro_more[0], scr);
+  row(L"MODE", mode_name(v.s.replay_mode), l.ro_more[1], scr);
+  row(L"SAVE", key_text(v.s.hotkeys[size_t(HotkeyAction::SaveReplay)], 12), l.ro_more[2], scr);
+  row(L"FILE", L"MP4", l.ro_more[3], scr);
+  row(L"ENCODER", v.s.encoder == VideoEncoder::Cpu ? L"CPU" : L"GPU", l.ro_more[4], scr);
 
   std::wstring note(mic_test_message(v.mic_test));
   if (note.empty()) note = listen_status(v.listen, v.listen_left);
@@ -271,30 +285,6 @@ void Painter::screen() const {
     text(s, line, scr);
     line.t += 14;
     line.b += 14;
-  }
-}
-
-void Painter::strip() const {
-  const Layout& l = v.layout;
-  const int minutes = clamp_replay_minutes(v.s.replay_minutes);
-  row(L"KEEPS", v.s.replay ? std::to_wstring(minutes) + L" MIN" : L"OFF", l.strip_left[0], win);
-  row(L"ON DISK", v.s.replay ? replay_size_text(replay_bytes(v)) : L"OFF", l.strip_left[1], win);
-  row(L"MODE", mode_name(v.s.replay_mode), l.strip_left[2], win);
-  row(L"FILE", L"MP4", l.strip_right[0], win);
-  row(L"ENCODER", v.s.encoder == VideoEncoder::Cpu ? L"CPU" : L"GPU", l.strip_right[1], win);
-  row(L"SAVE", key_text(v.s.hotkeys[size_t(HotkeyAction::SaveReplay)], 12), l.strip_right[2], win);
-
-  // An hour, a column a minute: the kept minutes are big dots, as many rows as the bitrate fills.
-  const int w = l.dots.w(), h = l.dots.h();
-  const std::vector<uint8_t> cells = replay_dots(w, h, minutes, v.s.replay ? replay_dot_rows(v.s.bitrate_mbps) : 0);
-  if (under({l.dots.l, l.dots.t, l.dots.r, l.dots_scale.b}, win)) return;
-  g.cell_grid(kDotGrid, m.at(l.dots), w, h, cells, pc.ground, pc.ink);
-  // Each mark is centred under its own minute, but for the ends.
-  const wchar_t* marks[7] = {L"-60 MIN", L"-50", L"-40", L"-30", L"-20", L"-10", L"NOW"};
-  for (int i = 0; i < 7; ++i) {
-    const int tw = text_w(std::wcslen(marks[i])), mid = l.dots.l + 5 + i * 80;
-    const int x = i == 0 ? l.dots.l : i == 6 ? l.dots.r - tw : mid - tw / 2;
-    label(g, marks[i], m.at({x, l.dots_scale.t, x + tw, l.dots_scale.b}), win, sc);
   }
 }
 
@@ -558,11 +548,14 @@ int hit_popup(const View& v, const Metrics& m, int x, int y) {
   return i < int(v.popup_rows.size()) ? i : -1;
 }
 
+// For control_rects.
+static int chosen_theme(const View& v) { return v.themes_open ? theme_order(v.s.theme) : -1; }
+
 CtlRef hit(const View& v, const Metrics& m, int x, int y) {
   const bool in_header = y < m.header_bottom();
   const int rows = std::clamp(int(v.replay_rows.size()) - v.replay_top, 0, kReplayRows);
   std::vector<CtlRect> on_screen;
-  for (const CtlRect& c : control_rects(v.layout, rows, v.s.replay_mode))
+  for (const CtlRect& c : control_rects(v.layout, rows, v.s.replay_mode, chosen_theme(v)))
     if ((c.rect.t < kHeaderBottom) == in_header)
       on_screen.push_back({c.ref, in_header ? m.fixed(c.rect) : m.at(c.rect)});
   return hit_control(on_screen, x, y);
@@ -573,8 +566,9 @@ RectI focus_rect(const View& v, int ctl) {
     const int i = v.replay_sel - v.replay_top;
     return i >= 0 && i < kReplayRows ? v.layout.replay_rows[size_t(i)].row : v.layout.replay_list;
   }
+  if (ctl == kCtlTheme && !v.themes_open) return v.layout.theme_shown;
   RectI all{};
-  for (const CtlRect& c : control_rects(v.layout, 0, v.s.replay_mode)) {
+  for (const CtlRect& c : control_rects(v.layout, 0, v.s.replay_mode, chosen_theme(v))) {
     if (c.ref.ctl != ctl) continue;
     if (all.w() == 0) all = c.rect;
     all = {std::min(all.l, c.rect.l), std::min(all.t, c.rect.t), std::max(all.r, c.rect.r), std::max(all.b, c.rect.b)};
@@ -588,7 +582,6 @@ void paint(Gfx& g, const View& v, const Metrics& m) {
     const Painter p{g, v, m, plates};
     if (m.scroll == 0) p.header();
     p.screen();
-    p.strip();
     if (v.page == Page::Capture) p.capture_page();
     else p.replay_page();
   }

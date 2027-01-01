@@ -35,6 +35,16 @@ std::optional<GameSource> classify_game(const GameRules& r, std::wstring_view ex
 // The folder under the library root ("...\common\Some Game\bin\game.exe" -> "Some Game"); for Added, the file
 // name without ".exe".
 std::wstring game_display_name(const GameRules& r, std::wstring_view exe_path);
+
+// A program with a window open.
+struct RunningApp {
+  uint32_t pid = 0;
+  std::wstring path;  // the exe's full path
+};
+// The name of the game being played, or empty: `tracked` (the process instant replay follows, 0: none) while it is one
+// of the running games, else the first game of `apps`, which come front to back.
+std::wstring playing_game(const GameRules& r, const std::vector<RunningApp>& apps, uint32_t tracked);
+
 // replay_seen.txt: one path per line, blank lines and case-insensitive duplicates dropped.
 std::vector<std::wstring> parse_seen(std::wstring_view text);
 

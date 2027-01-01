@@ -163,6 +163,20 @@ TEST(intro_tablet_stands_out_and_sinks_when_pressed) {
   }
 }
 
+TEST(intro_annunciation_has_a_finer_grain) {
+  CHECK_EQ(intro_dot(645), 1);
+  CHECK_EQ(intro_dot(866), 2);
+  CHECK_EQ(intro_dot(1290), 3);
+  for (int w : {421, 645, 866, 1290, 1935, 2700}) {
+    CHECK_EQ(intro_art_dot(w, IntroScene::Dust), intro_dot(w));
+    const int dot = intro_art_dot(w, IntroScene::Annunciation);
+    CHECK(dot >= 1 && dot <= intro_dot(w));
+    if (w >= 645) CHECK(w / dot >= 640);  // its crowded room needs the cells
+  }
+  CHECK_EQ(intro_art_dot(866, IntroScene::Annunciation), 1);
+  CHECK_EQ(intro_art_dot(1935, IntroScene::Annunciation), 2);
+}
+
 TEST(intro_tablet_keeps_every_pixel_of_its_words) {
   // Any window from a 720-line screen's to an 8K one's: the slab's cells are fine enough for the letters.
   for (int win = 421; win <= 2700; win += 7) {

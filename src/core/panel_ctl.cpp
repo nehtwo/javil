@@ -19,7 +19,9 @@ std::optional<Page> page_of(int ctl) {
   return std::nullopt;
 }
 
-std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode mode) {
+int theme_slot(int place, int chosen) { return place < chosen ? place : place - 1; }
+
+std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode mode, int chosen_theme) {
   std::vector<CtlRect> v;
   auto one = [&](int ctl, RectI r, int sub = 0) {
     if (r.w() > 0 && r.h() > 0) v.push_back({{ctl, sub}, r});  // the other page's rects are empty
@@ -34,7 +36,9 @@ std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode 
   };
   one(kCtlClose, l.close);
   many(kCtlPage, l.pages);
-  many(kCtlTheme, l.theme);
+  one(kCtlTheme, l.theme_button, kThemeToggle);
+  for (int i = 0; i < kThemeCount && chosen_theme >= 0; ++i)
+    if (i != chosen_theme) one(kCtlTheme, l.theme[size_t(theme_slot(i, chosen_theme))], i);
 
   step(kCtlRes, l.res);
   many(kCtlFps, l.fps);

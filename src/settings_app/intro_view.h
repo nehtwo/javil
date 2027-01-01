@@ -32,6 +32,7 @@ struct IntroGeometry {
   IntroScene scene = IntroScene::Annunciation;
   int w = 0, h = 0;  // physical px
   int dot = 1;       // dither cell size
+  int art_dot = 1;   // the picture's own, at most that
   float scale = 1.0f;
   int art_cols = 0, art_rows = 0;
   std::vector<uint8_t> art_cells;  // 1 where the woodcut is inked

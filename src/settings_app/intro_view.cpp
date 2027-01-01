@@ -180,10 +180,10 @@ IntroGeometry intro_geometry(int w, int h, float scale, const ToneMap* art, Intr
   g.w = std::max(w, 1);
   g.h = std::max(h, 1);
   g.scale = scale;
-  // About 450 dither cells across, whatever the window size: the banner's grain (3 px cells on 1357 px).
-  g.dot = std::max(1, int(std::lround(float(g.w) / 452.0f)));
-  g.art_cols = (g.w + g.dot - 1) / g.dot;
-  g.art_rows = (g.h + g.dot - 1) / g.dot;
+  g.dot = intro_dot(g.w);
+  g.art_dot = intro_art_dot(g.w, scene);
+  g.art_cols = (g.w + g.art_dot - 1) / g.art_dot;
+  g.art_rows = (g.h + g.art_dot - 1) / g.art_dot;
   if (art) g.art_cells = backdrop_cells(*art, g.art_cols, g.art_rows, 1.0f);
 
   const PixelWord& word = javil_wordmark();
@@ -244,7 +244,8 @@ void paint_intro(Gfx& gfx, const IntroView& v, const IntroGeometry& g) {
                       lcy + (float(g.h) / 2.0f - lcy) * z.travel);
   }
   if (!g.art_cells.empty())
-    gfx.cell_grid(0, {0, 0, g.art_cols * g.dot, g.art_rows * g.dot}, g.art_cols, g.art_rows, g.art_cells, paper_colour(pal), ink_colour(pal));
+    gfx.cell_grid(0, {0, 0, g.art_cols * g.art_dot, g.art_rows * g.art_dot}, g.art_cols, g.art_rows, g.art_cells,
+                  paper_colour(pal), ink_colour(pal));
   if (z.dissolve < 1.0f) {
     if (g.scene == IntroScene::Dust) {
       paint_carved_logo(gfx, g, pal);

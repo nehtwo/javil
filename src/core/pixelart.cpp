@@ -367,26 +367,14 @@ bool arch_glass_dark(int x, int y) {
 
 Trim trim_at(int x, int y, int w, int h) {
   if (x < 0 || y < 0 || x >= w || y >= h) return Trim::None;
-  // Each quarter mirrors the top left one; there, across is the way in from the nearer side and along the way round.
+  // Each quarter mirrors the top left one.
   x = std::min(x, w - 1 - x);
   y = std::min(y, h - 1 - y);
-  static constexpr const char* kCorner[kTrimCorner] = {
-      "...........", "....###....", "...#####...", "..#.###.#..", ".###.#.###.", ".####.####.",
-      ".###.#.###.", "..#.###.#..", "...#####...", "....###....", "..........."};
-  static constexpr const char* kEdge[kTrim] = {
-      "........", "....#...", "...###..", "..##.##.", "...###..", "....#...", "........"};
-  if (x < kTrimCorner && y < kTrimCorner) {
-    if (std::max(x, y) == kTrimCorner - 1) return Trim::Line;
-    return kCorner[y][x] == '#' ? Trim::Mark : Trim::Band;
-  }
-  const int across = std::min(x, y), along = std::max(x, y);
+  static constexpr const char* kCorner[kTrimCorner] = {"#######", "#.....#", "#..#..#", "#.###.#", "#..#..#", "#.....#", "#######"};
+  if (x < kTrimCorner && y < kTrimCorner) return kCorner[y][x] == '#' ? Trim::Line : Trim::Ground;
+  const int across = std::min(x, y);
   if (across >= kTrim) return Trim::None;
-  if (across == kTrim - 1) return Trim::Line;
-  // A side that ends on half a lozenge meets its mirror image in one a pixel wider: this is that one's left half.
-  static constexpr const char* kMiddle[kTrim] = {"....", "...#", "..##", ".##.", "..##", "...#", "...."};
-  const int half = (x > y ? w : h) / 2 - kTrimCorner, i = along - kTrimCorner;
-  if (half % 8 == 4 && i >= half - 4) return kMiddle[across][i - half + 4] == '#' ? Trim::Mark : Trim::Band;
-  return kEdge[across][i % 8] == '#' ? Trim::Mark : Trim::Band;
+  return across == 0 || across == kTrim - 1 ? Trim::Line : Trim::Ground;
 }
 
 }  // namespace javil

@@ -35,6 +35,10 @@ inline constexpr float kScrollWidth = 0.66f;     // the scroll unrolled, curls i
 inline constexpr float kScrollHeight = 0.10f;
 
 enum class IntroScene { Annunciation, Dust };
+// The dither cells, in px, of a window this wide: about 450 across, the banner's grain. The Annunciation is too crowded
+// for that and gets about one cell to a pixel of its map.
+int intro_dot(int window_w);
+int intro_art_dot(int window_w, IntroScene scene);
 IntroScene next_intro_scene(uint32_t random);  // Dust for one in 25 values of `random`
 
 // The same on the Dust picture, all on the face of the stone: the wordmark at its top, the picture's own quote under
