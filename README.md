@@ -33,7 +33,7 @@ Windows 11's Snipping Tool also records the screen and takes screenshots. How th
 | Window recording | Records the window itself, even if something covers it | Window mode sizes the selection to a window |
 | Audio | Microphone, all system sound, or just one app's sound | Microphone and/or all system sound |
 | Shortcut | Five recording hotkeys you can change | Win+Shift+R |
-| Video editing | None (GIFs have their own editor, below) | Trim, and export as a GIF (up to 30 s) |
+| Video editing | Trim, crop, compress and leave out sound tracks, saved as a copy (GIFs have their own editor, below) | Trim, and export as a GIF (up to 30 s) |
 
 **Screenshots**
 
@@ -468,7 +468,7 @@ that are links to other places are not opened.
 - **Watch:** click a clip, here or under **RECENT CLIPS** on the other pages. Click or drag on the bar to go elsewhere in
   it. **CLOSE** goes back to where you were. Minimising Settings closes the clip too.
 - **Sound tracks:** a clip with [several sound tracks](#sound-tracks) has a tick box for each. You hear the ticked ones; the
-  file stays as it is. SILENT means there is nothing to hear on that track. A clip with one sound, or with a mix and a
+  file stays as it is, and [SAVE NEW CLIP](#save-a-copy-without-a-sound-or-shorter-or-smaller) makes a copy with only those. SILENT means there is nothing to hear on that track. A clip with one sound, or with a mix and a
   single other track, has one box.
 - **FOLDER** shows the file in Explorer.
 - **DELETE** moves the clip to the Recycle Bin. It asks SURE? first; click again within 3 seconds. On a drive without a
@@ -479,8 +479,31 @@ that are links to other places are not opened.
 | Arrow keys | Choose a clip, or a game once you clicked one | Left and Right: one picture back or on |
 | Enter | Opens the clip | |
 | Space | | Play or pause |
+| I, O | | The kept part starts, or ends, at the picture on screen |
 | Delete, twice | Moves the clip to the Recycle Bin | |
 | Esc | Closes Settings | Closes the clip |
+
+### Save a copy without a sound, or shorter, or smaller
+
+The tools are under the picture of an open clip. **SAVE NEW CLIP** writes a new file beside the clip, named
+`<name> edit.mp4`. The original is never changed.
+
+To leave a sound out, such as your voice chat:
+
+1. Open the clip.
+2. Untick it under **SOUND TRACKS**.
+3. Click **SAVE NEW CLIP**.
+
+The other tools work together with that:
+
+- **Trim:** drag the two handles on the bar, or press I and O. KEEPS shows the length that is left, 1 second at least.
+- **Crop:** pick 16:9, 9:16, 1:1, 4:3 or FREE, then drag the box on the picture, or its corners.
+- **Compress:** ORIGINAL keeps the clip's quality, CUSTOM has a slider for the size, and **UNDER 20 MB** never goes over
+  20,000,000 bytes. Long clips get a smaller picture for it, and a very long one has to be trimmed first.
+- **UNDO ALL CHANGES** puts everything back.
+
+While it saves you can go on using Settings, or close it; the notification says when the clip is there. **CANCEL** stops it
+and leaves no file. One clip is saved at a time. Leaving a clip with changes you have not saved asks SURE? first.
 
 Clips that other programs made play too if Windows can read them. CANNOT OPEN means it can't.
 
@@ -624,6 +647,7 @@ alongside `javil.exe` (see `docs/gpu-test-checklist.md`).
 | `javil.exe --replay-test (--pid <pid> \| --desktop [--monitor <i>] [--exclude-pid <pid>] \| --auto [--game-at <s> --pid <pid>] [--desktop-at <s>] [--exclude-pid <pid>]) --minutes <n> --buffer <dir> --save-after <s> --out <file.mp4> [--settings <ini>]` | Instant replay without the tray: buffers that process's window (or, with `--desktop`, the main monitor or monitor `<i>` with all system sound, leaving out the sounds of process `<pid>` and its children when `--exclude-pid` is given; with `--auto`, the main monitor as `--desktop`, then process `<pid>`'s window letterboxed into the same video from `--game-at` seconds on, and the main monitor again from `--desktop-at` seconds on) in `<dir>`, saves the last `<n>` minutes to the file after `<s>` seconds and stops. `--settings <ini>` is read as for `--record`. Prints `saved=<path> ms=<n> bytes=<n>`, or `failed state=<n> hr=<hex>` (exit code 3). |
 | `javil.exe --record-gif <file.gif> --target rect:<l>,<t>,<r>,<b> --seconds <n> [--low]` | Records a GIF of that area without the editor and writes it at HIGH (or LOW). Prints `saved=<path> frames=<n> written=<n> out=<W>x<H> fps=<n> ...`, or `failed...` (exit code 3). |
 | `javil.exe --pick <mode> [--out <file>] [--capturable]` | Runs the picker only and prints what was picked. `--capturable` lets screenshots show the overlay. |
+| `javil.exe --export <clip> [--from <ms>] [--until <ms>] [--crop <l>,<t>,<r>,<b>] [--tracks <1 or 0>,...] [--size <original\|custom:<bytes>\|share>] [--quiet]` | Saves that part of a clip beside it as `<name> edit.mp4`, as SAVE NEW CLIP does. `--crop` is in the clip's own pixels. `--tracks` has a 1 or 0 for each of its sound tracks, the mix first. `share` is UNDER 20 MB. `--quiet`, last, shows no notification. |
 | `javil.exe --render-test <file.png> --theme <key> --scale <f>` | Draws the widget sampler into a PNG. |
 | `javil.exe --render-settings <file.png> --theme <key> --scale <f> [--page <capture\|replay\|clips\|screenshots> [--open]] [--sample] [--themes]` | Draws a page of the Settings window into a PNG; `--open` with a clip or a picture open, `--sample` fills in made-up games and clips, `--themes` shows every theme's arch. |
 | `javil.exe --render-shot <file.png> --theme <key> --scale <f> [--tool <draw\|marker\|text\|shape\|eraser\|fonts>]` | Draws the screenshot editor over a made-up screen, with that tool's options open, into a PNG. With `eraser`, parts of the sample drawings are erased. |
