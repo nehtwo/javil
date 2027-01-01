@@ -196,6 +196,7 @@ TEST(keep_place_stays_on_the_clip) {
   CHECK_EQ(keep_place({0, 0, 0, 0, 0, 2}, before, named("abf")).sel, 2);     // the next one still there
   CHECK_EQ(keep_place({0, 0, 0, 0, 0, 5}, before, named("abcde")).sel, 4);   // the last
   CHECK(keep_place({0, 0, 1, 2, 0, 5}, before, {}) == ClipPlace{});
+  CHECK(keep_place({}, {}, before) == ClipPlace{});  // the first list: the newest clip
 }
 
 TEST(keep_place_stays_on_the_game) {

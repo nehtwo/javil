@@ -327,12 +327,11 @@ GIFs there an hour later.
 
 Open Settings from the tray menu (or launch `javil.exe` a second time). Changes save instantly.
 
-There are two pages, **CAPTURE** (recording, audio, camera, general, sounds) and **REPLAY + KEYS** (instant replay, games,
-keybinds). Click a page's name at the top or press Ctrl+Tab to switch; javil opens the page you used last. The arch at
-the top right of both pages is the theme in use; click it to show the others and their names, and click one to pick it. The picture in
-the middle shows what is set now: frame rate, picture size, bitrate, which sources are on, the microphone level during a
-TEST, and how much replay is kept. Drag the top strip to move the window. On a screen too short for it, the mouse wheel
-scrolls everything below that strip.
+There are three pages: **CAPTURE** (recording, audio, camera, general, sounds), **REPLAY + KEYS** (instant replay, games,
+keybinds) and **CLIPS** ([what you recorded](#clips)). Click a page's name at the top or press Ctrl+Tab to switch; javil
+opens the page you used last. The arch at the top right is the theme in use; click it to show the others, and click one to
+pick it. The newest clips are listed beside the picture. Drag the top strip to move the window. On a screen too short for
+it, the mouse wheel scrolls everything below that strip.
 
 **NOW PLAYING**, on the picture, is the recognised game that is running, whether instant replay is on or not. With more
 than one, it is the game instant replay follows, else the one nearest the front. It is looked up every 3 seconds while
@@ -351,7 +350,7 @@ list or the themes. Esc closes those, then Settings.
 - **Frame rate:** 24, 30, 60 (default), 120. 120 is only offered when a monitor runs at 120 Hz or more.
 - **Bitrate:** a slider from 5 to 100 Mbps in steps of 5 (default 15): the H.264 video bitrate the encoder aims for,
   whatever the size or frame rate. Drag it, or press Left and Right while it has focus. The figure, the
-  megabytes a minute (the video and any separate sound tracks, about 1.4 MB each) and what it is good for are shown as you drag. It is an average, so still screens use less. Higher keeps fast games sharper, with bigger files. Instant
+  what it is good for is shown as you drag. It is an average, so still screens use less. Higher keeps fast games sharper, with bigger files. Instant
   replay uses the same bitrate. Older settings files that chose Standard, High or Max keep the bitrate they had: it is worked out once from the old
   formula at your resolution and frame rate (for Original, your main monitor's size), rounded to 5 Mbps.
 - **Drawing while recording:** **DRAWING WHILE REC.** (on by default) puts **[ DRAW ]** on the REC bar and holds
@@ -457,6 +456,33 @@ Quitting javil from the tray menu while recording stops the recording and waits 
 If a recording fails, the **RECORDING FAILED** notification says why when javil knows: for example the save folder
 cannot be written, graphics capture is not available, or the Media Feature Pack is missing. Windows N editions do not
 include it; install it from Settings > Apps > Optional features.
+
+## Clips
+
+The **CLIPS** page of Settings shows every `.mp4` in the save folder and one folder down, newest first, by game. A clip
+that is still being written is left out until it is finished, and the list follows the folder within 3 seconds. Folders
+that are links to other places are not opened.
+
+- **Find:** pick a game on the left, and scroll with the mouse wheel. Rest the mouse on a clip and it plays there, without
+  sound. **OPEN FOLDER** opens the save folder.
+- **Watch:** click a clip, here or under **RECENT CLIPS** on the other pages. Click or drag on the bar to go elsewhere in
+  it. **CLOSE** goes back to where you were.
+- **Sound tracks:** a clip with [several sound tracks](#sound-tracks) has a tick box for each. You hear the ticked ones; the
+  file stays as it is. SILENT means there is nothing to hear on that track. A clip with one sound, or with a mix and a
+  single other track, has one box.
+- **FOLDER** shows the file in Explorer.
+- **DELETE** moves the clip to the Recycle Bin. It asks SURE? first; click again within 3 seconds. On a drive without a
+  Recycle Bin, such as a network drive, nothing is deleted. Windows asks by itself when a clip is too large for the bin.
+
+| Key | In the list | While a clip is open |
+|---|---|---|
+| Arrow keys | Choose a clip, or a game once you clicked one | Left and Right: one picture back or on |
+| Enter | Opens the clip | |
+| Space | | Play or pause |
+| Delete, twice | Moves the clip to the Recycle Bin | |
+| Esc | Closes Settings | Closes the clip |
+
+Clips that other programs made play too if Windows can read them. CANNOT OPEN means it can't.
 
 ## Sound tracks
 
@@ -582,7 +608,7 @@ alongside `javil.exe` (see `docs/gpu-test-checklist.md`).
 | `javil.exe --record-gif <file.gif> --target rect:<l>,<t>,<r>,<b> --seconds <n> [--low]` | Records a GIF of that area without the editor and writes it at HIGH (or LOW). Prints `saved=<path> frames=<n> written=<n> out=<W>x<H> fps=<n> ...`, or `failed...` (exit code 3). |
 | `javil.exe --pick <mode> [--out <file>] [--capturable]` | Runs the picker only and prints what was picked. `--capturable` lets screenshots show the overlay. |
 | `javil.exe --render-test <file.png> --theme <key> --scale <f>` | Draws the widget sampler into a PNG. |
-| `javil.exe --render-settings <file.png> --theme <key> --scale <f> [--page <capture\|replay>] [--sample] [--themes]` | Draws a page of the Settings window into a PNG; `--sample` fills in made-up games, `--themes` shows every theme's arch. |
+| `javil.exe --render-settings <file.png> --theme <key> --scale <f> [--page <capture\|replay\|clips> [--open]] [--sample] [--themes]` | Draws a page of the Settings window into a PNG; `--open` with a clip open, `--sample` fills in made-up games and clips, `--themes` shows every theme's arch. |
 | `javil.exe --render-shot <file.png> --theme <key> --scale <f> [--tool <draw\|marker\|text\|shape\|eraser\|fonts>]` | Draws the screenshot editor over a made-up screen, with that tool's options open, into a PNG. With `eraser`, parts of the sample drawings are erased. |
 | `javil.exe --render-gif <file.png> --theme <key> --scale <f> [--tool <draw\|marker\|text\|shape\|eraser>]` | The same for the GIF editor, over a made-up recording. |
 | `javil.exe --render-intro <file.png> --theme <key> --scale <f> --ms <n> [--hover <0..1>] [--zoom-ms <n>] [--quote <i>] [--scene dust [--press <0..1>]]` | Draws one frame of the intro, `--ms` after it opened (2500 and later: unrolled), into a PNG. |

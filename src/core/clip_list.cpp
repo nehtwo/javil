@@ -177,9 +177,10 @@ std::vector<size_t> members(const std::vector<ClipFile>& clips, int group) {
 int clamp_top(int top, int count, int rows) { return std::clamp(top, 0, std::max(0, count - rows)); }
 int into_view(int top, int at, int rows) { return std::clamp(top, at - rows + 1, at); }
 
-// The place in `now` of entry `i` of `was`, or of the first one after it that is still there; else the last. 0 when empty.
+// The place in `now` of entry `i` of `was`, or of the first one after it that is still there; else the last. 0 when either is empty.
 int follow(const std::vector<ClipFile>& before, const std::vector<size_t>& was, int i,
            const std::vector<ClipFile>& after, const std::vector<size_t>& now) {
+  if (was.empty()) return 0;
   std::unordered_map<std::wstring_view, int> at;
   for (size_t k = 0; k < now.size(); ++k) at.emplace(after[now[k]].path, int(k));
   for (size_t k = size_t(std::max(i, 0)); k < was.size(); ++k)
