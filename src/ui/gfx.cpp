@@ -418,7 +418,8 @@ void Gfx::pixels(int slot, int w, int h, const std::vector<uint32_t>& px, float 
                   D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
 }
 
-void Gfx::video_frame(int slot, int w, int h, const std::vector<uint32_t>& px, RectI src, RectI dst) {
+void Gfx::video_frame(int slot, int w, int h, const std::vector<uint32_t>& px, RectI src, RectI dst,
+                      uint64_t id) {
   if (!rt_ || w <= 0 || h <= 0 || px.size() != size_t(w) * size_t(h) || dst.w() <= 0 || dst.h() <= 0) return;
   src = {std::max(src.l, 0), std::max(src.t, 0), std::min(src.r, w), std::min(src.b, h)};
   if (src.w() <= 0 || src.h() <= 0) return;
@@ -431,9 +432,10 @@ void Gfx::video_frame(int slot, int w, int h, const std::vector<uint32_t>& px, R
     if (FAILED(rt_->CreateBitmap(D2D1::SizeU(UINT(w), UINT(h)), px.data(), UINT(w * 4), bp, &vs.bitmap))) return;
     vs.w = w;
     vs.h = h;
-  } else if (FAILED(vs.bitmap->CopyFromMemory(nullptr, px.data(), UINT(w * 4)))) {
+  } else if ((id == 0 || id != vs.id) && FAILED(vs.bitmap->CopyFromMemory(nullptr, px.data(), UINT(w * 4)))) {
     return;
   }
+  vs.id = id;
   rt_->DrawBitmap(vs.bitmap.Get(), D2D1::RectF(float(dst.l), float(dst.t), float(dst.r), float(dst.b)), 1.0f,
                   D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
                   D2D1::RectF(float(src.l), float(src.t), float(src.r), float(src.b)));

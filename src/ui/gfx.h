@@ -79,8 +79,8 @@ class Gfx {
   void pixels(int slot, int w, int h, const std::vector<uint32_t>& px, float x, float y, float scale);
   // The `src` part of a w x h top-down BGRA frame (alpha ignored) drawn into `dst` with linear filtering. Slots are
   // their own, apart from pixels()'. The slot's bitmap is reused and updated with CopyFromMemory while its size stays
-  // the same.
-  void video_frame(int slot, int w, int h, const std::vector<uint32_t>& px, RectI src, RectI dst);
+  // the same. `id`, unless 0, names the picture: the slot's own is drawn again without a copy.
+  void video_frame(int slot, int w, int h, const std::vector<uint32_t>& px, RectI src, RectI dst, uint64_t id = 0);
   // `c` on the dot x dot cells of r where dither_is_light(cell, coverage), cells counted from the target's (0, 0);
   // the other cells are left as they are.
   void dither_cover(RectI r, Rgb c, float coverage, int dot);
@@ -133,6 +133,7 @@ class Gfx {
   struct VideoSlot {
     Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;
     int w = 0, h = 0;
+    uint64_t id = 0;
   };
   std::map<int, VideoSlot> video_slots_;
   struct CellGrid {

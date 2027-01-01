@@ -7,7 +7,7 @@
 namespace javil::panel {
 namespace {
 
-constexpr int kLine = 14, kButtonH = 16, kSliderH = 13;
+constexpr int kButtonH = 16, kSliderH = 13;
 constexpr RectI kInner{11, 11, 793, 665};  // inside the inner frame line
 
 RectI line(int l, int t, int r) { return {l, t, r, t + kLine}; }

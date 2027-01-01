@@ -6,6 +6,7 @@
 #include <wrl/implements.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -86,6 +87,7 @@ Size shown_size(IMFMediaType* t) {
 }
 
 HRESULT copy_picture(IMFSample* s, Size size, ClipFrame& out) {
+  static std::atomic<uint64_t> pictures{0};
   ComPtr<IMFMediaBuffer> buf;
   HRESULT hr = s->GetBufferByIndex(0, &buf);
   if (FAILED(hr)) return hr;
@@ -100,6 +102,7 @@ HRESULT copy_picture(IMFSample* s, Size size, ClipFrame& out) {
   for (int y = 0; y < size.h; ++y)
     std::memcpy(out.px.data() + size_t(y) * size_t(size.w), top + ptrdiff_t(pitch) * y, size_t(size.w) * 4);
   flat->Unlock2D();
+  out.id = ++pictures;
   return S_OK;
 }
 
@@ -246,7 +249,7 @@ HRESULT ClipSource::next_picture(int64_t from, ClipFrame& out, int64_t& at, bool
   at = t;
   // Times are rounded to 100 ns, so a picture that ends at `from` counts as over.
   if (t + frame_length_ <= from + kHns / 10000) return S_OK;
-  out.at_ms = t / (kHns / 1000);
+  out.at = t;
   got = true;
   return copy_picture(s.Get(), out_, out);
 }

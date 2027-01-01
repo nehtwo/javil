@@ -11,6 +11,8 @@
 #include "core/replay_logic.h"
 #include "core/wordmark.h"
 #include "settings_app/backdrop_art.h"
+#include "settings_app/clips_view.h"
+#include "settings_app/panel_painter.h"
 #include "ui/panel_widgets.h"
 
 namespace javil::panel {
@@ -22,23 +24,6 @@ constexpr int kCameraSlot = 0;                    // Gfx::video_frame slot (one 
 constexpr int kWordSlot = 1, kTrimSlot = 2, kSwatchSlot = 10, kCrossSlot = 20;  // Gfx::pixels slots
 constexpr int kGroundGrid = 0, kScreenGrid = 1;  // Gfx::cell_grid slots
 constexpr RectI kGround{1, 1, kW - 1, kH - 1};
-
-template <size_t N>
-std::vector<RectI> placed(const std::array<RectI, N>& r, const Metrics& m) {
-  std::vector<RectI> v;
-  for (const RectI& x : r) v.push_back(m.at(x));
-  return v;
-}
-std::vector<RectI> placed(const std::vector<RectI>& r, const Metrics& m) {
-  std::vector<RectI> v;
-  for (const RectI& x : r) v.push_back(m.at(x));
-  return v;
-}
-
-template <class C>
-RectI around(const C& r) {
-  return r.empty() ? RectI{} : RectI{r.front().l, r.front().t, r.back().r, r.back().b};
-}
 
 double luma(Rgb c) { return 0.3 * c.r + 0.59 * c.g + 0.11 * c.b; }
 
@@ -88,62 +73,7 @@ RectI popup_anchor(const View& v) {
   return {};
 }
 
-// One paint: the view, where it goes and its colours.
-struct Painter {
-  Gfx& g;
-  const View& v;
-  const Metrics& m;
-  bool plates;  // the first pass: only the ground under things, so no plate covers part of a neighbour
-  const PanelColours pc = panel_colours(v.s.theme);
-  const Ink win{pc.ground, pc.ink}, scr{pc.screen, pc.screen_ink};
-  const float sc = m.scale;
-
-  State state(int ctl) const {
-    const bool on = v.popup == PopupKind::None && v.hover.ctl == ctl;
-    return {on, v.focus_visible && v.focus == ctl, on ? v.hover.sub : -1};
-  }
-  // True on the first pass, which lays the plate; the second draws the thing itself.
-  bool under(RectI d, Ink c) const {
-    if (plates) plate(g, m.at(d), c, sc);
-    return plates;
-  }
-  // Text on a plate of its own width.
-  void text(std::wstring_view s, RectI d, Ink c, TextStyle::Align a = TextStyle::Left) const {
-    const int w = text_w(s.size());
-    if (a == TextStyle::Left && w < d.w()) d.r = d.l + w;
-    if (a == TextStyle::Right && w < d.w()) d.l = d.r - w;
-    if (!under(d, c)) label(g, s, m.at(d), c, sc, a);
-  }
-  // On the picture, at twice the usual size.
-  void big_text(std::wstring_view s, RectI d) const {
-    d.r = d.l + 2 * text_w(s.size());
-    if (under(d, scr)) return;
-    TextStyle big = pixel_style(sc);
-    big.size_px *= 2;
-    g.text(s, m.at(d), pc.screen_ink, big);
-  }
-  // NAME          VALUE
-  void row(std::wstring_view name, std::wstring_view value, RectI d, Ink c) const {
-    text(name, d, c);
-    text(value, d, c, TextStyle::Right);
-  }
-  void check(int ctl, RectI d, std::wstring_view name, bool on) const {
-    if (!under(d, win)) tick(g, m.at(d), name, on, state(ctl), win, sc);
-  }
-  void push(int ctl, RectI d, std::wstring_view name) const {
-    if (!under(d, win)) button(g, m.at(d), name, state(ctl), win, sc);
-  }
-  template <class C>
-  void pick(int ctl, const C& d, const std::vector<std::wstring>& names, int chosen) const {
-    if (!under(around(d), win)) segments(g, placed(d, m), names, chosen, state(ctl), win, sc);
-  }
-  void step(int ctl, const StepperRects& d, std::wstring_view name) const {
-    if (!under(d.all, win)) stepper(g, m.at(d.prev), m.at(d.name), m.at(d.next), name, state(ctl), win, sc);
-  }
-  void slide(int ctl, RectI d, int value, int lo, int hi) const {
-    if (!under(d, win)) slider(g, m.at(d), value, lo, hi, state(ctl), win, sc);
-  }
-
+struct Painter : PaintKit {
   void picture_and_frames() const;
   void trim(RectI r) const;
   void header() const;
@@ -529,6 +459,7 @@ CtlRef hit(const View& v, const Metrics& m, int x, int y) {
 }
 
 RectI focus_rect(const View& v, int ctl) {
+  if (const RectI r = clip_focus_rect(v, ctl); r.w() > 0) return r;
   if (ctl == kCtlReplayList) {
     const int i = v.replay_sel - v.replay_top;
     return i >= 0 && i < kReplayRows ? v.layout.replay_rows[size_t(i)].row : v.layout.replay_list;
@@ -544,20 +475,21 @@ RectI focus_rect(const View& v, int ctl) {
 }
 
 void paint(Gfx& g, const View& v, const Metrics& m) {
-  Painter{g, v, m, false}.picture_and_frames();
+  Painter{{g, v, m, false}}.picture_and_frames();
   for (bool plates : {true, false}) {
-    const Painter p{g, v, m, plates};
+    const Painter p{{g, v, m, plates}};
     if (m.scroll == 0) p.header();
     if (v.page != Page::Clips) p.screen();
     if (v.page == Page::Capture) p.capture_page();
     if (v.page == Page::ReplayKeys) p.replay_page();
+    paint_clips(p);
   }
-  Painter{g, v, m, false}.popup();
+  Painter{{g, v, m, false}}.popup();
   if (m.scroll > 0) {  // the header stays put over the scrolled rest
     const Metrics top{m.scale, m.client_h, 0};
     g.target()->PushAxisAlignedClip(D2D1::RectF(0, 0, float(m.S(kW)), float(m.header_bottom())), D2D1_ANTIALIAS_MODE_ALIASED);
-    Painter{g, v, top, false}.picture_and_frames();
-    for (bool plates : {true, false}) Painter{g, v, top, plates}.header();
+    Painter{{g, v, top, false}}.picture_and_frames();
+    for (bool plates : {true, false}) Painter{{g, v, top, plates}}.header();
     g.target()->PopAxisAlignedClip();
   }
 }

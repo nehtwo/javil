@@ -17,6 +17,7 @@ inline constexpr int kW = 804, kH = 676;
 inline constexpr int kHeaderBottom = 48;  // the strip above the first rule drags the window
 inline constexpr int kFocusMargin = 2;    // the focus outline paints up to 2 px outside a rect
 inline constexpr int kReplayRows = 5;     // game list rows shown; more scroll
+inline constexpr int kLine = 14;  // a line of text
 inline constexpr int kPopupRow = 16;
 inline constexpr int kRecentClips = kClipRecentRows, kGridCols = kClipCols, kGridRows = kClipGridRows;
 inline constexpr int kGridCells = kGridCols * kGridRows;

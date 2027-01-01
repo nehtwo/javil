@@ -7,7 +7,6 @@
 #include <memory>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include "clips/clip_reader.h"
@@ -24,7 +23,7 @@ class ClipPictures {
   };
 
   ClipPictures(HWND hwnd, UINT msg);  // posts `msg` to `hwnd` whenever a clip has been read
-  ~ClipPictures();                    // waits for the clip being read
+  ~ClipPictures();                    // waits half a second at most for the clip being read
   ClipPictures(const ClipPictures&) = delete;
   ClipPictures& operator=(const ClipPictures&) = delete;
 
@@ -44,18 +43,20 @@ class ClipPictures {
     uint64_t used;  // the want() that last asked for it
   };
   static Key key_of(const ClipFile& c) { return {c.path, c.bytes, c.written}; }
-  void run();
+  struct Shared {
+    HWND hwnd;
+    UINT msg;
+    std::mutex mu;
+    std::condition_variable wake;
+    std::vector<Key> queue;  // the most wanted last
+    Size fit{};
+    uint64_t turn = 0;
+    std::map<Key, Kept> kept;
+    bool quit = false, done = false;
+  };
+  static void run(Shared& s);
 
-  const HWND hwnd_;
-  const UINT msg_;
-  mutable std::mutex mu_;
-  std::condition_variable wake_;
-  std::vector<Key> queue_;  // the most wanted last
-  Size fit_{};
-  uint64_t turn_ = 0;
-  std::map<Key, Kept> kept_;
-  bool quit_ = false;
-  std::thread thread_;
+  const std::shared_ptr<Shared> s_;
 };
 
 }  // namespace javil

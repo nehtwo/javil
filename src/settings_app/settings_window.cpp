@@ -35,6 +35,7 @@
 #include "media/audio_devices.h"
 #include "media/camera.h"
 #include "media/mic_model.h"
+#include "settings_app/clips_pane.h"
 #include "settings_app/intro_window.h"
 #include "settings_app/mic_test.h"
 #include "settings_app/panel_view.h"
@@ -102,6 +103,7 @@ struct App {
   std::optional<std::vector<Size>> sizes;
   ULONGLONG games_scanned = 0;  // GetTickCount64 at the last game scan, for the activation throttle
   bool games_refresh_pending = false;  // an activation by a click: scan once the button is up
+  ClipsPane clips{v};
 };
 
 App* g_app = nullptr;
@@ -651,6 +653,7 @@ void pick_folder(App& a) {
   if (dir == a.v.save_dir_shown) return;
   a.v.s.save_dir = dir;
   a.v.save_dir_shown = dir;
+  a.clips.set_dir(dir);
   commit(a);
 }
 
@@ -990,18 +993,18 @@ void show_page(App& a, Page page) {
   stop_listening(a);
   stop_listen(a);
   if (a.v.mic_test != MicTestState::Off) stop_mic_test(a, MicTestState::Off);
+  a.clips.leave();
   a.v.key_message.clear();
   a.v.page = page;
   a.v.focus = kCtlPage;
   a.v.hover = {};
   a.v.scroll = 0;
-  relayout(a.v);
-  redraw(a);
+  a.clips.changed();
 }
 
 // The user's choice of page: remembered in the ini, without the reload message, so the tray restarts nothing for it.
 void set_page(App& a, Page page) {
-  if (page == a.v.page) return;
+  if (page == a.v.page && !a.v.shown.open) return;
   show_page(a, page);
   save_page(a.ini, page);
 }
@@ -1014,6 +1017,7 @@ void activate(App& a, CtlRef t, int x) {
     else step_choice(a, kind, t.sub == kStepNext ? 1 : -1);
     return;
   }
+  if (t.ctl >= kCtlRecent && t.ctl <= kCtlTrackLast) return a.clips.press(t, x);
   if (is_slider(t.ctl)) {
     if (x < 0) return;
     a.dragging = t.ctl;
@@ -1181,9 +1185,10 @@ bool takes_enter(int ctl) {
   }
 }
 
-void on_keydown(App& a, UINT vk) {
+void on_keydown(App& a, UINT vk, bool again) {
   if (is_modifier_vk(vk)) return;
-  if (!a.v.focus_visible) {
+  const bool by_mouse = !a.v.focus_visible;
+  if (by_mouse) {
     a.v.focus_visible = true;
     redraw(a);
   }
@@ -1208,10 +1213,14 @@ void on_keydown(App& a, UINT vk) {
     }
     return;
   }
+  if (!a.v.themes_open && a.clips.on_key(vk, by_mouse, again)) return;
   switch (vk) {
     case VK_ESCAPE:
-      if (a.v.themes_open) show_themes(a, false);
-      else DestroyWindow(a.hwnd);
+      switch (esc_step(a.v.themes_open, a.v.shown.open)) {
+        case EscStep::Themes: show_themes(a, false); break;
+        case EscStep::Clip: a.clips.close_clip(); break;
+        case EscStep::Window: DestroyWindow(a.hwnd); break;
+      }
       break;
     case VK_TAB: move_focus(a, GetKeyState(VK_SHIFT) < 0); break;
     case VK_SPACE:
@@ -1242,6 +1251,7 @@ void on_lbuttondown(App& a, int x, int y) {
   a.v.focus_visible = t.ctl == kCtlReplayList || t.ctl == kCtlReplayRemove;
   redraw(a);
   if (t.ctl != kCtlTheme) show_themes(a, false);
+  if (t.ctl != kCtlClipDelete) a.clips.forget_question();
   if (t.ctl < 0) return;
   if (t.ctl != kCtlClose) {
     if (t.ctl == kCtlReplayRemove) {  // X is no focus stop: the list takes focus, on that row
@@ -1264,6 +1274,7 @@ void on_mousemove(App& a, int x, int y) {
     set_slider(a, a.dragging, x);
     return;
   }
+  if (a.clips.dragging()) return a.clips.drag(x);
   const Metrics m = metrics(a);
   if (a.v.popup != PopupKind::None) {
     const int row = hit_popup(a.v, m, x, y);
@@ -1276,6 +1287,7 @@ void on_mousemove(App& a, int x, int y) {
   const CtlRef t = hit(a.v, m, x, y);
   if (!(t == a.v.hover)) {
     a.v.hover = t;
+    a.clips.hover(t);
     redraw(a);
   }
 }
@@ -1300,13 +1312,16 @@ void on_wheel(App& a, int delta, int x, int y) {
     }
     return;
   }
+  const bool clips = a.clips.scrolls(x, y, metrics(a));
   const bool minutes = over(a, l.replay_slider, x, y);
   const bool list = a.v.s.replay_mode != ReplayMode::Desktop && int(a.v.replay_rows.size()) > kReplayRows && over(a, l.replay_list, x, y);
-  if (minutes || list) {
+  if (clips || minutes || list) {
     a.wheel_rest += delta;
     const int notches = a.wheel_rest / WHEEL_DELTA;
     a.wheel_rest -= notches * WHEEL_DELTA;
-    if (notches && minutes) {
+    if (notches && clips) {
+      a.clips.scroll(x, y, metrics(a), notches);
+    } else if (notches && minutes) {
       a.v.replay_custom = true;
       set_replay_minutes(a, clamp_replay_minutes(clamp_replay_minutes(a.v.s.replay_minutes) + notches));
     } else if (notches) {
@@ -1340,6 +1355,10 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   App* ap = g_app;
   if (!ap || !ap->hwnd) return DefWindowProcW(hwnd, msg, wp, lp);
   App& a = *ap;
+  if (msg >= ClipsPane::kFirstMsg && msg <= ClipsPane::kLastMsg) {
+    a.clips.on_message(msg, lp);
+    return 0;
+  }
   switch (msg) {
     case WM_NCHITTEST: {
       const LRESULT area = DefWindowProcW(hwnd, msg, wp, lp);
@@ -1373,7 +1392,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
       }
-      on_keydown(a, UINT(wp));
+      on_keydown(a, UINT(wp), (lp & (1 << 30)) != 0);
       return 0;
     case WM_KEYUP:
     case WM_SYSKEYUP:
@@ -1398,6 +1417,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_LBUTTONUP:
     case WM_CAPTURECHANGED:
       end_drag(a);
+      a.clips.end_drag();
       if (a.games_refresh_pending && GetKeyState(VK_LBUTTON) >= 0 && GetKeyState(VK_RBUTTON) >= 0) {
         a.games_refresh_pending = false;
         refresh_games_on_activation(a);
@@ -1410,6 +1430,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       a.tracking_leave = false;
       if (a.v.hover.ctl >= 0) {
         a.v.hover = {};
+        a.clips.hover({});
         redraw(a);
       }
       return 0;
@@ -1429,6 +1450,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         a.cams.reset();
         a.sizes.reset();
         refresh_games_on_activation(a);  // a library scan, about 7 ms here; throttled
+        a.clips.look();
       }
       break;  // DefWindowProc gives the window keyboard focus on activation
     case WM_TIMER:
@@ -1448,9 +1470,12 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         KillTimer(hwnd, kSavedTimer);
         a.v.saved_visible = false;
         redraw(a);
+      } else if (wp >= ClipsPane::kFirstTimer && wp <= ClipsPane::kLastTimer) {
+        a.clips.on_timer(wp);
       }
       return 0;
     case WM_SIZE:
+      if (wp == SIZE_MINIMIZED) a.clips.rest();
       a.client_h = HIWORD(lp);
       a.gfx.resize(LOWORD(lp), HIWORD(lp));
       set_scroll(a, a.v.scroll);
@@ -1463,6 +1488,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       const SIZE sz = window_size(a, work);
       SetWindowPos(hwnd, nullptr, r->left, r->top, sz.cx, sz.cy, SWP_NOZORDER | SWP_NOACTIVATE);
       a.gfx.set_scale(a.scale);
+      a.clips.set_scale(a.scale);
       set_scroll(a, a.v.scroll);
       redraw(a);
       return 0;
@@ -1487,6 +1513,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       }
       KillTimer(hwnd, kStepTimer);
       stop_listening(a);
+      a.clips.stop();
       a.mic.stop();
       if (listen_busy(a.v.listen)) stop_wav();
       drop_listen_job(a);
@@ -1556,6 +1583,10 @@ int run_window(App& a, int line) {
   a.gfx.set_scale(a.scale);
   look_for_game(a);
   SetTimer(hwnd, kGameTimer, kGameLookMs, nullptr);
+  a.clips.start(hwnd, a.scale, a.v.save_dir_shown, [&a](Page page, bool chosen) {
+    show_page(a, page);
+    if (chosen) save_page(a.ini, page);
+  });
   ShowWindow(hwnd, SW_SHOW);
   SetForegroundWindow(hwnd);
 
@@ -1598,6 +1629,7 @@ bool render_settings_png(const std::wstring& path, ThemeId theme, float scale, i
   v.s.theme = theme;
   v.page = Page(page);
   v.shown.open = clip_open;
+  v.clips.scanned = true;
   v.fps_values = {24, 30, 60, 120};
   v.save_dir_shown = L"C:\\VIDEOS\\JAVIL";
   v.focus = focus;
@@ -1612,7 +1644,9 @@ bool render_settings_png(const std::wstring& path, ThemeId theme, float scale, i
     v.mic_level = 0.6f;
     v.saved_visible = true;
     v.keys_in_use = 1u << int(HotkeyAction::Window);
+    sample_clips(v, scale);
   }
+  show_clips(v);
   v.popup = PopupKind(popup);
   switch (v.popup) {
     case PopupKind::Resolution:

@@ -25,7 +25,8 @@ inline constexpr int64_t kHns = 10'000'000;  // Media Foundation's time units in
 struct ClipFrame {
   int w = 0, h = 0;
   std::vector<uint32_t> px;  // top-down BGRA, alpha undefined
-  int64_t at_ms = 0;
+  int64_t at = 0;   // hns into the clip
+  uint64_t id = 0;  // of this picture, never 0 once read
 };
 struct ClipFacts {
   int64_t ms = 0;
@@ -58,6 +59,7 @@ class ClipSource {
   HRESULT next_picture(int64_t from, ClipFrame& out, int64_t& at, bool& got);
   // Appends the next piece of sound track `k`; `at` is its first frame's place. S_FALSE: the end.
   HRESULT next_sound(size_t k, std::vector<float>& out, int64_t& at);
+  void skip_sound(size_t k) { reader_->SetStreamSelection(sounds_[k], FALSE); }  // no more of it is read
 
  private:
   HRESULT open(const std::wstring& path, IMFDXGIDeviceManager* manager);

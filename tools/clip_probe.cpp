@@ -7,6 +7,8 @@
 //   others; a single track is a 400 Hz tone. --tracks 0: no sound. Two or more tracks get names.
 //   Prints `made frames=<n> tracks=<n> bytes=<n>`.
 // check <clip.mp4> <the arguments it was made with> [--fit <w>x<h>]: its facts and pictures. --broken: expects errors.
+// play <clip.mp4> <the same arguments> [--only <part>]: plays it at volume 0 and checks the pictures against the sound.
+//   Parts: sync, seek, step, ticks, pause, files, lost, rounds, loop, end.
 #include <windows.h>
 
 #include <codecapi.h>
@@ -14,6 +16,7 @@
 #include <mferror.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
+#include <psapi.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -21,10 +24,14 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <functional>
+#include <mutex>
+#include <random>
 #include <string>
 #include <vector>
 
 #include "clips/clip_pictures.h"
+#include "clips/clip_player.h"
 #include "clips/clip_reader.h"
 #include "core/track_names.h"
 
@@ -284,9 +291,290 @@ int check(const MakeArgs& a, Size fit, bool broken) {
   return bad ? 1 : 0;
 }
 
+// What one player showed and mixed.
+struct Heard {
+  std::mutex mu;
+  std::vector<float> sound;      // left, from frame `from`
+  int64_t from = -1;
+  struct Shown {
+    int number;
+    int64_t at, clock;  // hns; clock -1: nothing was running
+  };
+  std::vector<Shown> shown;
+  void clear() {
+    std::lock_guard l(mu);
+    sound.clear();
+    shown.clear();
+    from = -1;
+  }
+};
+
+double strength(const std::vector<float>& s, size_t from, size_t n, double hz) {  // of one tone
+  double re = 0, im = 0;
+  for (size_t i = 0; i < n && from + i < s.size(); ++i) {
+    const double p = 2 * kPi * hz * double(i) / javil::kClipRate;
+    re += s[from + i] * std::cos(p);
+    im += s[from + i] * std::sin(p);
+  }
+  return 2 * std::sqrt(re * re + im * im) / double(n);
+}
+
+// Checks the player on a clip that `make` made with the same arguments.
+int play(const MakeArgs& a, const wchar_t* only) {
+  using javil::ClipPlayer;
+  using State = ClipPlayer::State;
+  int bad = 0;
+  auto expect = [&](bool ok, const char* what) {
+    if (!ok) std::printf("FAIL %s\n", what), ++bad;
+  };
+  auto part = [&](const wchar_t* name) { return !only || std::wcscmp(only, name) == 0; };
+  // A copy, as one part deletes it.
+  const std::wstring path = a.out + (only ? L"." + std::wstring(only) : L"") + L".play.mp4";
+  CopyFileW(a.out.c_str(), path.c_str(), FALSE);
+  Heard h;
+  auto test = std::make_shared<javil::ClipPlayerTest>();
+  test->mute = true;
+  test->mixed = [&](const float* s, size_t n, int64_t at) {
+    std::lock_guard l(h.mu);
+    if (h.from < 0 || at != h.from + int64_t(h.sound.size())) h.sound.clear(), h.from = at;
+    for (size_t i = 0; i < n; ++i) h.sound.push_back(s[i * 2]);
+  };
+  test->shown = [&](const javil::ClipFrame& f, int64_t clock) {
+    std::lock_guard l(h.mu);
+    h.shown.push_back({number_in(f), f.at, clock});
+  };
+  HWND w = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+  ClipPlayer p(w, WM_APP, test);
+  const Size size{1204, 676};
+  auto pump = [&](int ms, const std::function<bool()>& done = {}) {
+    const ULONGLONG end = GetTickCount64() + ULONGLONG(ms);
+    while (GetTickCount64() < end && !(done && done())) {
+      MSG m;
+      while (PeekMessageW(&m, w, 0, 0, PM_REMOVE)) p.latest();
+      Sleep(2);
+    }
+    return !done || done();
+  };
+  auto number = [&](const std::shared_ptr<const javil::ClipFrame>& f) { return f ? number_in(*f) : -1; };
+  auto frame_at = [&](int64_t ms) { return int((ms * a.fps + 1) / 1000); };
+  const int last = a.seconds * a.fps - 1;
+  const double frame_ms = 1000.0 / a.fps;
+  auto fresh = [&] {
+    h.clear();
+    p.open(path, size, true, false);
+    return pump(3000, [&] { return p.latest() && p.state() == State::Playing && p.position_ms() > 0; });
+  };
+
+  if (part(L"sync")) {
+    const ULONGLONG t = GetTickCount64();
+    expect(fresh(), "it opens and plays");
+    std::printf("first picture and sound after %llu ms\n", GetTickCount64() - t);
+    const int secs = std::min(a.seconds - 1, 40);
+    pump(secs * 1000);
+    std::lock_guard l(h.mu);
+    double worst = 0, early = 0;
+    int wrong = 0;
+    for (const Heard::Shown& s : h.shown) {
+      wrong += s.number != int(std::llround(double(s.at) * a.fps / 1e7));
+      if (s.clock < 0) continue;
+      worst = std::max(worst, double(s.clock - s.at) / 1e4);
+      early = std::min(early, double(s.clock - s.at) / 1e4);
+    }
+    // The beeps are where they were put, so the clock and the sound agree.
+    double beep = 0;
+    for (int s = 1; a.tracks && s < secs - 1; ++s) {
+      const int64_t at = int64_t(s) * javil::kClipRate - h.from;
+      if (at < 480 || size_t(at) + 960 > h.sound.size()) continue;
+      size_t i = size_t(at) - 480;
+      while (i < h.sound.size() && strength(h.sound, i, 48, 3000) < 0.09) ++i;
+      beep = std::max(beep, std::fabs(double(int64_t(i) - at)) / 48.0);
+    }
+    std::printf("shown %zu in %d s, late by %.1f ms at most, early %.1f, beeps off by %.1f ms, wrong %d\n", h.shown.size(), secs,
+                worst, early, beep, wrong);
+    expect(wrong == 0, "the pictures are the clip's");
+    expect(int(h.shown.size()) >= secs * a.fps * 98 / 100, "98 of 100 pictures are shown");
+    expect(worst < 40 && early > -2 && beep < 3, "picture and sound within 40 ms");
+  }
+  if (part(L"seek")) {
+    expect(fresh(), "it opens");
+    p.play(false);
+    std::mt19937 rnd(5);
+    ULONGLONG slowest = 0;
+    int wrong = 0;
+    for (int i = 0; i < 200; ++i) {
+      const int ms = int(rnd() % unsigned(a.seconds * 1000)), want = std::min(frame_at(ms), last);
+      const ULONGLONG t = GetTickCount64();
+      p.seek(ms);
+      const bool got = pump(2000, [&] { return number(p.latest()) == want; });
+      wrong += !got;
+      if (!got) std::printf("seek %d: frame %d, not %d\n", ms, number(p.latest()), want);
+      slowest = std::max(slowest, GetTickCount64() - t);
+    }
+    std::printf("200 jumps, %d wrong, slowest %llu ms\n", wrong, slowest);
+    expect(wrong == 0, "every jump ends on its picture");
+    // As when the bar is dragged: a new place every 15 ms, for 2 s.
+    h.clear();
+    for (int i = 0; i < 130; ++i) p.seek(a.seconds * 1000ll * i / 140), pump(15);
+    const int end = frame_at(a.seconds * 1000ll * 129 / 140);
+    expect(pump(1000, [&] { return number(p.latest()) == end; }), "the last of many jumps wins");
+    std::printf("%zu pictures while dragging\n", h.shown.size());
+    expect(h.shown.size() >= 10, "pictures while dragging");
+    expect(p.state() == State::Paused, "still paused");
+    p.seek(a.seconds * 500);
+    h.clear();
+    p.play(true);
+    pump(500);
+    std::lock_guard l(h.mu);
+    expect(a.tracks == 0 || std::abs(h.from - a.seconds * 24000ll) < 48, "the sound goes on from there");
+  }
+  if (part(L"step")) {
+    expect(fresh(), "it opens");
+    pump(700);
+    p.play(false);
+    pump(100);
+    int at = number(p.latest());
+    bool ok = true;
+    for (int i = 0; i < 12; ++i) p.step(1), ok = ok && pump(1000, [&] { return number(p.latest()) == at + 1; }), ++at;
+    expect(ok, "steps on");
+    for (int i = 0; i < 20; ++i) p.step(-1), ok = ok && pump(1000, [&] { return number(p.latest()) == at - 1; }), --at;
+    expect(ok, "steps back");
+    for (int i = 0; i < 5; ++i) p.step(-1);
+    expect(pump(1000, [&] { return number(p.latest()) == at - 5; }), "steps back in a hurry");
+    expect(std::abs(double(p.position_ms()) - (at - 5) * frame_ms) < 2, "the position follows");
+  }
+  if (part(L"ticks") && a.tracks > 3) {
+    expect(fresh(), "it opens");
+    std::vector<bool> on(size_t(a.tracks), true);
+    double slowest = 0;
+    for (int i = 0; i < 6; ++i) {
+      pump(300 + 37 * i, {});
+      on[3] = !on[3];
+      int64_t clicked = 0;
+      {
+        std::lock_guard l(h.mu);
+        clicked = p.position_ms();
+      }
+      p.set_tracks(on);
+      pump(200);
+      std::lock_guard l(h.mu);
+      size_t s = size_t(std::max<int64_t>(0, clicked * 48 - h.from));
+      const size_t from = s;
+      // Track 3's tone: 1600 Hz. Beeps have none, so look past them.
+      auto right = [&](size_t k) { return (strength(h.sound, k, 480, 1600) > 0.03) == on[3]; };
+      while (s + 480 * 4 < h.sound.size() && !(right(s) && right(s + 480 * 3))) s += 48;
+      slowest = std::max(slowest, double(s - from) / 48.0);
+    }
+    std::printf("a tick is heard after %.0f ms at most\n", slowest);
+    expect(slowest <= 100, "ticks within 100 ms");
+  }
+  if (part(L"pause")) {
+    expect(fresh(), "it opens");
+    for (int i = 0; i < 30; ++i) p.play(i % 2 == 1), pump(i % 7 * 9);
+    expect(p.state() == State::Playing, "playing after pauses");
+    const int64_t was = p.position_ms();
+    pump(600);
+    const int64_t now = p.position_ms();
+    std::printf("went on by %lld ms in 600\n", static_cast<long long>(now - was));
+    expect(now - was > 400 && now - was < 700, "the clock goes on after pauses");
+    p.play(false);
+    const int64_t at = p.position_ms();
+    pump(200);
+    expect(p.position_ms() == at, "it stands while paused");
+  }
+  if (part(L"files")) {
+    expect(fresh(), "it opens");
+    expect(MoveFileW(path.c_str(), (path + L".b.mp4").c_str()), "rename while playing");
+    pump(300);
+    expect(DeleteFileW((path + L".b.mp4").c_str()), "delete while playing");
+    pump(300);
+    expect(p.state() == State::Playing, "goes on without its name");
+    p.close(true);
+    expect(GetFileAttributesW((path + L".b.mp4").c_str()) == INVALID_FILE_ATTRIBUTES, "gone once closed");
+    CopyFileW(a.out.c_str(), path.c_str(), FALSE);
+  }
+  if (part(L"lost") && a.tracks) {
+    expect(fresh(), "it opens");
+    pump(500);
+    test->lose_speaker = true;
+    pump(300);
+    const int64_t was = p.position_ms();
+    const size_t shown = h.shown.size();
+    pump(600);
+    expect(p.position_ms() - was > 500 && h.shown.size() - shown > size_t(a.fps / 3), "pictures go on without a speaker");
+    h.clear();
+    expect(pump(1500, [&] { std::lock_guard l(h.mu); return h.sound.size() > 9600; }), "the sound comes back");
+    pump(300);
+    std::lock_guard l(h.mu);
+    double worst = 0;
+    for (const Heard::Shown& s : h.shown) worst = std::max(worst, std::fabs(double(s.clock - s.at)) / 1e4);
+    std::printf("after a lost speaker: off by %.1f ms at most\n", worst);
+    expect(worst < 60, "in step afterwards");
+  }
+  if (part(L"rounds")) {
+    auto memory = [] {
+      PROCESS_MEMORY_COUNTERS_EX m{};
+      GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&m), sizeof m);
+      return m.PrivateUsage / 1'000'000;
+    };
+    auto handles = [] {
+      DWORD n = 0;
+      GetProcessHandleCount(GetCurrentProcess(), &n);
+      return n;
+    };
+    SIZE_T before = 0;
+    DWORD held = 0;
+    ULONGLONG slowest = 0;
+    for (int i = 0; i < 100; ++i) {
+      if (i == 30) before = memory(), held = handles();
+      p.open(path, size, true, false);
+      pump(i % 5 * 40);
+      const ULONGLONG t = GetTickCount64();
+      p.close(true);
+      slowest = std::max(slowest, GetTickCount64() - t);
+    }
+    pump(500);
+    std::printf("memory %zu MB, then %zu; handles %lu, then %lu; slowest close %llu ms\n", before, memory(), held, handles(),
+                slowest);
+    expect(memory() < before + 60 && handles() < held + 60, "nothing piles up");
+    expect(slowest < 480, "closes in time");
+  }
+  if (part(L"loop")) {
+    h.clear();
+    p.open(path, {272, 156}, false, true);
+    pump(std::min(a.seconds, 4) * 1000 + 1500);
+    std::lock_guard l(h.mu);
+    expect(h.sound.empty(), "no sound when told so");
+    int starts = 0;
+    for (const Heard::Shown& s : h.shown) starts += s.number == 0;
+    expect(a.seconds > 4 || starts == 2, "starts over");
+  }
+  if (part(L"end")) {
+    expect(fresh(), "it opens");
+    p.seek(a.seconds * 1000 - 600);
+    expect(pump(3000, [&] { return p.state() == State::Ended; }), "it ends");
+    p.latest();
+    std::printf("ended at %lld ms on frame %d of %d\n", static_cast<long long>(p.position_ms()), number(p.latest()), last);
+    expect(number(p.latest()) >= last - 1, "on the last picture");
+    p.play(true);
+    expect(pump(1500, [&] { return p.state() == State::Playing && number(p.latest()) > 2 && number(p.latest()) < a.fps; }),
+           "and starts over");
+    if (a.tracks) {
+      const std::atomic<bool> stop{false};
+      const std::vector<bool> quiet = javil::quiet_tracks(path, stop);
+      expect(quiet == std::vector<bool>(size_t(a.tracks), false), "no quiet tracks in it");
+    }
+  }
+  p.close(true);
+  DestroyWindow(w);
+  DeleteFileW(path.c_str());
+  std::printf(bad ? "%d failed\n" : "all good\n", bad);
+  return bad ? 1 : 0;
+}
+
 int run(int argc, wchar_t** argv) {
   if (argc < 3) return 2;
-  if (std::wcscmp(argv[1], L"make") == 0 || std::wcscmp(argv[1], L"check") == 0) {
+  if (std::wcscmp(argv[1], L"make") == 0 || std::wcscmp(argv[1], L"check") == 0 ||
+      std::wcscmp(argv[1], L"play") == 0) {
     MakeArgs a;
     a.out = argv[2];
     a.seconds = number(argc, argv, L"--seconds", a.seconds);
@@ -298,6 +586,7 @@ int run(int argc, wchar_t** argv) {
     if (flag(argc, argv, L"--mono")) a.channels = 1;
     if (a.seconds < 1 || a.fps < 1 || a.tracks < 0 || a.w < 64 || a.h < 64 || a.w % 2 || a.h % 2) return 2;
     if (argv[1][0] == L'm') return FAILED(make(a)) ? 1 : 0;
+    if (argv[1][0] == L'p') return play(a, arg(argc, argv, L"--only"));
     Size fit{272, 156};
     if (const wchar_t* f = arg(argc, argv, L"--fit"); f && swscanf_s(f, L"%dx%d", &fit.w, &fit.h) != 2) return 2;
     return check(a, fit, flag(argc, argv, L"--broken"));

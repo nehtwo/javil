@@ -1,10 +1,12 @@
-# Usage: .\scripts\palette-check.ps1 -Png <file> -Theme <key> [-Panel]
+# Usage: .\scripts\palette-check.ps1 -Png <file> -Theme <key> [-Panel] [-Skip <l,t,r,b>...]
 # Counts pixels whose RGB is not one of the theme's three colours. PASS when 0, else FAIL and exit 1.
 # -Panel: the Settings window, which has six colours of its own and shows every theme's two swatch colours.
+# -Skip: places that are not checked, in pixels: pictures of clips, which have any colour.
 param(
   [Parameter(Mandatory = $true)][string]$Png,
   [Parameter(Mandatory = $true)][string]$Theme,
-  [switch]$Panel
+  [switch]$Panel,
+  [string[]]$Skip = @()
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
@@ -50,6 +52,7 @@ try {
   } finally { $bmp.UnlockBits($data) }
 } finally { $bmp.Dispose() }
 
+$holes = @($Skip | ForEach-Object { , [int[]]($_ -split ',') })
 $stray = 0
 $first = New-Object System.Collections.Generic.List[string]
 for ($y = 0; $y -lt $h; $y++) {
@@ -58,6 +61,9 @@ for ($y = 0; $y -lt $h; $y++) {
     $i = $row + $x * 4
     $rgb = ([int]$bytes[$i + 2] -shl 16) -bor ([int]$bytes[$i + 1] -shl 8) -bor [int]$bytes[$i]
     if ($bytes[$i + 3] -ne 255 -or -not $allowed.Contains($rgb)) {
+      $hole = $false
+      foreach ($r in $holes) { if ($x -ge $r[0] -and $y -ge $r[1] -and $x -lt $r[2] -and $y -lt $r[3]) { $hole = $true; break } }
+      if ($hole) { continue }
       $stray++
       if ($first.Count -lt 8) { $first.Add(('({0},{1})=#{2:X6}/a{3}' -f $x, $y, $rgb, $bytes[$i + 3])) }
     }
