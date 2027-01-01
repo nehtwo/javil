@@ -6,6 +6,7 @@
 //   every sound track. Between beeps track k (from 2) is a quiet tone of 400 Hz x k, and track 1 is the sum of the
 //   others; a single track is a 400 Hz tone. --tracks 0: no sound. Two or more tracks get names.
 //   Prints `made frames=<n> tracks=<n> bytes=<n>`.
+// check <clip.mp4> <the arguments it was made with> [--fit <w>x<h>]: its facts and pictures. --broken: expects errors.
 #include <windows.h>
 
 #include <codecapi.h>
@@ -23,6 +24,8 @@
 #include <string>
 #include <vector>
 
+#include "clips/clip_pictures.h"
+#include "clips/clip_reader.h"
 #include "core/track_names.h"
 
 using Microsoft::WRL::ComPtr;
@@ -37,6 +40,8 @@ namespace {
       return hr_;                                                                                   \
     }                                                                                               \
   } while (0)
+
+using javil::Size;
 
 constexpr int kBits = 16;
 constexpr double kPi = 3.14159265358979323846;
@@ -193,9 +198,95 @@ HRESULT make(const MakeArgs& a) {
   return S_OK;
 }
 
+// The number that draw() put into the picture.
+int number_in(const javil::ClipFrame& f) {
+  const double cell = std::min(f.w, f.h) / double(kBits + 2);
+  int n = 0;
+  for (int b = 0; b < kBits; ++b)
+    if ((f.px[size_t(cell * 1.5) * size_t(f.w) + size_t(cell * (b + 1.5))] >> 8 & 255) > 125) n |= 1 << b;
+  return n;
+}
+
+// Renames the file and back, which a lock on it would refuse.
+bool movable(const std::wstring& path) {
+  const std::wstring other = path + L".moved";
+  return MoveFileW(path.c_str(), other.c_str()) && MoveFileW(other.c_str(), path.c_str());
+}
+
+// Reads the facts and two pictures of a clip that `make` made with the same arguments, or with --broken expects errors.
+int check(const MakeArgs& a, Size fit, bool broken) {
+  int bad = 0;
+  auto expect = [&](bool ok, const char* what) {
+    if (!ok) std::printf("FAIL %s\n", what), ++bad;
+  };
+  const ULONGLONG start = GetTickCount64();
+  javil::ClipDevice card;
+  const HRESULT got_card = javil::make_clip_device(card);
+  javil::ClipFacts facts;
+  javil::ClipFrame pic;
+  HRESULT hr = javil::read_facts(a.out, facts);
+  expect(movable(a.out), "rename after the facts");
+  if (broken) {
+    const HRESULT picture = javil::read_picture(a.out, 1000, card, fit, pic);
+    expect(FAILED(hr) || FAILED(picture), "an error");
+    expect(GetTickCount64() - start < 2000, "an answer within 2 s");
+    expect(movable(a.out), "rename after the picture");
+    std::printf("broken facts=%08lx picture=%08lx in %llu ms\n", hr, picture, GetTickCount64() - start);
+    return bad ? 1 : 0;
+  }
+  expect(SUCCEEDED(hr), "facts");
+  expect(std::abs(facts.ms - a.seconds * 1000) <= 60, "length");
+  expect(facts.w == a.w && facts.h == a.h && facts.fps == a.fps, "size and frame rate");
+  expect(facts.tracks.size() == size_t(a.tracks), "sound tracks");
+  if (a.tracks > 2) expect(facts.tracks == javil::read_track_names(a.out), "names");
+  for (const bool on_card : {true, false}) {
+    if (on_card && FAILED(got_card)) continue;
+    for (const int ms : {1000, 1700, 0, a.seconds * 1000 + 5000}) {
+      const ULONGLONG t = GetTickCount64();
+      hr = javil::read_picture(a.out, ms, on_card ? card : javil::ClipDevice{}, fit, pic);
+      expect(SUCCEEDED(hr), "picture");
+      if (FAILED(hr)) continue;
+      const int want = std::min(ms * a.fps / 1000, a.seconds * a.fps - 1), n = number_in(pic);
+      std::printf("%s at %d ms: frame %d, %dx%d, %llu ms\n", on_card ? "card" : "processor", ms, n, pic.w, pic.h,
+                  GetTickCount64() - t);
+      expect(n == want, "the frame on screen then");
+      expect(pic.w <= fit.w && pic.h <= fit.h && (pic.w >= fit.w - 1 || pic.h >= fit.h - 1), "fits");
+    }
+  }
+  expect(movable(a.out), "rename after the pictures");
+
+  // The worker, as the window uses it.
+  HWND w = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+  {
+    javil::ClipPictures pictures(w, WM_APP);
+    WIN32_FILE_ATTRIBUTE_DATA d{};
+    GetFileAttributesExW(a.out.c_str(), GetFileExInfoStandard, &d);
+    javil::ClipFile file{a.out, L"", L"", uint64_t(d.nFileSizeHigh) << 32 | d.nFileSizeLow, 1};
+    javil::ClipFile gone = file;
+    gone.path += L".gone";
+    pictures.want({gone, file}, fit);
+    MSG m;
+    const ULONGLONG t = GetTickCount64();
+    while (!pictures.get(file) && GetTickCount64() - t < 5000) {
+      while (PeekMessageW(&m, w, 0, 0, PM_REMOVE)) {}
+      Sleep(1);
+    }
+    const auto e = pictures.get(file), no = pictures.get(gone);
+    expect(e && e->hr == S_OK && e->facts.tracks.size() == size_t(a.tracks), "the worker's entry");
+    expect(e && number_in(e->picture) == (a.seconds > 1 ? a.fps : a.fps / 2), "the worker's picture");
+    expect(no && FAILED(no->hr) && no->picture.px.empty(), "the worker's missing clip");
+    gone = file;
+    gone.written = 2;
+    expect(!pictures.get(gone), "a changed file is another entry");
+  }
+  DestroyWindow(w);
+  std::printf(bad ? "%d failed\n" : "all good\n", bad);
+  return bad ? 1 : 0;
+}
+
 int run(int argc, wchar_t** argv) {
   if (argc < 3) return 2;
-  if (std::wcscmp(argv[1], L"make") == 0) {
+  if (std::wcscmp(argv[1], L"make") == 0 || std::wcscmp(argv[1], L"check") == 0) {
     MakeArgs a;
     a.out = argv[2];
     a.seconds = number(argc, argv, L"--seconds", a.seconds);
@@ -206,7 +297,10 @@ int run(int argc, wchar_t** argv) {
     a.rate = number(argc, argv, L"--rate", a.rate);
     if (flag(argc, argv, L"--mono")) a.channels = 1;
     if (a.seconds < 1 || a.fps < 1 || a.tracks < 0 || a.w < 64 || a.h < 64 || a.w % 2 || a.h % 2) return 2;
-    return FAILED(make(a)) ? 1 : 0;
+    if (argv[1][0] == L'm') return FAILED(make(a)) ? 1 : 0;
+    Size fit{272, 156};
+    if (const wchar_t* f = arg(argc, argv, L"--fit"); f && swscanf_s(f, L"%dx%d", &fit.w, &fit.h) != 2) return 2;
+    return check(a, fit, flag(argc, argv, L"--broken"));
   }
   return 2;
 }

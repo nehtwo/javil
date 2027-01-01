@@ -15,6 +15,7 @@
 #include "core/replay_logic.h"
 #include "core/replay_ring.h"
 #include "core/track_names.h"
+#include "media/mf_tracks.h"
 
 namespace javil::replay {
 
@@ -211,32 +212,14 @@ HRESULT remux(const std::wstring& cut_path, const std::wstring& part_path, LONGL
   ComPtr<IMFSinkWriter> writer;
   if (FAILED(hr = MFCreateSinkWriterFromURL(part_path.c_str(), nullptr, wa.Get(), &writer))) return hr;
 
-  // The Source Reader lists the traks of the MPEG-4 file in REVERSE moov order (the last trak is index 0), and the moov
-  // lists them by ascending track id: video, then the sound tracks mix first. Walking the reader streams backwards
-  // gives the moov order, so audio stream k there takes skip_audio[k] and is added to the clip in that order.
-  struct Native {
-    DWORD index;
-    ComPtr<IMFMediaType> type;
-    bool video;
-  };
-  std::vector<Native> natives;
-  for (DWORD i = 0;; ++i) {
-    ComPtr<IMFMediaType> type;
-    if (FAILED(reader->GetNativeMediaType(i, 0, &type))) break;
-    GUID major{};
-    type->GetMajorType(&major);
-    if (major == MFMediaType_Video || major == MFMediaType_Audio)
-      natives.push_back({i, type, major == MFMediaType_Video});
-  }
-  // The reader's order is undocumented, so read it from where the video sits: last means reversed (as seen), first
-  // means moov order already; video anywhere else, or none, is an order we cannot map to tracks.
-  if (natives.empty()) return E_FAIL;
-  if (natives.back().video) std::reverse(natives.begin(), natives.end());
-  else if (!natives.front().video) return E_FAIL;
+  // In the file's order audio stream k takes skip_audio[k] and is added to the clip in that order.
+  bool known = false;
+  const std::vector<MfTrack> natives = tracks_in_file_order(reader.Get(), known);
+  if (!known) return E_FAIL;
   std::vector<Track> tracks;
   bool have_video = false;
   size_t audio_streams = 0;  // audio streams met so far, in moov order
-  for (const Native& n : natives) {
+  for (const MfTrack& n : natives) {
     LONGLONG skip = skip_video;
     if (n.video) {
       if (have_video) continue;

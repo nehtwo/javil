@@ -89,8 +89,9 @@ add_executable(javil_replay_probe tools/replay_probe.cpp src/replay/ring_stream.
 target_link_libraries(javil_replay_probe PRIVATE javil_core d3d11 mf mfplat mfreadwrite mfuuid ole32 runtimeobject)
 
 # Makes test clips (synthetic pictures and sounds) and checks the clip player on them; not shipped.
-add_executable(javil_clip_probe tools/clip_probe.cpp)
-target_link_libraries(javil_clip_probe PRIVATE javil_core mfplat mfreadwrite mfuuid ole32)
+add_executable(javil_clip_probe tools/clip_probe.cpp src/media/mf_start.cpp src/clips/clip_reader.cpp
+  src/clips/clip_pictures.cpp)
+target_link_libraries(javil_clip_probe PRIVATE javil_core d3d11 mfplat mfreadwrite mfuuid ole32)
 
 # NOISE SUPPRESSION over a .wav file, for comparing and timing it; not shipped.
 add_executable(javil_denoise_probe tools/denoise_probe.cpp src/media/mic_dpdfnet.cpp)
@@ -160,6 +161,9 @@ add_executable(javil WIN32
   src/media/mic_model.cpp
   src/media/mic_dpdfnet.cpp
   src/media/camera.cpp
+  src/media/mf_start.cpp
+  src/clips/clip_reader.cpp
+  src/clips/clip_pictures.cpp
   res/javil.manifest
   res/javil.rc)
 # runtimeobject, not windowsapp: windowsapp.lib would also re-route kernel32/user32 imports through api-set DLLs.
