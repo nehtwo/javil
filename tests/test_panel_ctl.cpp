@@ -20,10 +20,11 @@ struct Screen {
   p::ClipsShown clips;
 };
 constexpr p::ClipsShown kGrid{false, 0, 3, p::kGridCells, 0}, kPlayer{true, 4, 0, 0, p::kTrackRows, true, true, 0.25f, 0.75f}, kBeside{false, 4, 0, 0, 0},
-                         kShots{.shots = p::kGridCells}, kShot{.shot = true};
+                         kShots{.shots = p::kGridCells}, kShot{.shot = true},
+                         kLast{.open = true, .recent = 4, .tracks = p::kTrackRows, .edits = true, .crop = true, .from = 0.25f, .to = 0.75f, .custom = true};
 constexpr Screen kScreens[] = {
     {p::Page::Capture, kBeside}, {p::Page::ReplayKeys, kBeside}, {p::Page::Clips, kGrid}, {p::Page::Clips, kPlayer},
-    {p::Page::Shots, kShots}, {p::Page::Shots, kShot}};
+    {p::Page::Shots, kShots}, {p::Page::Shots, kShot}, {p::Page::Capture, kLast}, {p::Page::ReplayKeys, kLast}};
 p::Layout lay(const Screen& s) {
   return p::layout(s.page, {24, 30, 60, 120}, {11, 11, 11, 11, 5, 11, 13, 11, 11}, s.clips.open || s.clips.shot);
 }
@@ -42,9 +43,9 @@ TEST(panel_stops_and_targets_match) {
                               c.ref.ctl == p::kCtlShotCellDelete || c.ref.ctl == p::kCtlClose;
       CHECK_EQ(has(stops, c.ref.ctl), !click_only);
       const auto on = p::page_of(c.ref.ctl);
-      CHECK(!on || *on == sc.page);
+      CHECK(!on || *on == sc.page || (sc.clips.open && *on == p::Page::Clips));
     }
-    CHECK(std::is_sorted(stops.begin(), stops.end()));
+    if (!sc.clips.open || sc.page == p::Page::Clips) CHECK(std::is_sorted(stops.begin(), stops.end()));
     CHECK(stops[0] == p::kCtlPage && stops[1] == p::kCtlTheme);
   }
   for (int c = 0; c <= p::kCtlClose; ++c) CHECK(seen.count(c) == 1);  // every control is on a screen
@@ -81,6 +82,26 @@ TEST(panel_clip_stops) {
   CHECK(p::hit_control(grid, del.l - 1, del.t + 1) == (p::CtlRef{p::kCtlClipGrid, 2}));
   CHECK(p::cell_of({p::kCtlCellDelete, 2}) == 2 && p::cell_of({p::kCtlClipGrid, 1}) == 1 && p::cell_of({p::kCtlRecent, 1}) == -1);
   CHECK_EQ(count(p::control_rects(lay(two), 0, ReplayMode::Games, -1, two.clips), p::kCtlClipGroup), 2);
+}
+
+TEST(panel_last_clip_stops) {
+  using V = std::vector<int>;
+  const auto first = [](const p::ClipsShown& c, size_t n) {
+    const V v = p::focus_stops(p::Page::Capture, false, ReplayMode::Games, c);
+    return V(v.begin(), v.begin() + std::min(n, v.size()));
+  };
+  // Its controls come right after the themes, then the settings under it.
+  CHECK(first(kLast, 16) == (V{p::kCtlPage, p::kCtlTheme, p::kCtlClipDelete, p::kCtlClipClose, p::kCtlCropBox, p::kCtlPlay, p::kCtlTrimFrom,
+                               p::kCtlSeek, p::kCtlTrimTo, p::kCtlSaveBytes, p::kCtlLastCrop, p::kCtlLastSize, p::kCtlLastSound, p::kCtlSaveClip,
+                               p::kCtlSaveUndo, p::kCtlRes}));
+  CHECK(first({.open = true, .edits = true}, 12) ==  // no sound, no box, not CUSTOM
+        (V{p::kCtlPage, p::kCtlTheme, p::kCtlClipDelete, p::kCtlClipClose, p::kCtlPlay, p::kCtlTrimFrom, p::kCtlSeek, p::kCtlTrimTo, p::kCtlLastCrop,
+           p::kCtlLastSize, p::kCtlSaveClip, p::kCtlSaveUndo}));
+  CHECK(first({.open = true}, 7) ==  // not read yet
+        (V{p::kCtlPage, p::kCtlTheme, p::kCtlClipDelete, p::kCtlClipClose, p::kCtlPlay, p::kCtlSeek, p::kCtlRes}));
+  const Screen plain{p::Page::Capture, {.open = true, .edits = true}};
+  const auto rects = p::control_rects(lay(plain), 0, ReplayMode::Games, -1, plain.clips);
+  CHECK(count(rects, p::kCtlSaveBytes) == 0 && count(rects, p::kCtlLastSound) == 0 && count(rects, p::kCtlLastCrop) == 3);
 }
 
 TEST(panel_shot_stops) {

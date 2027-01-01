@@ -19,7 +19,7 @@
 namespace javil::panel {
 
 // The open popup: a list at its control, or the webcam TEST preview.
-enum class PopupKind { None, Resolution, App, MicDevice, Camera, CameraRes, Position, CameraTest };
+enum class PopupKind { None, Resolution, App, MicDevice, Camera, CameraRes, Position, CameraTest, LastCrop, LastSize, LastSound };
 
 inline constexpr wchar_t kDefaultMicrophone[] = L"DEFAULT MICROPHONE";  // Settings::mic_device is empty
 

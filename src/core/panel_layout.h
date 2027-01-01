@@ -74,6 +74,9 @@ struct Layout {
   std::array<RectI, 6> crop{};
   std::array<RectI, 3> save_as{};
   std::array<RectI, 2> crop_text{}, size_text{}, save_text{};
+  // CAPTURE and REPLAY + KEYS, the last clip open on the picture: the rects above it needs, and its own tools
+  StepperRects last_crop, last_size;
+  RectI last_crop_label, last_size_label, last_sound;
 
   // SCREENSHOTS, one open
   RectI shot_line, shot_copy, shot_folder, shot_delete, shot_close, shot;
@@ -104,7 +107,7 @@ struct Layout {
 };
 
 // fps_values: the frame rates offered, in order. key_chars: the length of each key's text.
-// open: CLIPS shows a clip, or SCREENSHOTS a picture, not the grid.
+// open: CLIPS shows a clip, or SCREENSHOTS a picture, not the grid; the other pages show the last clip on the picture.
 Layout layout(Page page, const std::vector<int>& fps_values, const std::array<size_t, kHotkeyActionCount>& key_chars,
               bool open = false);
 // The handle on the bar where the kept part begins or ends; `share` of the whole clip.
@@ -123,6 +126,8 @@ struct Popup {
 // A list under its button, or over it when there is more room there: kPopupRow a row inside a 1 px border, as wide as
 // the widest row needs, kept inside the window's frame.
 Popup list_popup_under(const Layout& l, RectI button, int rows, size_t widest_chars);
+// The same, over its button: the last clip's, which lie over its picture.
+Popup list_popup_over(const Layout& l, RectI button, int rows, size_t widest_chars);
 // The corner list: a 240 x 135 preview of the corners, then 4 rows.
 Popup position_popup(const Layout& l);
 // The webcam TEST: a 240 px wide preview at the aspect, then a 16 px status line.

@@ -142,6 +142,26 @@ void controls(Layout& l) {
   l.record = {519, 412, 625, 436};
 }
 
+void last_clip_view(Layout& l) {
+  l.stage = {31, 84, 635, 394};
+  l.clip_line = line(34, 64, 540);
+  l.size_slider = {352, 65, 534, 65 + kSliderH};
+  l.clip_delete = button(546, 63, 602);
+  l.clip_close = button(609, 63, 635);
+  l.video = {32, 85, 634, 393};
+  l.play = button(34, 401, 80);
+  l.clip_time = line(88, 403, 185);
+  l.seek = {192, 403, 528, 403 + kSliderH};
+  l.keeps = line(538, 403, 635);
+  l.last_crop_label = line(34, 427, 62);
+  l.last_crop = stepper(66, 426, 148);
+  l.last_size_label = line(158, 427, 186);
+  l.last_size = stepper(190, 426, 316);
+  l.last_sound = button(326, 426, 424);
+  l.save_undo = button(434, 426, 488);
+  l.save_clip = {498, 424, 635, 444};
+}
+
 void grid_page(Layout& l) {
   l.screen = {22, 55, 782, 656};
   l.games_list_head = head(34, 66, 5);
@@ -215,11 +235,11 @@ void player_page(Layout& l) {
 
 // Where a popup next to a button goes: under it, else over it, else on the side with more room. `fixed` is its height
 // without rows.
-Popup place(RectI button, int left, int w, int fixed, int rows) {
+Popup place(RectI button, int left, int w, int fixed, int rows, bool over = false) {
   const int below = button.b + 3, above = button.t - 3;
   auto fits = [&](int room) { return room < fixed ? -1 : (room - fixed) / kPopupRow; };
   const int fit_below = fits(kInner.b - below), fit_above = fits(above - kInner.t);
-  const bool under = fit_below >= rows || (fit_above < rows && fit_below >= fit_above);
+  const bool under = !over && (fit_below >= rows || (fit_above < rows && fit_below >= fit_above));
   const int n = std::max(0, std::min(rows, under ? fit_below : fit_above));
   const int h = fixed + n * kPopupRow;
   const int t = under ? below : above - h;
@@ -274,7 +294,8 @@ Layout layout(Page page, const std::vector<int>& fps_values, const std::array<si
     player_page(l);
     return l;
   }
-  controls(l);
+  if (open) last_clip_view(l);
+  else controls(l);
   if (page == Page::Capture) capture_page(l, fps_values);
   else replay_page(l, key_chars);
   return l;
@@ -284,9 +305,14 @@ float fit_scale(float dpi_scale, int work_w) {
   return work_w > 0 ? std::min(dpi_scale, float(work_w) / float(kW)) : dpi_scale;
 }
 
+static int list_w(RectI button, size_t widest_chars) {
+  return std::min(std::max(button.w(), text_w(widest_chars) + 14), kInner.w());
+}
 Popup list_popup_under(const Layout&, RectI button, int rows, size_t widest_chars) {
-  const int w = std::min(std::max(button.w(), text_w(widest_chars) + 14), kInner.w());
-  return place(button, button.l, w, 2, std::max(rows, 0));
+  return place(button, button.l, list_w(button, widest_chars), 2, std::max(rows, 0));
+}
+Popup list_popup_over(const Layout&, RectI button, int rows, size_t widest_chars) {
+  return place(button, button.l, list_w(button, widest_chars), 2, std::max(rows, 0), true);
 }
 
 Popup position_popup(const Layout& l) { return place(l.camera_pos.all, l.camera_pos.all.l, 242, 2 + 135, 4); }

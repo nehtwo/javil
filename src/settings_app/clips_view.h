@@ -65,6 +65,10 @@ bool can_save(const ClipsView& c);  // SAVE NEW CLIP does something
 bool share_fits(const OpenClip& o);  // UNDER 20 MB can be chosen
 RectI picture_rect(const View& v, const Metrics& m);  // the open clip's picture, in physical px
 void paint_clips(const PaintKit& k);
+// The lists of the last clip's tools.
+std::vector<std::wstring> crop_names();
+std::vector<std::wstring> size_names();
+std::vector<std::wstring> sound_rows(const OpenClip& o);  // ticked or not
 RectI clip_focus_rect(const View& v, int ctl);  // empty for the other controls
 
 ClipFrame sample_scene(int n, Size size);  // a made-up picture, another for each `n`

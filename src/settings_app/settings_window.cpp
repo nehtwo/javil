@@ -506,6 +506,8 @@ int choice_count(const App& a, PopupKind kind) {
     case PopupKind::Camera: return int(a.cams->size());
     case PopupKind::CameraRes: return int(a.sizes->size());
     case PopupKind::Position: return 4;
+    case PopupKind::LastCrop: return int(crop_names().size());
+    case PopupKind::LastSize: return int(size_names().size());
     default: return 0;
   }
 }
@@ -528,6 +530,8 @@ int choice_set(const App& a, PopupKind kind) {
         if ((*a.sizes)[i].w == s.camera_w && (*a.sizes)[i].h == s.camera_h) return int(i);
       return -1;
     case PopupKind::Position: return int(s.camera_corner);
+    case PopupKind::LastCrop: return int(a.v.clips.open.edits.shape);
+    case PopupKind::LastSize: return int(a.v.clips.open.edits.size);
     default: return -1;
   }
 }
@@ -570,6 +574,15 @@ void open_list(App& a, PopupKind kind) {
       break;
     case PopupKind::Position:
       for (int i = 0; i < 4; ++i) rows.emplace_back(camera_corner_label(CameraCorner(i)));
+      break;
+    case PopupKind::LastCrop: rows = crop_names(); break;
+    case PopupKind::LastSize:
+      rows = size_names();
+      if (!share_fits(v.clips.open)) note = L"TOO LONG FOR 20 MB";
+      break;
+    case PopupKind::LastSound:
+      rows = sound_rows(v.clips.open);
+      if (rows.empty()) return;
       break;
     case PopupKind::None:
     case PopupKind::CameraTest:
@@ -698,6 +711,18 @@ void choose(App& a, PopupKind kind, int row, SaveFn save) {
     case PopupKind::Camera: pick_camera(a, row, save); break;
     case PopupKind::CameraRes: pick_camera_res(a, row, save); break;
     case PopupKind::Position: pick_position(a, row, save); break;
+    case PopupKind::LastCrop:
+      close_popup(a);
+      a.clips.pick_shape(CropShape(row));
+      break;
+    case PopupKind::LastSize:
+      close_popup(a);
+      a.clips.pick_size(SaveSize(row));
+      break;
+    case PopupKind::LastSound:  // it stays open for ticking
+      a.clips.toggle_track(row);
+      a.v.popup_rows = sound_rows(a.v.clips.open);
+      break;
     case PopupKind::None:
     case PopupKind::CameraTest: close_popup(a); break;
   }
@@ -717,12 +742,16 @@ PopupKind list_of(int ctl) {
     case kCtlCameraDevice: return PopupKind::Camera;
     case kCtlCameraRes: return PopupKind::CameraRes;
     case kCtlCameraPos: return PopupKind::Position;
+    case kCtlLastCrop: return PopupKind::LastCrop;
+    case kCtlLastSize: return PopupKind::LastSize;
     default: return PopupKind::None;
   }
 }
 
 // A stepper's arrow, or Left / Right on it. With nothing to step through, its list says why.
 void step_choice(App& a, PopupKind kind, int delta) {
+  if (kind == PopupKind::LastCrop) return a.clips.step_shape(delta);
+  if (kind == PopupKind::LastSize) return a.clips.step_size(delta);
   read_devices(a, kind, false);
   const int n = choice_count(a, kind);
   if (n == 0) return open_list(a, kind);
@@ -1117,6 +1146,7 @@ void activate(App& a, CtlRef t, int x, int y = -1) {
     else step_choice(a, kind, t.sub == kStepNext ? 1 : -1);
     return;
   }
+  if (t.ctl == kCtlLastSound) return open_list(a, PopupKind::LastSound);
   if (t.ctl >= kCtlRecent && t.ctl <= kCtlClipLast) return a.clips.press(t, x, y);
   if (t.ctl >= kCtlShotGroup && t.ctl <= kCtlShotLast && t.ctl != kCtlKeepCopied) return a.shots.press(t, x >= 0);
   if (is_slider(t.ctl)) {
@@ -1133,6 +1163,7 @@ void activate(App& a, CtlRef t, int x, int y = -1) {
   }
   switch (t.ctl) {
     case kCtlPage: set_page(a, Page(t.sub)); return;
+    case kCtlLastClip: a.clips.open_last(); return;
     case kCtlSaveReplay: save_replay(a); return;
     case kCtlRecord:
       if (x < 0) return toggle_record(a);
@@ -1313,10 +1344,10 @@ void on_keydown(App& a, UINT vk, bool again) {
         popup_show_row(a.v, a.v.popup_hover);
         redraw(a);
       }
-    } else if (vk == VK_SPACE || (vk == VK_RETURN && a.v.popup != PopupKind::App)) {
+    } else if (vk == VK_SPACE || (vk == VK_RETURN && a.v.popup != PopupKind::App && a.v.popup != PopupKind::LastSound)) {
       if (rows > 0) pick_row(a, std::clamp(a.v.popup_hover, 0, rows - 1));
       else close_popup(a);
-    } else if (vk == VK_RETURN) {  // the app picker stays open for ticking: Enter is how it is closed
+    } else if (vk == VK_RETURN) {  // the app picker and the sound list stay open for ticking: Enter is how it is closed
       close_popup(a);
     } else if (vk == VK_ESCAPE || vk == VK_TAB) {
       close_popup(a);
@@ -1608,6 +1639,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         redraw(a);
       } else if (wp >= ClipsPane::kFirstTimer && wp <= ClipsPane::kLastTimer) {
         a.clips.on_timer(wp);
+        if (!a.v.shown.edits && a.v.popup >= PopupKind::LastCrop) close_popup(a);  // its clip is gone
       } else if (wp >= ShotsPane::kFirstTimer && wp <= ShotsPane::kLastTimer) {
         a.shots.on_timer(wp);
       }
@@ -1811,6 +1843,15 @@ bool render_settings_png(const std::wstring& path, ThemeId theme, float scale, i
       for (int i = 0; i < 4; ++i) v.popup_rows.emplace_back(camera_corner_label(CameraCorner(i)));
       v.popup_selected = 3;
       break;
+    case PopupKind::LastCrop:
+      v.popup_rows = crop_names();
+      v.popup_selected = 2;
+      break;
+    case PopupKind::LastSize:
+      v.popup_rows = size_names();
+      v.popup_selected = 2;
+      break;
+    case PopupKind::LastSound: v.popup_rows = sound_rows(v.clips.open); break;
     case PopupKind::None:
     case PopupKind::CameraTest: break;
     default:

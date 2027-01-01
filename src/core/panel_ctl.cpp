@@ -121,7 +121,10 @@ std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode 
     if (clips.crop) one(kCtlCropBox, l.video);
     many(kCtlCrop, l.crop);
     many(kCtlSaveAs, l.save_as);
-    one(kCtlSaveBytes, l.size_slider);
+    if (l.last_sound.w() == 0 || clips.custom) one(kCtlSaveBytes, l.size_slider);
+    step(kCtlLastCrop, l.last_crop);
+    step(kCtlLastSize, l.last_size);
+    if (clips.tracks > 0) one(kCtlLastSound, l.last_sound);
     one(kCtlSaveClip, l.save_clip);
     one(kCtlSaveUndo, l.save_undo);
   }
@@ -145,11 +148,16 @@ EscStep esc_step(bool themes_open, bool clip_open) {
 std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, const ClipsShown& clips) {
   const bool games = replay_follows_games(mode), grid = page == Page::Shots || (page == Page::Clips && !clips.open);
   const bool controls = page == Page::Capture || page == Page::ReplayKeys;
+  const bool last = controls && clips.open;
   std::vector<int> v;
   for (int c = 0; c < kCtlClose; ++c) {
-    if (const auto on = page_of(c); on && *on != page) continue;
+    if (const auto on = page_of(c); on && *on != page && !(last && *on == Page::Clips)) continue;
     if (c == kCtlReplayRemove || c == kCtlCellDelete || (c == kCtlReplayList && !(games && replay_has_rows))) continue;
-    if (!controls && c >= kCtlLastClip && c <= kCtlRecord) continue;
+    if ((!controls || last) && c >= kCtlLastClip && c <= kCtlRecord) continue;
+    if (last ? c == kCtlClipFolder || (c >= kCtlTrack0 && c <= kCtlSaveAs) || (c == kCtlSaveBytes && !clips.custom) ||
+                   (c == kCtlLastSound && clips.tracks == 0)
+             : c >= kCtlLastCrop && c <= kCtlLastSound)
+      continue;
     if ((grid || clips.recent == 0) && c == kCtlRecent) continue;
     if (grid && (c == kCtlAllClips || (c >= kCtlClipFolder && c <= kCtlClipLast))) continue;
     if (!grid && c >= kCtlClipGroup && c <= kCtlOpenFolder) continue;
@@ -162,6 +170,7 @@ std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, c
     if (!games && (c == kCtlReplayRefresh || c == kCtlReplayAdd)) continue;
     v.push_back(c);
   }
+  if (last) std::stable_partition(v.begin(), v.end(), [](int c) { return c <= kCtlTheme || (c >= kCtlClipFolder && c <= kCtlClipLast); });
   return v;
 }
 

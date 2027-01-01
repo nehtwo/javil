@@ -86,6 +86,9 @@ RectI popup_anchor(const View& v) {
     case PopupKind::CameraRes: return l.camera_res.all;
     case PopupKind::Position: return l.camera_pos.all;
     case PopupKind::CameraTest: return l.camera_test;
+    case PopupKind::LastCrop: return l.last_crop.all;
+    case PopupKind::LastSize: return l.last_size.all;
+    case PopupKind::LastSound: return l.last_sound;
     case PopupKind::None: break;
   }
   return {};
@@ -189,8 +192,8 @@ void Painter::header() const {
 void Painter::screen() const {
   const Layout& l = v.layout;
   g.frame(m.at(l.stage), pc.screen_ink, design_px(1, sc));
-  if (v.saved_visible) {
-    text(L"SETTINGS SAVED", l.status, scr);
+  if (v.saved_visible || !v.clips.warning.empty()) {
+    text(v.clips.warning.empty() ? L"SETTINGS SAVED" : v.clips.warning, l.status, scr);
   } else {
     RectI at = l.status;
     for (const std::wstring& s : capture_line(v.capture, v.s.replay_mode, clamp_replay_minutes(v.s.replay_minutes), v.clips.free_bytes)) {
@@ -479,7 +482,8 @@ Popup popup_of(const View& v) {
   if (v.popup == PopupKind::CameraTest) return {camera_test_popup(v.layout, v.s.camera_aspect), 0};
   size_t widest = v.popup_note.size();
   for (const auto& r : v.popup_rows) widest = std::max(widest, r.size());
-  return list_popup_under(v.layout, popup_anchor(v), int(v.popup_rows.size()) + (v.popup_note.empty() ? 0 : 1), widest);
+  const int rows = int(v.popup_rows.size()) + (v.popup_note.empty() ? 0 : 1);
+  return (v.popup >= PopupKind::LastCrop ? list_popup_over : list_popup_under)(v.layout, popup_anchor(v), rows, widest);
 }
 
 int hit_popup(const View& v, const Metrics& m, int x, int y) {
@@ -527,7 +531,7 @@ void paint(Gfx& g, const View& v, const Metrics& m) {
   for (bool plates : {true, false}) {
     const Painter p{{g, v, m, plates}};
     if (m.scroll == 0) p.header();
-    if (v.page == Page::Capture || v.page == Page::ReplayKeys) p.screen();
+    if ((v.page == Page::Capture || v.page == Page::ReplayKeys) && !v.shown.open) p.screen();
     if (v.page == Page::Capture) p.capture_page();
     if (v.page == Page::ReplayKeys) p.replay_page();
     paint_clips(p);

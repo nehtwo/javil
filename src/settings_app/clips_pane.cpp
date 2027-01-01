@@ -308,11 +308,21 @@ void ClipsPane::hover(CtlRef t) {
 void ClipsPane::open(const ClipFile& c, Page from) {
   const ClipFile file = c;  // `c` may be in a list that changes
   if (v_.shown.open) {
-    if (file.path == v_.clips.open.file.path || !may_leave(file.path)) return;
-    from = from_;
+    if ((file.path == v_.clips.open.file.path && !on_picture()) || !may_leave(file.path)) return;
+    if (!on_picture()) from = from_;
   }
   show_page_(Page::Clips, false);
   from_ = from;
+  begin(file);
+}
+
+void ClipsPane::open_last() {
+  if (!hwnd_ || v_.clips.clips.empty() || v_.shown.open) return;
+  forget_question();
+  begin(ClipFile(v_.clips.clips.front()));
+}
+
+void ClipsPane::begin(const ClipFile& file) {
   v_.shown.open = true;
   v_.clips.open = {};
   v_.clips.open.file = file;
@@ -348,8 +358,16 @@ void ClipsPane::rest() {
   stop_preview();
 }
 
+void ClipsPane::hide() {
+  leave();
+  v_.hover = {};
+  if (v_.focus >= kCtlClipFolder && v_.focus <= kCtlClipLast) v_.focus = kCtlLastClip;
+  changed();
+}
+
 void ClipsPane::close_clip() {
   if (!v_.shown.open) return;
+  if (on_picture()) return hide();
   show_page_(from_, false);
   v_.focus = from_ == Page::Clips ? kCtlClipGrid : kCtlRecent;
   changed();
@@ -422,7 +440,7 @@ void ClipsPane::move_handle(bool end, int64_t ms) {
 
 void ClipsPane::pick_shape(CropShape s) {
   OpenClip& o = v_.clips.open;
-  if (o.edits.shape == s) return;
+  if (!v_.shown.edits || o.edits.shape == s) return;
   o.edits.shape = s;
   o.edits.crop = s == CropShape::Off ? RectI{} : crop_start(s, o.shape.size);
   edited();
@@ -430,10 +448,28 @@ void ClipsPane::pick_shape(CropShape s) {
 
 void ClipsPane::pick_size(SaveSize s) {
   OpenClip& o = v_.clips.open;
+  if (!v_.shown.edits) return;
   const SizeRange r = edit_range(o.edits, o.shape);
   if (o.edits.size == s || (s == SaveSize::Share && !share_fits(o)) || (s == SaveSize::Custom && r.lo >= r.hi)) return;
   if (s == SaveSize::Custom && o.edits.custom == 0) o.edits.custom = (r.lo + r.hi) / 2;
   o.edits.size = s;
+  edited();
+}
+
+void ClipsPane::step_shape(int delta) { pick_shape(CropShape(radio_move(int(v_.clips.open.edits.shape), 6, delta))); }
+
+void ClipsPane::step_size(int delta) {
+  const SaveSize was = v_.clips.open.edits.size;
+  for (int i = 1; i < 3 && v_.clips.open.edits.size == was; ++i)  // past one that is greyed out
+    pick_size(SaveSize(radio_move(int(was), 3, delta * i)));
+}
+
+void ClipsPane::toggle_track(int row) {
+  OpenClip& o = v_.clips.open;
+  if (row < 0 || row >= v_.shown.tracks) return;
+  const size_t k = size_t(o.ticks[size_t(row)].track);
+  o.edits.on[k] = !o.edits.on[k];
+  player_->set_tracks(o.edits.on);
   edited();
 }
 
@@ -511,7 +547,9 @@ void ClipsPane::remove(const ClipFile& c) {
       v.at = move_selection(keep_place(v.at, before, v.clips), v.clips, 0);
     }
     scan_.reset();  // one that began before the delete would bring it back
-    if (was_open) {
+    if (was_open && on_picture()) {
+      hide();
+    } else if (was_open) {
       show_page_(Page::Clips, false);
       v_.focus = kCtlClipGrid;
     }
@@ -547,12 +585,7 @@ void ClipsPane::press(CtlRef t, int x, int y) {
   ClipsView& c = v_.clips;
   const bool mouse = x >= 0;
   if (t.ctl >= kCtlTrack0 && t.ctl <= kCtlTrackLast) {
-    const int row = t.ctl - kCtlTrack0;
-    if (row >= v_.shown.tracks) return;
-    const size_t k = size_t(c.open.ticks[size_t(row)].track);
-    c.open.edits.on[k] = !c.open.edits.on[k];
-    player_->set_tracks(c.open.edits.on);
-    return edited();
+    return toggle_track(t.ctl - kCtlTrack0);
   }
   switch (t.ctl) {
     case kCtlRecent: {
@@ -721,7 +754,8 @@ bool ClipsPane::on_key(UINT vk, bool by_mouse, bool again) {
     changed();
     return true;
   }
-  if (v_.shown.open) {
+  if (v_.shown.open && (!on_picture() || (v_.focus >= kCtlClipFolder && v_.focus <= kCtlClipLast))) {
+    if (!by_mouse && (v_.focus == kCtlLastCrop || v_.focus == kCtlLastSize) && (along || (pressed && !again))) return false;  // the window steps them
     if (vk == VK_SPACE && (by_mouse || v_.focus == kCtlPlay || v_.focus == kCtlSeek)) {
       forget_question();
       if (by_mouse) v_.focus = kCtlPlay;  // not what was clicked last: the next Space would press that
@@ -742,15 +776,11 @@ bool ClipsPane::on_key(UINT vk, bool by_mouse, bool again) {
           edited();
           return true;
         case kCtlCrop:
-          if (step) pick_shape(CropShape(radio_move(int(o.edits.shape), 6, step)));
+          if (step) step_shape(step);
           if (step || pressed) return true;
           break;
         case kCtlSaveAs:
-          for (int i = 1; step && i < 3; ++i) {  // past one that is greyed out
-            const SaveSize was = o.edits.size;
-            pick_size(SaveSize(radio_move(int(was), 3, step * i)));
-            if (o.edits.size != was) break;
-          }
+          if (step) step_size(step);
           if (step || pressed) return true;
           break;
         case kCtlSaveBytes:

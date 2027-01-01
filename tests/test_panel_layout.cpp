@@ -20,7 +20,8 @@ bool inside(RectI in, RectI out) { return in.l >= out.l && in.t >= out.t && in.r
 bool overlap(RectI a, RectI b) { return a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b; }
 p::Layout lay(p::Page page, bool clip_open = false) { return p::layout(page, kFps, kKeys, clip_open); }
 constexpr p::ClipsShown kGrid{false, 0, p::kGroupRows, p::kGridCells, 0}, kPlayer{true, p::kRecentClips, 0, 0, p::kTrackRows, true, true, 0.25f, 0.75f},
-    kBeside{false, p::kRecentClips, 0, 0, 0}, kShots{.shots = p::kGridCells}, kShot{.shot = true};
+    kBeside{false, p::kRecentClips, 0, 0, 0}, kShots{.shots = p::kGridCells}, kShot{.shot = true},
+    kLast{.open = true, .recent = p::kRecentClips, .tracks = p::kTrackRows, .edits = true, .crop = true, .from = 0.25f, .to = 0.75f, .custom = true};
 
 }  // namespace
 
@@ -132,6 +133,31 @@ TEST(panel_layout_player) {
   }
 }
 
+TEST(panel_layout_last_clip) {
+  for (p::Page page : {p::Page::Capture, p::Page::ReplayKeys}) {
+    const p::Layout l = lay(page, true), closed = lay(page);
+    CHECK(l.record.w() == 0 && l.save_replay.w() == 0 && l.last_clip.w() == 0 && l.playing.w() == 0 && l.status.w() == 0);
+    CHECK(l.clip_folder.w() == 0 && l.track[0].w() == 0 && l.crop[0].w() == 0 && l.save_as[0].w() == 0);
+    CHECK(l.res.all == closed.res.all && l.key_box[3] == closed.key_box[3] && l.recent[2].all == closed.recent[2].all);  // the rest stays
+    const RectI room{31, 58, 636, 452};
+    CHECK(inside(l.video, l.stage) && l.video.h() >= 300);
+    for (RectI r : {l.clip_line, l.clip_delete, l.clip_close, l.size_slider}) CHECK(inside(r, room) && r.b < l.stage.t);
+    for (RectI r : {l.play, l.clip_time, l.seek, l.keeps}) CHECK(inside(r, room) && r.t > l.stage.b && r.b < l.last_crop.all.t);
+    const RectI tools[] = {l.last_crop_label, l.last_crop.all, l.last_size_label, l.last_size.all, l.last_sound, l.save_undo, l.save_clip};
+    for (size_t i = 0; i < std::size(tools); ++i) CHECK(inside(tools[i], room) && (!i || tools[i - 1].r < tools[i].l));
+    CHECK(l.clip_line.r < l.clip_delete.l && l.clip_delete.r < l.clip_close.l && l.size_slider.r < l.clip_delete.l);
+    CHECK(l.size_slider.l - l.clip_line.l >= p::text_w(44));  // LAST CLIP   24 DEC 2026 21:14   NEW 19.2 MB
+    CHECK(l.last_crop.name.w() >= p::text_w(4) && l.last_size.name.w() >= p::text_w(11));
+    CHECK(l.last_sound.w() >= p::text_w(9) + 6 && l.save_undo.w() >= p::text_w(6) + 6 && l.save_clip.w() >= p::text_w(13) + 6);
+    CHECK(l.keeps.l >= p::trim_handle(l, 1, true).r && l.keeps.w() >= p::text_w(13));
+    for (RectI b : {l.last_crop.all, l.last_size.all, l.last_sound}) {  // the lists open over the picture, not the settings
+      const p::Popup q = p::list_popup_over(l, b, 9, 20);
+      CHECK(q.rows == 9 && q.rect.b < b.t && inside(q.rect, kFrame));
+    }
+  }
+  CHECK(lay(p::Page::Clips, true).last_sound.w() == 0);
+}
+
 TEST(panel_layout_clip_tools) {
   const p::Layout l = lay(p::Page::Clips, true);
   const RectI column[] = {{22, 469, 198, 660}, {218, 469, 394, 660}, {414, 469, 590, 660}, {610, 469, 782, 660}};
@@ -164,7 +190,9 @@ TEST(panel_layout_controls_inside_and_apart) {
                                                      {lay(p::Page::Clips), kGrid},
                                                      {lay(p::Page::Clips, true), kPlayer},
                                                      {lay(p::Page::Shots), kShots},
-                                                     {lay(p::Page::Shots, true), kShot}};
+                                                     {lay(p::Page::Shots, true), kShot},
+                                                     {lay(p::Page::Capture, true), kLast},
+                                                     {lay(p::Page::ReplayKeys, true), kLast}};
   for (const auto& [l, clips] : all) {
     const auto rects = p::control_rects(l, p::kReplayRows, ReplayMode::Games, -1, clips);
     for (size_t i = 0; i < rects.size(); ++i) {

@@ -52,7 +52,14 @@ class ClipsPane {
   bool dragging() const { return drag_ != Drag::None; }
   void drag(int x, int y);
   void end_drag();
+  void open_last();        // the newest clip, on the page that is shown
   void close_clip();       // back to where it was opened
+  // The last clip's tools: a row of their lists, or `delta` choices on.
+  void pick_shape(CropShape s);
+  void pick_size(SaveSize s);
+  void step_shape(int delta);
+  void step_size(int delta);
+  void toggle_track(int row);
   void forget_question();  // SURE? and a warning go
   void mouse_on(int ctl);  // pressed: a question that is not about it goes
 
@@ -66,6 +73,9 @@ class ClipsPane {
   void on_scan();
   void on_player();
   void open(const ClipFile& c, panel::Page from);
+  void begin(const ClipFile& file);
+  void hide();  // the last clip, for the picture and its buttons
+  bool on_picture() const { return v_.shown.open && v_.page != panel::Page::Clips; }  // it is the last clip, on another page
   void know();  // the open clip's facts have been read
   void note(const wchar_t* text);
   void stop_preview();
@@ -82,8 +92,6 @@ class ClipsPane {
   void play_range();   // the player keeps to the trim
   void move_handle(bool end, int64_t ms);
   void start_drag(Drag d, int x, int y);
-  void pick_shape(CropShape s);
-  void pick_size(SaveSize s);
   void save();
   void undo();
   void watch();  // the clip being saved

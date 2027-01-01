@@ -82,6 +82,9 @@ enum Ctl : int {
   kCtlCrop,       // sub = CropShape
   kCtlSaveAs,     // sub = SaveSize
   kCtlSaveBytes,  // CUSTOM's slider
+  kCtlLastCrop,   // steppers and a list in the crops', the sizes' and the tracks' place where the last clip is open
+  kCtlLastSize,
+  kCtlLastSound,
   kCtlSaveClip,
   kCtlSaveUndo,  // UNDO ALL CHANGES, or CANCEL
   kCtlClipLast = kCtlSaveUndo,
@@ -116,7 +119,7 @@ struct CtlRect {
   RectI rect;
 };
 
-// The page a control is on; nothing for the ones on several.
+// The page a control is on; nothing for the ones on several. Most of CLIPS' are also where the last clip is open.
 std::optional<Page> page_of(int ctl);
 
 // What of the clips and the screenshots is on screen: one of them open, and how many rows, cells and tracks are filled.
@@ -127,6 +130,7 @@ struct ClipsShown {
   float from = 0, to = 1;            // what the trim keeps, of the whole
   int shots = 0;                     // cells filled on SCREENSHOTS
   bool shot = false;                 // one of them is open
+  bool custom = false;               // its size is CUSTOM
 };
 
 // Every click target of the layout's page; the first match wins. `replay_rows`: game rows visible (0..kReplayRows).
@@ -144,7 +148,7 @@ int cell_of(CtlRef t);
 enum class EscStep { Themes, Clip, Window };
 EscStep esc_step(bool themes_open, bool clip_open);  // clip_open: or a screenshot
 
-// The page's focus stops in Tab order. A list is one only when it has rows.
+// The page's focus stops in Tab order; the last clip's come right after the themes. A list is one only when it has rows.
 std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, const ClipsShown& clips = {});
 
 // The row a stepper's arrow moves to (delta 1 or -1), wrapping. `current` -1, a choice that is no longer in the list:

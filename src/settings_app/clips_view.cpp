@@ -12,7 +12,7 @@ namespace {
 
 // Gfx::video_frame slots; the webcam's is 0, the screenshots' are 50 and up.
 constexpr int kRecentSlot = 10, kCellSlot = 20, kOpenSlot = 40;
-constexpr RectI kRecentGround{640, 58, 779, 452}, kTopLine{31, 58, 636, 84};
+constexpr RectI kRecentGround{640, 58, 779, 452}, kTopLine{31, 58, 636, 84}, kLastGround{26, 59, 640, 451};
 
 std::wstring size_of(uint64_t bytes) { return replay_size_text(std::max<uint64_t>(bytes, 1'000'000)); }
 
@@ -186,6 +186,8 @@ void paint_bar(const PaintKit& k) {
   }
 }
 
+void paint_save(const PaintKit& k, Ink ink, std::wstring_view undo);
+
 void paint_tools(const PaintKit& k) {
   const View& v = k.v;
   const ClipsView& c = v.clips;
@@ -237,31 +239,121 @@ void paint_tools(const PaintKit& k) {
   k.row(L"LENGTH", clip_length(kept_ms(e)), l.save_length, k.win);
   k.row(L"TRACKS", o.ticks.empty() ? L"NONE" : std::to_wstring(ticked) + L" OF " + std::to_wstring(o.ticks.size()), l.save_tracks, k.win);
   k.row(L"SIZE", save_size_text(t.bytes), l.save_size, k.win);
+  paint_save(k, k.win, L"UNDO ALL CHANGES");
+  lines(k, save_lines(c), l.save_text);
+}
+
+// SAVE NEW CLIP, or how far it is, and the button that undoes or cancels.
+void paint_save(const PaintKit& k, Ink ink, std::wstring_view undo) {
+  const ClipsView& c = k.v.clips;
+  const Layout& l = k.v.layout;
   if (c.save.running) {
-    if (!k.under(l.save_clip, k.win)) {
-      fill_bar(k.g, k.m.at(l.save_clip), float(c.save.permille) / 1000.0f, k.win, k.sc);
+    if (!k.under(l.save_clip, ink)) {
+      fill_bar(k.g, k.m.at(l.save_clip), float(c.save.permille) / 1000.0f, ink, k.sc);
       const std::wstring s = L"SAVING " + std::to_wstring(c.save.permille / 10) + L"%";
       const int w = text_w(s.size()) + 6, x = (l.save_clip.l + l.save_clip.r - w) / 2, y = (l.save_clip.t + l.save_clip.b - kLine) / 2;
-      k.g.fill(k.m.at({x, y, x + w, y + kLine}), k.pc.ground);
-      label(k.g, s, k.m.at({x, y, x + w, y + kLine}), k.win, k.sc, TextStyle::Center);
-      if (k.state(kCtlSaveClip).focus) focus_outline(k.g, k.m.at(l.save_clip), k.win, k.sc);
+      k.g.fill(k.m.at({x, y, x + w, y + kLine}), ink.ground);
+      label(k.g, s, k.m.at({x, y, x + w, y + kLine}), ink, k.sc, TextStyle::Center);
+      if (k.state(kCtlSaveClip).focus) focus_outline(k.g, k.m.at(l.save_clip), ink, k.sc);
     }
-    k.push(kCtlSaveUndo, l.save_undo, L"CANCEL");
+    k.push(kCtlSaveUndo, l.save_undo, L"CANCEL", ink);
   } else {
     const bool can = can_save(c);
-    if (!k.under(l.save_clip, k.win)) {  // solid, as what this is all for
+    if (!k.under(l.save_clip, ink)) {  // solid, as what this is all for
       const State st = k.state(kCtlSaveClip);
-      button(k.g, k.m.at(l.save_clip), L"SAVE NEW CLIP", {can && !st.hover, st.focus, -1}, k.win, k.sc);
+      button(k.g, k.m.at(l.save_clip), L"SAVE NEW CLIP", {can && !st.hover, st.focus, -1}, ink, k.sc);
     }
-    if (!can) k.grey(l.save_clip);
-    const bool changed = anything_changed(e, o.shape);
-    if (!k.under(l.save_undo, k.win)) {
+    if (!can) k.grey(l.save_clip, ink);
+    const bool changed = anything_changed(c.open.edits, c.open.shape);
+    if (!k.under(l.save_undo, ink)) {
       const State st = k.state(kCtlSaveUndo);
-      button(k.g, k.m.at(l.save_undo), L"UNDO ALL CHANGES", {changed && st.hover, st.focus, -1}, k.win, k.sc);
+      button(k.g, k.m.at(l.save_undo), undo, {changed && st.hover, st.focus, -1}, ink, k.sc);
     }
-    if (!changed) k.grey(l.save_undo);
+    if (!changed) k.grey(l.save_undo, ink);
   }
-  lines(k, save_lines(c), l.save_text);
+}
+
+// The picture, the bar under it and what the trim keeps.
+void paint_player(const PaintKit& k) {
+  const View& v = k.v;
+  const OpenClip& o = v.clips.open;
+  const Layout& l = v.layout;
+  if (o.picture) picture(k, kOpenSlot, l.video, *o.picture);
+  if (v.shown.crop && o.picture) paint_box(k);
+  if (!o.note.empty()) centred(k, o.note, l.video);
+  k.g.frame(k.m.at(l.stage), k.pc.screen_ink, design_px(1, k.sc));
+  std::wstring at = clip_length(o.at_ms) + L" / " + clip_length(o.facts.ms);
+  if (text_w(at.size()) > l.clip_time.w()) at = clip_length(o.at_ms);  // an hour or more
+  label(k.g, at, k.m.at(l.clip_time), k.scr, k.sc);
+  paint_bar(k);
+  if (v.shown.edits) label(k.g, L"KEEPS " + clip_length(kept_ms(o.edits)), k.m.at(l.keeps), k.scr, k.sc);
+}
+
+// The top line: a question or an outcome first, else which clip it is and how big the new one gets.
+std::wstring last_line(const View& v) {
+  const ClipsView& c = v.clips;
+  const OpenClip& o = c.open;
+  if (!c.warning.empty()) return c.warning;
+  const bool mine = c.save.clip == o.file.path;
+  if (c.save.running ? !mine : mine && c.save.phase != kExportStarting) {
+    const Lines s = save_lines(c);
+    return s[1] ? std::wstring(s[0]) + L" " + s[1] : s[0];
+  }
+  if (v.saved_visible) return L"SETTINGS SAVED";
+  const bool newest = !c.clips.empty() && c.clips.front().path == o.file.path;
+  std::wstring line = (newest ? L"LAST CLIP   " : L"CLIP   ") + when_of(o.file, c.now) + L"   ";
+  if (!v.shown.edits || !anything_changed(o.edits, o.shape)) return line + size_of(o.file.bytes);
+  const SaveTarget t = edit_target(o.edits, o.shape);
+  return t.refused ? L"TOO LONG FOR 20 MB. TRIM IT SHORTER." : line + L"NEW " + save_size_text(t.bytes);
+}
+
+// The eye: hides the clip and shows the picture and its buttons again.
+void paint_eye(const PaintKit& k, RectI d) {
+  constexpr const wchar_t* kEye[] = {L"....######....", L"..##......##..", L".#....##....#.", L"#....####....#",
+                                     L".#....##....#.", L"..##......##..", L"....######...."};
+  State st = k.state(kCtlClipClose);
+  st.hover = st.hover || k.v.clips.leaving;
+  button(k.g, k.m.at(d), L"", st, k.scr, k.sc);
+  const int x = (d.l + d.r) / 2 - 7, y = (d.t + d.b) / 2 - 3;
+  for (int j = 0; j < int(std::size(kEye)); ++j)
+    for (int i = 0; i < 14; ++i)
+      if (kEye[j][i] == L'#') k.g.fill(k.m.at({x + i, y + j, x + i + 1, y + j + 1}), st.hover ? k.pc.screen : k.pc.screen_ink);
+}
+
+// The last clip in the picture's place, with its tools in one row under it.
+void paint_last(const PaintKit& k) {
+  const View& v = k.v;
+  const ClipsView& c = v.clips;
+  const OpenClip& o = c.open;
+  const Layout& l = v.layout;
+  if (k.plates) return k.g.fill(k.m.at(kLastGround), k.pc.screen);
+  const int room = v.shown.custom ? l.size_slider.l - 8 - l.clip_line.l : l.clip_line.w();
+  label(k.g, device_label(last_line(v), size_t(room / text_w(1))), k.m.at(l.clip_line), k.scr, k.sc);
+  k.push(kCtlClipDelete, l.clip_delete, c.sure ? L"SURE?" : L"DELETE", k.scr);
+  paint_eye(k, l.clip_close);
+  paint_player(k);
+  k.push(kCtlPlay, l.play, o.playing ? L"PAUSE" : L"PLAY", k.scr);
+  if (!v.shown.edits) return;
+
+  const ClipEdits& e = o.edits;
+  if (v.shown.custom) {
+    const SizeRange r = edit_range(e, o.shape);
+    const auto unit = [](uint64_t b) { return int(b / 100'000); };
+    slider(k.g, k.m.at(l.size_slider), unit(std::clamp(edit_target(e, o.shape).bytes, r.lo, r.hi)), unit(r.lo), unit(r.hi), k.state(kCtlSaveBytes),
+           k.scr, k.sc);
+  }
+  label(k.g, L"CROP", k.m.at(l.last_crop_label), k.scr, k.sc);
+  label(k.g, L"SIZE", k.m.at(l.last_size_label), k.scr, k.sc);
+  const auto step = [&](int ctl, const StepperRects& d, const std::wstring& name) {
+    stepper(k.g, k.m.at(d.prev), k.m.at(d.name), k.m.at(d.next), name, k.state(ctl), k.scr, k.sc);
+  };
+  step(kCtlLastCrop, l.last_crop, crop_names()[size_t(e.shape)]);
+  step(kCtlLastSize, l.last_size, size_names()[size_t(e.size)]);
+  size_t ticked = 0;
+  for (const TrackTick& t : o.ticks) ticked += e.on[size_t(t.track)];
+  k.push(kCtlLastSound, l.last_sound, o.ticks.empty() ? L"NO SOUND" : L"SOUND " + std::to_wstring(ticked) + L"/" + std::to_wstring(o.ticks.size()), k.scr);
+  if (o.ticks.empty()) k.grey(l.last_sound, k.scr);
+  paint_save(k, k.scr, L"UNDO");
 }
 
 void paint_open(const PaintKit& k) {
@@ -278,15 +370,7 @@ void paint_open(const PaintKit& k) {
       line += L"   " + std::to_wstring(std::min(o.facts.w, o.facts.h)) + L"P " + std::to_wstring(o.facts.fps);
     line += L"   " + size_of(o.file.bytes);
     label(k.g, c.warning.empty() ? line : c.warning, k.m.at(l.clip_line), k.scr, k.sc);
-    if (o.picture) picture(k, kOpenSlot, l.video, *o.picture);
-    if (v.shown.crop && o.picture) paint_box(k);
-    if (!o.note.empty()) centred(k, o.note, l.video);
-    k.g.frame(k.m.at(l.stage), k.pc.screen_ink, design_px(1, k.sc));
-    std::wstring at = clip_length(o.at_ms) + L" / " + clip_length(o.facts.ms);
-    if (text_w(at.size()) > l.clip_time.w()) at = clip_length(o.at_ms);  // an hour or more
-    label(k.g, at, k.m.at(l.clip_time), k.scr, k.sc);
-    paint_bar(k);
-    if (v.shown.edits) label(k.g, L"KEEPS " + clip_length(kept_ms(o.edits)), k.m.at(l.keeps), k.scr, k.sc);
+    paint_player(k);
   }
   k.push(kCtlClipFolder, l.clip_folder, L"FOLDER", k.scr);
   k.push(kCtlClipDelete, l.clip_delete, c.sure ? L"SURE?" : L"DELETE", k.scr);
@@ -330,8 +414,19 @@ void show_clips(View& v) {
   s.edits = s.open && o.known && o.facts.w > 0;
   s.crop = s.edits && o.edits.shape != CropShape::Off;
   s.from = s.edits ? float(double(o.edits.trim.from) / double(o.facts.ms)) : 0;
+  s.custom = s.edits && o.edits.size == SaveSize::Custom;
   s.to = s.edits ? float(double(o.edits.trim.to) / double(o.facts.ms)) : 1;
   relayout(v);
+}
+
+std::vector<std::wstring> crop_names() { return {L"OFF", L"16:9", L"9:16", L"1:1", L"4:3", L"FREE"}; }
+std::vector<std::wstring> size_names() { return {L"ORIGINAL", L"CUSTOM", L"UNDER 20 MB"}; }
+
+std::vector<std::wstring> sound_rows(const OpenClip& o) {
+  std::vector<std::wstring> v;
+  for (const TrackTick& t : o.ticks)
+    v.push_back((o.edits.on[size_t(t.track)] ? L"[x] " : L"[ ] ") + t.label + (o.silent[size_t(t.track)] ? L" (SILENT)" : L""));
+  return v;
 }
 
 bool share_fits(const OpenClip& o) {
@@ -365,6 +460,7 @@ void paint_clips(const PaintKit& k) {
   if (k.v.page == Page::Clips && !k.v.shown.open) return paint_grid(k);
   paint_recent(k);
   if (k.v.page == Page::Clips) paint_open(k);
+  else if (k.v.shown.open) paint_last(k);
 }
 
 RectI clip_focus_rect(const View& v, int ctl) {
