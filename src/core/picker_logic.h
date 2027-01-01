@@ -115,8 +115,6 @@ PointI drag_tag_position(RectI sel, PointI pointer, Size tag, RectI mon, int gap
 std::wstring size_tag_text(RectI r);
 // s, or its first max_chars - 3 characters followed by "..." when longer than max_chars.
 std::wstring trim_to_chars(std::wstring_view s, size_t max_chars);
-// The 50% dim checker: true where pixel (x, y) is a `base` dot of side `dot`.
-bool dim_dot(int x, int y, int dot);
 // One line: `mode=region rect=l,t,r,b size=WxH hwnd=0x0 pid=0 monitors=0,1`.
 std::wstring format_target(const CaptureTarget& t);
 

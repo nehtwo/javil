@@ -23,6 +23,7 @@
 #include "recorder/recorder_main.h"
 #include "core/settings.h"
 #include "core/shot_model.h"
+#include "core/symbols.h"
 #include "shot/gif_capture.h"
 #include "shot/gif_clip.h"
 #include "shot/gif_encode.h"
@@ -64,6 +65,8 @@ constexpr UINT kMsgGifExported = WM_APP + 22;  // export worker finished: wParam
 
 struct Shot {
   int symbol = 0;  // core/symbols.h: what dims the screen outside the area
+  DimTile dim;     // and its picture, for dim_scale
+  float dim_scale = 0;
   HWND hwnd = nullptr;
   Gfx gfx;
   ScreenGrab grab;
@@ -189,18 +192,22 @@ ID2D1Bitmap* frame_bitmap(Shot& s, Gfx& g) {
   return s.frame_bmp.Get();
 }
 
-// Everything but `lit` is dimmed with a dither of the base colour (the whole screen when lit is empty).
-void dim_outside(Gfx& g, const Shot& s, RectI lit, int dot) {
+// Everything but `lit` is dimmed with the run's symbol (the whole screen when lit is empty).
+void dim_outside(Gfx& g, Shot& s, RectI lit, float scale) {
   const int w = s.grab.virt.w(), h = s.grab.virt.h();
-  const float k = 0.55f;
+  if (s.dim.px.empty() || s.dim_scale != scale) {
+    s.dim = dim_tile(s.symbol, dim_ink(s.theme), scale);
+    s.dim_scale = scale;
+  }
+  auto dim = [&](RectI r) { g.tile(r, s.dim.w, s.dim.h, s.dim.px); };
   if (lit.w() <= 0 || lit.h() <= 0) {
-    g.dither_cover({0, 0, w, h}, s.pal.base, k, dot);
+    dim({0, 0, w, h});
     return;
   }
-  g.dither_cover({0, 0, w, lit.t}, s.pal.base, k, dot);
-  g.dither_cover({0, lit.b, w, h}, s.pal.base, k, dot);
-  g.dither_cover({0, lit.t, lit.l, lit.b}, s.pal.base, k, dot);
-  g.dither_cover({lit.r, lit.t, w, lit.b}, s.pal.base, k, dot);
+  dim({0, 0, w, lit.t});
+  dim({0, lit.b, w, h});
+  dim({0, lit.t, lit.l, lit.b});
+  dim({lit.r, lit.t, w, lit.b});
 }
 
 Size plate_size(Gfx& g, const std::wstring& text, float scale) {
@@ -259,10 +266,9 @@ void paint_shot(Gfx& g, Shot& s) {
 
   if (s.phase == Shot::Phase::Selecting) {
     const float scale = dpi_scale(s, s.cursor.x, s.cursor.y);
-    const int dot = std::max(1, int(std::lround(2.0f * scale)));
     const bool picked = s.area.rect().has_value();
     const RectI lit = picked ? *s.area.rect() : s.hover_win;
-    dim_outside(g, s, lit, dot);
+    dim_outside(g, s, lit, scale);
     if (lit.w() > 0) g.frame(lit, s.pal.highlight, std::max(2, int(2 * scale)));
     if (picked && s.area.active()) paint_size_plate(g, s, lit, scale);
     const bool settled = gif_area_settled(s);
@@ -283,8 +289,7 @@ void paint_shot(Gfx& g, Shot& s) {
   if (s.phase == Shot::Phase::Recording) return;  // the window is hidden
 
   const float scale = s.ui.scale;
-  const int dot = std::max(1, int(std::lround(2.0f * scale)));
-  dim_outside(g, s, s.sel, dot);
+  dim_outside(g, s, s.sel, scale);
   rt->PushAxisAlignedClip(D2D1::RectF(float(s.sel.l), float(s.sel.t), float(s.sel.r), float(s.sel.b)),
                           D2D1_ANTIALIAS_MODE_ALIASED);
   if (s.gif) {
@@ -1408,6 +1413,7 @@ bool render_shot_png(const std::wstring& path, ThemeId theme, float scale, int s
   window({int(220 * scale), int(160 * scale), int(1000 * scale), int(640 * scale)}, 0xFFF3F3F3u);
   window({int(760 * scale), int(330 * scale), int(1420 * scale), int(760 * scale)}, 0xFFE8EEF7u);
   s.pal = palette_for(theme);
+  s.theme = theme;
   s.cursor = {int(600 * scale), int(400 * scale)};
   s.set = ShotSettings{};
   const RectI sel{int(260 * scale), int(200 * scale), int(1240 * scale), int(700 * scale)};

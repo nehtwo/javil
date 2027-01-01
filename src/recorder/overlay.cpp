@@ -4,8 +4,8 @@
 //  - input: one layered window over the whole virtual desktop at constant alpha 1 (invisible). It takes the
 //    keyboard and every mouse event, so clicks inside the cut-out hole still reach the picker instead of the app
 //    underneath. Its z-order is locked once shown, so activating it never raises it above the rest.
-//  - dots (kDimClass): one per monitor, a per-pixel-alpha bitmap pushed once with UpdateLayeredWindow: a 50% checker
-//    of `base` dots at alpha 255, every other pixel alpha 1. Click-through. The hole is cut with SetWindowRgn; the
+//  - dims (kDimClass): one per monitor, a per-pixel-alpha bitmap pushed once with UpdateLayeredWindow: see-through
+//    copies of the run's symbol (dim_tile). Click-through. The hole is cut with SetWindowRgn; the
 //    bitmap is never pushed again.
 //  - frame: the 2px `highlight` border as four thin solid windows (cheap to move on every mouse move), and the
 //    grips as one solid window shaped with SetWindowRgn, shown only while the selection is settled.
@@ -21,9 +21,9 @@
 #include <string>
 #include <vector>
 
-#include "core/dither.h"
 #include "core/failure_log.h"
 #include "core/picker_logic.h"
+#include "core/symbols.h"
 #include "core/theme.h"
 #include "recorder/recorder_main.h"
 #include "ui/gfx.h"
@@ -61,6 +61,7 @@ struct Piece {
 
 struct Picker {
   int symbol = 0;     // core/symbols.h: what dims the screen
+  Rgb dim_ink{};      // in this colour
   std::wstring fail;  // the step that stopped the picker from opening, with Windows' error, for javil.log
   Palette pal{};
   CaptureMode mode = CaptureMode::Region;
@@ -142,8 +143,8 @@ std::wstring window_failure(const wchar_t* what) {
          L", error " + std::to_wstring(g_window_error);
 }
 
-// The 50% dot checker for one monitor, pushed once.
-bool push_dots(HWND hwnd, const RectI& bounds, Rgb base, int dot) {
+// The symbols that dim one monitor, pushed once.
+bool push_dim(HWND hwnd, const RectI& bounds, const DimTile& tile) {
   const int w = bounds.w(), h = bounds.h();
   BITMAPINFO bi{};
   bi.bmiHeader.biSize = sizeof bi.bmiHeader;
@@ -158,17 +159,15 @@ bool push_dots(HWND hwnd, const RectI& bounds, Rgb base, int dot) {
   HBITMAP bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
   bool ok = false;
   if (bmp && bits) {
-    // Premultiplied BGRA: a dot is opaque `base`; the rest is alpha 1 (still hit-testable, invisible).
-    const uint32_t on = 0xFF000000u | (uint32_t(base.r) << 16) | (uint32_t(base.g) << 8) | base.b;
-    const uint32_t off = 0x01000000u;
-    std::vector<uint32_t> rows[2] = {std::vector<uint32_t>(size_t(w)), std::vector<uint32_t>(size_t(w))};
-    for (int x = 0; x < w; ++x) {
-      rows[0][size_t(x)] = dim_dot(x, 0, dot) ? on : off;
-      rows[1][size_t(x)] = dim_dot(x, dot, dot) ? on : off;
-    }
     auto* px = static_cast<uint32_t*>(bits);
-    for (int y = 0; y < h; ++y)
-      std::memcpy(px + size_t(y) * size_t(w), rows[(y / dot) & 1].data(), size_t(w) * sizeof(uint32_t));
+    for (int y = 0; y < h; ++y) {
+      uint32_t* row = px + size_t(y) * size_t(w);
+      if (y >= tile.h) {  // as one tile further up
+        std::memcpy(row, row - size_t(tile.h) * size_t(w), size_t(w) * sizeof(uint32_t));
+        continue;
+      }
+      for (int x = 0; x < w; ++x) row[x] = tile.px[size_t(y) * size_t(tile.w) + size_t(x % tile.w)];
+    }
     HGDIOBJ old = SelectObject(mem, bmp);
     POINT dst{bounds.l, bounds.t}, src{0, 0};
     SIZE size{w, h};
@@ -725,7 +724,7 @@ bool register_classes() {
 }
 
 bool open_windows(Picker& pk, CaptureMode initial) {
-  // Input, then the dots: plain GDI, shown before anything loads Direct2D or DirectWrite.
+  // Input, then the dims: plain GDI, shown before anything loads Direct2D or DirectWrite.
   pk.input = make_window(kInputClass, WS_EX_LAYERED, pk.desk);
   if (!pk.input) {
     pk.fail = window_failure(L"input window");
@@ -744,8 +743,8 @@ bool open_windows(Picker& pk, CaptureMode initial) {
     pk.dims.push_back(dim);
     const float scale = float(GetDpiForWindow(dim)) / 96.0f;
     pk.scales.push_back(scale);
-    if (!push_dots(dim, m.bounds, pk.pal.base, dot_size_px(scale))) {
-      pk.fail = L"dim window: drawing the dots failed, error " + std::to_wstring(GetLastError());
+    if (!push_dim(dim, m.bounds, dim_tile(pk.symbol, pk.dim_ink, scale))) {
+      pk.fail = L"dim window: drawing the symbols failed, error " + std::to_wstring(GetLastError());
       return false;
     }
   }
@@ -758,7 +757,7 @@ bool open_windows(Picker& pk, CaptureMode initial) {
   pk.zorder_locked = true;
   SetForegroundWindow(pk.input);
 
-  // Frame and Gfx pieces, hidden until needed, stacked above the dots.
+  // Frame and Gfx pieces, hidden until needed, stacked above the dims.
   for (HWND* h : {&pk.edges[0], &pk.edges[1], &pk.edges[2], &pk.edges[3], &pk.grips}) {
     *h = make_window(kFrameClass, WS_EX_NOACTIVATE, {0, 0, 1, 1});
     if (!*h) {
@@ -812,6 +811,7 @@ std::optional<CaptureTarget> run_picker(CaptureMode initial, const Settings& set
   Picker pk;
   pk.symbol = symbol;
   pk.pal = palette_for(settings.theme);
+  pk.dim_ink = dim_ink(settings.theme);
   pk.mons = enumerate_monitors(false);  // HDR is not needed to pick, and dxgi would delay the overlay
   if (pk.mons.empty() || !register_classes()) {
     log_failure(pk.mons.empty() ? L"picker: no monitors found"

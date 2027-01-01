@@ -85,6 +85,8 @@ class Gfx {
   // `c` on the dot x dot cells of r where dither_is_light(cell, coverage), cells counted from the target's (0, 0);
   // the other cells are left as they are.
   void dither_cover(RectI r, Rgb c, float coverage, int dot);
+  // A w x h premultiplied-BGRA image repeated over r, counted from the target's (0, 0). One is kept, until `px` changes.
+  void tile(RectI r, int w, int h, const std::vector<uint32_t>& px);
   // Everything drawn next is scaled by `s` about (fx, fy), and (fx, fy) lands on (tx, ty). Until reset_transform.
   void set_transform(float s, float fx, float fy, float tx, float ty);
   void reset_transform();
@@ -120,6 +122,8 @@ class Gfx {
   Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> hwnd_rt_;
   Microsoft::WRL::ComPtr<IWICBitmap> wic_bitmap_;
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;
+  Microsoft::WRL::ComPtr<ID2D1BitmapBrush> tile_brush_;
+  std::vector<uint32_t> tile_px_;
   Microsoft::WRL::ComPtr<IDWriteRenderingParams> aliased_params_;
   std::map<unsigned long long, Microsoft::WRL::ComPtr<IDWriteTextFormat>> formats_;
   std::map<std::pair<std::wstring, float>, Microsoft::WRL::ComPtr<ID2D1PathGeometry>> pixel_lines_;  // null: other font

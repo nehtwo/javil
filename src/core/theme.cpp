@@ -56,6 +56,10 @@ Rgb mix(Rgb a, Rgb b, double k) {
 }  // namespace
 
 Palette palette_for(ThemeId id) { return info(id).palette; }
+
+Rgb dim_ink(ThemeId id) {
+  return id == ThemeId::Blood ? palette_for(id).dither : panel_colours(id).swatch_light;  // BLOOD's swatch is too dark
+}
 std::wstring_view theme_key(ThemeId id) { return info(id).key; }
 std::wstring_view theme_label(ThemeId id) { return info(id).label; }
 

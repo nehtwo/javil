@@ -268,11 +268,6 @@ std::wstring trim_to_chars(std::wstring_view s, size_t max_chars) {
   return std::wstring(s.substr(0, max_chars - 3)) + L"...";
 }
 
-bool dim_dot(int x, int y, int dot) {
-  if (dot < 1) dot = 1;
-  return ((x / dot + y / dot) & 1) == 0;
-}
-
 std::wstring format_target(const CaptureTarget& t) {
   wchar_t hwnd[32];
   swprintf_s(hwnd, L"0x%llX", static_cast<unsigned long long>(t.hwnd));

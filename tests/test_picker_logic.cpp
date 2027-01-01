@@ -291,19 +291,6 @@ TEST(picker_trim_to_chars) {
   CHECK_EQ(trim_to_chars(L"Untitled", 0), std::wstring(L""));
 }
 
-TEST(picker_dim_dot_is_half_checker) {
-  CHECK(dim_dot(0, 0, 3));
-  CHECK(dim_dot(2, 2, 3));
-  CHECK(!dim_dot(3, 0, 3));
-  CHECK(!dim_dot(0, 3, 3));
-  CHECK(dim_dot(3, 3, 3));
-  int on = 0;
-  for (int y = 0; y < 12; ++y)
-    for (int x = 0; x < 12; ++x) on += dim_dot(x, y, 3) ? 1 : 0;
-  CHECK_EQ(on, 72);
-  CHECK(dim_dot(4, 4, 5) && !dim_dot(5, 4, 5));
-}
-
 TEST(picker_format_target) {
   CaptureTarget t{CaptureMode::Desktop, {-100, 200, 540, 680}, 0, 1234, {0, 1}};
   CHECK_EQ(format_target(t),

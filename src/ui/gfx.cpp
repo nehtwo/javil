@@ -127,6 +127,7 @@ bool Gfx::create_target() {
   brush_.Reset();
   dither_brushes_.clear();
   cover_brushes_.clear();
+  tile_brush_.Reset();
   slots_.clear();
   video_slots_.clear();
   grids_.clear();
@@ -189,6 +190,7 @@ HRESULT Gfx::end() {
     brush_.Reset();
     dither_brushes_.clear();
     cover_brushes_.clear();
+    tile_brush_.Reset();
     slots_.clear();
     video_slots_.clear();
     grids_.clear();
@@ -482,6 +484,22 @@ void Gfx::dither_cover(RectI r, Rgb c, float coverage, int dot) {
   }
   it->second->SetTransform(D2D1::Matrix3x2F::Identity());  // cells counted from the target's origin
   rt_->FillRectangle(rect_f(r), it->second.Get());
+}
+
+void Gfx::tile(RectI r, int w, int h, const std::vector<uint32_t>& px) {
+  if (!rt_ || r.w() <= 0 || r.h() <= 0 || w <= 0 || h <= 0 || px.size() != size_t(w) * size_t(h)) return;
+  if (!tile_brush_ || tile_px_ != px) {
+    tile_brush_.Reset();
+    ComPtr<ID2D1Bitmap> bmp;
+    const D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.0f, 96.0f);
+    if (FAILED(rt_->CreateBitmap(D2D1::SizeU(UINT(w), UINT(h)), px.data(), UINT(w * 4), bp, &bmp))) return;
+    const D2D1_BITMAP_BRUSH_PROPERTIES props = D2D1::BitmapBrushProperties(
+        D2D1_EXTEND_MODE_WRAP, D2D1_EXTEND_MODE_WRAP, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+    if (FAILED(rt_->CreateBitmapBrush(bmp.Get(), props, &tile_brush_))) return;
+    tile_px_ = px;
+  }
+  rt_->FillRectangle(rect_f(r), tile_brush_.Get());
 }
 
 void Gfx::set_transform(float s, float fx, float fy, float tx, float ty) {

@@ -23,7 +23,7 @@ std::vector<WindowInfo> enumerate_windows(HWND exclude_owner);
 
 // Shows the overlay on every monitor and returns what the user picked; nullopt when cancelled (Esc, Alt+F4, a
 // display change, cancel_picker) or when the overlay could not be shown (`failed` is then true: class registration,
-// window creation, a window that cannot be excluded from capture, the dot bitmap or Direct2D failed). COM (STA)
+// window creation, a window that cannot be excluded from capture, the dimming bitmap or Direct2D failed). COM (STA)
 // must be initialised on the calling thread; every overlay window lives on it. `symbol` (core/symbols.h) dims the screen.
 std::optional<CaptureTarget> run_picker(CaptureMode initial, const Settings& settings, int symbol, bool& failed);
 // Cancels the picker running on this thread (from a message it dispatches, e.g. the tray's Stop); no-op otherwise.

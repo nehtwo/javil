@@ -33,6 +33,9 @@ PanelColours panel_colours(ThemeId id);
 ThemeId theme_in_order(int i);
 int theme_order(ThemeId id);
 
+// The colour of the symbols that dim the screen while an area is picked: the theme's own, and light on every theme.
+Rgb dim_ink(ThemeId id);
+
 // WCAG 2.x contrast ratio, in [1, 21].
 double contrast_ratio(Rgb a, Rgb b);
 

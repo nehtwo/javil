@@ -1,5 +1,8 @@
 #include "core/symbols.h"
 
+#include <algorithm>
+#include <cmath>
+
 #include "core/gabriel.h"  // next_quote
 
 namespace javil {
@@ -357,6 +360,36 @@ int parse_symbol(std::wstring_view s) {
     n = n * 10 + (c - L'0');
   }
   return n < kSymbolCount ? n : -1;
+}
+
+DimTile dim_tile(int s, Rgb ink, float scale) {
+  // At about 150 % the big drawing is the right size as it is; stretched small ones would come out too big.
+  const bool big = scale >= 1.4f && scale < 1.8f;
+  const int u = big ? 1 : std::max(1, int(std::lround(scale)));
+  const int pitch = big ? 36 : 21, n = big ? kSymbol : kSymbolSmall;
+  auto on = [&](int x, int y) {  // in a 1 x 2 pitch cell that repeats
+    y = (y + 2 * pitch) % (2 * pitch);
+    x = (x + 2 * pitch + (y >= pitch ? pitch / 2 : 0)) % pitch;
+    y %= pitch;
+    return x < n && y < n && (big ? symbol_at(s, x, y) : symbol_small_at(s, x, y));
+  };
+  // Each layer over the one before: the tint, then the dark line, or the symbol.
+  constexpr double kTint = 0.26, kLine = 0.28, kInk = 0.36;
+  auto alpha = [](double over) { return uint32_t(std::lround(255.0 * (1.0 - (1.0 - kTint) * (1.0 - over)))) << 24; };
+  auto part = [](uint8_t c) { return uint32_t(std::lround(c * kInk)); };
+  const uint32_t tint = alpha(0), line = alpha(kLine);
+  const uint32_t symbol = alpha(kInk) | part(ink.r) << 16 | part(ink.g) << 8 | part(ink.b);
+  DimTile t{pitch * u, 2 * pitch * u, {}};
+  t.px.resize(size_t(t.w) * size_t(t.h));
+  for (int y = 0; y < t.h; ++y)
+    for (int x = 0; x < t.w; ++x) {
+      const int cx = x / u, cy = y / u;
+      bool near = false;
+      for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx) near = near || on(cx + dx, cy + dy);
+      t.px[size_t(y) * size_t(t.w) + size_t(x)] = on(cx, cy) ? symbol : near ? line : tint;
+    }
+  return t;
 }
 
 }  // namespace javil

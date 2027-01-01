@@ -3,6 +3,9 @@
 // button, and small copies of it dim the screen while an area or window is being picked.
 #include <cstdint>
 #include <string_view>
+#include <vector>
+
+#include "core/theme.h"
 
 namespace javil {
 
@@ -17,5 +20,14 @@ bool symbol_small_at(int s, int x, int y);  // kSymbolSmall x kSymbolSmall
 int next_symbol(int last, uint32_t random);
 // "0".."17"; anything else -1.
 int parse_symbol(std::wstring_view s);
+
+// What dims the screen round a picked area: small see-through copies of symbol `s` in `ink`, edged with a darker line,
+// over a light dark tint. Premultiplied BGRA, to be repeated; every second row is moved half a symbol along. No pixel is
+// fully clear or solid.
+struct DimTile {
+  int w = 0, h = 0;
+  std::vector<uint32_t> px;
+};
+DimTile dim_tile(int s, Rgb ink, float scale);
 
 }  // namespace javil
