@@ -62,6 +62,7 @@ ShotPlace move_shot(ShotPlace p, const std::vector<ClipFile>& shots, int delta) 
 
 ShotPlace keep_shots(ShotPlace p, const std::vector<ClipFile>& before, const std::vector<ClipFile>& now) {
   const std::vector<size_t> was = shots_of(before, p.group), is = shots_of(now, p.group);
+  if (was.empty()) return clamp_shots({p.group, 0, 0}, now);
   const auto follow = [&](int i) {
     for (size_t k = size_t(std::max(i, 0)); k < was.size(); ++k)
       for (size_t n = 0; n < is.size(); ++n)

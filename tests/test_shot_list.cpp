@@ -100,6 +100,7 @@ TEST(shot_places) {
   CHECK_EQ(keep_shots(p, v, fewer).sel, 17);
   CHECK_EQ(keep_shots({ShotGroup::All, 4, 29}, v, {v.begin(), v.end() - 1}).sel, 28);
   CHECK(keep_shots(p, v, {}) == ShotPlace{});
+  CHECK(keep_shots({}, {}, v) == ShotPlace{});  // the first look: the newest
   CHECK_EQ(keep_shots({ShotGroup::Gifs, 0, 3}, v, more).sel, 3);
 }
 
