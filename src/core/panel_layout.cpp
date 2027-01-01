@@ -183,13 +183,18 @@ int text_w(size_t chars) { return int(chars) * 7; }
 
 RectI cell_delete(const ClipRects& c) { return button(c.picture.r - 58, c.picture.t + 3, c.picture.r - 3); }
 
+void make_room_for_themes(Layout& l) {
+  const int by = l.theme_button.l - l.theme[0].l;
+  for (RectI& r : l.pages) r.l -= by, r.r -= by;
+}
+
 Layout layout(Page page, const std::vector<int>& fps_values, const std::array<size_t, kHotkeyActionCount>& key_chars,
               bool clip_open) {
   Layout l{};
   l.header = {11, 11, 793, kHeaderBottom};
   l.wordmark = {22, 17, 100, 48};
-  l.tagline = line(429, 17, 639);  // 30 characters, and a second line under it
-  l.pages = {button(113, 22, 174), button(174, 22, 276), button(276, 22, 325)};
+  l.tagline = line(113, 17, 393);  // 40 characters, and a second line under it
+  l.pages = {button(496, 22, 557), button(557, 22, 659), button(659, 22, 708)};
   for (int i = 0; i < kThemeCount - 1; ++i) l.theme[size_t(i)] = {582 + 22 * i, 15, 582 + 22 * i + kArchW, 15 + kArchH};
   l.theme_shown = {730, 15, 730 + kArchW, 15 + kArchH};
   l.theme_arrow = {717, 20, 723, 34};

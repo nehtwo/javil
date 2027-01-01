@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <iterator>
 
+#include "core/format.h"
+
 namespace javil {
 namespace {
 
@@ -33,30 +35,30 @@ constexpr GabrielQuote kQuotes[] = {
     {L"Therefore do thou mark the word, and understand the vision.", L"DANIEL 9:23"},
 };
 
-// Settings' header, two lines of 30 characters: short clauses of the same translation, narration and openings
+// Settings' header, two lines of 40 characters with the verse: short clauses of the same translation, narration and openings
 // ("For", "Behold he") left out, with a capital and a full stop.
-constexpr std::wstring_view kHeaderLines[kHeaderLineCount] = {
-    // Gabriel: Luke 1:13, 14, 19, 28, 30, 33, 37; Daniel 9:22
-    L"Fear not, Zachary, for thy prayer is heard.",
-    L"Thou shalt have joy and gladness.",
-    L"I am Gabriel, who stand before God.",
-    L"Hail, full of grace, the Lord is with thee.",
-    L"Fear not, Mary, for thou hast found grace with God.",
-    L"Of his kingdom there shall be no end.",
-    L"No word shall be impossible with God.",
-    L"I am now come forth to teach thee.",
-    // Watching over: Psalm 90:4, 11, 12; Psalm 120:4, 5, 7, 8; Exodus 23:20; Numbers 6:24, 26
-    L"Under his wings thou shalt trust.",
-    L"He hath given his angels charge over thee.",
-    L"In their hands they shall bear thee up.",
-    L"He shall neither slumber nor sleep, that keepeth Israel.",
-    L"The Lord is thy keeper.",
-    L"The Lord keepeth thee from all evil.",
-    L"May the Lord keep thy coming in and thy going out.",
-    L"Behold I will send my angel, who shall go before thee.",
-    L"The Lord bless thee, and keep thee.",
-    L"The Lord turn his countenance to thee, and give thee peace.",
-    L"I'd really love a full english breakfast right now :P",
+constexpr GabrielQuote kHeaderLines[kHeaderLineCount] = {
+    // Gabriel
+    {L"Fear not, Zachary, for thy prayer is heard.", L"LUKE 1:13"},
+    {L"Thou shalt have joy and gladness.", L"LUKE 1:14"},
+    {L"I am Gabriel, who stand before God.", L"LUKE 1:19"},
+    {L"Hail, full of grace, the Lord is with thee.", L"LUKE 1:28"},
+    {L"Fear not, Mary, for thou hast found grace with God.", L"LUKE 1:30"},
+    {L"Of his kingdom there shall be no end.", L"LUKE 1:33"},
+    {L"No word shall be impossible with God.", L"LUKE 1:37"},
+    {L"I am now come forth to teach thee.", L"DANIEL 9:22"},
+    // Watching over. The psalms by this translation's own numbers: 90 and 120 are 91 and 121 in most others.
+    {L"Under his wings thou shalt trust.", L"PSALM 90:4"},
+    {L"He hath given his angels charge over thee.", L"PSALM 90:11"},
+    {L"In their hands they shall bear thee up.", L"PSALM 90:12"},
+    {L"He shall neither slumber nor sleep, that keepeth Israel.", L"PSALM 120:4"},
+    {L"The Lord is thy keeper.", L"PSALM 120:5"},
+    {L"The Lord keepeth thee from all evil.", L"PSALM 120:7"},
+    {L"May the Lord keep thy coming in and thy going out.", L"PSALM 120:8"},
+    {L"Behold I will send my angel, who shall go before thee.", L"EXODUS 23:20"},
+    {L"The Lord bless thee, and keep thee.", L"NUMBERS 6:24"},
+    {L"The Lord turn his countenance to thee, and give thee peace.", L"NUMBERS 6:26"},
+    {L"I'd really love a full english breakfast right now :P", L""},
 };
 
 }  // namespace
@@ -71,7 +73,18 @@ int next_quote(int current, int count, uint32_t random) {
   return k >= current ? k + 1 : k;
 }
 
-std::wstring_view header_line(int i) { return kHeaderLines[std::clamp(i, 0, kHeaderLineCount - 1)]; }
+const GabrielQuote& header_line(int i) { return kHeaderLines[std::clamp(i, 0, kHeaderLineCount - 1)]; }
+
+std::vector<std::wstring> header_text(int i, size_t cols) {
+  const GabrielQuote& q = header_line(i);
+  std::wstring said = L"\"" + std::wstring(q.text) + L"\"", ref(q.ref);
+  if (ref.empty()) return wrap_words(said, cols);
+  if (said.size() <= cols) return {said, ref};
+  std::vector<std::wstring> v = wrap_words(said, cols);
+  if (v.back().size() + 1 + ref.size() <= cols) v.back() += L" " + ref;  // never parted
+  else v.push_back(ref);
+  return v;
+}
 
 int next_header_line(int last, uint32_t random) {
   if (random % 50 == 0 && last != kBreakfastLine) return kBreakfastLine;

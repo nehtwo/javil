@@ -101,9 +101,13 @@ TEST(panel_hits_say_which_part) {
   CHECK(at(l.res.next) == (p::CtlRef{p::kCtlRes, p::kStepNext}));
   // The theme picker: one button while closed; open, the same button in the same place and the six other themes.
   CHECK(at(l.theme_shown) == (p::CtlRef{p::kCtlTheme, p::kThemeToggle}));
-  CHECK_EQ(at(l.theme[0]).ctl, -1);
+  CHECK(at(l.theme[0]).ctl != p::kCtlTheme);
+  p::Layout moved = l;
+  p::make_room_for_themes(moved);
   for (int chosen = 0; chosen < kThemeCount; ++chosen) {
-    const auto open = p::control_rects(l, 0, ReplayMode::Games, chosen);
+    const auto open = p::control_rects(moved, 0, ReplayMode::Games, chosen);
+    for (int i = 0; i < 3; ++i)
+      CHECK(p::hit_control(open, moved.pages[size_t(i)].r - 2, 30) == (p::CtlRef{p::kCtlPage, i}));
     CHECK_EQ(count(open, p::kCtlTheme), kThemeCount);
     CHECK(p::hit_control(open, l.theme_button.l, l.theme_button.t) == (p::CtlRef{p::kCtlTheme, p::kThemeToggle}));
     CHECK(p::hit_control(open, l.theme_shown.l + 3, l.theme_shown.t + 3) == (p::CtlRef{p::kCtlTheme, p::kThemeToggle}));

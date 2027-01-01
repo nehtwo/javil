@@ -170,6 +170,7 @@ void commit(App& a) {
 void show_themes(App& a, bool open) {
   if (a.v.themes_open == open) return;
   a.v.themes_open = open;
+  relayout(a.v);  // the tabs make room
   a.v.hover = {};  // what it pointed at may be gone; the next mouse move says
   redraw(a);
 }

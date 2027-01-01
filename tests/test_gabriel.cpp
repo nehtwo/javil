@@ -51,12 +51,24 @@ TEST(header_lines_fit_beside_the_wordmark) {
   std::set<std::wstring> seen;
   CHECK(kHeaderLineCount >= 15);
   for (int i = 0; i < kHeaderLineCount; ++i) {
-    const std::wstring s(header_line(i));
-    CHECK(!s.empty() && wrap_words(s, cols).size() <= 2);
-    seen.insert(s);
+    const GabrielQuote& q = header_line(i);
+    const auto said = header_text(i, cols);
+    CHECK(!said.empty() && said.size() <= 2);
+    std::wstring all;
+    for (const std::wstring& s : said) {
+      CHECK(s.size() <= cols);
+      all += (all.empty() ? L"" : L" ") + s;
+    }
+    // In speech marks, then the verse, which stays in one piece on the last line.
+    const std::wstring ref(q.ref);
+    CHECK(all == L"\"" + std::wstring(q.text) + L"\"" + (ref.empty() ? L"" : L" " + ref));
+    CHECK(said.back().ends_with(ref) && ref.empty() == (i == kBreakfastLine));
+    seen.insert(all);
   }
   CHECK_EQ(int(seen.size()), kHeaderLineCount);
-  CHECK(header_line(kBreakfastLine) == L"I'd really love a full english breakfast right now :P");
+  CHECK(header_line(3).ref == L"LUKE 1:28" && header_line(11).ref == L"PSALM 120:4");
+  CHECK(header_text(12, 40) == (std::vector<std::wstring>{L"\"The Lord is thy keeper.\"", L"PSALM 120:5"}));
+  CHECK(header_line(kBreakfastLine).text == L"I'd really love a full english breakfast right now :P");
 }
 
 TEST(header_line_is_breakfast_once_in_fifty) {

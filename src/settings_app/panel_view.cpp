@@ -143,8 +143,8 @@ void Painter::header() const {
     g.pixels(kWordSlot, wl.w, wl.h, px, float(w.l), float(w.t), sc);
   }
   const State ts = state(kCtlTheme);
-  // The open themes need the verse's room.
-  const auto said = v.themes_open ? std::vector<std::wstring>{} : wrap_words(std::wstring(header_line(v.header_line)), size_t(l.tagline.w() / text_w(1)));
+  // The open themes and the tabs need the verse's room.
+  const auto said = v.themes_open ? std::vector<std::wstring>{} : header_text(v.header_line, size_t(l.tagline.w() / text_w(1)));
   RectI at = l.tagline;
   if (said.size() == 1) at.t += at.h() / 2, at.b = at.t + l.tagline.h();  // one line sits half way down
   for (const std::wstring& s : said) {
@@ -394,6 +394,7 @@ void relayout(View& v) {
   std::array<size_t, kHotkeyActionCount> chars{};
   for (size_t i = 0; i < chars.size(); ++i) chars[i] = key_text(v.s.hotkeys[i], kKeyChars).size();
   v.layout = layout(v.page, v.fps_values, chars, v.shown.open);
+  if (v.themes_open) make_room_for_themes(v.layout);
 }
 
 bool mic_running(const View& v) { return v.mic_test == MicTestState::Running; }

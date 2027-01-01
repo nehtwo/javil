@@ -98,6 +98,8 @@ struct Layout {
 // clip_open: CLIPS shows a clip, not the grid.
 Layout layout(Page page, const std::vector<int>& fps_values, const std::array<size_t, kHotkeyActionCount>& key_chars,
               bool clip_open = false);
+// With every theme's arch open, the tabs move left of them, over the quote.
+void make_room_for_themes(Layout& l);
 
 // The window's scale: the monitor's, or less where the window would be wider than the work area. It scrolls when it is
 // too tall, but never sideways.

@@ -30,9 +30,9 @@ TEST(panel_layout_fixed_places) {
     CHECK(l.close == (RectI{760, 15, 789, 44}));  // as far from the frame above and beside it as from the rule below
     CHECK(l.wordmark == (RectI{22, 17, 100, 48}));
     CHECK(l.close.w() == kCross && l.close.h() == kCross && l.close.b < 48);
-    CHECK(l.pages[0].r == l.pages[1].l && l.pages[1].r == l.pages[2].l && l.wordmark.r + 3 < l.pages[0].l);
-    CHECK(l.pages[0].l == 113 && l.pages[2].r == 325 && l.pages[0].b < 48);
-    CHECK(l.tagline.l == 429 && l.tagline.r == 639 && l.tagline.r + 3 < l.theme_arrow.l);
+    CHECK(l.pages[0].r == l.pages[1].l && l.pages[1].r == l.pages[2].l && l.pages[2].r + 3 < l.theme_arrow.l);
+    CHECK(l.pages[0].l == 496 && l.pages[2].r == 708 && l.pages[0].b < 48);
+    CHECK(l.tagline.l == 113 && l.tagline.r == 393 && l.tagline.r + 3 < l.pages[0].l);
     // The chosen theme's arch and the arrow before it keep their place; the others open to their left.
     CHECK(l.theme_shown == (RectI{730, 15, 747, 39}));
     CHECK(l.theme_shown.r + 3 < l.close.l);  // its ring stays clear of the cross
@@ -41,7 +41,11 @@ TEST(panel_layout_fixed_places) {
     CHECK_EQ(l.theme.size(), size_t(kThemeCount - 1));
     for (size_t i = 1; i < l.theme.size(); ++i) CHECK(l.theme[i - 1].r + 3 < l.theme[i].l);
     for (RectI r : l.theme) CHECK(!overlap(r, l.theme_button) && r.t == 15 && r.w() == kArchW && r.h() == kArchH);
-    CHECK(l.theme[0].l > l.pages[2].r + 3);
+    // While the others are open, the tabs make room over the quote.
+    p::Layout open = l;
+    p::make_room_for_themes(open);
+    CHECK(open.pages[2].r + 3 < l.theme[0].l && open.pages[0].l > l.wordmark.r + 3);
+    for (size_t i = 0; i < 3; ++i) CHECK(open.pages[i].w() == l.pages[i].w() && open.pages[i].t == l.pages[i].t);
   }
   for (const p::Layout& l : {lay(p::Page::Capture), lay(p::Page::ReplayKeys), lay(p::Page::Clips, true)}) {
     CHECK(l.stage == (RectI{31, 84, 635, 446}));

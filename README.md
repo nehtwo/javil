@@ -338,7 +338,7 @@ than one, it is the game instant replay follows, else the one nearest the front.
 Settings is open.
 
 The line beside the Javil name stays the same until you quit javil, and is a different one the next time javil starts:
-short words of the angel Gabriel, or verses about being watched over.
+short words of the angel Gabriel, or verses about being watched over, each with its verse in the Douay-Rheims Bible.
 
 A setting with an arrow on each side steps through its choices. Click its name instead to open the whole list, which
 scrolls with the mouse wheel or the Up and Down keys when it has more rows than fit. With the keyboard, Tab moves
