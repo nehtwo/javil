@@ -158,6 +158,9 @@ void noise(const MakeArgs& a, int64_t n, uint8_t* px) {
       for (int i = 0; i < 4 && y + i < a.h; ++i)
         std::memset(px + size_t(y + i) * size_t(a.w) + size_t(x), 30 + int(v % 190), size_t(std::min(4, a.w - x)));
     }
+  uint8_t* uv = px + size_t(a.w) * size_t(a.h);  // coloured too, in blocks of 16
+  for (int y = a.h / 4; y < a.h / 2; ++y)
+    for (int x = 0; x < a.w; ++x) uv[size_t(y) * size_t(a.w) + size_t(x)] = uint8_t((x / 16 + y / 8) % 3 * 24 + 104);
 }
 
 HRESULT make(const MakeArgs& a) {
@@ -712,6 +715,52 @@ HRESULT read_all(const std::wstring& path, const MakeArgs& a, javil::RectI part,
   }
 }
 
+// A clip made with --noise, exported unscaled, against what was drawn: how far the lowest rows are off, up or down, and how
+// different they and the very last ones are (0 to 255).
+struct Edge {
+  int rows = 99;
+  double low = 255, last = 255;
+  int colour = 99;  // the same for blue
+};
+Edge edge_of(const std::wstring& path, const MakeArgs& a, javil::RectI part, int first) {
+  Edge edge;
+  javil::ClipSource s;
+  if (FAILED(s.open_video(path, {}, {part.w(), part.h()}))) return edge;
+  javil::ClipFrame f;
+  std::vector<uint8_t> px(size_t(a.w) * size_t(a.h) * 3 / 2);
+  for (int k = 0; k <= 5; ++k) {
+    int64_t at = 0;
+    bool got = false;
+    while (!got)
+      if (s.next_picture(0, f, at, got) != S_OK) return edge;
+  }
+  draw(a, first + 5, px.data());
+  noise(a, first + 5, px.data());
+  auto off = [&](int from, int up, bool blue) {
+    double sum = 0;
+    int n = 0;
+    for (int y = from; y < part.h() && y + up < part.h(); ++y)
+      for (int x = 0; x < part.w(); x += 3, ++n) {
+        // BT.709, 16 to 235. Blue and green together give the colour without the brightness.
+        const int row = part.t + y + up, col = part.l + x;
+        const uint8_t* uv = px.data() + size_t(a.w) * size_t(a.h) + size_t(row / 2) * size_t(a.w) + size_t(col / 2 * 2);
+        const double l = (px[size_t(row) * size_t(a.w) + size_t(col)] - 16) * 1.1644, u = uv[0] - 128.0, v = uv[1] - 128.0;
+        const double g = std::clamp(l - 0.2132 * u - 0.5329 * v, 0.0, 255.0), b = std::clamp(l + 2.1124 * u, 0.0, 255.0);
+        const uint32_t now = f.px[size_t(y) * size_t(f.w) + size_t(x)];
+        const double g2 = now >> 8 & 255, b2 = now & 255;
+        sum += blue ? std::abs((b - g) - (b2 - g2)) : std::abs(g - g2);
+      }
+    return sum / std::max(n, 1);
+  };
+  double least = 255;
+  for (int up = -12; up <= 12; ++up) {
+    if (const double v = off(part.h() - 60, up, false); v < edge.low) edge.low = v, edge.rows = up;
+    if (const double v = off(part.h() - 60, up, true); v < least) least = v, edge.colour = up;
+  }
+  edge.last = off(part.h() - 4, 0, false);
+  return edge;
+}
+
 int save(const MakeArgs& a, int argc, wchar_t** argv) {
   int bad = 0;
   auto expect = [&](bool ok, const char* what) {
@@ -752,7 +801,7 @@ int save(const MakeArgs& a, int argc, wchar_t** argv) {
     rises = rises && p >= last && p <= 1000;
     last = p;
     if (stop_at >= 0 && p >= stop_at) stop = true;
-  }, stop);
+  }, [&] { return stop.load(); });
   const double took = double(GetTickCount64() - t0) / 1000;
   const int64_t whole = int64_t(a.seconds) * 1000, to_ms = e.to_ms ? std::min(e.to_ms, whole) : whole, ms = to_ms - e.from_ms;
   std::printf("%s hr=%08lx %llu bytes in %.2f s, %.0f%% of one processor, %.2f Mbps\n", r.hardware ? "card" : "processor", r.hr,
@@ -809,9 +858,40 @@ int save(const MakeArgs& a, int argc, wchar_t** argv) {
               wrong, seen.empty() ? -1 : seen[0].number, first, late, white);
   for (size_t i = want.size() > 2 ? want.size() - 2 : 0; i < seen.size() && flag(argc, argv, L"--tail"); ++i)
     std::printf("  %zu: number %d at %.2f\n", i, seen[i].number, seen[i].ms);
-  expect(seen.size() == want.size() && wrong == 0, "the right pictures");
+  const int cell = std::min(a.w, a.h) / (kBits + 2);
+  const bool numbered = part.l <= cell && part.t <= cell && part.r >= a.w * 9 / 16;  // a crop may leave the squares out
+  expect(seen.size() == want.size() && (wrong == 0 || !numbered), "the right pictures");
   expect(late < 1.5, "at the right times");
-  expect(white > 240, "white stays white");
+  expect(white > 240 || a.noise, "white stays white");
+  if (a.noise && e.size.w == part.w() && e.size.h == part.h()) {
+    for (const bool card : {true, false}) {
+      javil::ClipDevice d;
+      javil::ClipSource s;
+      ComPtr<IMFMediaType> t;
+      ComPtr<IMFSample> got;
+      UINT32 w = 0, h = 0, w2 = 0, h2 = 0;
+      int64_t at = 0;
+      if (card) javil::make_clip_device(d);
+      if (FAILED(s.open_frames(a.out, d.manager.Get()))) {
+        expect(false, "its pictures");
+        continue;
+      }
+      s.frame_type(&t);
+      MFGetAttributeSize(t.Get(), MF_MT_FRAME_SIZE, &w, &h);
+      s.next_frame(got, at);
+      t.Reset();
+      s.frame_type(&t);
+      MFGetAttributeSize(t.Get(), MF_MT_FRAME_SIZE, &w2, &h2);
+      MFVideoArea area{};
+      t->GetBlob(MF_MT_MINIMUM_DISPLAY_APERTURE, reinterpret_cast<UINT8*>(&area), sizeof area, nullptr);
+      std::printf("%s decodes to %ux%u, then %ux%u, shown %ldx%ld\n", card ? "card" : "processor", w, h, w2, h2, area.Area.cx,
+                  area.Area.cy);
+    }
+    const Edge edge = edge_of(to, a, part, first);
+    std::printf("lowest rows %d off, colour %d off, %.1f different, the last four %.1f\n", edge.rows, edge.colour, edge.low,
+                edge.last);
+    expect(edge.rows == 0 && std::abs(edge.colour) <= 1 && edge.last < edge.low * 2 + 4, "the picture's lower edge");
+  }
 
   const javil::SoundPlan plan = javil::sound_plan(size_t(a.tracks), e.on, e.separate);
   expect(int(f.tracks.size()) == plan.count(), "sound tracks");

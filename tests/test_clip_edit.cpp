@@ -1,3 +1,5 @@
+#include <windows.h>
+
 #include <set>
 
 #include "check.h"
@@ -179,6 +181,12 @@ TEST(clip_export_room_and_reasons) {
   std::set<std::wstring> said;
   for (int f = int(ExportFailure::NoSpace); f <= int(ExportFailure::Other); ++f) said.insert(export_failed_body(ExportFailure(f)));
   CHECK_EQ(said.size(), 5u);
+  CHECK(export_failure(HRESULT_FROM_WIN32(ERROR_DISK_FULL)) == ExportFailure::NoSpace &&
+        export_failure(HRESULT_FROM_WIN32(ERROR_HANDLE_DISK_FULL)) == ExportFailure::NoSpace);
+  CHECK(export_failure(HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)) == ExportFailure::Gone &&
+        export_failure(HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND)) == ExportFailure::Gone);
+  CHECK(export_failure(E_FAIL) == ExportFailure::Other);
+  CHECK(export_failed_body(ExportFailure::TooBig) == L"It came out over 20 MB. Trim it shorter and save again.");
   CHECK(!said.count(L"") && export_failed_title() == L"CLIP NOT SAVED");
   CHECK(export_failed_body(ExportFailure(99)) == export_failed_body(ExportFailure::Other));
 }

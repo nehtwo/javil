@@ -3,7 +3,6 @@
 // tracks are mixed again. The original is only read. For a process of its own, on a thread with COM.
 #include <windows.h>
 
-#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -31,8 +30,8 @@ struct ExportResult {
   HRESULT card = S_OK;    // why it did not
 };
 // Writes `to`, which is deleted again when it fails. The graphics card first, unless `allow_hardware` is off, then the
-// processor. `progress` gets 0 to 1000, `stop` is looked at between pictures.
+// processor. `progress` gets 0 to 1000, `stop` is asked before each picture.
 ExportResult export_clip(const std::wstring& from, const std::wstring& to, const ClipEdit& e, bool allow_hardware,
-                         const std::function<void(int)>& progress, const std::atomic<bool>& stop);
+                         const std::function<void(int)>& progress, const std::function<bool()>& stop);
 
 }  // namespace javil

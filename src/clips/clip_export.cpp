@@ -110,17 +110,34 @@ HRESULT sound_type(const GUID& kind, int bps, ComPtr<IMFMediaType>& t) {
   return t->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, UINT32(kClipRate) * 4);
 }
 
+// The part of a decoded picture that is meant to be seen.
+RectI seen_part(IMFMediaType* t, int w, int h) {
+  MFVideoArea a{};
+  UINT32 got = 0;
+  if (SUCCEEDED(t->GetBlob(MF_MT_MINIMUM_DISPLAY_APERTURE, reinterpret_cast<UINT8*>(&a), sizeof a, &got)) && got == sizeof a) {
+    const RectI r{a.OffsetX.value, a.OffsetY.value, a.OffsetX.value + int(a.Area.cx), a.OffsetY.value + int(a.Area.cy)};
+    if (r.l >= 0 && r.t >= 0 && r.r <= w && r.b <= h && r.w() > 1 && r.h() > 1) return r;
+  }
+  return {0, 0, w, h};
+}
+
 // Where part of a whole lies when the whole is `to` instead of `from` long, on even pixels.
 int moved(int v, int from, int to) { return from == to ? v : int(std::lround(double(v) * to / from / 2)) * 2; }
 
 class Job {
  public:
   Job(const std::wstring& from, const std::wstring& to, const ClipEdit& e, const std::function<void(int)>& progress,
-      const std::atomic<bool>& stop)
+      const std::function<bool()>& stop)
       : from_(from), to_(to), e_(e), progress_(progress), stop_(stop) {}
 
   HRESULT run(const ClipDevice& device, bool hardware) {
     TRY(pictures_.open_frames(from_, device.manager.Get()));
+    // Only the first picture tells how the decoder lays them out: it may add rows and columns, 1088 for 1080.
+    ComPtr<IMFSample> one;
+    int64_t at = 0;
+    TRY(pictures_.next_frame(one, at));
+    one.Reset();
+    TRY(pictures_.seek(0));
     start_ = e_.from_ms * (kHns / 1000);
     end_ = e_.to_ms > 0 ? std::min(e_.to_ms * (kHns / 1000), pictures_.length()) : pictures_.length();
     if (end_ <= start_) return E_INVALIDARG;
@@ -162,9 +179,10 @@ class Job {
     TRY(MFGetAttributeSize(decoded.Get(), MF_MT_FRAME_SIZE, &w, &h));
     const Size shown = pictures_.shown();
     RectI part = e_.crop.w() > 0 ? e_.crop : RectI{0, 0, shown.w, shown.h};
-    part = {moved(part.l, shown.w, int(w)), moved(part.t, shown.h, int(h)), moved(part.r, shown.w, int(w)),
-            moved(part.b, shown.h, int(h))};
-    if (part.l < 0 || part.t < 0 || part.r > int(w) || part.b > int(h) || part.w() < 2 || part.h() < 2) return E_INVALIDARG;
+    const RectI seen = seen_part(decoded.Get(), int(w), int(h));
+    part = {seen.l + moved(part.l, shown.w, seen.w()), seen.t + moved(part.t, shown.h, seen.h()),
+            seen.l + moved(part.r, shown.w, seen.w()), seen.t + moved(part.b, shown.h, seen.h())};
+    if (part.l < seen.l || part.t < seen.t || part.r > seen.r || part.b > seen.b || part.w() < 2 || part.h() < 2) return E_INVALIDARG;
     if (FAILED(MFGetAttributeRatio(decoded.Get(), MF_MT_FRAME_RATE, &num, &den)) || !num || !den) num = 30, den = 1;
     if (e_.fps > 0 && double(num) / den > e_.fps * 1.01) {
       num = UINT32(e_.fps), den = 1;
@@ -213,7 +231,7 @@ class Job {
     ComPtr<IMFSample> held, next;
     int64_t held_at = 0, at = 0, first = -1, slot = -1;
     for (bool over = false; !over;) {
-      if (stop_) return E_ABORT;
+      if (stop_()) return E_ABORT;
       const HRESULT hr = pictures_.next_frame(next, at);
       TRY(hr);
       over = hr == S_FALSE || at >= end_ - kNear;
@@ -297,7 +315,7 @@ class Job {
   const std::wstring &from_, &to_;
   const ClipEdit& e_;
   const std::function<void(int)>& progress_;
-  const std::atomic<bool>& stop_;
+  const std::function<bool()>& stop_;
   ClipSource pictures_, sounds_;
   Scaler scaler_;
   SoundPlan plan_;
@@ -314,7 +332,7 @@ class Job {
 }  // namespace
 
 ExportResult export_clip(const std::wstring& from, const std::wstring& to, const ClipEdit& e, bool allow_hardware,
-                         const std::function<void(int)>& progress, const std::atomic<bool>& stop) {
+                         const std::function<void(int)>& progress, const std::function<bool()>& stop) {
   ExportResult r;
   ClipDevice card;
   const bool have_card = allow_hardware && SUCCEEDED(make_clip_device(card));
@@ -331,7 +349,7 @@ ExportResult export_clip(const std::wstring& from, const std::wstring& to, const
     r.hardware = hardware;
     if (SUCCEEDED(r.hr)) break;
     DeleteFileW(to.c_str());
-    if (r.hr == E_ABORT || r.hr == HRESULT_FROM_WIN32(ERROR_DISK_FULL) || r.hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND))
+    if (r.hr == E_ABORT || export_failure(r.hr) != ExportFailure::Other)
       break;  // the processor would not do better
     if (hardware) r.card = r.hr;
   }

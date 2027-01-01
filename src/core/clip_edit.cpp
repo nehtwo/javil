@@ -1,5 +1,7 @@
 #include "core/clip_edit.h"
 
+#include <windows.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cwchar>
@@ -243,12 +245,18 @@ std::wstring save_size_text(uint64_t bytes) {
   return s;
 }
 
+ExportFailure export_failure(long hr) {
+  if (hr == HRESULT_FROM_WIN32(ERROR_DISK_FULL) || hr == HRESULT_FROM_WIN32(ERROR_HANDLE_DISK_FULL)) return ExportFailure::NoSpace;
+  if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND)) return ExportFailure::Gone;
+  return ExportFailure::Other;
+}
+
 std::wstring export_failed_title() { return L"CLIP NOT SAVED"; }
 
 std::wstring export_failed_body(ExportFailure f) {
   switch (f) {
     case ExportFailure::NoSpace: return L"Not enough disk space for the new clip.";
-    case ExportFailure::TooBig: return L"It came out over 20 MB. ClipTrim it shorter and save again.";
+    case ExportFailure::TooBig: return L"It came out over 20 MB. Trim it shorter and save again.";
     case ExportFailure::Gone: return L"The clip is no longer there.";
     case ExportFailure::NoMedia: return L"Windows' Media Feature Pack is missing.";
     default: return L"The new clip could not be made. Click for javil.log, which says why.";

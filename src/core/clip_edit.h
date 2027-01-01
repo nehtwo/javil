@@ -108,6 +108,7 @@ std::wstring save_size_text(uint64_t bytes);  // 19.2 MB, 118 MB, 1.3 GB
 
 // Why it was not saved.
 enum class ExportFailure : uint32_t { None, NoSpace, TooBig, Gone, NoMedia, Other };
+ExportFailure export_failure(long hr);  // of a failed HRESULT
 std::wstring export_failed_title();
 std::wstring export_failed_body(ExportFailure f);
 // Room for the new clip and 200 MB more.

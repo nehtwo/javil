@@ -5,7 +5,6 @@
 #include <mferror.h>
 
 #include <algorithm>
-#include <atomic>
 
 #include "clips/clip_export.h"
 #include "clips/clip_reader.h"
@@ -81,7 +80,7 @@ struct Outcome {
 
 Outcome failed(ExportFailure f, const wchar_t* step, HRESULT hr = S_OK) {
   Outcome o;
-  o.failure = hr == HRESULT_FROM_WIN32(ERROR_DISK_FULL) ? ExportFailure::NoSpace : f;
+  o.failure = f == ExportFailure::Other ? export_failure(hr) : f;
   o.hr = hr;
   o.step = step;
   return o;
@@ -117,7 +116,6 @@ Outcome save(const ExportRequest& r, Shared& shared) {
 
   std::wstring to = edit_name(r.clip, exists);
   const std::wstring temp = to + kEditPart;
-  std::atomic<bool> stop{false};
   ExportResult made;
   int tries = 0;
   for (;;) {
@@ -127,10 +125,7 @@ Outcome save(const ExportRequest& r, Shared& shared) {
     e.fps = t.fps < f.fps ? t.fps : 0;
     e.video_bps = t.video_bps;
     e.sound_bps = t.sound_bps;
-    made = export_clip(r.clip, temp, e, true, [&](int permille) {
-      shared.progress(permille);
-      if (shared.cancelled()) stop = true;
-    }, stop);
+    made = export_clip(r.clip, temp, e, true, [&](int permille) { shared.progress(permille); }, [&] { return shared.cancelled(); });
     ++tries;
     if (made.hr == E_ABORT || (SUCCEEDED(made.hr) && shared.cancelled())) {
       DeleteFileW(temp.c_str());

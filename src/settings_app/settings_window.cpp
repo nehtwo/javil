@@ -1393,6 +1393,10 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_NCLBUTTONDOWN:  // the header, to drag the window
       show_themes(a, false);
       break;
+    case WM_CLOSE:  // from the taskbar: the question has to be seen
+      if (a.clips.may_leave(L"window")) DestroyWindow(hwnd);
+      else if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+      return 0;
     case WM_NCLBUTTONDBLCLK:
       if (wp == HTCAPTION) return 0;  // fixed size: no maximise
       break;
