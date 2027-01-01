@@ -90,6 +90,9 @@ TEST(clip_save_under_20_mb) {
       CHECK(t.size.w <= part.w && t.size.h <= part.h && t.size.w % 2 == 0 && t.size.h % 2 == 0 && t.fps <= 60);
       CHECK(t.bytes <= kShareAim && (t.refused || t.video_bps >= 200'000));
     }
+  // One that fits as it is keeps its picture, however few bits it has.
+  const SaveTarget still = save_target(SaveSize::Share, 0, {k1440, 60, 60'000, 9'000'000, 1}, {810, 1440}, 20'000, 1);
+  CHECK(still.size == (Size{810, 1440}) && still.fps == 60 && !still.poor && !still.refused);
   ClipShape slow = kClip;
   slow.fps = 24;
   CHECK_EQ(save_target(SaveSize::Share, 0, slow, k1440, 120'000, 1).fps, 24);
@@ -118,6 +121,8 @@ TEST(clip_save_retry) {
   CHECK(small && small->size == (Size{854, 480}) && small->fps == 30 && small->video_bps < slow->video_bps);
   const auto least = small ? save_again(*small, 21'000'000) : std::nullopt;
   CHECK(least && least->size == (Size{640, 360}));
+  // CUSTOM: a twentieth over is near enough.
+  CHECK(!save_again(t, 42'000'000, 40'000'000) && save_again(t, 42'000'001, 40'000'000));
   CHECK(save_again({{200, 200}, 30, 300'000}, 21'000'000)->size == (Size{200, 200}));
 }
 
@@ -162,6 +167,16 @@ TEST(clip_export_arguments) {
   CHECK(bad({L"--export", L"a.mp4", L"--tracks", L"1,2"}) && bad({L"--export", L"a.mp4", L"--tracks", L""}));
   CHECK(bad({L"--export", L"a.mp4", L"--size", L"small"}) && bad({L"--export", L"a.mp4", L"--size", L"custom:"}));
   CHECK(bad({L"--export", L"a.mp4", L"--nothing", L"1"}));
+}
+
+TEST(clip_export_room_and_reasons) {
+  CHECK(export_has_room(219'200'000, kShareAim) && !export_has_room(219'199'999, kShareAim));
+  CHECK(!export_has_room(0, 0) && !export_has_room(UINT64_MAX / 2, UINT64_MAX));
+  std::set<std::wstring> said;
+  for (int f = int(ExportFailure::NoSpace); f <= int(ExportFailure::Other); ++f) said.insert(export_failed_body(ExportFailure(f)));
+  CHECK_EQ(said.size(), 5u);
+  CHECK(!said.count(L"") && export_failed_title() == L"CLIP NOT SAVED");
+  CHECK(export_failed_body(ExportFailure(99)) == export_failed_body(ExportFailure::Other));
 }
 
 TEST(clip_edit_leftovers) {

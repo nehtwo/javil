@@ -64,7 +64,7 @@ ReplayReload replay_reload(const Settings& old_s, const Settings& new_s, const S
 // A replay save's temporary file, left when the process was killed mid-save:
 // "javil_YYYY-MM-DD_HH-MM-SS replay.mp4.part" or "... replay_<n>.mp4.part" (any case). Nothing else matches.
 bool is_replay_part_name(std::wstring_view name);
-// Deletes the matching files in `dir` and in the folders directly below it (each game has one), never through a link.
+// Deletes the matching files, and what a killed --export left (is_edit_part_name), in `dir` and in the folders directly below it (each game has one), never through a link.
 void delete_replay_parts(const std::wstring& dir);
 
 // Library folders are rebuilt at most once a minute while polls find no game.

@@ -4,6 +4,7 @@
 
 #include "check.h"
 #include "core/format.h"
+#include "core/ipc.h"
 #include "core/replay_watch.h"
 
 using namespace javil;
@@ -185,11 +186,20 @@ TEST(replay_watch_delete_parts_leaves_other_files) {
   };
   const wchar_t* gone[] = {L"javil_2026-12-14_18-05-09 replay.mp4.part", L"javil_2026-12-14_18-05-09 replay_3.mp4.part"};
   const wchar_t* kept[] = {L"javil_2026-12-14_18-05-09.mp4.part", L"javil_2026-12-14_18-05-09 replay.mp4",
-                           L"notes.part", L"clip.mp4"};
+                           L"notes.part", L"clip.mp4", L"a clip edit.mp4.part", L"a clip.mp4.javil-part"};
   for (auto n : gone) touch(n);
   for (auto n : kept) touch(n);
   delete_replay_parts(dir);
   for (auto n : gone) CHECK(!exists(n));
+  // An edited clip's leftover, but not while one is being saved.
+  const wchar_t kEdit[] = L"a clip edit 2.mp4.javil-part";
+  touch(kEdit);
+  const HANDLE saving = CreateMutexW(nullptr, FALSE, kExportMutexName);
+  delete_replay_parts(dir);
+  CHECK(exists(kEdit));
+  CloseHandle(saving);
+  delete_replay_parts(dir);
+  CHECK(!exists(kEdit));
   for (auto n : kept) CHECK(exists(n));
   for (auto n : kept) DeleteFileW((dir + L"\\" + n).c_str());
   RemoveDirectoryW(dir.c_str());

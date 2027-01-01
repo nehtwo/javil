@@ -171,6 +171,7 @@ add_executable(javil WIN32
   src/clips/clip_player.cpp
   src/clips/clip_delete.cpp
   src/clips/clip_export.cpp
+  src/clips/export_main.cpp
   res/javil.manifest
   res/javil.rc)
 # runtimeobject, not windowsapp: windowsapp.lib would also re-route kernel32/user32 imports through api-set DLLs.

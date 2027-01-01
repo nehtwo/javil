@@ -6,8 +6,10 @@
 #include <algorithm>
 #include <cwctype>
 
+#include "core/clip_edit.h"
 #include "core/format.h"
 #include "core/game_detect.h"
+#include "core/ipc.h"
 
 namespace javil {
 
@@ -146,11 +148,14 @@ bool is_replay_part_name(std::wstring_view n) {
 }
 
 static void delete_parts_in(const std::wstring& dir) {
+  const HANDLE saving = OpenMutexW(SYNCHRONIZE, FALSE, kExportMutexName);  // an edited clip is being saved: not a leftover
+  if (saving) CloseHandle(saving);
   WIN32_FIND_DATAW fd;
-  const HANDLE h = FindFirstFileW((dir + L"\\*.part").c_str(), &fd);
+  const HANDLE h = FindFirstFileW((dir + L"\\*part").c_str(), &fd);
   if (h == INVALID_HANDLE_VALUE) return;
   do {
-    if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && is_replay_part_name(fd.cFileName))
+    if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+        (is_replay_part_name(fd.cFileName) || (!saving && is_edit_part_name(fd.cFileName))))
       DeleteFileW((dir + L"\\" + fd.cFileName).c_str());
   } while (FindNextFileW(h, &fd));
   FindClose(h);

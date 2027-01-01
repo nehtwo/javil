@@ -20,6 +20,11 @@ inline constexpr wchar_t kReplayMutexName[] = L"Local\\javil.replay";
 // sound and stay silent while it exists, so their sounds can never reach a recording's audio.
 inline constexpr wchar_t kRecorderMutexName[] = L"Local\\javil.recorder";
 
+// Held by the process that saves an edited clip (--export): one at a time.
+inline constexpr wchar_t kExportMutexName[] = L"Local\\javil.exporting";
+// Its ExportState, for as long as it runs or Settings looks at it.
+inline constexpr wchar_t kExportStateName[] = L"Local\\javil.export-state";
+
 inline constexpr UINT WM_JAVIL_STOP = WM_APP + 1;           // tray -> recorder; a second --gif -> the GIF window
 inline constexpr UINT WM_JAVIL_RELOAD = WM_APP + 2;         // settings -> tray
 inline constexpr UINT WM_JAVIL_OPEN_SETTINGS = WM_APP + 3;  // second instance -> tray
@@ -44,6 +49,21 @@ inline constexpr ULONG_PTR kCopyReplayHello = 5;       // payload: the replay pr
 // SaveFailed; RecorderFailed is set either way.
 inline constexpr ULONG_PTR kCopyReplaySaved = 6;
 inline constexpr ULONG_PTR kCopyReplayState = 7;  // payload: ReplayStateMsg
+
+// payload: RecordResultMsg. ok=0: `warnings` is an ExportFailure (core/clip_edit.h) and `path` is empty.
+inline constexpr ULONG_PTR kCopyExported = 8;
+
+// Shared with Settings: how far the saving is. Settings writes `cancel` only.
+inline constexpr size_t kExportPath = 1024;
+struct ExportState {
+  LONG phase;     // ExportPhase
+  LONG permille;  // 0 to 1000; starts again when the file came out too big
+  LONG cancel;
+  LONG failure;  // ExportFailure
+  wchar_t clip[kExportPath];  // the original
+  wchar_t made[kExportPath];  // once Done
+};
+enum ExportPhase : LONG { kExportStarting = 0, kExportRunning, kExportDone, kExportFailed, kExportCancelled };
 
 struct RecordResultMsg {
   uint32_t ok;

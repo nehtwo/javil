@@ -128,19 +128,18 @@ SaveTarget save_target(SaveSize s, uint64_t custom_bytes, const ClipShape& clip,
     const SizeRange r = custom_range(clip, part, ms, tracks);
     want = std::clamp(custom_bytes, r.lo, r.hi);
   }
-  if (want < t.bytes) {
-    t.video_bps = bps_of(want, ms) - sound;
-    t.bytes = want;
-  }
+  if (want >= t.bytes) return t;  // it fits as it is
+  t.video_bps = bps_of(want, ms) - sound;
+  t.bytes = want;
   t.refused = s == SaveSize::Share && t.video_bps < kLeastVideoBps;
   t.video_bps = std::max(t.video_bps, kLeastVideoBps);
   choose_picture(t, part, clip.fps);
   return t;
 }
 
-std::optional<SaveTarget> save_again(SaveTarget t, uint64_t bytes) {
-  if (bytes <= kShareLimit) return std::nullopt;
-  t.video_bps = std::max<int64_t>(int64_t(double(t.video_bps) * double(kShareAim) / double(bytes) * 0.97), 100'000);
+std::optional<SaveTarget> save_again(SaveTarget t, uint64_t bytes, uint64_t custom) {
+  if (bytes <= (custom ? custom + custom / 20 : kShareLimit)) return std::nullopt;
+  t.video_bps = std::max<int64_t>(int64_t(double(t.video_bps) * double(custom ? custom : kShareAim) / double(bytes) * 0.97), 100'000);
   if (t.fps > 30) {
     t.fps = 30;
     return t;
@@ -188,6 +187,23 @@ bool is_edit_part_name(const std::wstring& name) {
   if (digits != std::wstring::npos && digits + 1 < n.size() && n[digits] == L' ') n.resize(digits);
   constexpr std::wstring_view kTag = L" edit";
   return n.size() > kTag.size() && n.ends_with(kTag);
+}
+
+std::wstring export_failed_title() { return L"CLIP NOT SAVED"; }
+
+std::wstring export_failed_body(ExportFailure f) {
+  switch (f) {
+    case ExportFailure::NoSpace: return L"Not enough disk space for the new clip.";
+    case ExportFailure::TooBig: return L"It came out over 20 MB. Trim it shorter and save again.";
+    case ExportFailure::Gone: return L"The clip is no longer there.";
+    case ExportFailure::NoMedia: return L"Windows' Media Feature Pack is missing.";
+    default: return L"The new clip could not be made. Click for javil.log, which says why.";
+  }
+}
+
+bool export_has_room(uint64_t free, uint64_t bytes) {
+  constexpr uint64_t kSpare = 200'000'000;
+  return free >= kSpare && free - kSpare >= bytes;
 }
 
 std::wstring export_arguments(const ExportRequest& r) {

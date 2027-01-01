@@ -56,8 +56,9 @@ struct SizeRange {
   uint64_t lo = 0, hi = 0;
 };
 SizeRange custom_range(const ClipShape& clip, Size part, int64_t ms, int tracks);
-// What to try next after UNDER 20 MB came out at `bytes`: fewer bits and a smaller picture. Nothing when it fits.
-std::optional<SaveTarget> save_again(SaveTarget t, uint64_t bytes);
+// What to try next after UNDER 20 MB, or CUSTOM's `custom` bytes, came out at `bytes`: fewer bits and a smaller picture.
+// Nothing when it fits.
+std::optional<SaveTarget> save_again(SaveTarget t, uint64_t bytes, uint64_t custom = 0);
 
 // The new clip's sound tracks. `on` is by the clip's tracks, the mix first; up to two tracks are switched by on[0] alone,
 // as in track_ticks(). `after`: the clip's tracks that follow the mix as tracks of their own.
@@ -84,6 +85,13 @@ struct ExportRequest {
   uint64_t custom_bytes = 0;
   bool operator==(const ExportRequest&) const = default;
 };
+// Why it was not saved.
+enum class ExportFailure : uint32_t { None, NoSpace, TooBig, Gone, NoMedia, Other };
+std::wstring export_failed_title();
+std::wstring export_failed_body(ExportFailure f);
+// Room for the new clip and 200 MB more.
+bool export_has_room(uint64_t free, uint64_t bytes);
+
 std::wstring export_arguments(const ExportRequest& r);
 std::optional<ExportRequest> parse_export(int argc, const wchar_t* const* argv);
 

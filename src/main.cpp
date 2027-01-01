@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "clips/export_main.h"
 #include "core/gabriel.h"
 #include "core/intro_logic.h"
 #include "core/os.h"
@@ -444,6 +445,21 @@ int run_replay_headless(int argc, wchar_t** argv) {
   return rc;
 }
 
+// --export <clip> [--from <ms>] [--until <ms>] [--crop <l>,<t>,<r>,<b>] [--tracks <1 or 0>,...]
+// [--size original|custom:<bytes>|share] [--quiet]: saves that part of a clip beside it as `<name> edit.mp4`. --tracks: the
+// clip's sound tracks, the mix first. --quiet (last): no notification and no line in javil.log. Prints the result.
+int run_export_args(int argc, wchar_t** argv) {
+  const bool quiet = argc > 3 && std::wcscmp(argv[argc - 1], L"--quiet") == 0;
+  auto r = parse_export(quiet ? argc - 1 : argc, argv);
+  if (!r || (r->clip = full_path(r->clip.c_str())).empty()) return 1;
+  if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 3;
+  std::wstring line;
+  const int rc = run_export(*r, quiet, line);
+  CoUninitialize();
+  write_line(nullptr, line + L"\r\n");
+  return rc;
+}
+
 bool read_os_version(unsigned& major, unsigned& build) {
   using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
   HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
@@ -480,6 +496,7 @@ int run(int argc, wchar_t** argv) {
   if (std::wcscmp(argv[1], L"--record-gif") == 0) return run_record_gif(argc, argv);
   if (std::wcscmp(argv[1], L"--settings") == 0) return run_settings_args(argc, argv);
   if (std::wcscmp(argv[1], L"--autostart") == 0) return run_tray(true);
+  if (std::wcscmp(argv[1], L"--export") == 0) return run_export_args(argc, argv);
   if (std::wcscmp(argv[1], L"--pick") == 0) return run_pick(argc, argv);
   if (std::wcscmp(argv[1], L"--replay-test") == 0) return run_replay_headless(argc, argv);
   if (std::wcscmp(argv[1], L"--replay") == 0) {

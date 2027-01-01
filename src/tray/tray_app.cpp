@@ -16,6 +16,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "core/clip_edit.h"
 #include "core/failure_log.h"
 #include "core/format.h"
 #include "core/gabriel.h"
@@ -666,6 +667,19 @@ bool from_child(HANDLE proc, HWND w) {
   return pid != 0 && pid == GetProcessId(proc);
 }
 
+// The window belongs to a process of this same program: Settings starts the saving, not the tray.
+bool from_own_program(HWND w) {
+  DWORD pid = 0;
+  GetWindowThreadProcessId(w, &pid);
+  const HANDLE p = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
+  if (!p) return false;
+  wchar_t path[1024];
+  DWORD n = DWORD(std::size(path));
+  const bool ok = QueryFullProcessImageNameW(p, 0, path, &n) && _wcsicmp(path, own_exe_path().c_str()) == 0;
+  CloseHandle(p);
+  return ok;
+}
+
 bool from_our_recorder(const Tray& t, HWND sender) { return from_child(t.recorder, sender); }
 bool from_our_replay(const Tray& t, HWND sender) { return from_child(t.replay, sender); }
 
@@ -727,6 +741,16 @@ LRESULT on_copydata(Tray& t, HWND sender, const COPYDATASTRUCT& cd) {
       if (!result_path_ok(r.msg.path)) return FALSE;  // the path ends up on explorer.exe's command line
       KillTimer(t.msg_wnd, kReplaySaveTimerId);  // the save ended
       feed(t, r);
+      return TRUE;
+    }
+    case kCopyExported: {
+      if (cd.cbData != sizeof(RecordResultMsg) || !cd.lpData || !from_own_program(sender)) return FALSE;
+      RecordResultMsg m;
+      std::memcpy(&m, cd.lpData, sizeof m);
+      m.path[MAX_PATH - 1] = L'\0';
+      if (!result_path_ok(m.path)) return FALSE;  // the path ends up on explorer.exe's command line
+      if (m.ok) show_balloon(t, saved_title(), saved_body({m.path, m.duration_ms, m.bytes, 0, m.out_w, m.out_h, m.fps}), m.path);
+      else show_balloon(t, export_failed_title(), export_failed_body(ExportFailure(m.warnings)), failure_log_path());
       return TRUE;
     }
     case kCopyTryHotkey: {
