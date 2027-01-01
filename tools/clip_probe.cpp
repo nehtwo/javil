@@ -887,6 +887,8 @@ int save(const MakeArgs& a, int argc, wchar_t** argv) {
       std::printf("%s decodes to %ux%u, then %ux%u, shown %ldx%ld\n", card ? "card" : "processor", w, h, w2, h2, area.Area.cx,
                   area.Area.cy);
     }
+    const Edge own = edge_of(a.out, a, {0, 0, a.w, a.h}, 0);  // what the clip itself reads like
+    std::printf("the original %.1f different\n", own.low);
     const Edge edge = edge_of(to, a, part, first);
     std::printf("lowest rows %d off, colour %d off, %.1f different, the last four %.1f\n", edge.rows, edge.colour, edge.low,
                 edge.last);
