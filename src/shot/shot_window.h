@@ -10,10 +10,11 @@
 
 namespace javil {
 
-int run_shot();
+// `symbol` (core/symbols.h) dims what is outside the picked area.
+int run_shot(int symbol);
 // javil.exe --gif: the same, but the area is recorded first (STOP, the hotkey again or 30 s ends it), then edited as it
 // plays: the same tools, a timeline with trim handles, LOW / HIGH, and save / copy / share as a GIF.
-int run_gif();
+int run_gif(int symbol);
 
 // --render-shot: the editor over a made-up screen (1600 x 1000 at `scale`) with sample annotations, the toolbar
 // and `tool`'s menu open (draw, marker, text, shape, eraser or none), or `pick`: the picker with the area settled.
@@ -25,6 +26,6 @@ std::wstring record_gif_file(const std::wstring& path, RectI rect, double second
                              const std::wstring& settings_ini = {});
 
 // With `gif`, the GIF editor over a made-up recording.
-bool render_shot_png(const std::wstring& path, ThemeId theme, float scale, const std::wstring& tool, bool gif = false);
+bool render_shot_png(const std::wstring& path, ThemeId theme, float scale, int symbol, const std::wstring& tool, bool gif = false);
 
 }  // namespace javil

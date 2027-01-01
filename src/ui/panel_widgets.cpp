@@ -172,12 +172,12 @@ void swatch(Gfx& g, int slot, RectI r, Rgb light, Rgb dark, bool chosen, Ink c, 
   g.pixels(slot, w, h, px, float(r.l) - kM * scale, float(r.t) - kM * scale, scale);
 }
 
-void close_cross(Gfx& g, int slot, RectI r, State st, Ink c, float scale) {
+void close_cross(Gfx& g, int slot, int symbol, RectI r, State st, Ink c, float scale) {
   constexpr int kM = 2, n = kCross + 2 * kM;
   std::vector<uint32_t> px(size_t(n * n), 0u);
   for (int y = 0; y < n; ++y)
     for (int x = 0; x < n; ++x) {
-      const Cross a = cross_at(x - kM, y - kM);
+      const Cross a = cross_at(symbol, x - kM, y - kM);
       if (a == Cross::None) continue;
       px[size_t(y * n + x)] = bgra(a == Cross::Edge || (a == Cross::Fill && !st.hover) ? c.ink : c.ground);
     }

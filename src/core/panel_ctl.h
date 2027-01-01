@@ -163,5 +163,8 @@ bool save_page(const std::wstring& ini_path, Page page);
 // Saving never makes the file: its absence is how the tray knows a first run.
 int load_header_line(const std::wstring& ini_path);
 bool save_header_line(const std::wstring& ini_path, int line);
+// The same for the last symbol (core/symbols.h): [settings_ui] cross.
+int load_symbol(const std::wstring& ini_path);
+bool save_symbol(const std::wstring& ini_path, int symbol);
 
 }  // namespace javil::panel

@@ -32,6 +32,7 @@
 #include "core/replay_watch.h"
 #include "core/resolution.h"
 #include "core/settings.h"
+#include "core/symbols.h"
 #include "core/settings_model.h"
 #include "core/widgets_logic.h"
 #include "media/audio_devices.h"
@@ -1703,7 +1704,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-int run_window(App& a, int line) {
+int run_window(App& a, int line, int symbol) {
   HINSTANCE inst = GetModuleHandleW(nullptr);
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof wc;
@@ -1737,6 +1738,9 @@ int run_window(App& a, int line) {
   const int last_line = load_header_line(a.ini);
   a.v.header_line = line >= 0 ? line : next_header_line(last_line, std::random_device{}());
   if (a.v.header_line != last_line) save_header_line(a.ini, a.v.header_line);
+  const int last_symbol = load_symbol(a.ini);
+  a.v.symbol = symbol >= 0 ? symbol : next_symbol(last_symbol, std::random_device{}());
+  if (a.v.symbol != last_symbol) save_symbol(a.ini, a.v.symbol);
   relayout(a.v);
 
   // Created hidden on the cursor's monitor so GetDpiForWindow gives that monitor's scale, then sized and centred.
@@ -1780,7 +1784,7 @@ int run_window(App& a, int line) {
 
 }  // namespace
 
-int run_settings(bool intro, int line, IntroScene scene) {
+int run_settings(bool intro, int line, IntroScene scene, int symbol) {
   if (HWND existing = FindWindowW(kSettingsClass, nullptr)) {  // only one settings window
     SetForegroundWindow(existing);
     return 0;
@@ -1794,17 +1798,18 @@ int run_settings(bool intro, int line, IntroScene scene) {
   {
     App app;  // its Gfx and COM objects are released here, before CoUninitialize
     g_app = &app;
-    rc = run_window(app, line);
+    rc = run_window(app, line, symbol);
     g_app = nullptr;
   }
   CoUninitialize();
   return rc;
 }
 
-bool render_settings_png(const std::wstring& path, ThemeId theme, float scale, int page, int focus, int popup, bool sample,
+bool render_settings_png(const std::wstring& path, ThemeId theme, float scale, int symbol, int page, int focus, int popup, bool sample,
                          bool themes, bool clip_open, double art_s) {
   View v;
   v.art_s = art_s;
+  v.symbol = symbol;
   v.themes_open = themes;
   v.s = default_settings();
   v.s.theme = theme;

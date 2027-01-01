@@ -135,13 +135,13 @@ TEST(trim_is_a_thin_double_line_all_round) {
 }
 
 TEST(maltese_cross_has_eight_points) {
-  auto on = [](int x, int y) { return cross_at(x, y) == Cross::Edge || cross_at(x, y) == Cross::Fill; };
+  auto on = [](int x, int y) { return cross_at(0, x, y) == Cross::Edge || cross_at(0, x, y) == Cross::Fill; };
   const int n = kCross, mid = n / 2;
   CHECK_EQ(n % 2, 1);
   for (int y = -3; y < n + 3; ++y)
     for (int x = -3; x < n + 3; ++x) {
-      CHECK(cross_at(x, y) == cross_at(n - 1 - x, y));  // the same in all four directions
-      CHECK(cross_at(x, y) == cross_at(y, x));
+      CHECK(cross_at(0, x, y) == cross_at(0, n - 1 - x, y));  // the same in all four directions
+      CHECK(cross_at(0, x, y) == cross_at(0, y, x));
       if (x < 0 || y < 0 || x >= n || y >= n) CHECK(!on(x, y));
     }
   int runs = 0;  // each arm ends in two points: two separate runs along the top row
@@ -152,9 +152,9 @@ TEST(maltese_cross_has_eight_points) {
   CHECK(!on(0, 0) && !on(4, 4));  // nothing on the diagonals
   int fill = 0;
   for (int y = 0; y < n; ++y)
-    for (int x = 0; x < n; ++x) fill += cross_at(x, y) == Cross::Fill;
+    for (int x = 0; x < n; ++x) fill += cross_at(0, x, y) == Cross::Fill;
   CHECK(fill > 60);                               // room inside for the hovered look
-  CHECK(cross_at(mid, 2) == Cross::Halo || cross_at(mid, 2) == Cross::None);
-  CHECK(cross_at(-1, mid - 7) == Cross::Halo);    // ground round it, 2 px
-  CHECK(cross_at(-3, mid - 7) == Cross::None);
+  CHECK(cross_at(0, mid, 2) == Cross::Halo || cross_at(0, mid, 2) == Cross::None);
+  CHECK(cross_at(0, -1, mid - 7) == Cross::Halo);    // ground round it, 2 px
+  CHECK(cross_at(0, -3, mid - 7) == Cross::None);
 }

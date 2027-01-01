@@ -63,6 +63,7 @@ constexpr UINT kMsgGifProgress = WM_APP + 21;  // export worker: wParam frames w
 constexpr UINT kMsgGifExported = WM_APP + 22;  // export worker finished: wParam 1 if the file was written
 
 struct Shot {
+  int symbol = 0;  // core/symbols.h: what dims the screen outside the area
   HWND hwnd = nullptr;
   Gfx gfx;
   ScreenGrab grab;
@@ -1269,7 +1270,7 @@ void load_state(Shot& s) {
 
 namespace {
 
-int run_editor(bool gif) {
+int run_editor(bool gif, int symbol) {
   const wchar_t* cls = gif ? kGifClass : kShotClass;
   if (HWND existing = FindWindowW(cls, nullptr)) {  // one at a time; the GIF hotkey again stops a recording
     if (gif) PostMessageW(existing, WM_JAVIL_STOP, 0, 0);
@@ -1281,6 +1282,7 @@ int run_editor(bool gif) {
   {
     Shot s;
     s.gif = gif;
+    s.symbol = symbol;
     g_shot = &s;
     // The screen is frozen first, before any window of ours exists.
     if (grab_screen(s.grab)) {
@@ -1326,8 +1328,8 @@ int run_editor(bool gif) {
 
 }  // namespace
 
-int run_shot() { return run_editor(false); }
-int run_gif() { return run_editor(true); }
+int run_shot(int symbol) { return run_editor(false, symbol); }
+int run_gif(int symbol) { return run_editor(true, symbol); }
 
 std::wstring record_gif_file(const std::wstring& path, RectI rect, double seconds, GifQuality q,
                              const std::wstring& settings_ini) {
@@ -1382,8 +1384,9 @@ std::wstring record_gif_file(const std::wstring& path, RectI rect, double second
          L" stored=" + std::to_wstring(clip.bytes() >> 10) + L"KB end=" + std::to_wstring(why);
 }
 
-bool render_shot_png(const std::wstring& path, ThemeId theme, float scale, const std::wstring& tool, bool gif) {
+bool render_shot_png(const std::wstring& path, ThemeId theme, float scale, int symbol, const std::wstring& tool, bool gif) {
   Shot s;
+  s.symbol = symbol;
   s.gif = gif;
   const int w = int(1600 * scale), h = int(1000 * scale);
   s.grab.virt = {0, 0, w, h};

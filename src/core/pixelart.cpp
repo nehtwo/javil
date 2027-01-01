@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "core/dither.h"
+#include "core/symbols.h"
 
 namespace javil {
 
@@ -340,23 +341,13 @@ Arch arch_at(int x, int y) {
   return near > 1 && near <= 10 ? Arch::Ring : Arch::None;
 }
 
-namespace {
-bool in_cross(int x, int y) {
-  constexpr int r = kCross / 2;
-  const int ax = std::abs(x - r), ay = std::abs(y - r);
-  const int along = std::max(ax, ay), across = std::min(ax, ay);  // on the nearest arm
-  return along <= r && 2 * across <= along + 1 && 10 * along <= 107 + 5 * across;
-}
-}  // namespace
-
-Cross cross_at(int x, int y) {
-  if (in_cross(x, y)) {
-    const bool inner = in_cross(x - 1, y) && in_cross(x + 1, y) && in_cross(x, y - 1) && in_cross(x, y + 1);
-    return inner ? Cross::Fill : Cross::Edge;
-  }
+Cross cross_at(int symbol, int x, int y) {
+  static_assert(kCross == kSymbol);
+  auto on = [&](int px, int py) { return symbol_at(symbol, px, py); };
+  if (on(x, y)) return on(x - 1, y) && on(x + 1, y) && on(x, y - 1) && on(x, y + 1) ? Cross::Fill : Cross::Edge;
   for (int dy = -2; dy <= 2; ++dy)
     for (int dx = -2; dx <= 2; ++dx)
-      if (in_cross(x + dx, y + dy)) return Cross::Halo;
+      if (on(x + dx, y + dy)) return Cross::Halo;
   return Cross::None;
 }
 

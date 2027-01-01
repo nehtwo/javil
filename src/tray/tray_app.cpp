@@ -29,6 +29,7 @@
 #include "core/replay_logic.h"
 #include "core/replay_watch.h"
 #include "core/settings.h"
+#include "core/symbols.h"
 #include "core/tray_logic.h"
 #include "tray/game_watch.h"
 
@@ -75,6 +76,7 @@ struct Tray {
   HANDLE recorder = nullptr;  // child process handles, waited on by the message loop
   HANDLE settings_proc = nullptr;
   int header_line = 0;  // the line Settings shows beside its wordmark, for as long as the tray runs
+  int symbol = 0;       // and its close button, which also dims the screen while picking (core/symbols.h)
   HWND recorder_wnd = nullptr;  // from the recorder's Hello
   ULONGLONG recording_from = 0;  // GetTickCount64 when the recording started
   Hotkey draw_key{};  // the DRAW key this recording took (empty: none, or drawing off); a settings reload keeps it
@@ -366,12 +368,15 @@ void set_recording_hotkeys(Tray& t, bool on) {
 }
 
 // Returns the event to feed back once the current batch of actions is done (a child that failed to start).
+// This run's symbol, for every window the tray starts.
+std::wstring cross_arg(const Tray& t) { return L" --cross " + std::to_wstring(t.symbol); }
+
 std::optional<TrayEvent> apply(Tray& t, const TrayAction& a) {
   return std::visit(
       [&](const auto& x) -> std::optional<TrayEvent> {
         using T = std::decay_t<decltype(x)>;
         if constexpr (std::is_same_v<T, SpawnRecorder>) {
-          t.recorder = start_process(own_exe_path(), L"--record " + widen(x.mode));
+          t.recorder = start_process(own_exe_path(), L"--record " + widen(x.mode) + cross_arg(t));
           if (!t.recorder) return RecorderExited{};
         } else if constexpr (std::is_same_v<T, SendStop>) {
           if (t.recorder_wnd) PostMessageW(t.recorder_wnd, WM_JAVIL_STOP, 0, 0);  // never SendMessage: no deadlock
@@ -385,12 +390,12 @@ std::optional<TrayEvent> apply(Tray& t, const TrayAction& a) {
           }
         } else if constexpr (std::is_same_v<T, SpawnSettings>) {
           t.settings_proc = start_process(
-              own_exe_path(), L"--settings --line " + std::to_wstring(t.header_line) + (x.intro ? L" --intro" : L""));
+              own_exe_path(), L"--settings --line " + std::to_wstring(t.header_line) + cross_arg(t) + (x.intro ? L" --intro" : L""));
           if (!t.settings_proc) return SettingsExited{};
         } else if constexpr (std::is_same_v<T, SpawnShot>) {
-          if (HANDLE h = start_process(own_exe_path(), L"--shot")) CloseHandle(h);  // it ends on its own
+          if (HANDLE h = start_process(own_exe_path(), L"--shot" + cross_arg(t))) CloseHandle(h);  // it ends on its own
         } else if constexpr (std::is_same_v<T, SpawnGif>) {
-          HANDLE h = start_process(own_exe_path(), L"--gif");
+          HANDLE h = start_process(own_exe_path(), L"--gif" + cross_arg(t));
           if (!h) {
             if (!t.gif) return GifExited{};  // a failed second --gif leaves the running one tracked
           } else if (!t.gif) {
@@ -1002,6 +1007,8 @@ int run_tray(bool autostart) {
   migrate_track_layout(ini);  // not without a file
   t.settings = load_settings(ini);
   t.header_line = next_header_line(panel::load_header_line(ini), std::random_device{}());
+  t.symbol = next_symbol(panel::load_symbol(ini), std::random_device{}());
+  panel::save_symbol(ini, t.symbol);  // also when Settings never opens, so the next run shows another
   g_tray = &t;
   int code = 1;
   if (create_windows(t)) {

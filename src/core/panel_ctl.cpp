@@ -5,11 +5,12 @@
 #include <algorithm>
 
 #include "core/gabriel.h"
+#include "core/symbols.h"
 #include "core/widgets_logic.h"
 
 namespace javil::panel {
 namespace {
-constexpr wchar_t kSection[] = L"settings_ui", kPageKey[] = L"page", kLineKey[] = L"line",
+constexpr wchar_t kSection[] = L"settings_ui", kPageKey[] = L"page", kLineKey[] = L"line", kCrossKey[] = L"cross",
                   kCapture[] = L"capture", kReplay[] = L"replay", kClips[] = L"clips", kShots[] = L"screenshots";
 }
 
@@ -191,15 +192,22 @@ bool save_page(const std::wstring& ini_path, Page page) {
   return ensure_settings_file(ini_path) && WritePrivateProfileStringW(kSection, kPageKey, name, ini_path.c_str());
 }
 
-int load_header_line(const std::wstring& ini_path) {
+namespace {
+std::wstring ui_value(const std::wstring& ini_path, const wchar_t* key) {
   wchar_t buf[16];
-  GetPrivateProfileStringW(kSection, kLineKey, L"", buf, 16, ini_path.c_str());
-  return parse_header_line(buf);
+  GetPrivateProfileStringW(kSection, key, L"", buf, 16, ini_path.c_str());
+  return buf;
 }
 
-bool save_header_line(const std::wstring& ini_path, int line) {
+bool save_ui_value(const std::wstring& ini_path, const wchar_t* key, int value) {
   return GetFileAttributesW(ini_path.c_str()) != INVALID_FILE_ATTRIBUTES &&
-         WritePrivateProfileStringW(kSection, kLineKey, std::to_wstring(line).c_str(), ini_path.c_str());
+         WritePrivateProfileStringW(kSection, key, std::to_wstring(value).c_str(), ini_path.c_str());
 }
+}  // namespace
+
+int load_header_line(const std::wstring& ini_path) { return parse_header_line(ui_value(ini_path, kLineKey)); }
+bool save_header_line(const std::wstring& ini_path, int line) { return save_ui_value(ini_path, kLineKey, line); }
+int load_symbol(const std::wstring& ini_path) { return parse_symbol(ui_value(ini_path, kCrossKey)); }
+bool save_symbol(const std::wstring& ini_path, int symbol) { return save_ui_value(ini_path, kCrossKey, symbol); }
 
 }  // namespace javil::panel

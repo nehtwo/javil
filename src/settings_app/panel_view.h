@@ -32,6 +32,7 @@ struct View {
   int scroll = 0;               // design px the content under the header is scrolled up
   double art_s = 0;             // how long the picture has been moving, in seconds; 0: still
   int header_line = 0;  // beside the wordmark: header_line()
+  int symbol = 0;       // the close button: core/symbols.h
   int focus = kCtlPage;
   bool focus_visible = true;  // the outline shows once the keyboard is used
   CtlRef hover;

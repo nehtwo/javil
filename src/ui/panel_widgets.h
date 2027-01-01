@@ -43,8 +43,8 @@ void button(Gfx& g, RectI r, std::wstring_view text, State st, Ink c, float scal
 void key_box(Gfx& g, RectI r, std::wstring_view key, bool listening, bool caret, bool in_use, State st, Ink c, float scale);
 // A gothic arch of the theme's two colours (see arch_at), ringed when chosen. `slot`: its Gfx::pixels slot.
 void swatch(Gfx& g, int slot, RectI r, Rgb light, Rgb dark, bool chosen, Ink c, float scale);
-// The close button, a Maltese cross (see cross_at): solid, and just its outline when hovered.
-void close_cross(Gfx& g, int slot, RectI r, State st, Ink c, float scale);
+// The close button, the run's symbol (see cross_at): solid, and just its outline when hovered.
+void close_cross(Gfx& g, int slot, int symbol, RectI r, State st, Ink c, float scale);
 void meter(Gfx& g, RectI r, float level, Ink c, float scale);    // 0..1
 void fill_bar(Gfx& g, RectI r, float share, Ink c, float scale);  // 0..1 solid, the rest dotted
 // A framed list from row `top`: the hovered row, else the selected one, inverted; `note` is a last row nobody can pick.

@@ -60,6 +60,7 @@ struct Piece {
 };
 
 struct Picker {
+  int symbol = 0;     // core/symbols.h: what dims the screen
   std::wstring fail;  // the step that stopped the picker from opening, with Windows' error, for javil.log
   Palette pal{};
   CaptureMode mode = CaptureMode::Region;
@@ -806,9 +807,10 @@ void cancel_picker() {
   if (g_picker) finish(*g_picker, std::nullopt);
 }
 
-std::optional<CaptureTarget> run_picker(CaptureMode initial, const Settings& settings, bool& failed) {
+std::optional<CaptureTarget> run_picker(CaptureMode initial, const Settings& settings, int symbol, bool& failed) {
   failed = false;
   Picker pk;
+  pk.symbol = symbol;
   pk.pal = palette_for(settings.theme);
   pk.mons = enumerate_monitors(false);  // HDR is not needed to pick, and dxgi would delay the overlay
   if (pk.mons.empty() || !register_classes()) {

@@ -19,6 +19,7 @@
 #include "core/picker_logic.h"
 #include "core/replay_logic.h"
 #include "core/settings.h"
+#include "core/symbols.h"
 #include "core/video_logic.h"
 #include "recorder/recorder_main.h"
 #include "recorder/video_session.h"
@@ -52,6 +53,12 @@ const wchar_t* arg_value(int argc, wchar_t** argv, const wchar_t* name) {
   return nullptr;
 }
 
+// --cross <n>: the symbol the tray picked for this run (core/symbols.h); -1 without one.
+int symbol_arg(int argc, wchar_t** argv) {
+  const wchar_t* s = arg_value(argc, argv, L"--cross");
+  return s ? parse_symbol(s) : -1;
+}
+
 // --render-settings <png> --theme <key> --scale <f> [--page capture|replay|clips|screenshots] [--open] [--focus <n>] [--popup <n>] [--sample] [--themes] [--ms <n>]
 int run_render_settings(int argc, wchar_t** argv) {
   const wchar_t* png = arg_value(argc, argv, L"--render-settings");
@@ -70,7 +77,7 @@ int run_render_settings(int argc, wchar_t** argv) {
   const wchar_t* focus = arg_value(argc, argv, L"--focus");
   const wchar_t* popup = arg_value(argc, argv, L"--popup");
   const wchar_t* ms = arg_value(argc, argv, L"--ms");  // how long the picture has been moving
-  const bool ok = render_settings_png(png, *theme, scale, shown, focus ? _wtoi(focus) : -1,
+  const bool ok = render_settings_png(png, *theme, scale, std::max(0, symbol_arg(argc, argv)), shown, focus ? _wtoi(focus) : -1,
                                       popup ? std::clamp(_wtoi(popup), 0, 10) : 0, has_arg(argc, argv, L"--sample"),
                                       has_arg(argc, argv, L"--themes"), has_arg(argc, argv, L"--open"), ms ? _wtoi(ms) / 1000.0 : 0.0);
   CoUninitialize();
@@ -85,11 +92,11 @@ std::optional<IntroScene> scene_arg(int argc, wchar_t** argv) {
   return std::wcscmp(s, L"dust") == 0 ? IntroScene::Dust : IntroScene::Annunciation;
 }
 
-// --settings [--line <n>] [--intro [--scene <...>]]
+// --settings [--line <n>] [--cross <n>] [--intro [--scene <...>]]
 int run_settings_args(int argc, wchar_t** argv) {
   const wchar_t* line = arg_value(argc, argv, L"--line");
   return run_settings(has_arg(argc, argv, L"--intro"), line ? parse_header_line(line) : -1,
-                      scene_arg(argc, argv).value_or(next_intro_scene(std::random_device{}())));
+                      scene_arg(argc, argv).value_or(next_intro_scene(std::random_device{}())), symbol_arg(argc, argv));
 }
 
 // --render-intro <file.png> --theme <key> --scale <f> --ms <n> [--hover <0..1>] [--zoom-ms <n>] [--quote <i>]
@@ -130,7 +137,7 @@ int run_render_shot(int argc, wchar_t** argv) {
   if (!theme || !(scale >= 0.5f && scale <= 4.0f)) return 2;
   const wchar_t* tool = arg_value(argc, argv, L"--tool");
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
-  const bool ok = render_shot_png(png, *theme, scale, tool ? tool : L"", gif);
+  const bool ok = render_shot_png(png, *theme, scale, symbol_arg(argc, argv), tool ? tool : L"", gif);
   CoUninitialize();
   return ok ? 0 : 3;
 }
@@ -196,7 +203,7 @@ int run_pick(int argc, wchar_t** argv) {
   picker_debug_allow_capture(has_arg(argc, argv, L"--capturable"));
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
   bool failed = false;
-  const std::optional<CaptureTarget> target = run_picker(*mode, load_settings(settings_path()), failed);
+  const std::optional<CaptureTarget> target = run_picker(*mode, load_settings(settings_path()), symbol_arg(argc, argv), failed);
   CoUninitialize();
   const std::wstring line = target ? format_target(*target) : failed ? L"FAILED" : L"CANCELLED";
   return write_line(arg_value(argc, argv, L"--out"), line + L"\r\n") ? 0 : 3;
@@ -492,8 +499,8 @@ int run(int argc, wchar_t** argv) {
   if (std::wcscmp(argv[1], L"--render-intro") == 0) return run_render_intro(argc, argv);
   if (std::wcscmp(argv[1], L"--render-shot") == 0 || std::wcscmp(argv[1], L"--render-gif") == 0)
     return run_render_shot(argc, argv);
-  if (std::wcscmp(argv[1], L"--shot") == 0) return run_shot();
-  if (std::wcscmp(argv[1], L"--gif") == 0) return run_gif();
+  if (std::wcscmp(argv[1], L"--shot") == 0) return run_shot(symbol_arg(argc, argv));
+  if (std::wcscmp(argv[1], L"--gif") == 0) return run_gif(symbol_arg(argc, argv));
   if (std::wcscmp(argv[1], L"--record-gif") == 0) return run_record_gif(argc, argv);
   if (std::wcscmp(argv[1], L"--settings") == 0) return run_settings_args(argc, argv);
   if (std::wcscmp(argv[1], L"--autostart") == 0) return run_tray(true);
@@ -509,7 +516,7 @@ int run(int argc, wchar_t** argv) {
     // without it, it is the recorder the tray starts: picker, recording, result.
     if (argc < 3 || !is_recorder_mode(argv[2])) return 1;
     if (has_arg(argc, argv, L"--target")) return run_record_headless(argc, argv);
-    return run_recorder(*mode_from_key(argv[2]));
+    return run_recorder(*mode_from_key(argv[2]), symbol_arg(argc, argv));
   }
   return 1;  // unknown arguments
 }

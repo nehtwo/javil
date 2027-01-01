@@ -186,7 +186,7 @@ void Painter::header() const {
     swatch(g, kSwatchSlot + i, m.at(r), c.swatch_light, c.swatch_dark, chosen && (v.themes_open || ts.hover), win, sc);
   }
   if (ts.focus && !plates) focus_outline(g, m.at(swatches), win, sc, 3);
-  if (!plates) close_cross(g, kCrossSlot, m.at(l.close), state(kCtlClose), win, sc);
+  if (!plates) close_cross(g, kCrossSlot, v.symbol, m.at(l.close), state(kCtlClose), win, sc);
 }
 
 void Painter::screen() const {

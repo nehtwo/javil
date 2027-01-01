@@ -35,6 +35,7 @@ set(JAVIL_CORE_SOURCES
   src/core/clip_play.cpp
   src/core/clip_edit.cpp
   src/core/pixelart.cpp
+  src/core/symbols.cpp
   src/core/tray_logic.cpp
   src/core/hotkey_registry.cpp
   src/core/widgets_logic.cpp
@@ -227,6 +228,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_clip_play.cpp
   tests/test_clip_edit.cpp
   tests/test_pixelart.cpp
+  tests/test_symbols.cpp
   tests/test_tray_logic.cpp
   tests/test_hotkey_registry.cpp
   tests/test_widgets.cpp

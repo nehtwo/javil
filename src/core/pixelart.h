@@ -31,12 +31,11 @@ Arch arch_at(int x, int y);
 // Glass dithers from light to dark towards the bottom right in 2 x 2 pixel cells.
 bool arch_glass_dark(int x, int y);
 
-// A Maltese cross, kCross x kCross pixels: four arms that widen from the centre and end in two points each. The Settings
-// window's close button.
+// The Settings window's close button: a symbol (core/symbols.h), kCross x kCross pixels.
 inline constexpr int kCross = 29;
 enum class Cross { None, Halo, Edge, Fill };
-// What the pixel is: the cross, its 1 px edge, or the 2 px of ground round it.
-Cross cross_at(int x, int y);
+// What the pixel is: the symbol, its 1 px edge, or the 2 px of ground round it.
+Cross cross_at(int symbol, int x, int y);
 
 // The trim round the Settings window's picture, just inside a w x h outline: two 1 px lines, kTrim px together, and a small
 // square with a cross at each corner.

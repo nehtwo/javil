@@ -140,7 +140,7 @@ void wait_for_stop(const VideoSession& session, Camera* camera) {
   }
 }
 
-int record(CaptureMode initial, TrayLink& link) {
+int record(CaptureMode initial, int symbol, TrayLink& link) {
   const Settings settings = load_settings(settings_path());
   if (!media_foundation_present()) {  // before the picker: nothing could be recorded anyway
     log_failure(L"recording: Media Foundation is missing (N edition without the Media Feature Pack)");
@@ -155,7 +155,7 @@ int record(CaptureMode initial, TrayLink& link) {
 
   g_stop.picking = true;
   bool pick_failed = false;
-  const std::optional<CaptureTarget> target = run_picker(initial, settings, pick_failed);
+  const std::optional<CaptureTarget> target = run_picker(initial, settings, symbol, pick_failed);
   g_stop.picking = false;
   if (!target || g_stop.requested) {  // Esc, the tray's Stop, or a picker that could not show
     link.send_result(pick_failed ? failed_result(0, L"") : cancelled_result());
@@ -345,7 +345,7 @@ bool media_foundation_present() {
   return true;
 }
 
-int run_recorder(CaptureMode initial) {
+int run_recorder(CaptureMode initial, int symbol) {
   // Tells the screenshot and GIF process to keep their sounds out of this recording (see kRecorderMutexName).
   const HANDLE running = CreateMutexW(nullptr, FALSE, kRecorderMutexName);
   // An STA, as winrt::init_apartment(single_threaded) would make; WGC delivers frames on its own threads.
@@ -353,7 +353,7 @@ int run_recorder(CaptureMode initial) {
   int rc;
   {
     TrayLink link = connect_tray();
-    rc = record(initial, link);
+    rc = record(initial, symbol, link);
     if (link.self) DestroyWindow(link.self);
   }
   CoUninitialize();
