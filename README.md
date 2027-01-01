@@ -336,6 +336,18 @@ opens the page you used last. The arch at the top right is the theme in use; cli
 pick it. The newest clips are listed beside the picture. Drag the top strip to move the window. On a screen too short for
 it, the mouse wheel scrolls everything below that strip.
 
+On **CAPTURE** and **REPLAY + KEYS** the picture has the buttons you need most:
+
+- **RECORD** does what the region key does. Settings minimises itself first, so it is not in the recording, and comes back
+  if you close the picker without recording. While something is recorded, the button is **STOP** with the time so far.
+- **SAVE REPLAY** saves the last minutes, as its key does. It is greyed out while no replay is running.
+- **LAST CLIP** opens your newest clip in the picture's place, with [the same tools](#the-last-clip) as on **CLIPS**.
+- The line at the top says what instant replay is doing, how many minutes it keeps and how much room the save folder's
+  drive has. The buttons and the line follow javil once a second.
+
+The picture moves gently. It stands still while Settings is minimised or covered, and when animations are off in Windows
+(Settings > Accessibility > Visual effects).
+
 **NOW PLAYING**, on the picture, is the recognised game that is running, whether instant replay is on or not. With more
 than one, it is the game instant replay follows, else the one nearest the front. It is looked up every 3 seconds while
 Settings is open.
@@ -505,7 +517,16 @@ The other tools work together with that:
   20,000,000 bytes. Long clips get a smaller picture for it, and a very long one has to be trimmed first.
 - **UNDO ALL CHANGES** puts everything back.
 
-While it saves you can go on using Settings, or close it; the notification says when the clip is there. **CANCEL** stops it
+### The last clip
+
+**LAST CLIP** on **CAPTURE** and **REPLAY + KEYS** shows the newest clip where the picture was, and the settings stay under
+it. **CROP** and **SIZE** step through the same choices as above, or open as a list when you click the name; **SOUND** opens
+the list of tracks to tick. Trimming, the box on the picture, **DELETE** and **SAVE NEW CLIP** work as on **CLIPS**. The eye
+at the top right hides the clip and shows the picture and its buttons again; so does Esc.
+
+### While a copy is saved
+
+You can go on using Settings, or close it; the notification says when the clip is there. **CANCEL** stops it
 and leaves no file. One clip is saved at a time. Leaving a clip with changes you have not saved asks SURE? first.
 
 Clips that other programs made play too if Windows can read them. CANNOT OPEN means it can't.
@@ -599,7 +620,7 @@ Measured on one Windows 11 desktop with an NVIDIA graphics card, a 1440p monitor
 
 | | Measured |
 |---|---|
-| Executable size | 14.3 MB (15,023,104 bytes), 11.3 MB of it the noise filters' data |
+| Executable size | 15.1 MB (15,871,488 bytes), 11.3 MB of it the noise filters' data |
 | Noise suppression, while the microphone is recorded | about 20 % of one CPU core and 50 MB of private bytes |
 | Idle: CPU time used over 60 s | none (the total does not change) |
 | Idle: private bytes | about 2 MB (1.8 to 2.3 MB) |
@@ -608,6 +629,7 @@ Measured on one Windows 11 desktop with an NVIDIA graphics card, a 1440p monitor
 | Recording, full screen 1440p at 60 fps | 1 to 3.6 % of one CPU core in the recorder process |
 | Recording: private bytes | about 200 MB, released when it stops |
 | Settings open | about 70 MB, released when it closes |
+| Settings open, its picture moving | 2 to 8 % of one CPU core; none while it is minimised or covered |
 
 Memory figures are private bytes (`Get-Process` PrivateMemorySize64, Process Explorer's Private Bytes). Task
 Manager's Memory column shows a different measure (the private working set), so its numbers will not match these.

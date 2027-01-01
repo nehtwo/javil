@@ -345,6 +345,8 @@ void ClipsPane::leave() {
   if (!v_.shown.open) return;
   if (GetCapture() == hwnd_) ReleaseCapture();
   player_->close(false);
+  ClipsView& c = v_.clips;
+  if (!c.save.running && c.save.clip == c.open.file.path) c.save = {};  // how its save went has been read
   v_.shown.open = false;
   v_.clips.open = {};
 }
