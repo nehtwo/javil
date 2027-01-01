@@ -1,5 +1,6 @@
 #include "settings_app/backdrop_art.h"
 
+#include <memory>
 #include <optional>
 
 #include "ui/gfx.h"
@@ -18,6 +19,11 @@ std::optional<ToneMap> load_art(int id) {
 const ToneMap* backdrop_art() {
   static const std::optional<ToneMap> art = load_art(IDR_BACKDROP);
   return art ? &*art : nullptr;
+}
+
+ArtMotion* backdrop_motion() {
+  static const std::unique_ptr<ArtMotion> moving = backdrop_art() ? std::make_unique<ArtMotion>(*backdrop_art()) : nullptr;
+  return moving.get();
 }
 
 const ToneMap* dust_art() {

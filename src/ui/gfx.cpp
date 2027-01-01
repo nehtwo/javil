@@ -384,15 +384,18 @@ void Gfx::cell_grid(int slot, RectI dst, int cols, int rows, const std::vector<u
   if (!rt_ || dst.w() <= 0 || dst.h() <= 0 || cols <= 0 || rows <= 0 || cells.size() != size_t(cols) * size_t(rows)) return;
   CellGrid& gr = grids_[slot];
   if (!gr.bitmap || gr.cols != cols || gr.rows != rows || !(gr.off == off) || !(gr.on == on) || gr.cells != cells) {
-    gr.bitmap.Reset();
+    const bool same_size = gr.bitmap && gr.cols == cols && gr.rows == rows;
     // One pixel a cell; DrawBitmap scales it up with nearest-neighbour sampling.
     std::vector<uint32_t> px(cells.size());
     const uint32_t c_off = bgra(off), c_on = bgra(on);
     for (size_t i = 0; i < cells.size(); ++i) px[i] = cells[i] ? c_on : c_off;
-    D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(
-        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.0f, 96.0f);
-    if (FAILED(rt_->CreateBitmap(D2D1::SizeU(UINT(cols), UINT(rows)), px.data(), UINT(cols * 4), bp, &gr.bitmap)))
-      return;
+    if (!same_size || FAILED(gr.bitmap->CopyFromMemory(nullptr, px.data(), UINT(cols * 4)))) {
+      gr.bitmap.Reset();
+      D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(
+          D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.0f, 96.0f);
+      if (FAILED(rt_->CreateBitmap(D2D1::SizeU(UINT(cols), UINT(rows)), px.data(), UINT(cols * 4), bp, &gr.bitmap)))
+        return;
+    }
     gr.cells = cells;
     gr.cols = cols;
     gr.rows = rows;

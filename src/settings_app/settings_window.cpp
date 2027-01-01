@@ -1,6 +1,7 @@
 #include "settings_app/settings_window.h"
 
 #include <windows.h>
+#include <dwmapi.h>
 #include <objbase.h>
 #include <shobjidl.h>
 #include <windowsx.h>
@@ -18,8 +19,10 @@
 #include <random>
 #include <utility>
 
+#include "core/art_motion.h"
 #include "core/audio_mix.h"
 #include "core/camera_logic.h"
+#include "core/cover.h"
 #include "core/format.h"
 #include "core/gabriel.h"
 #include "core/ipc.h"
@@ -59,6 +62,8 @@ constexpr UINT_PTR kMeterTimer = 3;  // 33 ms while the microphone test or LISTE
 constexpr UINT_PTR kCameraTimer = 4;  // 33 ms while TEST or the POSITION popup is open: takes the newest frame
 constexpr UINT_PTR kStepTimer = 5;   // one-shot: saves the replay length 500 ms after its last change
 constexpr UINT_PTR kGameTimer = 6;   // looks for a running game every kGameLookMs
+constexpr UINT_PTR kSightTimer = 7;  // once a second: may the picture move?
+constexpr UINT_PTR kArtTimer = 8;    // ArtMotion::kFrameMs, while it does
 constexpr UINT kGameLookMs = 3000;
 constexpr int kScrollStep = 20;      // design px per wheel line
 // Posted by the listening hook: wParam the virtual key, lParam the MOD_* bits held with it.
@@ -104,6 +109,9 @@ struct App {
   std::optional<std::vector<Size>> sizes;
   ULONGLONG games_scanned = 0;  // GetTickCount64 at the last game scan, for the activation throttle
   bool games_refresh_pending = false;  // an activation by a click: scan once the button is up
+  bool art_seen = false;  // Windows' animations are on and the picture is not hidden behind other windows
+  bool art_moving = false;
+  ULONGLONG art_tick = 0;  // GetTickCount64 at the last frame
   ClipsPane clips{v};
   ShotsPane shots{v};
 };
@@ -188,6 +196,59 @@ void look_for_game(App& a) {
   std::wstring game = find_playing_game(rules, uint32_t(tracked));
   if (game == a.v.game) return;
   a.v.game = std::move(game);
+  redraw(a);
+}
+
+// Windows above this one that hide what is under them. A see-through or oddly shaped one may not.
+BOOL CALLBACK add_window_above(HWND w, LPARAM p) {
+  auto& [me, rects] = *reinterpret_cast<std::pair<HWND, std::vector<RectI>>*>(p);
+  if (w == me) return FALSE;
+  DWORD cloaked = 0;
+  RECT r{};
+  if (IsWindowVisible(w) && !IsIconic(w) && !(GetWindowLongPtrW(w, GWL_EXSTYLE) & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) &&
+      GetWindowRgnBox(w, &r) == ERROR && SUCCEEDED(DwmGetWindowAttribute(w, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) &&
+      !cloaked && SUCCEEDED(DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof r)))
+    rects.push_back({r.left, r.top, r.right, r.bottom});
+  return TRUE;
+}
+
+bool picture_hidden(const App& a) {
+  RectI r = metrics(a).at(a.v.layout.screen);
+  POINT at{};
+  ClientToScreen(a.hwnd, &at);
+  std::pair<HWND, std::vector<RectI>> above{a.hwnd, {}};
+  EnumWindows(add_window_above, reinterpret_cast<LPARAM>(&above));
+  return fully_covered({r.l + at.x, r.t + at.y, r.r + at.x, r.b + at.y}, above.second);
+}
+
+// The picture moves while it can be seen: on the pages that show it, and not behind an open clip.
+bool art_wanted(const App& a) {
+  return a.art_seen && !IsIconic(a.hwnd) && (a.v.page == Page::Capture || a.v.page == Page::ReplayKeys) && !a.v.shown.open;
+}
+
+void look_at_picture(App& a) {
+  if (IsIconic(a.hwnd)) return;
+  a.art_seen = animations_on() && !picture_hidden(a);
+  if (a.art_seen && !a.art_moving && art_wanted(a)) redraw(a);  // painting starts it
+}
+
+void start_art(App& a) {
+  if (a.art_moving || !art_wanted(a)) return;
+  a.art_moving = true;
+  a.art_tick = GetTickCount64();
+  SetTimer(a.hwnd, kArtTimer, ArtMotion::kFrameMs, nullptr);
+}
+
+// Its clock runs only while it moves, so it goes on from where it stopped.
+void art_tick(App& a) {
+  if (!art_wanted(a)) {
+    KillTimer(a.hwnd, kArtTimer);
+    a.art_moving = false;
+    return;
+  }
+  const ULONGLONG now = GetTickCount64();
+  a.v.art_s += double(std::min<ULONGLONG>(now - a.art_tick, 2 * ArtMotion::kFrameMs)) / 1000.0;
+  a.art_tick = now;
   redraw(a);
 }
 
@@ -1494,6 +1555,10 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (a.save_pending) commit(a);
       } else if (wp == kGameTimer) {
         if (!IsIconic(hwnd)) look_for_game(a);
+      } else if (wp == kSightTimer) {
+        look_at_picture(a);
+      } else if (wp == kArtTimer) {
+        art_tick(a);
       } else if (wp == kSavedTimer) {
         KillTimer(hwnd, kSavedTimer);
         a.v.saved_visible = false;
@@ -1534,6 +1599,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       const HRESULT hr = a.gfx.end();
       EndPaint(hwnd, &ps);
       if (hr == D2DERR_RECREATE_TARGET) redraw(a);
+      start_art(a);
       return 0;
     }
     case WM_DESTROY:
@@ -1554,6 +1620,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       KillTimer(hwnd, kCameraTimer);
       KillTimer(hwnd, kSavedTimer);
       KillTimer(hwnd, kGameTimer);
+      KillTimer(hwnd, kSightTimer);
+      KillTimer(hwnd, kArtTimer);
       PostQuitMessage(0);
       return 0;
   }
@@ -1615,6 +1683,8 @@ int run_window(App& a, int line) {
   a.gfx.set_scale(a.scale);
   look_for_game(a);
   SetTimer(hwnd, kGameTimer, kGameLookMs, nullptr);
+  a.art_seen = animations_on();
+  SetTimer(hwnd, kSightTimer, 1000, nullptr);
   a.clips.start(hwnd, a.scale, a.v.save_dir_shown, [&a](Page page, bool chosen) {
     show_page(a, page);
     if (chosen) save_page(a.ini, page);
@@ -1656,8 +1726,9 @@ int run_settings(bool intro, int line, IntroScene scene) {
 }
 
 bool render_settings_png(const std::wstring& path, ThemeId theme, float scale, int page, int focus, int popup, bool sample,
-                         bool themes, bool clip_open) {
+                         bool themes, bool clip_open, double art_s) {
   View v;
+  v.art_s = art_s;
   v.themes_open = themes;
   v.s = default_settings();
   v.s.theme = theme;

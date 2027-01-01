@@ -36,8 +36,26 @@ const std::vector<uint8_t>& picture(RectI r, bool light_ground, int which) {
   return v;
 }
 
-void paint_picture(Gfx& g, const Metrics& m, RectI r, Rgb ground, Rgb art, int grid) {
-  const auto& cells = picture(r, luma(ground) > luma(art), grid);
+// The same with the picture as it is `seconds` into its movement.
+const std::vector<uint8_t>& moving_picture(RectI r, bool light_ground, int which, double seconds) {
+  const std::vector<uint8_t>& still = picture(r, light_ground, which);
+  ArtMotion* a = seconds > 0 && !still.empty() ? backdrop_motion() : nullptr;
+  if (!a) return still;
+  static struct {
+    std::vector<uint8_t> cells;
+    bool light_ground = false;
+    double seconds = 0;
+  } now;
+  if (now.seconds != seconds || now.light_ground != light_ground || now.cells.size() != still.size()) {
+    a->at(seconds);
+    now = {still, light_ground, seconds};
+    move_art_cells(now.cells, *a, r.l - 1, r.t - 1, r.w(), r.h(), light_ground);
+  }
+  return now.cells;
+}
+
+void paint_picture(Gfx& g, const Metrics& m, RectI r, Rgb ground, Rgb art, int grid, double seconds = 0) {
+  const auto& cells = moving_picture(r, luma(ground) > luma(art), grid, seconds);
   if (cells.empty()) g.fill(m.at(r), ground);
   else g.cell_grid(grid, m.at(r), r.w(), r.h(), cells, ground, art);
 }
@@ -92,7 +110,7 @@ void Painter::picture_and_frames() const {
   g.fill(m.at({0, 0, kW, kH}), pc.ground);
   paint_picture(g, m, kGround, pc.ground, pc.art, kGroundGrid);
   if (l.grid.w() > 0 || l.shot.w() > 0) g.fill(m.at(l.screen), pc.screen);  // the grids have no picture behind them
-  else paint_picture(g, m, l.screen, pc.screen, pc.screen_art, kScreenGrid);
+  else paint_picture(g, m, l.screen, pc.screen, pc.screen_art, kScreenGrid, v.art_s);
   trim({l.screen.l - 3, l.screen.t - 3, l.screen.r + 3, l.screen.b + 3});
   const int u = design_px(1, sc);
   for (int inset : {0, 7, 10}) g.frame(m.at({inset, inset, kW - inset, kH - inset}), pc.ink, u);
