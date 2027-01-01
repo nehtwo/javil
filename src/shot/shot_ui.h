@@ -1,6 +1,6 @@
 #pragma once
-// The screenshot editor's toolbar (a row of small parchment scrolls) and the option menu that unrolls under it for
-// the chosen tool: layout, painting and hit testing.
+// The screenshot editor's toolbar (core/toolbar_art.h) and the option menu that opens under it for the chosen
+// tool: layout, painting and hit testing.
 #include <array>
 #include <cstdint>
 #include <string>
@@ -47,12 +47,14 @@ struct ShotUi {
   bool live = false;  // live drawing's toolbar (set before layout_toolbar): the tools, Undo and Clear
   RectI keep_clear{};  // live drawing: the REC bar; the menu, font list and tooltips open off it
   float scale = 1.0f;
-  int cell = 2;  // the scrolls' pixel size
+  int cell = 2;  // toolbar_cell
+  float zoom = 1.0f;  // toolbar_zoom
+  ThemeId theme = ThemeId::Monochrome;
   RectI screen{};  // the monitor area the toolbar and menu stay on
   RectI bar{};
   std::array<RectI, kBtnCount> buttons{};  // empty for the buttons this toolbar doesn't show
   ShotTool menu_tool = ShotTool::None;  // the menu shown (its tool)
-  float menu_open = 0.0f;               // 0..1 unrolled
+  float menu_open = 0.0f;               // 0..1 open
   RectI menu{};
   std::vector<RectI> row_rects;  // each row's control area
   // The font list (Text tool): open, its rect, the first row shown and the fonts.
@@ -64,7 +66,7 @@ struct ShotUi {
   // Hover and press feedback.
   int hover_button = -1;
   UiHit hover;
-  // The GIF editor's timeline, a second scroll as wide as the toolbar (laid out by layout_toolbar when gif is set):
+  // The GIF editor's timeline, a second plate as wide as the toolbar (laid out by layout_toolbar when gif is set):
   // play/pause, the frame strip with its trim handles, the time, and the LOW / HIGH chips.
   bool gif = false;
   RectI gif_bar{}, gif_play{}, gif_strip{}, gif_time{}, gif_low{}, gif_high{};
@@ -80,7 +82,7 @@ enum class GifHit { None, Play, Strip, First, Last, Low, High, Body };
 GifHit hit_gif_bar(const ShotUi& ui, const GifBarState& st, int x, int y);
 // The frame under x on the strip (clamped to 0..count-1).
 int gif_strip_frame(const ShotUi& ui, int count, int x);
-void paint_gif_bar(Gfx& g, const ShotUi& ui, const Palette& pal, const GifBarState& st, GifHit hover);
+void paint_gif_bar(Gfx& g, const ShotUi& ui, const GifBarState& st, GifHit hover);
 std::wstring gif_tip(GifHit h);
 
 // Lays the toolbar out for a selection (toolbar_size, toolbar_buttons).
@@ -96,9 +98,8 @@ void scroll_font_list(ShotUi& ui, int rows);
 float slider_value_at(const ShotUi& ui, int row, int x);
 
 // `active` is the selected tool; `can_undo` greys Undo, `can_clear` Clear.
-void paint_toolbar(Gfx& g, const ShotUi& ui, const Palette& pal, ShotTool active, bool can_undo,
-                   bool can_clear = true);
-void paint_menu(Gfx& g, const ShotUi& ui, const Palette& pal, const ShotSettings& s);
+void paint_toolbar(Gfx& g, const ShotUi& ui, ShotTool active, bool can_undo, bool can_clear = true);
+void paint_menu(Gfx& g, const ShotUi& ui, const ShotSettings& s);
 // Where a w x h tooltip for `anchor` goes: under it, or above the toolbar when a menu has unrolled below or there
 // is no room; off keep_clear, above or below the toolbar and its menu.
 RectI place_tip(const ShotUi& ui, int w, int h, RectI anchor);

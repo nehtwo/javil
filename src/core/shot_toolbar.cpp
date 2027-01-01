@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <cmath>
 
-#include "core/intro_logic.h"  // scroll_curl_width
-
 namespace javil {
 
 namespace {
@@ -20,8 +18,6 @@ constexpr ToolbarSlots slots_of(const Btn (&b)[N]) {
     if (b[i] == Btn::Undo) g = int(i);
   return {b, int(N), g};
 }
-
-int bar_curl() { return scroll_curl_width(kToolbarH, true); }
 
 }  // namespace
 
@@ -70,28 +66,34 @@ std::wstring button_tip(Btn b, bool gif) {
 ToolbarSlots toolbar_slots(bool live) { return live ? slots_of(kLiveSlots) : slots_of(kEditorSlots); }
 
 int toolbar_slot_left(const ToolbarSlots& sl, int i) {
-  return bar_curl() + 2 + i * (kToolbarBtnW + kToolbarSep) + (i > sl.group ? kToolbarGroupExtra : 0);
+  return kToolbarEnd + i * kToolbarBtnW + (i > sl.group ? kToolbarGroupGap : 0);
 }
 
-int toolbar_cells_w(bool live) {
+int toolbar_design_w(bool live) {
   const ToolbarSlots sl = toolbar_slots(live);
-  return toolbar_slot_left(sl, sl.n - 1) + kToolbarBtnW + bar_curl() + 2;
+  return toolbar_slot_left(sl, sl.n - 1) + kToolbarBtnW + kToolbarEnd;
 }
+
+float toolbar_zoom(float scale) {
+  return scale < 1.25f ? 1.0f : scale < 1.75f ? 1.5f : scale < 2.5f ? 2.0f : scale < 3.5f ? 3.0f : 4.0f;
+}
+
+int zoomed(int v, float zoom) { return int(std::lround(float(v) * zoom)); }
 
 int toolbar_cell(float scale) { return std::max(2, int(std::lround(2.0f * scale))); }
 
 Size toolbar_size(float scale, bool live) {
-  const int cell = toolbar_cell(scale);
-  return {toolbar_cells_w(live) * cell, (kToolbarH + 2) * cell};  // the scroll and its two shadow rows
+  const float z = toolbar_zoom(scale);
+  return {zoomed(toolbar_design_w(live), z), zoomed(kToolbarH, z)};
 }
 
-std::array<RectI, kBtnCount> toolbar_buttons(RectI bar, int cell, bool live) {
+std::array<RectI, kBtnCount> toolbar_buttons(RectI bar, float zoom, bool live) {
   std::array<RectI, kBtnCount> out{};
   const ToolbarSlots sl = toolbar_slots(live);
   for (int i = 0; i < sl.n; ++i) {
-    const int x = bar.l + toolbar_slot_left(sl, i) * cell;
-    out[size_t(sl.b[i])] = {x, bar.t + kToolbarSlotTop * cell, x + kToolbarBtnW * cell,
-                            bar.t + kToolbarSlotBottom * cell};
+    const int x = toolbar_slot_left(sl, i);
+    out[size_t(sl.b[i])] = {bar.l + zoomed(x, zoom), bar.t + zoomed(kToolbarFrame, zoom),
+                            bar.l + zoomed(x + kToolbarBtnW, zoom), bar.t + zoomed(kToolbarH - kToolbarFrame, zoom)};
   }
   return out;
 }

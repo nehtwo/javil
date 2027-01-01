@@ -60,6 +60,7 @@ set(JAVIL_CORE_SOURCES
   src/core/shot_model.cpp
   src/core/annotator.cpp
   src/core/shot_toolbar.cpp
+  src/core/toolbar_art.cpp
   src/core/gif_logic.cpp
   src/core/client_crop.cpp
 )
@@ -229,6 +230,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_clip_edit.cpp
   tests/test_pixelart.cpp
   tests/test_symbols.cpp
+  tests/test_toolbar_art.cpp
   tests/test_tray_logic.cpp
   tests/test_hotkey_registry.cpp
   tests/test_widgets.cpp

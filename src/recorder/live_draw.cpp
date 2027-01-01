@@ -13,7 +13,7 @@
 // they are put on top, and the toolbar, its menus, the font list and tooltips are laid out off the bar.
 //
 // Toolbar: one layered topmost tool window the size of the REC bar's monitor that never activates, alpha 0 except the
-// toolbar scroll, the open menu, the font list and a tooltip, so clicks elsewhere pass through. Painted by the
+// toolbar, the open menu, the font list and a tooltip, so clicks elsewhere pass through. Painted by the
 // editor's shot_ui code with a Gfx software target the size of the dirty rectangle, copied into the window's DIB.
 //
 // Every input path ends in sync(): a new Annotator version is sent to the sink as a snapshot and repainted; caret
@@ -625,8 +625,8 @@ struct LiveDraw::Impl {
     tgfx->target()->Clear(D2D1::ColorF(0, 0, 0, 0));
     if (drawing) {
       tgfx->set_transform(1.0f, float(mon.l + d.l), float(mon.t + d.t), 0, 0);
-      paint_toolbar(*tgfx, ui, pal, ann.tool(), ann.doc().can_undo(), !ann.doc().items().empty());
-      paint_menu(*tgfx, ui, pal, set);
+      paint_toolbar(*tgfx, ui, ann.tool(), ann.doc().can_undo(), !ann.doc().items().empty());
+      paint_menu(*tgfx, ui, set);
       if (ui.hover_button >= 0)
         paint_tip(*tgfx, ui, pal, button_tip(Btn(ui.hover_button)), ui.buttons[size_t(ui.hover_button)]);
       tgfx->reset_transform();
@@ -1098,6 +1098,7 @@ bool LiveDraw::create(const CaptureTarget& t, ThemeId theme, const std::wstring&
   s.on_left = std::move(left);
   s.target = t;
   s.pal = palette_for(theme);
+  s.ui.theme = theme;
   s.ini = ini;
   s.sink = std::move(sink);
   s.animate = animations_on();

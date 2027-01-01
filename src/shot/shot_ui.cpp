@@ -6,48 +6,21 @@
 #include <cmath>
 #include <map>
 
-#include "core/dither.h"
-#include "core/intro_logic.h"
 #include "core/pixelart.h"
+#include "core/toolbar_art.h"
 
 using Microsoft::WRL::ComPtr;
 
 namespace javil {
 namespace {
 
-// The toolbar's cells (core/shot_toolbar.h). Icons are drawn in cells.
-constexpr int kBarH = kToolbarH, kBtnW = kToolbarBtnW, kSep = kToolbarSep, kGroupExtra = kToolbarGroupExtra;
-constexpr int kIconW = 16, kIconH = 14;
-constexpr int kSlotTop = kToolbarSlotTop, kSlotBottom = kToolbarSlotBottom;  // rows of each button's slot
-
-using Slots = ToolbarSlots;
-Slots slots(bool live) { return toolbar_slots(live); }
-int bar_curl() { return scroll_curl_width(kBarH, true); }
-int slot_left(const Slots& sl, int i) { return toolbar_slot_left(sl, i); }
-int bar_cells_w(bool live = false) { return toolbar_cells_w(live); }
 bool rects_meet(RectI a, RectI b) {
   return a.w() > 0 && a.h() > 0 && b.w() > 0 && b.h() > 0 && a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
 }
 constexpr int kMenuW = 400;                 // design px
 constexpr int kRowH = 26;                   // design px
 constexpr int kLabelW = 78;                 // design px
-
-// 16 x 14 pixel icons, '#' inked, one per button in Btn order.
-constexpr const char* kIcons[kBtnCount][14] = {
-    {".........###....", "........#####...", ".......#..####..", "......#..#####..", ".....#..#####...", "....#..#####....", "...#..#####.....", "..#..#####......", "..#.#####.......", ".#.#####........", ".#..###.........", ".##.#...........", ".###............", "................"},  // draw
-    {"..........####..", ".........######.", "........######..", ".......######...", "......######....", ".....######.....", ".....#####......", "....#.###.......", "...#...#........", "...####.........", "................", "################", "################", "................"},  // marker
-    {"..############..", "..############..", "..##...##...##..", "..#....##....#..", ".......##.......", ".......##.......", ".......##.......", ".......##.......", ".......##.......", ".......##.......", ".......##.......", ".....######.....", ".....######.....", "................"},  // text
-    {"#######.........", "#.....#.........", "#.....#.........", "#.....#.........", "#.....#..#####..", "#######.##...##.", ".......##.....##", ".......#.......#", ".......#.......#", ".......#.......#", ".......##.....##", "........##...##.", ".........#####..", "................"},  // shape
-    {".........####...", "........#....#..", ".......#.....##.", "......#.....###.", ".....#.....###..", "....#######.##..", "...#########....", "..#########.....", "..########......", "...######.......", "................", ".....###########", "................", "................"},  // eraser
-    {".....#..........", "....##..........", "...###########..", "..############..", "...###......###.", "....##.......##.", ".....#.......##.", ".............##.", ".............##.", "............###.", ".....#########..", ".....########...", "................", "................"},  // undo
-    {"###########.....", "#.##.....###....", "#.##.....#.##...", "#.##.....#..##..", "#.#######....#..", "#............#..", "#.##########.#..", "#.#........#.#..", "#.#........#.#..", "#.#........#.#..", "#.#........#.#..", "##############..", "................", "................"},  // save
-    {"....##########..", "....#........#..", "....#........#..", "##########...#..", "#........#...#..", "#........#...#..", "#.######.#...#..", "#........#####..", "#.######.#......", "#........#......", "#.####...#......", "#........#......", "##########......", "................"},  // copy
-    {"....########....", "....#......#....", "....#......#....", "################", "#..............#", "#..........##..#", "#..............#", "################", "..#..........#..", "..#.########.#..", "..#..........#..", "..#.######...#..", "..############..", "................"},  // print
-    {"....######......", "..##......##....", ".#..........#...", ".#....####..#...", "#....#.......#..", "#....#.###...#..", "#....#...#...#..", ".#....###...#...", ".#..........#...", "..##......####..", "....######..###.", ".............###", "..............##", "................"},  // google
-    {".......##.......", "......####......", ".....######.....", "....##.##.##....", ".......##.......", ".......##.......", ".......##.......", "##.....##.....##", "##............##", "##............##", "##............##", "################", "################", "................"},  // share
-    {"##...........##.", "###.........###.", ".###.......###..", "..###.....###...", "...###...###....", "....###.###.....", ".....#####......", ".....#####......", "....###.###.....", "...###...###....", "..###.....###...", ".###.......###..", "###.........###.", "##...........##."},  // close
-    {"......####......", "..############..", "..############..", "................", "...##########...", "...#..#..#..#...", "...#..#..#..#...", "...#..#..#..#...", "...#..#..#..#...", "...#..#..#..#...", "...#..#..#..#...", "...#..#..#..#...", "...##########...", "................"},  // clear
-};
+constexpr int kMenuPad = 16;                // design px from its edge to its rows
 
 // 9 x 7 icons for the shape, line-style and arrowhead chips.
 constexpr const char* kShapeIcons[9][7] = {
@@ -72,10 +45,6 @@ constexpr const char* kHeadIcons[3][7] = {
     {".....#...", "......#..", "#########", "......#..", ".....#...", ".........", "........."},
     {"......#..", ".......#.", "########.", ".......#.", "......#..", ".........", "........."},
 };
-
-int brightness(Rgb c) { return 2126 * c.r + 7152 * c.g + 722 * c.b; }
-Rgb lightest(const Palette& p) { return brightness(p.highlight) >= brightness(p.base) ? p.highlight : p.base; }
-Rgb darkest(const Palette& p) { return brightness(p.highlight) >= brightness(p.base) ? p.base : p.highlight; }
 
 int S(float scale, int v) { return int(std::lround(float(v) * scale)); }
 
@@ -138,14 +107,6 @@ RectI swatch_rect(const ShotUi& ui, RectI area, int i) {  // i == kSwatchCount: 
 void slider_span(const ShotUi& ui, RectI area, int& x0, int& x1) {
   x0 = area.l + S(ui.scale, 6);
   x1 = area.r - S(ui.scale, 52);
-}
-
-std::vector<uint32_t> scroll_pixels(const ScrollCells& sc, const Palette& pal, bool inverted) {
-  const Rgb dark = darkest(pal), light = lightest(pal);
-  const uint32_t colours[4] = {0u, bgra(inverted ? light : dark), bgra(pal.dither), bgra(inverted ? dark : light)};
-  std::vector<uint32_t> px(sc.px.size());
-  for (size_t i = 0; i < sc.px.size(); ++i) px[i] = colours[sc.px[i]];
-  return px;
 }
 
 IDWriteTextFormat* font_format(const std::wstring& family, float size) {
@@ -316,22 +277,23 @@ void layout_toolbar(ShotUi& ui, RectI selection, RectI screen, float scale) {
   ui.screen = screen;
   const Size sz = toolbar_size(scale, ui.live);
   ui.bar = place_toolbar(selection, screen, sz.w, sz.h, S(scale, 10));
-  ui.buttons = toolbar_buttons(ui.bar, ui.cell, ui.live);
+  ui.zoom = toolbar_zoom(scale);
+  ui.buttons = toolbar_buttons(ui.bar, ui.zoom, ui.live);
   if (ui.gif) {
-    // Cells from the timeline's left edge: the play slot, the strip (whatever is left), the time and two chips.
-    const int c = ui.cell, w = bar_cells_w();
-    constexpr int kTimeW = 52, kLowW = 20, kHighW = 22, kChipGap = 2;
+    // Design px from the timeline's left edge: play, the strip (whatever is left), the time and two chips.
+    constexpr int kTimeW = 108, kLowW = 40, kHighW = 44, kGap = 4, kEdge = 10;
     ui.gif_bar = place_timeline(selection, screen, ui.bar, sz.w, sz.h, S(scale, 10));
-    const int l = ui.gif_bar.l, t = ui.gif_bar.t + kSlotTop * c, b = ui.gif_bar.t + kSlotBottom * c;
-    int x = bar_curl() + 2;
-    ui.gif_play = {l + x * c, t, l + (x + kBtnW) * c, b};
-    x += kBtnW + kSep;
-    const int right = w - bar_curl() - 2;
-    const int high_l = right - kHighW, low_l = high_l - kChipGap - kLowW, time_l = low_l - kSep - kTimeW;
-    ui.gif_strip = {l + x * c, t, l + (time_l - kSep) * c, b};
-    ui.gif_time = {l + time_l * c, t, l + (time_l + kTimeW) * c, b};
-    ui.gif_low = {l + low_l * c, t, l + (low_l + kLowW) * c, b};
-    ui.gif_high = {l + high_l * c, t, l + right * c, b};
+    auto at = [&](int l, int t, int r, int b) {
+      const RectI o = ui.gif_bar;
+      return RectI{o.l + zoomed(l, ui.zoom), o.t + zoomed(t, ui.zoom), o.l + zoomed(r, ui.zoom), o.t + zoomed(b, ui.zoom)};
+    };
+    const int right = toolbar_design_w() - kEdge, high = right - kHighW, low = high - kGap - kLowW, time = low - kGap - kTimeW;
+    const int play = kToolbarFrame + 2, strip = play + kToolbarBtnW + kGap, top = 10, bottom = kToolbarH - 10;
+    ui.gif_play = at(play, kToolbarFrame, play + kToolbarBtnW, kToolbarH - kToolbarFrame);
+    ui.gif_strip = at(strip, top, time - kGap, bottom);
+    ui.gif_time = at(time, top, time + kTimeW, bottom);
+    ui.gif_low = at(low, top, low + kLowW, bottom);
+    ui.gif_high = at(high, top, right, bottom);
   }
   if (ui.menu_tool != ShotTool::None) layout_menu(ui, ui.menu_tool);
 }
@@ -350,16 +312,6 @@ int strip_x(const ShotUi& ui, int count, int i) {
   if (count <= 1) return x0;
   return x0 + int(std::lround(double(x1 - x0) * double(i) / double(count - 1)));
 }
-
-// 16 x 14 play and pause icons.
-constexpr const char* kPlayIcon[14] = {"....#...........", "....##..........", "....###.........", "....####........",
-                                       "....#####.......", "....######......", "....#######.....", "....#######.....",
-                                       "....######......", "....#####.......", "....####........", "....###.........",
-                                       "....##..........", "....#..........."};
-constexpr const char* kPauseIcon[14] = {"...####..####...", "...####..####...", "...####..####...", "...####..####...",
-                                        "...####..####...", "...####..####...", "...####..####...", "...####..####...",
-                                        "...####..####...", "...####..####...", "...####..####...", "...####..####...",
-                                        "...####..####...", "...####..####..."};
 
 }  // namespace
 
@@ -390,29 +342,24 @@ GifHit hit_gif_bar(const ShotUi& ui, const GifBarState& st, int x, int y) {
   return GifHit::None;
 }
 
-void paint_gif_bar(Gfx& g, const ShotUi& ui, const Palette& pal, const GifBarState& st, GifHit hover) {
+void paint_gif_bar(Gfx& g, const ShotUi& ui, const GifBarState& st, GifHit hover) {
   if (!ui.gif || ui.gif_bar.w() <= 0) return;
-  const ScrollCells sc = scroll_cells(1.0f, bar_cells_w(), kBarH, true);
-  g.pixels(291, sc.w, sc.h, scroll_pixels(sc, pal, false), float(ui.gif_bar.l), float(ui.gif_bar.t), float(ui.cell));
-  const Rgb dark = darkest(pal), light = lightest(pal);
+  const BarInks inks = bar_inks(ui.theme);
+  const Rgb dark = inks.ink, light = inks.ground, tint = blend(light, dark, 0.25f);
   const int c = ui.cell;
-  // Play / pause: a plate like the toolbar's buttons.
   {
+    BarPicture pic = bar_plate(ui.gif_bar.w(), ui.gif_bar.h(), ui.zoom, ui.theme, true);
     const RectI p = ui.gif_play;
-    if (hover == GifHit::Play) g.fill(p, pal.dither);
-    else g.fill({p.l + c, p.t + c, p.r - c, p.b - c}, light);
-    const char* const* icon = st.playing ? kPauseIcon : kPlayIcon;
-    const int ix = p.l + (p.w() - kIconW * c) / 2, iy = p.t + (p.h() - kIconH * c) / 2;
-    for (int y = 0; y < kIconH; ++y)
-      for (int x = 0; x < kIconW; ++x)
-        if (icon[y][x] == '#') g.fill({ix + x * c, iy + y * c, ix + (x + 1) * c, iy + (y + 1) * c}, dark);
+    draw_play(pic, {p.l - ui.gif_bar.l, p.t - ui.gif_bar.t, p.r - ui.gif_bar.l, p.b - ui.gif_bar.t}, st.playing,
+              hover == GifHit::Play, ui.zoom, ui.theme);
+    g.pixels(291, pic.w, pic.h, pic.px, float(ui.gif_bar.l), float(ui.gif_bar.t), 1.0f);
   }
-  // The strip: the trimmed-away ends in the dither colour, the kept part plain, the playhead and two handles dark.
+  // The strip: the trimmed-away ends tinted, the kept part plain, the playhead and two handles dark.
   {
     const RectI s = ui.gif_strip;
-    g.fill({s.l + c, s.t + c, s.r - c, s.b - c}, pal.dither);
+    g.fill(s, tint);
     const int a = strip_x(ui, st.count, st.first), b = strip_x(ui, st.count, st.last);
-    g.fill({a, s.t + c, std::max(a + c, b), s.b - c}, light);
+    g.fill({a, s.t, std::max(a + c, b), s.b}, light);
     g.frame(s, dark, std::max(1, c / 2));
     const int px = strip_x(ui, st.count, st.cur);
     g.fill({px - c / 2, s.t + 2 * c, px - c / 2 + c, s.b - 2 * c}, dark);
@@ -430,14 +377,14 @@ void paint_gif_bar(Gfx& g, const ShotUi& ui, const Palette& pal, const GifBarSta
   // The time: where the playhead is in the kept part, and the kept part's length.
   {
     const RectI t = ui.gif_time;
-    g.fill({t.l + c, t.t + c, t.r - c, t.b - c}, light);
+    g.fill(t, light);
     const int at = std::clamp(st.cur, st.first, st.last) - st.first;
     const std::wstring text = gif_time(frame_time_ms(at)) + L" / " + gif_time(frame_time_ms(st.last - st.first + 1));
     g.text(text, t, dark, chip_style(ui.scale));
   }
   // LOW / HIGH.
   auto chip = [&](RectI r, const wchar_t* label, bool sel, bool hov) {
-    g.fill(r, sel ? dark : hov ? pal.dither : light);
+    g.fill(r, sel ? dark : hov ? tint : light);
     g.frame(r, dark, std::max(1, c / 2));
     g.text(label, r, sel ? light : dark, chip_style(ui.scale));
   };
@@ -466,9 +413,9 @@ void layout_menu(ShotUi& ui, ShotTool tool) {
     return;
   }
   const auto rows = menu_rows(tool);
-  const int w = S(ui.scale, kMenuW) / ui.cell * ui.cell;
+  const int w = S(ui.scale, kMenuW);
   const int pad_y = S(ui.scale, 12);
-  const int h = (int(rows.size()) * S(ui.scale, kRowH) + 2 * pad_y) / ui.cell * ui.cell + ui.cell;
+  const int h = int(rows.size()) * S(ui.scale, kRowH) + 2 * pad_y;
   ui.menu = place_menu(ui.bar, ui.screen, w, h, S(ui.scale, 6));
   if (rects_meet(ui.menu, ui.keep_clear)) {
     // Live drawing: off the REC bar. The other side of the toolbar, else above or below the bar, else beside it.
@@ -480,8 +427,7 @@ void layout_menu(ShotUi& ui, ShotTool tool) {
                            at(m.l, k.b + g), at(k.l - g - w, m.t), at(k.r + g, m.t)},
                           {k, ui.bar}, ui.screen);
   }
-  const int cw = scroll_curl_width(ui.menu.h() / ui.cell, true);
-  const int l = ui.menu.l + (cw + 3) * ui.cell + S(ui.scale, kLabelW), r = ui.menu.r - (cw + 3) * ui.cell;
+  const int pad = S(ui.scale, kMenuPad), l = ui.menu.l + pad + S(ui.scale, kLabelW), r = ui.menu.r - pad;
   int y = ui.menu.t + pad_y;
   for (size_t i = 0; i < rows.size(); ++i) {
     ui.row_rects.push_back({l, y, r, y + S(ui.scale, kRowH)});
@@ -587,60 +533,41 @@ void scroll_font_list(ShotUi& ui, int rows) {
   ui.font_top = std::clamp(ui.font_top + rows, 0, std::max(0, int(ui.fonts.size()) - kFontRows));
 }
 
-void paint_toolbar(Gfx& g, const ShotUi& ui, const Palette& pal, ShotTool active, bool can_undo, bool can_clear) {
-  const Slots sl = slots(ui.live);
-  const ScrollCells sc = scroll_cells(1.0f, bar_cells_w(ui.live), kBarH, true);
-  std::vector<uint32_t> px = scroll_pixels(sc, pal, false);
-  const Rgb dark = darkest(pal), light = lightest(pal);
-  auto put = [&](int x, int y, Rgb c) {
-    if (x >= 0 && y >= 0 && x < sc.w && y < sc.h) px[size_t(y) * size_t(sc.w) + size_t(x)] = bgra(c);
+void paint_toolbar(Gfx& g, const ShotUi& ui, ShotTool active, bool can_undo, bool can_clear) {
+  ToolbarLook look{ui.live, -1, ui.hover_button, can_undo, can_clear};
+  for (int b = 0; b < kBtnCount; ++b)
+    if (active != ShotTool::None && tool_of(Btn(b)) == active) look.chosen = b;
+  // Kept between paints: it only changes with the pointer and the tool, and a stroke repaints at every move.
+  struct Kept {
+    ToolbarLook look;
+    float zoom = 0;
+    ThemeId theme{};
+    BarPicture pic;
   };
-  for (int i = 0; i < sl.n; ++i) {
-    const Btn b = sl.b[i];
-    const int x0 = slot_left(sl, i);
-    const bool on = tool_of(b) != ShotTool::None && tool_of(b) == active;
-    const bool hov = ui.hover_button == int(b) && !on;
-    // Each button sits on a plain plate, so its icon reads clearly on the parchment: dark with a light icon for
-    // the chosen tool, the dither colour where the pointer is.
-    for (int y = kSlotTop; y < kSlotBottom; ++y)
-      for (int x = x0; x < x0 + kBtnW; ++x) {
-        if (on) put(x, y, dark);
-        else if (hov) put(x, y, pal.dither);
-        else if (y > kSlotTop && y < kSlotBottom - 1 && x > x0 && x < x0 + kBtnW - 1) put(x, y, light);
-      }
-    const bool disabled = (b == Btn::Undo && !can_undo) || (b == Btn::Clear && !can_clear);
-    const Rgb ink = on ? light : disabled ? pal.dither : dark;
-    const int ix = x0 + (kBtnW - kIconW) / 2, iy = kSlotTop + (kSlotBottom - kSlotTop - kIconH) / 2;
-    for (int y = 0; y < kIconH; ++y)
-      for (int x = 0; x < kIconW; ++x)
-        if (kIcons[int(b)][y][x] == '#') put(ix + x, iy + y, ink);
-    // A short dithered line after each button but the last; a full-height one between tools and actions.
-    if (i + 1 < sl.n) {
-      const bool group = i == sl.group;
-      const int lx = x0 + kBtnW + (kSep + (group ? kGroupExtra : 0)) / 2;
-      const int top = group ? kSlotTop : kSlotTop + 3, bot = group ? kSlotBottom : kSlotBottom - 3;
-      for (int y = top; y < bot; ++y)
-        if (dither_is_light(lx, y, group ? 0.75f : 0.55f)) put(lx, y, dark);
-    }
-  }
-  g.pixels(290, sc.w, sc.h, px, float(ui.bar.l), float(ui.bar.t), float(ui.cell));
+  thread_local Kept kept;
+  if (kept.pic.px.empty() || !(kept.look == look) || kept.zoom != ui.zoom || kept.theme != ui.theme)
+    kept = {look, ui.zoom, ui.theme, toolbar_picture(look, ui.zoom, ui.theme)};
+  const BarPicture& pic = kept.pic;
+  g.pixels(290, pic.w, pic.h, pic.px, float(ui.bar.l), float(ui.bar.t), 1.0f);
 }
 
-void paint_menu(Gfx& g, const ShotUi& ui, const Palette& pal, const ShotSettings& s) {
+void paint_menu(Gfx& g, const ShotUi& ui, const ShotSettings& s) {
   if (ui.menu_tool == ShotTool::None || ui.menu.w() <= 0) return;
-  const int cols = ui.menu.w() / ui.cell, rows_c = ui.menu.h() / ui.cell;
-  const ScrollCells sc = scroll_cells(ui.menu_open, cols, rows_c - 1, true);
-  g.pixels(400, sc.w, sc.h, scroll_pixels(sc, pal, false), float(ui.menu.l), float(ui.menu.t), float(ui.cell));
-  if (ui.menu_open < 0.999f) return;  // contents appear once it has unrolled
-  const Rgb dark = darkest(pal), light = lightest(pal);
+  {  // the plate slides open from the toolbar's side
+    const int full = ui.menu.h(), h = std::clamp(int(std::lround(float(full) * ui.menu_open)), 0, full);
+    if (h < zoomed(2 * kToolbarFrame, ui.zoom)) return;
+    const BarPicture pic = bar_plate(ui.menu.w(), h, ui.zoom, ui.theme, false);
+    const int top = ui.menu.t >= ui.bar.t ? ui.menu.t : ui.menu.b - h;
+    g.pixels(400, pic.w, pic.h, pic.px, float(ui.menu.l), float(top), 1.0f);
+  }
+  if (ui.menu_open < 0.999f) return;  // contents appear once it is open
+  const BarInks inks = bar_inks(ui.theme);
+  const Rgb dark = inks.ink, light = inks.ground, tint = blend(light, dark, 0.25f);
   const auto rows = menu_rows(ui.menu_tool);
   const TextStyle lab = label_style(ui.scale), chip = chip_style(ui.scale);
-  const int cw = scroll_curl_width(rows_c - 1, true);
   for (size_t r = 0; r < rows.size() && r < ui.row_rects.size(); ++r) {
     const RectI area = ui.row_rects[r];
-    // A plain plate behind each row keeps its label and controls clear of the parchment's grain.
-    g.fill({ui.menu.l + (cw + 2) * ui.cell, area.t + 1, ui.menu.r - (cw + 2) * ui.cell, area.b - 1}, light);
-    g.text(rows[r].label, {ui.menu.l + (cw + 3) * ui.cell, area.t, area.l, area.b}, dark, lab);
+    g.text(rows[r].label, {ui.menu.l + S(ui.scale, kMenuPad), area.t, area.l, area.b}, dark, lab);
     switch (rows[r].kind) {
       case RowKind::Chips: {
         const auto rects = chip_rects(ui, ui.menu_tool, int(r), area, rows[r].chips);
@@ -651,7 +578,7 @@ void paint_menu(Gfx& g, const ShotUi& ui, const Palette& pal, const ShotSettings
           const bool sel = toggles ? (value & (1 << i)) != 0 : value == int(i);
           const bool hov = ui.hover.kind == UiHit::Chip && ui.hover.row == int(r) && ui.hover.index == int(i);
           const RectI c = rects[i];
-          g.fill(c, sel ? dark : hov ? pal.dither : light);
+          g.fill(c, sel ? dark : hov ? tint : light);
           g.frame(c, dark, std::max(1, ui.cell / 2));
           const Rgb ink = sel ? light : dark;
           if (!labels.empty()) {
@@ -672,7 +599,7 @@ void paint_menu(Gfx& g, const ShotUi& ui, const Palette& pal, const ShotSettings
         const float v = slider_value(s, ui.menu_tool, int(r));
         const float t = std::clamp((v - rows[r].lo) / (rows[r].hi - rows[r].lo), 0.0f, 1.0f);
         const int cy = (area.t + area.b) / 2, th = std::max(2, ui.cell);
-        g.fill({x0, cy - th / 4, x1, cy - th / 4 + std::max(1, th / 2)}, pal.dither);
+        g.fill({x0, cy - th / 4, x1, cy - th / 4 + std::max(1, th / 2)}, blend(light, dark, 0.5f));
         g.fill({x0, cy - th / 2, x0 + int(t * float(x1 - x0)), cy - th / 2 + th}, dark);
         const int kx = x0 + int(t * float(x1 - x0)), kw = S(ui.scale, 8), kh = S(ui.scale, 14);
         g.fill({kx - kw / 2, cy - kh / 2, kx + kw / 2, cy + kh / 2}, dark);
@@ -743,7 +670,7 @@ void paint_menu(Gfx& g, const ShotUi& ui, const Palette& pal, const ShotSettings
       const bool sel = ui.fonts[size_t(idx)] == s.text.font;
       const bool hov = ui.hover.kind == UiHit::FontRow && ui.hover.index == idx;
       if (sel) g.fill(row, dark);
-      else if (hov) g.dither_cover(row, pal.dither, 0.6f, 1);
+      else if (hov) g.fill(row, tint);
       const std::wstring& name = ui.fonts[size_t(idx)];
       const bool symbol = std::find(ui.symbol_fonts.begin(), ui.symbol_fonts.end(), name) != ui.symbol_fonts.end();
       if (IDWriteTextFormat* f = font_format(symbol ? std::wstring(L"Segoe UI") : name, 14.0f * ui.scale)) {

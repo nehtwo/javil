@@ -132,7 +132,8 @@ then starts quietly into the tray, like it does with Windows, and Settings does 
 | Full screen | One whole monitor, picked by clicking it. |
 
 In the picker, press **1** to **4** or click the mode bar to switch mode. **Esc** cancels. For a region, drag, then
-adjust it if needed: drag the handles on its edges and corners to resize it, or drag inside it to move it. Press
+adjust it if needed (everything outside it is dimmed with small see-through copies of the close button's symbol, as it is
+for screenshots): drag the handles on its edges and corners to resize it, or drag inside it to move it. Press
 **Enter** or click **[ RECORD ]** to start.
 
 While recording, a border marks the area and a small bar shows `REC` and the elapsed time with a **[ STOP ]** button
@@ -229,13 +230,13 @@ What it can do:
   solid, dashed, dotted or dash-dot lines, three kinds of arrowhead, outline or filled.
 - **Eraser, undo and redo.**
 - **Six ways out:** save, copy, print, share through Windows, search with Google Lens, or close.
-- **Your theme:** the toolbar and menus are drawn in the same three colours and dithering as the rest of javil.
+- **Your theme:** the toolbar and menus are drawn in the same colours, frame and lines as Settings.
 
 - **Drag** an area, **click** a window, or press **Space** for the whole screen under the pointer (**Ctrl+A**: every
   screen). Esc or a right-click cancels.
 - **Adjust the area** at any time, as in Lightshot: drag the handles on its edges and corners to resize it, or, with
   no tool picked, drag inside it to move it. The toolbar follows.
-- A toolbar shaped like a parchment scroll appears under the area, or above it, or inside its bottom-right corner when
+- A toolbar engraved like the Annunciation, with Gabriel at its left end and Mary at its right, appears under the area, or above it, or inside its bottom-right corner when
   the area fills the screen. Point at a button to see what it does.
 
 | Button | What it does |
@@ -296,7 +297,7 @@ seconds. **[ DRAW ]** on the bar lets you draw while it records, as for videos (
 The GIF then plays in place, in the same editor as screenshots: the same toolbar, the same tools and the same
 options. What you draw shows on every frame of the GIF.
 
-A second scroll, the timeline, sits on the other side of the area:
+A second bar, the timeline, sits on the other side of the area:
 
 <p align="center">
   <img src="docs/gif-timeline.png" alt="The GIF timeline: a pause button, the frame strip with the trimmed ends greyed and a dark handle at each end, 0:00.9 / 0:02.4, and LOW and HIGH with HIGH chosen" width="760">
@@ -332,7 +333,9 @@ Open Settings from the tray menu (or launch `javil.exe` a second time). Changes 
 
 There are four pages: **CAPTURE** (recording, audio, camera, general, sounds), **REPLAY + KEYS** (instant replay, games,
 keybinds), **CLIPS** ([what you recorded](#clips)) and **SCREENSHOTS** ([pictures and GIFs](#your-screenshots)). Click a page's name at the top or press Ctrl+Tab to switch; javil
-opens the page you used last. The arch at the top right is the theme in use; click it to show the others, and click one to
+opens the page you used last. The close button in the top right corner is one of 18 crosses and letters (among them the
+Maltese, Jerusalem and Celtic crosses, the Chi-Rho, Alpha and Omega), another one each time javil starts. The arch beside it
+is the theme in use; click it to show the others, and click one to
 pick it. The newest clips are listed beside the picture. Drag the top strip to move the window. On a screen too short for
 it, the mouse wheel scrolls everything below that strip.
 

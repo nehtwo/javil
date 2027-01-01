@@ -332,9 +332,9 @@ void paint_shot(Gfx& g, Shot& s) {
     if (s.area.active()) paint_size_plate(g, s, s.sel, scale);
   }
 
-  paint_toolbar(g, s.ui, s.pal, s.ann.tool(), s.ann.doc().can_undo());
-  if (s.gif) paint_gif_bar(g, s.ui, s.pal, s.gb, s.gif_drag != GifHit::None ? s.gif_drag : s.gif_hover);
-  paint_menu(g, s.ui, s.pal, s.set);
+  paint_toolbar(g, s.ui, s.ann.tool(), s.ann.doc().can_undo());
+  if (s.gif) paint_gif_bar(g, s.ui, s.gb, s.gif_drag != GifHit::None ? s.gif_drag : s.gif_hover);
+  paint_menu(g, s.ui, s.set);
   const bool busy = s.ann.busy() || s.gif_drag != GifHit::None;
   if (!s.toast.empty()) {
     paint_tip(g, s.ui, s.pal, s.toast, s.ui.bar);
@@ -633,7 +633,7 @@ bool click_gif_bar(Shot& s, int x, int y) {
       SetCapture(s.hwnd);
       redraw(s);
       return true;
-    default: return true;  // the scroll itself
+    default: return true;  // the bar itself
   }
 }
 
@@ -1261,7 +1261,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 void load_state(Shot& s) {
   const Settings settings = load_settings(settings_path());
   s.pal = palette_for(settings.theme);
-  s.theme = settings.theme;
+  s.theme = s.ui.theme = settings.theme;
   s.drawing = settings.drawing;
   s.volume_screenshot = settings.sound_screenshot;
   s.volume_gif = settings.sound_gif;
@@ -1413,7 +1413,7 @@ bool render_shot_png(const std::wstring& path, ThemeId theme, float scale, int s
   window({int(220 * scale), int(160 * scale), int(1000 * scale), int(640 * scale)}, 0xFFF3F3F3u);
   window({int(760 * scale), int(330 * scale), int(1420 * scale), int(760 * scale)}, 0xFFE8EEF7u);
   s.pal = palette_for(theme);
-  s.theme = theme;
+  s.theme = s.ui.theme = theme;
   s.cursor = {int(600 * scale), int(400 * scale)};
   s.set = ShotSettings{};
   const RectI sel{int(260 * scale), int(200 * scale), int(1240 * scale), int(700 * scale)};

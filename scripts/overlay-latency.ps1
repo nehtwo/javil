@@ -1,7 +1,7 @@
-# Time from starting the picker to its dotted overlay being visible. Windows PowerShell 5.1.
+# Time from starting the picker to its dimming overlay being visible. Windows PowerShell 5.1.
 # Usage: .\scripts\overlay-latency.ps1 [-Runs 5] [-LimitMs 200]
 # Starts the real recorder, `javil.exe --record region`, with a Stopwatch and polls for a visible window of class
-# "javil.overlay" (the picker's per-monitor dot windows, shown before Direct2D loads) owned by that process. A running
+# "javil.overlay" (the picker's per-monitor dimming windows, shown before Direct2D loads) owned by that process. A running
 # tray refuses the recorder's Hello (it did not start it), so the recorder runs without a tray and nothing is
 # recorded: each one is killed while it is still picking. The first run is a warm-up (a freshly
 # built exe is scanned by antivirus on first start) and is reported but not judged. PASS if every judged run is
