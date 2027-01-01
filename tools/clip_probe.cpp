@@ -1,16 +1,16 @@
 // javil_clip_probe: makes test clips for the clip player, and checks it on them. Synthetic pictures and sounds only.
 //
 // make <out.mp4> --seconds <n> [--size <w>x<h>] [--fps <n>] [--tracks <n>] [--gop <frames>] [--rate <hz>] [--mono]
-//      [--quiet <k>]
+//      [--quiet <k>] [--gap <n>]
 //   A dark picture with a moving bar; the first frame of every second is white. A row of 16 black or white squares at
 //   the top left gives the frame's number, the lowest bit first. The first 20 ms of every second are a 3 kHz beep in
 //   every sound track. Between beeps track k (from 2) is a quiet tone of 400 Hz x k, and track 1 is the sum of the
 //   others; a single track is a 400 Hz tone. --tracks 0: no sound. Two or more tracks get names.
-//   --quiet: nothing on track k (from 2).
+//   --quiet: nothing on track k (from 2). --gap: no pictures 11 to 10 + n of every second.
 //   Prints `made frames=<n> tracks=<n> bytes=<n>`.
 // check <clip.mp4> <the arguments it was made with> [--fit <w>x<h>]: its facts and pictures. --broken: expects errors.
 // play <clip.mp4> <the same arguments> [--only <part>]: plays it at volume 0 and checks the pictures against the sound.
-//   Parts: sync, seek, step, ticks, pause, files, lost, rounds, loop, end.
+//   Parts: sync, seek, step, ticks, pause, files, lost, moved, again, rounds, loop, end; with --gap only: gaps.
 #include <windows.h>
 
 #include <codecapi.h>
@@ -57,7 +57,7 @@ constexpr double kPi = 3.14159265358979323846;
 
 struct MakeArgs {
   std::wstring out;
-  int seconds = 5, w = 1280, h = 720, fps = 60, tracks = 6, gop = 60, rate = 48000, channels = 2, quiet = 0;
+  int seconds = 5, w = 1280, h = 720, fps = 60, tracks = 6, gop = 60, rate = 48000, channels = 2, quiet = 0, gap = 0;
 };
 
 const wchar_t* arg(int argc, wchar_t** argv, const wchar_t* name) {
@@ -179,7 +179,7 @@ HRESULT make(const MakeArgs& a) {
   for (int64_t n = 0; n < frames; ++n) {
     draw(a, n, px.data());
     const LONGLONG t0 = n * 10'000'000 / a.fps, t1 = (n + 1) * 10'000'000 / a.fps;
-    HR(put(w.Get(), video, px.data(), px.size(), t0, t1 - t0));
+    if (const int64_t i = n % a.fps; i <= 10 || i > 10 + a.gap) HR(put(w.Get(), video, px.data(), px.size(), t0, t1 - t0));
     const int64_t i0 = n * a.rate / a.fps, i1 = (n + 1) * a.rate / a.fps;
     for (int t = 0; t < a.tracks; ++t) {
       pcm.clear();
@@ -513,6 +513,52 @@ int play(const MakeArgs& a, const wchar_t* only) {
     std::printf("after a lost speaker: off by %.1f ms at most\n", worst);
     expect(worst < 60, "in step afterwards");
   }
+  if (part(L"moved") && a.tracks) {
+    expect(fresh(), "it opens");
+    pump(500);
+    test->other_speaker = true;
+    expect(pump(1500, [&] { return !test->other_speaker; }), "another speaker is noticed");
+    h.clear();
+    expect(pump(500, [&] { std::lock_guard l(h.mu); return h.sound.size() > 4800; }), "and takes over at once");
+    pump(300);
+    std::lock_guard l(h.mu);
+    double worst = 0;
+    for (const Heard::Shown& s : h.shown) worst = std::max(worst, std::fabs(double(s.clock - s.at)) / 1e4);
+    std::printf("after another speaker: off by %.1f ms at most\n", worst);
+    expect(worst < 60, "in step on it");
+  }
+  if (part(L"again")) {  // as after a DELETE that did not work
+    const int ms = a.seconds * 500;
+    p.open(path, size, true, false);
+    p.seek(ms);
+    p.play(false);
+    expect(pump(3000, [&] { return number(p.latest()) == frame_at(ms); }), "opens at the place asked for");
+    expect(p.position_ms() == ms, "and stands there");
+  }
+  if (a.gap && part(L"gaps")) {
+    expect(fresh(), "it opens");
+    p.play(false);
+    auto on = [&](int n, const char* what) {
+      const bool ok = pump(1000, [&] { return number(p.latest()) == n; });
+      if (!ok) std::printf("frame %d, not %d\n", number(p.latest()), n);
+      expect(ok, what);
+    };
+    const int after = a.fps + 11 + a.gap;
+    p.seek(after * 1000 / a.fps + 1);
+    on(after, "the picture after a gap");
+    p.step(-1);
+    on(a.fps + 10, "back over the gap");
+    p.step(-1);
+    on(a.fps + 9, "and on back");
+    p.step(1);
+    on(a.fps + 10, "on again");
+    p.step(1);
+    on(after, "on over the gap");
+    p.seek((a.fps + 11 + a.gap / 2) * 1000 / a.fps);
+    on(a.fps + 10, "in the gap: the picture before it");
+    p.seek(a.seconds * 1000 - 1);
+    on((a.seconds - 1) * a.fps + 10, "past the last picture: that one");
+  }
   if (part(L"rounds")) {
     auto memory = [] {
       PROCESS_MEMORY_COUNTERS_EX m{};
@@ -587,6 +633,7 @@ int run(int argc, wchar_t** argv) {
     a.gop = number(argc, argv, L"--gop", a.fps);
     a.rate = number(argc, argv, L"--rate", a.rate);
     a.quiet = number(argc, argv, L"--quiet", 0);
+    a.gap = number(argc, argv, L"--gap", 0);
     if (flag(argc, argv, L"--mono")) a.channels = 1;
     if (a.seconds < 1 || a.fps < 1 || a.tracks < 0 || a.w < 64 || a.h < 64 || a.w % 2 || a.h % 2) return 2;
     if (argv[1][0] == L'm') return FAILED(make(a)) ? 1 : 0;

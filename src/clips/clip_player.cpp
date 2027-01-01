@@ -11,6 +11,7 @@
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include <utility>
 #include <thread>
 
 #include "core/clip_play.h"
@@ -73,11 +74,12 @@ class Speaker {
  public:
   HRESULT open(bool mute) {
     close();
-    ComPtr<IMMDeviceEnumerator> all;
     ComPtr<IMMDevice> device;
-    HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&all));
+    HRESULT hr = S_OK;
+    if (!all_) hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&all_));
     if (FAILED(hr)) return hr;
-    if (FAILED(hr = all->GetDefaultAudioEndpoint(eRender, eMultimedia, &device))) return hr;
+    if (FAILED(hr = all_->GetDefaultAudioEndpoint(eRender, eMultimedia, &device))) return hr;
+    id_ = id_of(device.Get());
     if (FAILED(hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &client_))) return hr;
     WAVEFORMATEX f{WAVE_FORMAT_IEEE_FLOAT, 2, kClipRate, kClipRate * 8, 8, 32, 0};
     hr = client_->Initialize(AUDCLNT_SHAREMODE_SHARED,
@@ -104,6 +106,13 @@ class Speaker {
     client_.Reset();
   }
   bool is_open() const { return client_ != nullptr; }
+  // Another speaker is the default one now.
+  bool moved() const {
+    ComPtr<IMMDevice> device;
+    if (!all_ || FAILED(all_->GetDefaultAudioEndpoint(eRender, eMultimedia, &device))) return false;
+    const std::wstring id = id_of(device.Get());
+    return !id.empty() && id != id_;
+  }
   HRESULT start() { return client_->Start(); }
   void stop() {
     if (!client_) return;
@@ -142,6 +151,15 @@ class Speaker {
   }
 
  private:
+  static std::wstring id_of(IMMDevice* device) {
+    wchar_t* p = nullptr;
+    if (FAILED(device->GetId(&p))) return {};
+    const std::wstring id = p;
+    CoTaskMemFree(p);
+    return id;
+  }
+  ComPtr<IMMDeviceEnumerator> all_;
+  std::wstring id_;
   ComPtr<IAudioClient> client_;
   ComPtr<IAudioRenderClient> render_;
   ComPtr<IAudioClock> clock_;
@@ -233,6 +251,7 @@ struct ClipPlayer::Shared {
   Size fit{};
   int jump = 1;         // counts up with every new place to play from
   int64_t from = 0;     // hns: that place, and where it stands while nothing plays
+  bool back = false;    // it is the picture before that place that is wanted, and the place is then its own
   int next = 0;         // pictures to step on without a new place
   std::vector<bool> on;
   // Reached
@@ -260,10 +279,16 @@ struct ClipPlayer::Shared {
     from = clock();
     running = 0;
   }
+  void keep_inside() { from = std::min(from, std::max<int64_t>(length - frame_length, 0)); }
+  void known(int64_t clip) {
+    length = std::max(length, clip);
+    if (!runs()) keep_inside();
+  }
   void go_to(int64_t hns) {
     running = 0;
-    from = std::clamp<int64_t>(hns, 0, std::max<int64_t>(length - frame_length, 0));
-    ended = false;
+    from = std::max<int64_t>(hns, 0);
+    if (length > 0) keep_inside();  // else once it is known
+    ended = back = false;
     next = 0;
     ++jump;
   }
@@ -276,6 +301,7 @@ struct ClipPlayer::Shared {
   void pictures();
   void sounds();
   void play_sound(ClipSource& source, Speaker& speaker, std::unique_lock<std::mutex>& lock, ULONGLONG& tried);
+  bool moved(const Speaker& s) const { return (test && test->other_speaker.exchange(false)) || s.moved(); }
   void done() {
     {
       std::lock_guard lock(mu);
@@ -295,6 +321,9 @@ void ClipPlayer::Shared::pictures() {
   int64_t aim = 0;         // pictures over before it are not wanted
   bool over = false;       // the clip has no more pictures
   bool reached = true;     // the aim: a picture has come from there
+  std::shared_ptr<ClipFrame> held;  // on the way to the aim: before it, and there may be a later one
+  int64_t passed = -1;              // the same, not copied
+  int64_t last = INT64_MAX;         // the last picture of the clip, once met
   int errors = 0;
   ULONGLONG last_shown = 0;
 
@@ -325,8 +354,8 @@ void ClipPlayer::Shared::pictures() {
         continue;
       }
       opened = size;
-      length = std::max(length, source.length());
       frame_length = source.frame_length();
+      known(source.length());
       at_jump = 0;
     }
     // A newer place cancels the way to an older one, unless the screen has not changed for a while: dragging the bar
@@ -335,8 +364,10 @@ void ClipPlayer::Shared::pictures() {
       at_jump = jump;
       ahead.clear();
       over = reached = false;
+      held.reset();
+      passed = -1;
       // Running already: the pictures are opened again, and catch up with the sound.
-      aim = clock();
+      aim = runs() ? clock() : std::min(from, last);
       const int64_t to = aim;
       if (to > 0 || latest) {
         lock.unlock();
@@ -349,6 +380,7 @@ void ClipPlayer::Shared::pictures() {
     // What is due.
     const bool first = pictured != jump;
     if (first && !ahead.empty()) {
+      if (back) from = ahead.front()->at;
       show(std::move(ahead.front()));
       ahead.pop_front();
       pictured = jump;
@@ -392,7 +424,7 @@ void ClipPlayer::Shared::pictures() {
     const int mine = jump;
     lock.unlock();
     auto f = pool->take();
-    int64_t at = 0;
+    int64_t at = -1;
     bool got = false;
     const HRESULT hr = source.next_picture(want, *f, at, got);
     lock.lock();
@@ -409,10 +441,39 @@ void ClipPlayer::Shared::pictures() {
       continue;
     }
     if (hr == S_FALSE) over = true;
-    if (!got) continue;
-    reached = true;
-    if (mine == jump) ahead.push_back(std::move(f));
-    else if (stale()) show(std::move(f));  // while the bar is dragged
+    auto arrived = [&](std::shared_ptr<ClipFrame> p) {
+      reached = true;
+      if (mine == jump) ahead.push_back(std::move(p));
+      else if (stale()) show(std::move(p));  // while the bar is dragged
+    };
+    if (!reached && !runs()) {
+      // Wanted is the last picture that begins by the aim, however long it stays: pictures can be missing.
+      constexpr int64_t kNear = kMs / 10;
+      if (!got && !over) {
+        passed = std::max(passed, at);
+        continue;
+      }
+      if (over && (held || passed >= 0)) last = held ? held->at : passed;
+      if (got && at < aim - kNear) {
+        held = std::move(f);
+        continue;
+      }
+      if (over || at > aim + kNear) {
+        if (held) {
+          arrived(std::move(held));
+        } else if (passed >= 0) {  // once more, for the one passed by
+          aim = std::exchange(passed, -1);
+          over = false;
+          lock.unlock();
+          const HRESULT again = source.seek(aim);
+          lock.lock();
+          if (FAILED(again)) over = true;
+          continue;
+        }
+      }
+    }
+    held.reset();
+    if (got) arrived(std::move(f));
   }
 }
 
@@ -456,7 +517,8 @@ void ClipPlayer::Shared::play_sound(ClipSource& source, Speaker& speaker, std::u
     if (left > 0) Sleep(DWORD(left / kMs));
   }
   if (SUCCEEDED(hr)) hr = speaker.start();
-  bool heard = false;
+  bool heard = false, other = false;
+  ULONGLONG looked = GetTickCount64();  // at which speaker is the default one
   lock.lock();
   while (SUCCEEDED(hr) && !quit && playing && jump == mine && !ended) {
     lock.unlock();
@@ -464,6 +526,10 @@ void ClipPlayer::Shared::play_sound(ClipSource& source, Speaker& speaker, std::u
     hr = got == WAIT_OBJECT_0 ? fill() : S_OK;
     int64_t so_far = 0, at = 0;
     if (SUCCEEDED(hr)) hr = speaker.heard(so_far, at);
+    if (SUCCEEDED(hr) && GetTickCount64() - looked >= 1000) {
+      looked = GetTickCount64();
+      if ((other = moved(speaker))) hr = AUDCLNT_E_DEVICE_INVALIDATED;
+    }
     lock.lock();
     if (FAILED(hr) || jump != mine || !playing || (heard && !runs())) break;
     if (so_far > 0 || joining) {
@@ -473,7 +539,7 @@ void ClipPlayer::Shared::play_sound(ClipSource& source, Speaker& speaker, std::u
       if (no_picture || !latest || clock() - latest->at > kHns / 5) tell();
     }
   }
-  if (FAILED(hr)) tried = GetTickCount64();
+  if (FAILED(hr)) tried = other ? 0 : GetTickCount64();  // 0: the other one at once
   lock.unlock();
   speaker.stop();
   if (FAILED(hr)) speaker.close();
@@ -488,7 +554,7 @@ void ClipPlayer::Shared::sounds() {
   const HRESULT opened = sound ? source.open_sound(path) : MF_E_INVALIDSTREAMNUMBER;
   std::unique_lock lock(mu);
   no_sound = FAILED(opened);
-  if (!no_sound) length = std::max(length, source.length());
+  if (!no_sound) known(source.length());
   cv.notify_all();
   while (!quit) {
     if (no_picture && no_sound && !failed) {
@@ -503,6 +569,12 @@ void ClipPlayer::Shared::sounds() {
     const FineTimer timer;
     const int mine = jump;
     if (!no_sound) {
+      if (speaker.is_open()) {
+        lock.unlock();
+        if (moved(speaker)) speaker.close(), tried = 0;
+        lock.lock();
+        if (quit || !playing || jump != mine) continue;
+      }
       if (!speaker.is_open() && (tried == 0 || GetTickCount64() - tried >= 1000)) {
         tried = GetTickCount64();
         lock.unlock();
@@ -607,7 +679,12 @@ void ClipPlayer::step(int frames) {
   if (s.failed) return;
   if (s.runs()) s.halt();
   s.playing = false;
-  if (s.latest && frames < 0) s.go_to((s.pictured == s.jump ? s.latest->at : s.from) + frames * s.frame_length);
+  if (s.latest && frames < 0) {
+    // Just before the picture on screen; while that one is still on its way, as far again as a picture lasts.
+    s.go_to(s.pictured == s.jump ? s.latest->at - kMs + (frames + 1) * s.frame_length
+                                 : s.from + frames * s.frame_length);
+    s.back = true;
+  }
   else if (frames > 0 && !s.ended) s.next += frames;
   s.cv.notify_all();
   s.tell();

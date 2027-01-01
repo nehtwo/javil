@@ -126,6 +126,19 @@ int64_t length_of(IMFSourceReader* reader) {
   return hns;
 }
 
+// The scaler spreads the pictures evenly over the clip, at the average rate, unless told not to: where a clip lacks some,
+// others would be left out or moved.
+void keep_times(IMFSourceReader* reader, DWORD stream) {
+  ComPtr<IMFSourceReaderEx> ex;
+  if (FAILED(reader->QueryInterface(IID_PPV_ARGS(&ex)))) return;
+  ComPtr<IMFTransform> step;
+  for (DWORD i = 0; SUCCEEDED(ex->GetTransformForStream(stream, i, nullptr, &step)); ++i) {
+    ComPtr<IMFAttributes> a;
+    if (SUCCEEDED(step->GetAttributes(&a))) a->SetUINT32(MF_XVP_DISABLE_FRC, TRUE);
+    step.Reset();
+  }
+}
+
 }  // namespace
 
 HRESULT make_clip_device(ClipDevice& out) {
@@ -196,6 +209,7 @@ HRESULT ClipSource::select_video(Size fit) {
   MFSetAttributeSize(t.Get(), MF_MT_FRAME_SIZE, UINT32(out_.w), UINT32(out_.h));
   MFSetAttributeRatio(t.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
   if (FAILED(hr = reader_->SetCurrentMediaType(video_, nullptr, t.Get()))) return hr;
+  keep_times(reader_.Get(), video_);
   return reader_->SetStreamSelection(video_, TRUE);
 }
 

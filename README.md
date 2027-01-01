@@ -466,7 +466,7 @@ that are links to other places are not opened.
 - **Find:** pick a game on the left, and scroll with the mouse wheel. Rest the mouse on a clip and it plays there, without
   sound. **OPEN FOLDER** opens the save folder.
 - **Watch:** click a clip, here or under **RECENT CLIPS** on the other pages. Click or drag on the bar to go elsewhere in
-  it. **CLOSE** goes back to where you were.
+  it. **CLOSE** goes back to where you were. Minimising Settings closes the clip too.
 - **Sound tracks:** a clip with [several sound tracks](#sound-tracks) has a tick box for each. You hear the ticked ones; the
   file stays as it is. SILENT means there is nothing to hear on that track. A clip with one sound, or with a mix and a
   single other track, has one box.

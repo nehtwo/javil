@@ -20,11 +20,6 @@ std::wstring fmt(const wchar_t* f, ...) {
   return buf;
 }
 
-std::wstring join_path(const std::wstring& dir, const std::wstring& name) {
-  if (!dir.empty() && dir.back() != L'\\' && dir.back() != L'/') return dir + L"\\" + name;
-  return dir + name;
-}
-
 const wchar_t* warning_text(uint32_t bit) {
   switch (bit) {
     case MicBlocked: return L"Microphone blocked by Windows privacy settings. Recorded without it.";
@@ -53,6 +48,11 @@ constexpr uint32_t kFailureCauses = DiskFull | WindowClosed | MonitorLost | Medi
                                     SaveFailed;
 
 }  // namespace
+
+std::wstring join_path(const std::wstring& dir, const std::wstring& name) {
+  if (!dir.empty() && dir.back() != L'\\' && dir.back() != L'/') return dir + L"\\" + name;
+  return dir + name;
+}
 
 std::wstring clip_filename(const SYSTEMTIME& t) {
   return fmt(L"javil_%04d-%02d-%02d_%02d-%02d-%02d.mp4", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);

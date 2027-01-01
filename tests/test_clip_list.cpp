@@ -127,6 +127,18 @@ TEST(scan_clips_finds) {
   }
 }
 
+TEST(scan_clips_in_a_folder_that_ends_in_a_separator) {  // D:\ does; the shell refuses a path with two in a row
+  Folder f(L"clips_root");
+  CreateDirectoryW((f.dir + L"\\Game").c_str(), nullptr);
+  put(f.dir + L"\\a.mp4");
+  put(f.dir + L"\\Game\\b.mp4");
+  for (const wchar_t* end : {L"\\", L"/"}) {
+    const auto v = scan_clips(f.dir + end, {});
+    CHECK_EQ(v.size(), size_t(2));
+    for (const ClipFile& c : v) CHECK(c.path == f.dir + end + (c.folder.empty() ? L"" : L"Game\\") + c.name);
+  }
+}
+
 TEST(scan_clips_newest_first) {
   Folder f(L"clips_order");
   put(f.dir + L"\\old.mp4", 500);

@@ -18,6 +18,7 @@ namespace javil {
 struct ClipPlayerTest {
   bool mute = false;                     // plays at volume 0
   std::atomic<bool> lose_speaker{false};  // once, as if it had been unplugged
+  std::atomic<bool> other_speaker{false};  // once, as if Windows had been given another default one
   std::function<void(const float* sound, size_t frames, int64_t at_frame)> mixed;  // what goes to the speaker
   std::function<void(const ClipFrame& f, int64_t clock_hns)> shown;
 };

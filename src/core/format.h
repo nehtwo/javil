@@ -9,6 +9,9 @@
 
 namespace javil {
 
+// A separator between them, unless `dir` ends in one, as D:\ does.
+std::wstring join_path(const std::wstring& dir, const std::wstring& name);
+
 std::wstring clip_filename(const SYSTEMTIME& t);
 std::wstring unique_clip_path(const std::wstring& dir, const SYSTEMTIME& t,
                               const std::function<bool(const std::wstring&)>& exists);

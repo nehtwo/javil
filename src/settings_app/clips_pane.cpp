@@ -503,10 +503,13 @@ bool ClipsPane::on_key(UINT vk, bool by_mouse, bool again) {
   }
   if (v_.shown.open) {
     if (vk == VK_SPACE && (by_mouse || v_.focus == kCtlPlay || v_.focus == kCtlSeek)) {
+      forget_question();
+      if (by_mouse) v_.focus = kCtlPlay;  // not what was clicked last: the next Space would press that
       if (!again) toggle();
       return true;
     }
     if (along && (by_mouse || (v_.focus != kCtlPage && v_.focus != kCtlTheme))) {
+      if (by_mouse) v_.focus = kCtlPlay;
       player_->step(along);
       return true;
     }
@@ -524,7 +527,9 @@ bool ClipsPane::on_key(UINT vk, bool by_mouse, bool again) {
     changed();
     return true;
   }
+  if (vk == VK_RETURN && v_.focus == kCtlPage) v_.focus = kCtlClipGrid;  // the tab was clicked: the chosen clip opens
   if (vk == VK_DELETE) {
+    v_.focus = kCtlClipGrid;
     if (again) return true;
     const ClipFile* f = grid_clip(v_, c.at.sel - c.at.grid_top * kGridCols);
     if (!f) {  // scrolled away: SURE? must show on it first

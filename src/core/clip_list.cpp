@@ -5,6 +5,8 @@
 #include <numeric>
 #include <unordered_map>
 
+#include "core/format.h"
+
 namespace javil {
 namespace {
 
@@ -37,7 +39,7 @@ bool being_written(const std::wstring& path) {
 template <class F>
 void each_entry(const std::wstring& dir, F&& f) {
   WIN32_FIND_DATAW fd;
-  const HANDLE h = FindFirstFileExW((dir + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr,
+  const HANDLE h = FindFirstFileExW(join_path(dir, L"*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr,
                                     FIND_FIRST_EX_LARGE_FETCH);
   if (h == INVALID_HANDLE_VALUE) return;
   do f(fd);
@@ -80,7 +82,7 @@ std::vector<ClipFile> scan_clips(const std::wstring& dir, const std::vector<Clip
   std::vector<std::wstring> folders;
   auto take = [&](const std::wstring& in, const std::wstring& folder, const WIN32_FIND_DATAW& fd) {
     if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !is_mp4(fd.cFileName)) return;
-    ClipFile c{in + L"\\" + fd.cFileName, folder, fd.cFileName, uint64_t(fd.nFileSizeHigh) << 32 | fd.nFileSizeLow,
+    ClipFile c{join_path(in, fd.cFileName), folder, fd.cFileName, uint64_t(fd.nFileSizeHigh) << 32 | fd.nFileSizeLow,
                ticks(fd.ftLastWriteTime)};
     const auto was = known.find(c.path);
     if (was == known.end() || !(*was->second == c)) {
@@ -96,8 +98,10 @@ std::vector<ClipFile> scan_clips(const std::wstring& dir, const std::vector<Clip
       folders.emplace_back(name);
     take(dir, L"", fd);
   });
-  for (const std::wstring& folder : folders)
-    each_entry(dir + L"\\" + folder, [&](const WIN32_FIND_DATAW& fd) { take(dir + L"\\" + folder, folder, fd); });
+  for (const std::wstring& folder : folders) {
+    const std::wstring in = join_path(dir, folder);
+    each_entry(in, [&](const WIN32_FIND_DATAW& fd) { take(in, folder, fd); });
+  }
   std::sort(clips.begin(), clips.end(), [](const ClipFile& a, const ClipFile& b) {
     return a.written != b.written ? a.written > b.written : a.path > b.path;
   });
