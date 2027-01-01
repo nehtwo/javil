@@ -265,11 +265,19 @@ TEST(panel_layout_messages_fit_two_lines) {
 
 TEST(panel_layout_game_title_is_in_the_stage) {
   const p::Layout l = lay(p::Page::Capture);
-  CHECK(inside(l.stage, l.screen) && l.saved.b < l.stage.t && l.saved.t >= l.screen.t);
+  CHECK(inside(l.stage, l.screen) && l.status.b < l.stage.t && l.status.t >= l.screen.t);
   for (RectI r : {l.playing_head, l.playing, l.no_game}) CHECK(inside(r, l.stage));
   CHECK(!overlap(l.playing_head, l.playing));
   CHECK(l.playing.h() == 24 && l.playing.w() >= 2 * p::text_w(p::kPlayingChars));  // twice the usual size
-  CHECK(p::kPlayingChars >= 40);
+  CHECK(p::kPlayingChars >= 25);
+  // The line over it, and the buttons beside the title.
+  CHECK(l.status.r < l.last_clip.l && l.status.w() >= p::text_w(51) && inside(l.last_clip, l.screen));
+  CHECK(l.last_clip.b < l.stage.t && l.last_clip.w() >= p::text_w(9) + 6);
+  CHECK(l.playing.r < l.save_replay.l && l.save_replay.r < l.record.l && l.save_replay.h() == l.record.h());
+  CHECK(l.save_replay.w() >= p::text_w(11) + 6 && l.record.w() >= p::text_w(12) + 6);  // SAVE REPLAY, STOP 1:02:05
+  for (RectI r : {l.save_replay, l.record}) CHECK(inside(r, l.stage) && r.h() == 24);
+  const p::Layout other = lay(p::Page::Clips, true), grid = lay(p::Page::Clips);
+  for (const p::Layout* x : {&other, &grid}) CHECK(x->record.w() == 0 && x->save_replay.w() == 0 && x->last_clip.w() == 0);
 }
 
 TEST(panel_layout_game_rows) {

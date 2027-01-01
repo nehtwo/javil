@@ -21,6 +21,7 @@
 #include "core/art_motion.h"
 #include "core/audio_mix.h"
 #include "core/camera_logic.h"
+#include "core/capture_state.h"
 #include "core/format.h"
 #include "core/gabriel.h"
 #include "core/ipc.h"
@@ -61,7 +62,7 @@ constexpr UINT_PTR kMeterTimer = 3;  // 33 ms while the microphone test or LISTE
 constexpr UINT_PTR kCameraTimer = 4;  // 33 ms while TEST or the POSITION popup is open: takes the newest frame
 constexpr UINT_PTR kStepTimer = 5;   // one-shot: saves the replay length 500 ms after its last change
 constexpr UINT_PTR kGameTimer = 6;   // looks for a running game every kGameLookMs
-constexpr UINT_PTR kSightTimer = 7;  // once a second: may the picture move?
+constexpr UINT_PTR kSightTimer = 7;  // once a second: what the tray does, and may the picture move?
 constexpr UINT_PTR kArtTimer = 8;    // ArtMotion::kFrameMs, while it does
 constexpr UINT kGameLookMs = 3000;
 constexpr int kScrollStep = 20;      // design px per wheel line
@@ -111,6 +112,8 @@ struct App {
   bool art_seen = false;  // Windows' animations are on and the picture is not hidden behind other windows
   bool art_moving = false;
   ULONGLONG art_tick = 0;  // GetTickCount64 at the last frame
+  bool record_down = false;  // the mouse went down on RECORD
+  bool hidden_to_record = false;  // minimised by RECORD, until the recording starts
   ClipsPane clips{v};
   ShotsPane shots{v};
 };
@@ -196,6 +199,58 @@ void look_for_game(App& a) {
   if (game == a.v.game) return;
   a.v.game = std::move(game);
   redraw(a);
+}
+
+// What the tray is doing, for the line and the buttons on the picture.
+void ask_state(App& a) {
+  CaptureState now;
+  DWORD_PTR reply = 0;
+  if (HWND tray = find_tray(); tray && SendMessageTimeoutW(tray, WM_JAVIL_QUERY_STATE, 0, 0, SMTO_ABORTIFHUNG, 200, &reply))
+    now = unpack_state(LRESULT(reply));
+  if (now == a.v.capture) return;
+  a.v.capture = now;
+  redraw(a);
+}
+
+bool tell_tray(const App& a, uint32_t command) {
+  HWND tray = find_tray();
+  if (!tray) return false;
+  DWORD pid = 0;
+  GetWindowThreadProcessId(tray, &pid);
+  AllowSetForegroundWindow(pid);  // it passes this on to the region picker
+  COPYDATASTRUCT cd{kCopyCommand, sizeof command, &command};
+  DWORD_PTR done = 0;
+  return SendMessageTimeoutW(tray, WM_COPYDATA, reinterpret_cast<WPARAM>(a.hwnd), reinterpret_cast<LPARAM>(&cd), SMTO_ABORTIFHUNG, 2000,
+                             &done) && done;
+}
+
+// RECORD puts this window out of the recording first. STOP leaves it where it is.
+void toggle_record(App& a) {
+  ask_state(a);
+  const RecordButton b = record_button(a.v.capture);
+  if (b == RecordButton::Stop) tell_tray(a, kCommandStop);
+  if (b == RecordButton::Record && tell_tray(a, kCommandRecord)) {
+    a.hidden_to_record = true;
+    a.v.hover = {};
+    ShowWindow(a.hwnd, SW_MINIMIZE);
+  }
+  ask_state(a);
+}
+
+void save_replay(App& a) {
+  ask_state(a);
+  if (can_save_replay(a.v.capture)) tell_tray(a, kCommandSaveReplay);
+  ask_state(a);
+}
+
+// Once a second. A region picker that was closed without recording brings the window back.
+void look_at_tray(App& a) {
+  const bool shown = !IsIconic(a.hwnd);
+  if (shown) a.hidden_to_record = false;
+  if (shown || a.hidden_to_record) ask_state(a);
+  if (!a.hidden_to_record || (a.v.capture.busy && !a.v.capture.recording)) return;
+  a.hidden_to_record = false;
+  if (a.v.capture.known && !a.v.capture.recording) ShowWindow(a.hwnd, SW_RESTORE);
 }
 
 // The picture moves while it can be seen: on the pages that show it, and not behind an open clip.
@@ -1078,6 +1133,12 @@ void activate(App& a, CtlRef t, int x, int y = -1) {
   }
   switch (t.ctl) {
     case kCtlPage: set_page(a, Page(t.sub)); return;
+    case kCtlSaveReplay: save_replay(a); return;
+    case kCtlRecord:
+      if (x < 0) return toggle_record(a);
+      a.record_down = true;  // it acts when the button goes up, so that no window gets half a click
+      SetCapture(a.hwnd);
+      return;
     case kCtlFps:
       if (s.fps == a.v.fps_values[size_t(t.sub)]) return;
       s.fps = a.v.fps_values[size_t(t.sub)];
@@ -1480,6 +1541,10 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_LBUTTONUP:
     case WM_CAPTURECHANGED:
+      if (std::exchange(a.record_down, false) && msg == WM_LBUTTONUP) {
+        ReleaseCapture();
+        if (hit(a.v, metrics(a), GET_X_LPARAM(lp), GET_Y_LPARAM(lp)).ctl == kCtlRecord) toggle_record(a);
+      }
       end_drag(a);
       a.clips.end_drag();
       if (a.games_refresh_pending && GetKeyState(VK_LBUTTON) >= 0 && GetKeyState(VK_RBUTTON) >= 0) {
@@ -1533,6 +1598,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       } else if (wp == kGameTimer) {
         if (!IsIconic(hwnd)) look_for_game(a);
       } else if (wp == kSightTimer) {
+        look_at_tray(a);
         look_at_picture(a);
       } else if (wp == kArtTimer) {
         art_tick(a);
@@ -1659,6 +1725,7 @@ int run_window(App& a, int line) {
   }
   a.gfx.set_scale(a.scale);
   look_for_game(a);
+  ask_state(a);
   SetTimer(hwnd, kGameTimer, kGameLookMs, nullptr);
   a.art_seen = animations_on();
   SetTimer(hwnd, kSightTimer, 1000, nullptr);
@@ -1720,6 +1787,7 @@ bool render_settings_png(const std::wstring& path, ThemeId theme, float scale, i
   v.focus_visible = focus >= 0;
   if (sample) {
     v.game = L"Example Game One";
+    v.capture = {.known = true, .replay_on = true, .replay_running = true};
     v.s.mic = v.s.noise_suppression = v.s.camera = v.s.replay = v.s.app_sound = true;
     v.replay_rows = {{L"C:\\one.exe", L"EXAMPLE GAME ONE", GameSource::Steam, false, true},
                      {L"C:\\three.exe", L"EXAMPLE GAME THREE AND MORE", GameSource::Added, true, false},

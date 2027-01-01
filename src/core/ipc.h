@@ -36,6 +36,8 @@ inline constexpr UINT WM_JAVIL_SAVE_REPLAY = WM_APP + 6;  // tray -> replay: sav
 inline constexpr UINT WM_JAVIL_REPLAY_TARGET = WM_APP + 7;  // tray -> AUTO replay: wParam = the front game's pid, or 0
 // settings -> tray (SendMessageTimeout): the process id of the game instant replay follows, or 0.
 inline constexpr UINT WM_JAVIL_QUERY_GAME = WM_APP + 8;
+// settings -> tray (SendMessageTimeout): what it is doing, as pack_state (core/capture_state.h) makes it.
+inline constexpr UINT WM_JAVIL_QUERY_STATE = WM_APP + 9;
 inline constexpr LRESULT kQueryHeldValid = LRESULT(0x80000000u);
 
 // WM_COPYDATA dwData values (child -> tray).
@@ -52,6 +54,12 @@ inline constexpr ULONG_PTR kCopyReplayState = 7;  // payload: ReplayStateMsg
 
 // payload: RecordResultMsg. ok=0: `warnings` is an ExportFailure (core/clip_edit.h) and `path` is empty.
 inline constexpr ULONG_PTR kCopyExported = 8;
+
+// settings -> tray. payload: a kCommand* as uint32_t. What the record and replay buttons ask for.
+inline constexpr ULONG_PTR kCopyCommand = 9;
+inline constexpr uint32_t kCommandRecord = 1;      // the region picker, as its key opens it
+inline constexpr uint32_t kCommandStop = 2;
+inline constexpr uint32_t kCommandSaveReplay = 3;
 
 // Shared with Settings: how far the saving is. Settings writes `cancel` only.
 inline constexpr size_t kExportPath = 1024;

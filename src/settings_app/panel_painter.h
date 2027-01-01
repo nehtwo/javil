@@ -67,6 +67,11 @@ struct PaintKit {
     text(name, d, c);
     text(value, d, c, TextStyle::Right);
   }
+  // Over a control that does nothing now.
+  void grey(RectI d) const { grey(d, win); }
+  void grey(RectI d, Ink c) const {
+    if (!plates) g.shade(m.at(d), c.ground, 0.65f);
+  }
   void check(int ctl, RectI d, std::wstring_view name, bool on) const {
     if (!under(d, win)) tick(g, m.at(d), name, on, state(ctl), win, sc);
   }

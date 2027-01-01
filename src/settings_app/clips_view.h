@@ -41,6 +41,7 @@ struct ClipsView {
   std::vector<size_t> members;  // of the chosen group, in `clips`
   ClipPlace at;
   bool scanned = false;  // the folder has been looked at, so no clips means none
+  std::optional<uint64_t> free_bytes;  // on its drive
   SYSTEMTIME now{};
   std::array<std::shared_ptr<const ClipPictures::Entry>, kRecentClips> recent;  // null: being read
   std::array<std::shared_ptr<const ClipPictures::Entry>, kGridCells> cell;

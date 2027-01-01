@@ -1,9 +1,11 @@
 #pragma once
+#include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
 #include <vector>
 
+#include "core/capture_state.h"
 #include "core/format.h"
 #include "core/hotkey.h"
 #include "core/ipc.h"
@@ -208,6 +210,9 @@ using TrayAction = std::variant<SpawnRecorder, SendStop, SendDraw, SpawnSettings
                                 SpawnReplay, SendReplayTarget, SendReplayStop, SendSaveReplay, StartReplaySaveTimer, KillReplay, StartReplayStopTimer,
                                 SetTooltip, NotifyReplaySaved, NotifyNoReplay, NotifyReplayFailed>;
 
+// What a kCommand* from Settings does; nothing for an unknown one.
+std::optional<TrayEvent> command_event(uint32_t command);
+
 // Recorder argument for a capture action; empty for Stop.
 std::string recorder_mode(HotkeyAction a);
 SavedInfo to_saved_info(const RecordResultMsg& r);
@@ -241,6 +246,7 @@ class TrayController {
   bool recording() const { return recording_; }
   bool replay_child() const { return child_; }  // a replay process exists (also while it stops)
   bool save_in_flight() const { return save_in_flight_; }
+  CaptureState capture_state() const;  // without the seconds
 
  private:
   std::vector<TrayAction> capture(HotkeyAction a);

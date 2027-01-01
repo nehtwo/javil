@@ -76,6 +76,7 @@ struct Tray {
   HANDLE settings_proc = nullptr;
   int header_line = 0;  // the line Settings shows beside its wordmark, for as long as the tray runs
   HWND recorder_wnd = nullptr;  // from the recorder's Hello
+  ULONGLONG recording_from = 0;  // GetTickCount64 when the recording started
   Hotkey draw_key{};  // the DRAW key this recording took (empty: none, or drawing off); a settings reload keeps it
   HeldHotkeys held{};  // what is registered under each action id (id = action index + 1)
   KeyCatcher caught;   // held keys RegisterHotKey refused (another app has them): the keyboard listener fires these
@@ -449,6 +450,7 @@ std::optional<TrayEvent> apply(Tray& t, const TrayAction& a) {
         } else if constexpr (std::is_same_v<T, UnregisterStop>) {
           set_recording_hotkeys(t, false);
         } else if constexpr (std::is_same_v<T, IconRecording>) {
+          t.recording_from = GetTickCount64();
           set_icon(t, true);
         } else if constexpr (std::is_same_v<T, IconIdle>) {
           set_icon(t, false);
@@ -753,6 +755,15 @@ LRESULT on_copydata(Tray& t, HWND sender, const COPYDATASTRUCT& cd) {
       else show_balloon(t, export_failed_title(), export_failed_body(ExportFailure(m.warnings)), failure_log_path());
       return TRUE;
     }
+    case kCopyCommand: {
+      if (cd.cbData != sizeof(uint32_t) || !cd.lpData || t.quitting || !from_own_program(sender)) return FALSE;
+      uint32_t command;
+      std::memcpy(&command, cd.lpData, sizeof command);
+      const auto e = command_event(command);
+      if (!e) return FALSE;
+      feed(t, *e);
+      return TRUE;
+    }
     case kCopyTryHotkey: {
       if (cd.cbData != sizeof(TryHotkeyMsg) || !cd.lpData) return kTryHotkeyNotAllowed;
       TryHotkeyMsg m;
@@ -804,6 +815,12 @@ LRESULT CALLBACK msg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_JAVIL_QUERY_HELD:  // Settings: which capture keys did RegisterHotKey give us
       return held_reply(t->held);
+    case WM_JAVIL_QUERY_STATE: {
+      CaptureState s = t->ctl.capture_state();
+      if (s.recording) s.seconds = int((GetTickCount64() - t->recording_from) / 1000);
+      if (t->quitting) s = {};  // takes no commands any more
+      return pack_state(s);
+    }
     case WM_JAVIL_QUERY_GAME:  // Settings shows its title
       return t->game ? LRESULT(t->game_pid) : 0;
   }

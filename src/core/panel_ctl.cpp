@@ -43,6 +43,10 @@ std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode 
   for (int i = 0; i < kThemeCount && chosen_theme >= 0; ++i)
     if (i != chosen_theme) one(kCtlTheme, l.theme[size_t(theme_slot(i, chosen_theme))], i);
 
+  one(kCtlLastClip, l.last_clip);
+  one(kCtlSaveReplay, l.save_replay);
+  one(kCtlRecord, l.record);
+
   step(kCtlRes, l.res);
   many(kCtlFps, l.fps);
   one(kCtlBitrate, l.bitrate);
@@ -140,10 +144,12 @@ EscStep esc_step(bool themes_open, bool clip_open) {
 
 std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, const ClipsShown& clips) {
   const bool games = replay_follows_games(mode), grid = page == Page::Shots || (page == Page::Clips && !clips.open);
+  const bool controls = page == Page::Capture || page == Page::ReplayKeys;
   std::vector<int> v;
   for (int c = 0; c < kCtlClose; ++c) {
     if (const auto on = page_of(c); on && *on != page) continue;
     if (c == kCtlReplayRemove || c == kCtlCellDelete || (c == kCtlReplayList && !(games && replay_has_rows))) continue;
+    if (!controls && c >= kCtlLastClip && c <= kCtlRecord) continue;
     if ((grid || clips.recent == 0) && c == kCtlRecent) continue;
     if (grid && (c == kCtlAllClips || (c >= kCtlClipFolder && c <= kCtlClipLast))) continue;
     if (!grid && c >= kCtlClipGroup && c <= kCtlOpenFolder) continue;

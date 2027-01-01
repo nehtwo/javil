@@ -15,6 +15,11 @@ enum Ctl : int {
   kCtlPage,   // CAPTURE / REPLAY + KEYS / CLIPS / SCREENSHOTS
   kCtlTheme,  // the swatches (sub = place in theme_in_order, or kThemeToggle)
 
+  // On the picture
+  kCtlLastClip,
+  kCtlSaveReplay,
+  kCtlRecord,  // or STOP
+
   kCtlRes,  // stepper
   kCtlFps,
   kCtlBitrate,

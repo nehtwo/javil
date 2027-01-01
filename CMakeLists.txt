@@ -50,6 +50,7 @@ set(JAVIL_CORE_SOURCES
   src/core/sounds.cpp
   src/core/session_logic.cpp
   src/core/art_motion.cpp
+  src/core/capture_state.cpp
   src/core/cover.cpp
   src/core/backdrop.cpp
   src/core/wordmark.cpp
@@ -239,6 +240,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_sounds.cpp
   tests/test_session_logic.cpp
   tests/test_art_motion.cpp
+  tests/test_capture_state.cpp
   tests/test_cover.cpp
   tests/test_backdrop.cpp
   tests/test_wordmark.cpp

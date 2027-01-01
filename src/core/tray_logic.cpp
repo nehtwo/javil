@@ -18,6 +18,27 @@ bool NotifyReplaySaved::operator==(const NotifyReplaySaved& o) const {
 
 std::wstring idle_tooltip() { return L"javil"; }
 
+std::optional<TrayEvent> command_event(uint32_t command) {
+  switch (command) {
+    case kCommandRecord: return MenuCapture{HotkeyAction::Region};
+    case kCommandStop: return MenuStop{};
+    case kCommandSaveReplay: return SaveReplayHotkey{};
+    default: return std::nullopt;
+  }
+}
+
+CaptureState TrayController::capture_state() const {
+  CaptureState s;
+  s.known = true;
+  s.busy = recorder_running_ || pending_ != Pending::None;
+  s.recording = recording_;
+  s.replay_on = replay_on_;
+  s.replay_running = child_running_ && !stopping_;
+  s.replay_blocked = replay_blocked();
+  s.saving = save_in_flight_;
+  return s;
+}
+
 std::string recorder_mode(HotkeyAction a) {
   switch (a) {
     case HotkeyAction::Region: return "region";

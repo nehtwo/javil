@@ -30,6 +30,13 @@ constexpr int64_t kLastMs = 2000;
 constexpr int kCellW = 136, kCellH = 78;  // a picture in the grid; RECENT CLIPS shrinks the same one
 
 bool there(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+// On the folder's drive; the folder itself may not be there yet.
+std::optional<uint64_t> drive_room(const std::wstring& dir) {
+  wchar_t root[1024];
+  ULARGE_INTEGER room{};
+  if (!GetVolumePathNameW(dir.c_str(), root, DWORD(std::size(root))) || !GetDiskFreeSpaceExW(root, &room, nullptr, nullptr)) return {};
+  return room.QuadPart;
+}
 bool inside(RectI r, int x, int y) { return x >= r.l && x < r.r && y >= r.t && y < r.b; }
 
 }  // namespace
@@ -38,6 +45,7 @@ struct ClipsPane::Scan {
   HWND hwnd;
   std::wstring dir;
   std::vector<ClipFile> before, found;
+  std::optional<uint64_t> free_bytes;
   std::atomic<bool> done{false};
 };
 
@@ -103,6 +111,7 @@ void ClipsPane::look() {
   scan_->before = v_.clips.clips;
   std::thread([s = scan_] {
     s->found = scan_clips(s->dir, s->before);
+    s->free_bytes = drive_room(s->dir);
     s->done = true;
     PostMessageW(s->hwnd, kMsgScan, 0, 0);
   }).detach();
@@ -111,8 +120,10 @@ void ClipsPane::look() {
 void ClipsPane::on_scan() {
   if (!scan_ || !scan_->done) return;  // a folder left meanwhile
   std::vector<ClipFile> found = std::move(scan_->found);
-  scan_.reset();
   ClipsView& c = v_.clips;
+  const bool room = scan_->free_bytes.value_or(0) >> 20 != c.free_bytes.value_or(0) >> 20;
+  c.free_bytes = scan_->free_bytes;
+  scan_.reset();
   const WORD day = c.now.wDay;
   GetLocalTime(&c.now);
   const bool first = !c.scanned;
@@ -124,7 +135,7 @@ void ClipsPane::on_scan() {
     changed();
   } else if (first) {
     changed();  // an empty folder: ALL CLIPS with 0
-  } else if (day != c.now.wDay) {
+  } else if (day != c.now.wDay || room) {
     redraw();
   }
 }

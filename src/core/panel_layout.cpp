@@ -132,6 +132,16 @@ void recent_clips(Layout& l) {
   l.all_clips = button(644, 428, 774);
 }
 
+void controls(Layout& l) {
+  l.status = line(34, 64, 540);
+  l.last_clip = {552, 62, 635, 80};
+  l.playing_head = line(41, 397, 398);
+  l.playing = {41, 412, 398, 436};
+  l.no_game = line(41, 422, 398);
+  l.save_replay = {404, 412, 512, 436};
+  l.record = {519, 412, 625, 436};
+}
+
 void grid_page(Layout& l) {
   l.screen = {22, 55, 782, 656};
   l.games_list_head = head(34, 66, 5);
@@ -259,15 +269,14 @@ Layout layout(Page page, const std::vector<int>& fps_values, const std::array<si
 
   l.screen = {22, 55, 782, 455};
   l.stage = {31, 84, 635, 446};
-  l.saved = line(31, 61, 145);
-  l.playing_head = line(41, 397, 623);
-  l.playing = {41, 412, 623, 436};
-  l.no_game = line(41, 422, 623);
   recent_clips(l);
-
+  if (page == Page::Clips) {
+    player_page(l);
+    return l;
+  }
+  controls(l);
   if (page == Page::Capture) capture_page(l, fps_values);
-  else if (page == Page::ReplayKeys) replay_page(l, key_chars);
-  else player_page(l);
+  else replay_page(l, key_chars);
   return l;
 }
 

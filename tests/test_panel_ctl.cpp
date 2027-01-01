@@ -70,6 +70,8 @@ TEST(panel_clip_stops) {
   CHECK(p::hit_control(tools, from.l, bar.t + 3).ctl == p::kCtlTrimFrom && p::hit_control(tools, from.r + 2, bar.t + 3).ctl == p::kCtlSeek);
   CHECK(!has(p::focus_stops(p::Page::Capture, false, ReplayMode::Games, {}), p::kCtlRecent));  // none yet
   CHECK(has(p::focus_stops(p::Page::Capture, false, ReplayMode::Games, {}), p::kCtlAllClips));
+  const auto capture = p::focus_stops(p::Page::ReplayKeys, false, ReplayMode::Games, kBeside);
+  CHECK(capture[2] == p::kCtlLastClip && capture[3] == p::kCtlSaveReplay && capture[4] == p::kCtlRecord);
   const Screen two{p::Page::Clips, {false, 0, 2, 3, 0}};
   CHECK_EQ(count(p::control_rects(lay(two), 0, ReplayMode::Games, -1, two.clips), p::kCtlClipGrid), 3);
   const auto grid = p::control_rects(lay(two), 0, ReplayMode::Games, -1, two.clips);

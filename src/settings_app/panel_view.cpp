@@ -96,6 +96,7 @@ struct Painter : PaintKit {
   void trim(RectI r) const;
   void header() const;
   void screen() const;
+  void record() const;
   void capture_page() const;
   void replay_page() const;
   void popup() const;
@@ -188,7 +189,20 @@ void Painter::header() const {
 void Painter::screen() const {
   const Layout& l = v.layout;
   g.frame(m.at(l.stage), pc.screen_ink, design_px(1, sc));
-  if (v.saved_visible) text(L"SETTINGS SAVED", l.saved, scr);
+  if (v.saved_visible) {
+    text(L"SETTINGS SAVED", l.status, scr);
+  } else {
+    RectI at = l.status;
+    for (const std::wstring& s : capture_line(v.capture, v.s.replay_mode, clamp_replay_minutes(v.s.replay_minutes), v.clips.free_bytes)) {
+      text(s, at, scr);
+      at.l += text_w(s.size()) + 15;
+    }
+  }
+  push(kCtlLastClip, l.last_clip, L"LAST CLIP", scr);
+  if (v.clips.clips.empty()) grey(l.last_clip, scr);
+  push(kCtlSaveReplay, l.save_replay, v.capture.saving ? L"SAVING" : L"SAVE REPLAY", scr);
+  if (!can_save_replay(v.capture)) grey(l.save_replay, scr);
+  record();
 
   if (v.game.empty()) {
     text(L"NO GAME RUNNING", l.no_game, scr);
@@ -196,6 +210,22 @@ void Painter::screen() const {
     text(L"NOW PLAYING", l.playing_head, scr);
     big_text(device_label(v.game, kPlayingChars), l.playing);
   }
+}
+
+// RECORD with its dot; while it records, STOP and the time, solid.
+void Painter::record() const {
+  const RectI d = v.layout.record;
+  if (under(d, scr)) return;
+  const State st = state(kCtlRecord);
+  const RecordButton b = record_button(v.capture);
+  if (b == RecordButton::Stop)
+    return button(g, m.at(d), L"STOP " + clip_length(int64_t(v.capture.seconds) * 1000), {!st.hover, st.focus, -1}, scr, sc);
+  button(g, m.at(d), L"RECORD", st, scr, sc);
+  constexpr int kInset[8] = {2, 1, 0, 0, 0, 0, 1, 2};
+  const int x = d.l + 15, y = (d.t + d.b) / 2 - 4;
+  for (int i = 0; i < 8; ++i)
+    g.fill(m.at({x + kInset[i], y + i, x + 8 - kInset[i], y + i + 1}), st.hover ? pc.screen : pc.screen_ink);
+  if (b == RecordButton::Off) grey(d, scr);
 }
 
 void Painter::capture_page() const {

@@ -133,11 +133,6 @@ void part_of(const PaintKit& k, int ctl, const std::vector<RectI>& d, const std:
   segments(k.g, placed(d, k.m), names, chosen - first, st, k.win, k.sc);
 }
 
-// Over a control that does nothing now.
-void grey(const PaintKit& k, RectI d) {
-  if (!k.plates) k.g.shade(k.m.at(d), k.pc.ground, 0.65f);
-}
-
 void paint_box(const PaintKit& k) {
   const OpenClip& o = k.v.clips.open;
   const RectI p = picture_rect(k.v, k.m), c = o.edits.crop;
@@ -221,13 +216,13 @@ void paint_tools(const PaintKit& k) {
   const bool fits = share_fits(o), choice = range.lo < range.hi;
   part_of(k, kCtlSaveAs, {l.save_as.begin(), l.save_as.begin() + 2}, {L"ORIGINAL", L"CUSTOM"}, int(e.size), 0, choice ? -1 : 1);
   part_of(k, kCtlSaveAs, {l.save_as[2]}, {L"UNDER 20 MB"}, int(e.size), 2, fits ? -1 : 2);
-  if (!fits) grey(k, l.save_as[2]);
-  if (!choice) grey(k, l.save_as[1]);
+  if (!fits) k.grey(l.save_as[2]);
+  if (!choice) k.grey(l.save_as[1]);
   if (!k.plates && k.state(kCtlSaveAs).focus) focus_outline(k.g, k.m.at(focus_rect(v, kCtlSaveAs)), k.win, k.sc);
   k.row(L"SIZE", save_size_text(t.bytes), l.size_bytes, k.win);
   const auto unit = [](uint64_t b) { return int(b / 100'000); };
   k.slide(kCtlSaveBytes, l.size_slider, unit(std::clamp(t.bytes, range.lo, range.hi)), unit(range.lo), unit(range.hi));
-  if (!choice) grey(k, l.size_slider);
+  if (!choice) k.grey(l.size_slider);
   k.row(L"PICTURE", pixels(t.size), l.size_picture, k.win);
   const std::wstring longest = L"TRIM TO " + clip_length(share_longest_ms(sound_plan(e.on.size(), e.on, false).count())) + L" FOR IT.";
   lines(k, !fits                          ? Lines{L"TOO LONG FOR 20 MB.", longest.c_str()}
@@ -258,13 +253,13 @@ void paint_tools(const PaintKit& k) {
       const State st = k.state(kCtlSaveClip);
       button(k.g, k.m.at(l.save_clip), L"SAVE NEW CLIP", {can && !st.hover, st.focus, -1}, k.win, k.sc);
     }
-    if (!can) grey(k, l.save_clip);
+    if (!can) k.grey(l.save_clip);
     const bool changed = anything_changed(e, o.shape);
     if (!k.under(l.save_undo, k.win)) {
       const State st = k.state(kCtlSaveUndo);
       button(k.g, k.m.at(l.save_undo), L"UNDO ALL CHANGES", {changed && st.hover, st.focus, -1}, k.win, k.sc);
     }
-    if (!changed) grey(k, l.save_undo);
+    if (!changed) k.grey(l.save_undo);
   }
   lines(k, save_lines(c), l.save_text);
 }
@@ -413,6 +408,7 @@ void sample_clips(View& v, float scale) {
   constexpr const wchar_t* kFolders[] = {L"Example Game One", L"Example Game One", L"", L"Example Game Two",
                                          L"Example Game Three and More"};
   ClipsView& c = v.clips;
+  c.free_bytes = 48ull << 30;
   c.now = {2026, 12, 4, 31, 22, 0, 0, 0};
   SYSTEMTIME utc{};
   TzSpecificLocalTimeToSystemTime(nullptr, &c.now, &utc);

@@ -26,7 +26,7 @@ inline constexpr int kGroupRows = kClipGroupRows, kTrackRows = 9;  // the clips'
 // Characters that fit: device names, the program button, the save path, a game's name, a key, the running
 // game's title, a sound track.
 inline constexpr size_t kDeviceChars = 20, kPickerChars = 24, kPathChars = 24, kGameNameChars = 18, kKeyChars = 18,
-                        kPlayingChars = 41, kTrackChars = 16;
+                        kPlayingChars = 25, kTrackChars = 16;
 
 int text_w(size_t chars);
 
@@ -53,8 +53,9 @@ struct Layout {
   std::array<RectI, size_t(kThemeCount - 1)> theme{};  // the themes not chosen, in theme_in_order order, while open
   // The chosen theme's arch and an arrow: one button that opens and closes the picker and never moves.
   RectI theme_shown, theme_arrow, theme_button;
-  RectI screen, stage, saved;
+  RectI screen, stage;
   RectI playing_head, playing, no_game;  // the running game's title, at twice the usual size, or that there is none
+  RectI status, last_clip, save_replay, record;  // on the picture: what the replay does, and the buttons
   std::vector<RectI> rules;  // 1 px lines
 
   // Right of the stage, on every page that has one

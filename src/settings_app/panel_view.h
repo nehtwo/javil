@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "core/camera_logic.h"
+#include "core/capture_state.h"
 #include "core/game_detect.h"
 #include "core/mic_meter.h"
 #include "core/panel_ctl.h"
@@ -40,6 +41,7 @@ struct View {
   uint32_t keys_in_use = 0;  // capture keys (bit = HotkeyAction) another app held when the tray registered them
   bool saved_visible = false;
   bool themes_open = false;  // every theme's arch shows, not just the chosen one
+  CaptureState capture;      // what the tray is doing
   std::wstring game;         // the running game's name; empty: none
   PopupKind popup = PopupKind::None;
   std::vector<std::wstring> popup_apps;    // the app picker's entries (see app_picker_entries), fixed while it is open
