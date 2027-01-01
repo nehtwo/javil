@@ -104,13 +104,16 @@ then starts quietly into the tray, like it does with Windows, and Settings does 
   starts it is a 1642 engraving instead: Death with his hourglass, leaning on a stone that reads "Remember that you are
   dust, and to dust you shall return". There, Javil is carved above those words and "Memento Mori" is on a worn slab of
   the same stone in place of the scroll below; it sinks into the stone when you press it.
-- Words of the angel Gabriel, from the Douay-Rheims Bible, sit in the middle with their verse, the Javil wordmark
-  above them. A new one appears every 7 seconds, at random; click the quote for another.
-- A parchment scroll below the quote unrolls as a loading bar (about 2.5 seconds; nothing is really loading) and then reads
+- The Annunciation moves a little: Gabriel's wings sway and his hand points, the dove beats its wings in a slow light,
+  Mary's head and arms stir, and clouds drift behind trees in the wind. The engraving stays still.
+- Words of the angel Gabriel, from the Douay-Rheims Bible, are in the arch over the figures with their verse, the Javil
+  wordmark above them. A new one appears every 7 seconds, at random; click the quote for another.
+- A parchment scroll at the figures' feet unrolls as a loading bar (about 2.5 seconds; nothing is really loading) and then reads
   **Onward**. Point at it and it grows and pulses; click it (or press Enter) and the view zooms into the wordmark
   while the rest dissolves, then Settings opens.
 - Esc skips straight to Settings. Alt+F4 closes the intro without opening Settings. Drag the picture to move the
-  window. With Windows animation effects off, the pulse and zoom are left out.
+  window. With Windows animation effects off, the pulse, the zoom and the
+  picture's movement are left out.
 
 ## Use
 

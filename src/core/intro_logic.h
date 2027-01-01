@@ -24,13 +24,14 @@ inline constexpr int kIntroPulsePeriodMs = 1100;
 // The art's aspect ratio (the source woodcut is 905 x 1280).
 inline constexpr int kArtW = 905, kArtH = 1280;
 
-// Where things sit, as shares of the art's width and height. The quote is centred; the wordmark sits above it
-// and the scroll below it, each kIntroGap away.
+// Where things sit, as shares of the art's width and height. The wordmark and the quote are in the arch over the
+// figures, which move, and the scroll is at their feet.
 inline constexpr float kLogoWidth = 0.66f;       // the wordmark's width at most
-inline constexpr float kQuoteCenterY = 0.50f;
+inline constexpr float kLogoBottom = 0.238f;
+inline constexpr float kQuoteCenterY = 0.313f;
 inline constexpr float kQuoteWidth = 0.80f;
 inline constexpr float kQuoteHeight = 0.15f;     // the most the quote plate may take
-inline constexpr float kIntroGap = 0.045f;       // space between the three
+inline constexpr float kScrollTop = 0.881f;
 inline constexpr float kScrollWidth = 0.66f;     // the scroll unrolled, curls included
 inline constexpr float kScrollHeight = 0.10f;
 
@@ -39,6 +40,11 @@ enum class IntroScene { Annunciation, Dust };
 // for that and gets about one cell to a pixel of its map.
 int intro_dot(int window_w);
 int intro_art_dot(int window_w, IntroScene scene);
+struct IntroPlaces {
+  int logo_t = 0, scroll_t = 0;  // the scroll's, or the slab's
+  RectI quote;                   // the plate's largest extent
+};
+IntroPlaces intro_places(int w, int h, int logo_h, IntroScene scene);
 IntroScene next_intro_scene(uint32_t random);  // Dust for one in 25 values of `random`
 
 // The same on the Dust picture, all on the face of the stone: the wordmark at its top, the picture's own quote under

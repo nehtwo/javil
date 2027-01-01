@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "core/art_motion.h"
 #include "core/dither.h"
 #include "core/gabriel.h"
 #include "core/intro_logic.h"
@@ -15,12 +16,14 @@
 #include "settings_app/backdrop_art.h"
 #include "ui/gfx.h"
 #include "ui/widgets.h"
+#include "ui/window_sight.h"
 
 namespace javil {
 namespace {
 
 constexpr UINT_PTR kFrameTimer = 1;  // ~60 fps, only while something moves
 constexpr UINT_PTR kQuoteTimer = 2;  // a new quote every kIntroQuoteMs
+constexpr UINT_PTR kArtTimer = 3;    // ArtMotion::kFrameMs, while the picture moves
 
 struct Intro {
   HWND hwnd = nullptr;
@@ -30,6 +33,10 @@ struct Intro {
   IntroView v;
   IntroGeometry g;
   ULONGLONG start = 0, last = 0, quote_start = 0, zoom_start = 0;
+  double art_s = 0;        // how long the picture has been moving, in seconds
+  ULONGLONG art_tick = 0;  // GetTickCount64 at its last frame
+  ULONGLONG looked = 0;    // and when it was last made sure that the window can be seen
+  bool seen = true;
   bool hovered = false;
   TabletPress press;  // the Dust scene's slab
   bool tracking_leave = false;
@@ -68,6 +75,25 @@ void tick(Intro& a) {
   a.press.step(a.hovered, dt, a.v.animate);
   a.v.press = a.press.amount;
   if (a.v.hover == 0.0f) a.v.pulse_ms = 0;
+}
+
+// The picture's next moment. It holds still while nobody can see it, and for good once the zoom begins.
+void move_art(Intro& a) {
+  if (a.v.zooming) {
+    KillTimer(a.hwnd, kArtTimer);
+    return;
+  }
+  const ULONGLONG now = GetTickCount64();
+  if (now - a.looked >= 1000) {
+    a.looked = now;
+    a.seen = !IsIconic(a.hwnd) && !behind_windows(a.hwnd, {0, 0, a.g.w, a.g.h});
+  }
+  const ULONGLONG gone = std::min<ULONGLONG>(now - a.art_tick, 2 * ArtMotion::kFrameMs);
+  a.art_tick = now;
+  if (!a.seen) return;
+  a.art_s += double(gone) / 1000.0;
+  move_intro_art(a.g, a.art_s);
+  InvalidateRect(a.hwnd, nullptr, FALSE);
 }
 
 bool needs_frames(const Intro& a) {
@@ -223,6 +249,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       } else if (wp == kQuoteTimer) {
         tick(a);
         if (!a.v.zooming) new_quote(a);
+      } else if (wp == kArtTimer) {
+        move_art(a);
       }
       return 0;
     case WM_SIZE:
@@ -257,6 +285,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DESTROY:
       KillTimer(hwnd, kFrameTimer);
       KillTimer(hwnd, kQuoteTimer);
+      KillTimer(hwnd, kArtTimer);
       PostQuitMessage(0);
       return 0;
   }
@@ -311,6 +340,10 @@ IntroResult run_window(Intro& a) {
   ShowWindow(hwnd, SW_SHOW);
   SetForegroundWindow(hwnd);
   if (a.scene != IntroScene::Dust) SetTimer(hwnd, kQuoteTimer, kIntroQuoteMs, nullptr);  // that one keeps its quote
+  if (a.scene != IntroScene::Dust && a.v.animate) {
+    a.art_tick = a.looked = GetTickCount64();
+    SetTimer(hwnd, kArtTimer, ArtMotion::kFrameMs, nullptr);
+  }
   ensure_frames(a);
 
   MSG msg;
@@ -346,7 +379,8 @@ bool render_intro_png(const std::wstring& path, ThemeId theme, float scale, int6
   v.quote = std::clamp(quote, 0, int(gabriel_quotes().size()) - 1);
   v.zooming = zoom_ms >= 0;
   v.zoom_ms = std::max<int64_t>(zoom_ms, 0);
-  const IntroGeometry g = intro_geometry(sz.w, sz.h, scale, art_of(scene), scene);
+  IntroGeometry g = intro_geometry(sz.w, sz.h, scale, art_of(scene), scene);
+  move_intro_art(g, double(ms) / 1000.0);
   Gfx gfx;
   if (!gfx.init_wic(UINT(sz.w), UINT(sz.h))) return false;
   gfx.set_scale(scale);

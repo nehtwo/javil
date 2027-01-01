@@ -1,7 +1,6 @@
 #include "settings_app/settings_window.h"
 
 #include <windows.h>
-#include <dwmapi.h>
 #include <objbase.h>
 #include <shobjidl.h>
 #include <windowsx.h>
@@ -22,7 +21,6 @@
 #include "core/art_motion.h"
 #include "core/audio_mix.h"
 #include "core/camera_logic.h"
-#include "core/cover.h"
 #include "core/format.h"
 #include "core/gabriel.h"
 #include "core/ipc.h"
@@ -48,6 +46,7 @@
 #include "ui/panel_widgets.h"
 #include "ui/sound_player.h"
 #include "ui/widgets.h"
+#include "ui/window_sight.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -199,28 +198,6 @@ void look_for_game(App& a) {
   redraw(a);
 }
 
-// Windows above this one that hide what is under them. A see-through or oddly shaped one may not.
-BOOL CALLBACK add_window_above(HWND w, LPARAM p) {
-  auto& [me, rects] = *reinterpret_cast<std::pair<HWND, std::vector<RectI>>*>(p);
-  if (w == me) return FALSE;
-  DWORD cloaked = 0;
-  RECT r{};
-  if (IsWindowVisible(w) && !IsIconic(w) && !(GetWindowLongPtrW(w, GWL_EXSTYLE) & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) &&
-      GetWindowRgnBox(w, &r) == ERROR && SUCCEEDED(DwmGetWindowAttribute(w, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) &&
-      !cloaked && SUCCEEDED(DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof r)))
-    rects.push_back({r.left, r.top, r.right, r.bottom});
-  return TRUE;
-}
-
-bool picture_hidden(const App& a) {
-  RectI r = metrics(a).at(a.v.layout.screen);
-  POINT at{};
-  ClientToScreen(a.hwnd, &at);
-  std::pair<HWND, std::vector<RectI>> above{a.hwnd, {}};
-  EnumWindows(add_window_above, reinterpret_cast<LPARAM>(&above));
-  return fully_covered({r.l + at.x, r.t + at.y, r.r + at.x, r.b + at.y}, above.second);
-}
-
 // The picture moves while it can be seen: on the pages that show it, and not behind an open clip.
 bool art_wanted(const App& a) {
   return a.art_seen && !IsIconic(a.hwnd) && (a.v.page == Page::Capture || a.v.page == Page::ReplayKeys) && !a.v.shown.open;
@@ -228,7 +205,7 @@ bool art_wanted(const App& a) {
 
 void look_at_picture(App& a) {
   if (IsIconic(a.hwnd)) return;
-  a.art_seen = animations_on() && !picture_hidden(a);
+  a.art_seen = animations_on() && !behind_windows(a.hwnd, metrics(a).at(a.v.layout.screen));
   if (a.art_seen && !a.art_moving && art_wanted(a)) redraw(a);  // painting starts it
 }
 

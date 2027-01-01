@@ -9,6 +9,7 @@
 #include "core/intro_logic.h"
 #include "core/pixelart.h"
 #include "core/wordmark.h"
+#include "settings_app/backdrop_art.h"
 
 namespace javil {
 namespace {
@@ -190,14 +191,9 @@ IntroGeometry intro_geometry(int w, int h, float scale, const ToneMap* art, Intr
   g.logo_unit = intro_logo_unit(g.w, word.width(), dust ? kDustLogoWidth : kLogoWidth);
   g.logo_outline = std::max(1, int(std::lround(0.5f * float(g.logo_unit))));
   const int lw = word.width() * g.logo_unit, lh = word.rows * g.logo_unit;
-  const int gap = int(std::lround(kIntroGap * float(g.h)));
-
-  // The quote in the middle; the wordmark above it and the scroll below, a gap away. The Dust picture has places of its
-  // own for both.
-  const int qw = int(std::lround(kQuoteWidth * float(g.w))), qh = int(std::lround(kQuoteHeight * float(g.h)));
-  g.quote_area = centred(g.w / 2, int(std::lround(kQuoteCenterY * float(g.h))), qw, qh);
-  const int logo_t = dust ? int(std::lround(kDustLogoTop * float(g.h))) : g.quote_area.t - gap - lh;
-  g.logo = {g.w / 2 - lw / 2, logo_t, g.w / 2 - lw / 2 + lw, logo_t + lh};
+  const IntroPlaces at = intro_places(g.w, g.h, lh, scene);
+  g.quote_area = at.quote;
+  g.logo = {g.w / 2 - lw / 2, at.logo_t, g.w / 2 - lw / 2 + lw, at.logo_t + lh};
   if (dust) {
     g.carved_dot = cut_word_dot(g.logo_unit, g.dot);
     g.carved = cut_word_cells(word, lw / g.carved_dot, lh / g.carved_dot, g.logo.l / g.carved_dot, g.logo.t / g.carved_dot);
@@ -208,8 +204,15 @@ IntroGeometry intro_geometry(int w, int h, float scale, const ToneMap* art, Intr
   g.scroll_full_cells = std::max(24, int(std::lround((dust ? kDustTabletWidth : kScrollWidth) * float(g.w) / float(g.scroll_dot))));
   g.scroll_h_cells = std::max(14, int(std::lround((dust ? kDustTabletHeight : kScrollHeight) * float(g.h) / float(g.scroll_dot))));
   g.scroll_cx = dust ? int(std::lround(0.507f * float(g.w))) : g.w / 2;  // the slab: on the middle of the stone
-  g.scroll_cy = (dust ? int(std::lround(kDustTabletTop * float(g.h))) : g.quote_area.b + gap) + g.scroll_h_cells * g.scroll_dot / 2;
+  g.scroll_cy = at.scroll_t + g.scroll_h_cells * g.scroll_dot / 2;
   return g;
+}
+
+void move_intro_art(IntroGeometry& g, double seconds) {
+  ArtMotion* a = g.scene == IntroScene::Annunciation ? backdrop_motion() : nullptr;
+  if (!a || g.art_cells.empty()) return;
+  a->at(seconds);
+  move_backdrop_cells(g.art_cells, *a, g.art_cols, g.art_rows, 1.0f);
 }
 
 bool intro_loaded(const IntroView& v) { return v.ms >= kIntroLoadMs; }

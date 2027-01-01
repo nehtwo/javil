@@ -49,6 +49,9 @@ struct IntroGeometry {
 // The art is optional: without it (a missing resource) the picture is plain base colour.
 IntroGeometry intro_geometry(int w, int h, float scale, const ToneMap* art, IntroScene scene);
 
+// Brings the Annunciation to where it is `seconds` into its movement (0: still). The Dust picture never moves.
+void move_intro_art(IntroGeometry& g, double seconds);
+
 bool intro_loaded(const IntroView& v);
 // The unrolled scroll, under the pointer, while it can be clicked.
 bool hit_intro_scroll(const IntroView& v, const IntroGeometry& g, int x, int y);

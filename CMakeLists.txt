@@ -129,6 +129,7 @@ add_executable(javil WIN32
   src/tray/game_watch.cpp
   src/ui/gfx.cpp
   src/ui/widgets.cpp
+  src/ui/window_sight.cpp
   src/ui/panel_widgets.cpp
   src/ui/sound_player.cpp
   src/ui/render_test.cpp

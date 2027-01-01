@@ -2,6 +2,7 @@
 #include <cmath>
 
 #include "check.h"
+#include "core/art_motion.h"
 #include "core/intro_logic.h"
 #include "core/wordmark.h"
 
@@ -312,4 +313,22 @@ TEST(cut_word_keeps_two_and_a_half_cells_to_a_font_pixel) {
   CHECK_EQ(cut_word_dot(4, 2), 1);  // finer where it cannot
   CHECK_EQ(cut_word_dot(1, 1), 1);
   CHECK_EQ(cut_word_dot(1, 0), 1);
+}
+
+TEST(intro_annunciation_leaves_the_figures_free) {
+  for (Size z : {Size{430, 610}, Size{645, 915}, Size{1290, 1830}}) {
+    const PixelWord& word = javil_wordmark();
+    const int lh = word.rows * intro_logo_unit(z.w, word.width(), kLogoWidth);
+    const IntroPlaces p = intro_places(z.w, z.h, lh, IntroScene::Annunciation);
+    const double map = double(z.h) / kArtH;
+    CHECK(p.logo_t > int(0.05 * z.h));                       // under the top of the arch
+    CHECK(p.logo_t + lh <= p.quote.t);                       // the wordmark, the words, the figures, the scroll
+    CHECK(p.quote.b < int(ArtMotion::kBox.t * map));
+    CHECK(p.scroll_t > int(ArtMotion::kBox.b * map));
+    CHECK(p.scroll_t + int(kScrollHeight * float(z.h)) < z.h - 10);
+    CHECK(p.quote.l + p.quote.r == z.w / 2 * 2 || p.quote.l + p.quote.r == z.w / 2 * 2 + 1);
+  }
+  const IntroPlaces d = intro_places(645, 915, 60, IntroScene::Dust);  // the stone's are its own
+  CHECK_EQ(d.logo_t, int(std::lround(kDustLogoTop * 915)));
+  CHECK_EQ(d.scroll_t, int(std::lround(kDustTabletTop * 915)));
 }

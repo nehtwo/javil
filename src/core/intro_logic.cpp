@@ -61,6 +61,17 @@ int intro_art_dot(int window_w, IntroScene scene) {
   return std::max(1, int(std::lround(float(window_w) / float(kArtW))));
 }
 
+IntroPlaces intro_places(int w, int h, int logo_h, IntroScene scene) {
+  const auto at = [&](float share) { return int(std::lround(share * float(h))); };
+  IntroPlaces p;
+  const int qw = int(std::lround(kQuoteWidth * float(w))), qh = at(kQuoteHeight);
+  p.quote = {w / 2 - qw / 2, at(kQuoteCenterY) - qh / 2, w / 2 - qw / 2 + qw, at(kQuoteCenterY) - qh / 2 + qh};
+  const bool dust = scene == IntroScene::Dust;
+  p.logo_t = dust ? at(kDustLogoTop) : at(kLogoBottom) - logo_h;
+  p.scroll_t = at(dust ? kDustTabletTop : kScrollTop);
+  return p;
+}
+
 Size intro_window_size(Size work, int dot) {
   dot = std::max(dot, 1);
   double h = 0.88 * work.h, w = h * kArtW / kArtH;
