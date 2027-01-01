@@ -121,6 +121,10 @@ TEST(clip_save_retry) {
   CHECK(small && small->size == (Size{854, 480}) && small->fps == 30 && small->video_bps < slow->video_bps);
   const auto least = small ? save_again(*small, 21'000'000) : std::nullopt;
   CHECK(least && least->size == (Size{640, 360}));
+  // Minutes of noise do not fit at 360 lines, whatever the bitrate.
+  const auto last = least ? save_again(*least, 30'000'000) : std::nullopt;
+  CHECK(last && last->size == (Size{426, 240}) && last->video_bps < least->video_bps);
+  CHECK(last && save_again(*last, 21'000'000)->size == last->size);
   // CUSTOM: a twentieth over is near enough.
   CHECK(!save_again(t, 42'000'000, 40'000'000) && save_again(t, 42'000'001, 40'000'000));
   CHECK(save_again({{200, 200}, 30, 300'000}, 21'000'000)->size == (Size{200, 200}));

@@ -144,7 +144,7 @@ std::optional<SaveTarget> save_again(SaveTarget t, uint64_t bytes, uint64_t cust
     t.fps = 30;
     return t;
   }
-  for (int lines : {1080, 720, 480, 360})
+  for (int lines : {1080, 720, 480, 360, 240})
     if (lines < t.size.h) {
       t.size = {std::max(2, even_near(double(t.size.w) * lines / t.size.h)), lines};
       break;

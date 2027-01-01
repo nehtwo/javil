@@ -16,7 +16,7 @@
 namespace javil {
 namespace {
 
-constexpr int kTries = 3;  // to come out at the size asked for
+constexpr int kTries = 4;  // to come out at the size asked for
 
 bool exists(const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
