@@ -49,6 +49,7 @@ set(JAVIL_CORE_SOURCES
   src/core/mic_spectrum.cpp
   src/core/sounds.cpp
   src/core/session_logic.cpp
+  src/core/art_motion.cpp
   src/core/backdrop.cpp
   src/core/wordmark.cpp
   src/core/gabriel.cpp
@@ -235,6 +236,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_audio_mix.cpp
   tests/test_sounds.cpp
   tests/test_session_logic.cpp
+  tests/test_art_motion.cpp
   tests/test_backdrop.cpp
   tests/test_wordmark.cpp
   tests/test_gabriel.cpp
