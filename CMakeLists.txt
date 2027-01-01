@@ -87,6 +87,10 @@ add_executable(javil_replay_probe tools/replay_probe.cpp src/replay/ring_stream.
   src/recorder/encoder.cpp)
 target_link_libraries(javil_replay_probe PRIVATE javil_core d3d11 mf mfplat mfreadwrite mfuuid ole32 runtimeobject)
 
+# Makes test clips (synthetic pictures and sounds) and checks the clip player on them; not shipped.
+add_executable(javil_clip_probe tools/clip_probe.cpp)
+target_link_libraries(javil_clip_probe PRIVATE javil_core mfplat mfreadwrite mfuuid ole32)
+
 # NOISE SUPPRESSION over a .wav file, for comparing and timing it; not shipped.
 add_executable(javil_denoise_probe tools/denoise_probe.cpp src/media/mic_dpdfnet.cpp)
 target_link_libraries(javil_denoise_probe PRIVATE javil_core ole32 oleaut32 runtimeobject)
