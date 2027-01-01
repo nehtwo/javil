@@ -475,6 +475,17 @@ TEST(settings_replay_camera_and_skip_intro_default_off) {
   DeleteFileW(tmp.c_str());
 }
 
+TEST(settings_keep_copied_shots) {
+  const auto tmp = javil_test::tmp_path(L"keep_copied.ini");
+  DeleteFileW(tmp.c_str());
+  Settings s = default_settings();
+  CHECK(!s.keep_copied_shots);  // a copied picture leaves no file unless asked
+  CHECK(save_settings(tmp, s) && !load_settings(tmp).keep_copied_shots);
+  s.keep_copied_shots = true;
+  CHECK(save_settings(tmp, s) && load_settings(tmp).keep_copied_shots);
+  DeleteFileW(tmp.c_str());
+}
+
 TEST(settings_noise_suppression_round_trip) {
   auto tmp = javil_test::tmp_path(L"noise_suppression_rt.ini");
   DeleteFileW(tmp.c_str());

@@ -343,6 +343,7 @@ Settings load_settings(const std::wstring& p) {
   if (auto v = read_raw(p, L"general", L"save_dir")) s.save_dir = *v;
   s.start_with_windows = read_bool(p, L"general", L"start_with_windows", s.start_with_windows);
   s.skip_intro = read_bool(p, L"general", L"skip_intro", s.skip_intro);
+  s.keep_copied_shots = read_bool(p, L"general", L"keep_copied_shots", s.keep_copied_shots);
   // Sounds. An ini from before them had a save chime: its volume becomes RECORD STOP's and REPLAY SAVED's, when it was on.
   if (read_bool(p, L"general", L"chime", false)) {
     int old = 60;
@@ -458,6 +459,7 @@ bool save_settings(const std::wstring& p, const Settings& s) {
   w(L"general", L"save_dir", s.save_dir);
   w(L"general", L"start_with_windows", b(s.start_with_windows));
   w(L"general", L"skip_intro", b(s.skip_intro));
+  w(L"general", L"keep_copied_shots", b(s.keep_copied_shots));
   WritePrivateProfileStringW(L"general", L"chime", nullptr, p.c_str());  // the old keys, if any
   WritePrivateProfileStringW(L"general", L"chime_volume", nullptr, p.c_str());
   const int vols[kSoundSliderCount] = {s.sound_record_start, s.sound_record_stop, s.sound_replay_saved,

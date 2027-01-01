@@ -4,7 +4,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace javil {
@@ -26,6 +28,14 @@ struct ClipGroup {
 // A file in a folder is that game's; in the save folder itself a replay is DESKTOP and anything else a RECORDING.
 ClipKind clip_kind(const ClipFile& c);
 std::wstring clip_label(const ClipFile& c);  // the game, DESKTOP or RECORDING, in upper case
+
+struct ClipFolder {
+  std::wstring path, name;  // name: what its files get as ClipFile::folder
+};
+// The files in `folders` whose name is `wanted`, newest first. One that somebody has open for writing, or that changed in
+// the last second, is left out until a later scan. `before`, the last scan's result, saves opening the files it lists again.
+std::vector<ClipFile> scan_files(const std::vector<ClipFolder>& folders, const std::function<bool(std::wstring_view)>& wanted,
+                                 const std::vector<ClipFile>& before, bool links = true);  // links: files that are links too
 
 // Newest first. Folders that are links are not followed. A file somebody has open for writing, or that changed in the
 // last second, is left out until a later scan. `before`, the last scan's result, saves opening the files it lists again.

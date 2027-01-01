@@ -10,13 +10,14 @@
 namespace javil::panel {
 namespace {
 constexpr wchar_t kSection[] = L"settings_ui", kPageKey[] = L"page", kLineKey[] = L"line",
-                  kCapture[] = L"capture", kReplay[] = L"replay", kClips[] = L"clips";
+                  kCapture[] = L"capture", kReplay[] = L"replay", kClips[] = L"clips", kShots[] = L"screenshots";
 }
 
 std::optional<Page> page_of(int ctl) {
   if (ctl >= kCtlRes && ctl <= kCtlSoundLast) return Page::Capture;
   if (ctl >= kCtlReplay && ctl <= kCtlKeyLast) return Page::ReplayKeys;
   if (ctl >= kCtlClipGroup && ctl <= kCtlClipLast) return Page::Clips;
+  if (ctl >= kCtlShotGroup && ctl <= kCtlShotLast) return Page::Shots;
   return std::nullopt;
 }
 
@@ -86,6 +87,20 @@ std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode 
 
   for (int i = 0; i < std::min(clips.recent, kRecentClips); ++i) one(kCtlRecent, l.recent[size_t(i)].all, i);
   one(kCtlAllClips, l.all_clips);
+  if (l.keep_copied.w() > 0) {  // SCREENSHOTS' grid
+    for (int i = 0; i < 3; ++i) one(kCtlShotGroup, l.group[size_t(i)], i);
+    for (int i = 0; i < std::min(clips.shots, kGridCells); ++i) {
+      one(kCtlShotCellDelete, cell_delete(l.cell[size_t(i)]), i);
+      one(kCtlShotGrid, l.cell[size_t(i)].all, i);
+    }
+    one(kCtlKeepCopied, l.keep_copied);
+    one(kCtlShotsFolder, l.open_folder);
+    return v;
+  }
+  one(kCtlShotCopy, l.shot_copy);
+  one(kCtlShotFolder, l.shot_folder);
+  one(kCtlShotDelete, l.shot_delete);
+  one(kCtlShotClose, l.shot_close);
   for (int i = 0; i < std::min(clips.groups, kGroupRows); ++i) one(kCtlClipGroup, l.group[size_t(i)], i);
   for (int i = 0; i < std::min(clips.cells, kGridCells); ++i) {
     one(kCtlCellDelete, l.cell[size_t(i)].all.w() > 0 ? cell_delete(l.cell[size_t(i)]) : RectI{}, i);
@@ -124,15 +139,17 @@ EscStep esc_step(bool themes_open, bool clip_open) {
 }
 
 std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, const ClipsShown& clips) {
-  const bool games = replay_follows_games(mode), grid = page == Page::Clips && !clips.open;
+  const bool games = replay_follows_games(mode), grid = page == Page::Shots || (page == Page::Clips && !clips.open);
   std::vector<int> v;
   for (int c = 0; c < kCtlClose; ++c) {
     if (const auto on = page_of(c); on && *on != page) continue;
     if (c == kCtlReplayRemove || c == kCtlCellDelete || (c == kCtlReplayList && !(games && replay_has_rows))) continue;
     if ((grid || clips.recent == 0) && c == kCtlRecent) continue;
-    if (grid && (c == kCtlAllClips || c >= kCtlClipFolder)) continue;
+    if (grid && (c == kCtlAllClips || (c >= kCtlClipFolder && c <= kCtlClipLast))) continue;
     if (!grid && c >= kCtlClipGroup && c <= kCtlOpenFolder) continue;
     if (c == kCtlClipGrid && clips.cells == 0) continue;
+    if (c == kCtlShotCellDelete || (c == kCtlShotGrid && clips.shots == 0)) continue;
+    if (c >= kCtlShotGroup && c <= kCtlShotLast && (c >= kCtlShotCopy) != clips.shot) continue;
     if (c >= kCtlTrack0 && c <= kCtlTrackLast && c - kCtlTrack0 >= clips.tracks) continue;
     if (!clips.edits && (c == kCtlTrimFrom || c == kCtlTrimTo || (c >= kCtlCrop && c <= kCtlClipLast))) continue;
     if (c == kCtlCropBox && !(clips.edits && clips.crop)) continue;
@@ -151,11 +168,11 @@ Page load_page(const std::wstring& ini_path) {
   wchar_t buf[32];
   GetPrivateProfileStringW(kSection, kPageKey, kCapture, buf, 32, ini_path.c_str());
   auto is = [&](const wchar_t* name) { return CompareStringOrdinal(buf, -1, name, -1, TRUE) == CSTR_EQUAL; };
-  return is(kReplay) ? Page::ReplayKeys : is(kClips) ? Page::Clips : Page::Capture;
+  return is(kReplay) ? Page::ReplayKeys : is(kClips) ? Page::Clips : is(kShots) ? Page::Shots : Page::Capture;
 }
 
 bool save_page(const std::wstring& ini_path, Page page) {
-  const wchar_t* name = page == Page::ReplayKeys ? kReplay : page == Page::Clips ? kClips : kCapture;
+  const wchar_t* name = page == Page::ReplayKeys ? kReplay : page == Page::Clips ? kClips : page == Page::Shots ? kShots : kCapture;
   return ensure_settings_file(ini_path) && WritePrivateProfileStringW(kSection, kPageKey, name, ini_path.c_str());
 }
 

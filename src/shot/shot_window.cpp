@@ -73,6 +73,7 @@ struct Shot {
   ShotSettings set;
   std::wstring ini;
   std::wstring save_dir;
+  bool keep_copied = false;  // COPY also leaves a file in Screenshots
   ShotUi ui;
   Annotator ann{set, [](TextItem& t) { measure_text(t); }};  // the tools' input, shared with live drawing
 
@@ -453,6 +454,8 @@ void composite(std::vector<uint32_t>& px, const std::vector<uint32_t>& layer) {
   }
 }
 
+constexpr wchar_t kNotKept[] = L"COPIED, BUT COULDN'T KEEP A FILE";
+
 // Writes the trimmed GIF at the chosen quality to `path` on a worker thread; kMsgGifExported says how it went.
 void start_export(Shot& s, Btn b, const std::wstring& path) {
   const GifQuality q = s.gb.quality;
@@ -503,7 +506,11 @@ void export_done(Shot& s, bool ok) {
   }
   switch (s.job_btn) {
     case Btn::Save: set_toast(s, L"SAVED"); break;
-    case Btn::Copy: set_toast(s, copy_gif(s.hwnd, s.job_path, s.job_still) ? L"COPIED" : L"COULDN'T COPY"); break;
+    case Btn::Copy:
+      if (!copy_gif(s.hwnd, s.job_path, s.job_still)) set_toast(s, L"COULDN'T COPY");
+      else if (s.keep_copied && !keep_shot_file(s.save_dir, gif_file_name(), s.job_path)) set_toast(s, kNotKept);
+      else set_toast(s, L"COPIED");
+      break;
     case Btn::Share:
       s.toast.clear();
       SetWindowPos(s.hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -534,7 +541,7 @@ void gif_action(Shot& s, Btn b) {
   if (b != Btn::Save && b != Btn::Copy && b != Btn::Share) return;
   std::wstring path;
   if (b == Btn::Save) {
-    path = save_dialog(s.hwnd, s.save_dir, gif_file_name(), true);
+    path = save_dialog(s.hwnd, shots_folder(s.save_dir), gif_file_name(), true);
     if (path.empty()) return;
   } else {
     path = gif_temp_path();
@@ -754,12 +761,13 @@ void do_action(Shot& s, Btn b) {
   }
   switch (b) {
     case Btn::Save: {
-      const std::wstring path = save_as(s.hwnd, img, s.save_dir, shot_file_name());
+      const std::wstring path = save_as(s.hwnd, img, shots_folder(s.save_dir), shot_file_name());
       if (!path.empty()) set_toast(s, L"SAVED");
       break;
     }
     case Btn::Copy:
-      if (!copy_image(s.hwnd, img)) set_toast(s, L"COULDN'T COPY");
+      if (std::vector<uint8_t> png; !copy_image(s.hwnd, img, &png)) set_toast(s, L"COULDN'T COPY");
+      else if (s.keep_copied && !keep_shot(s.save_dir, shot_file_name(), png)) set_toast(s, kNotKept);
       else if (closes_editor(b)) close_shot(s);  // like Lightshot: the copied picture is what the user came for
       else set_toast(s, L"COPIED");
       break;
@@ -1253,6 +1261,7 @@ void load_state(Shot& s) {
   s.volume_gif = settings.sound_gif;
   s.ini = settings_path();
   s.set = load_shot_settings(s.ini);
+  s.keep_copied = settings.keep_copied_shots;
   s.save_dir = choose_save_dir(settings.save_dir, default_save_dir(), ensure_dir).dir;
 }
 

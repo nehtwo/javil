@@ -243,8 +243,8 @@ What it can do:
 | Lines, arrows, shapes | Line, arrow, double arrow, rectangle, rounded rectangle, ellipse, triangle, diamond, star. Hold Shift for 45 degree lines and squares. |
 | Eraser | Rubs out exactly what it passes over, like a paint program: any drawing, shape or text, showing the picture underneath. Or whole items. |
 | Undo (Ctrl+Z) | Takes back the last change. Ctrl+Y (or Ctrl+Shift+Z) puts it back. |
-| Save (Ctrl+S) | A Save As window in your save folder, with a ready-made `javil-...png` name. |
-| Copy (Ctrl+C) | Copies the image with your drawings (as a bitmap and as PNG), then closes the editor. |
+| Save (Ctrl+S) | A Save As window in `Screenshots` in your save folder, with a ready-made `javil-...png` name. |
+| Copy (Ctrl+C) | Copies the image with your drawings (as a bitmap and as PNG), then closes the editor. Leaves no file, unless **KEEP COPIED ONES** is ticked on the [SCREENSHOTS page](#your-screenshots). |
 | Print (Ctrl+P) | The print window, then the image fitted to the page. |
 | Search similar (Ctrl+G) | Opens Google Lens in your browser, already searching by the image. |
 | Share | Windows' share panel (Mail, Nearby Share, and apps such as X, WhatsApp or Instagram if installed). |
@@ -327,8 +327,8 @@ GIFs there an hour later.
 
 Open Settings from the tray menu (or launch `javil.exe` a second time). Changes save instantly.
 
-There are three pages: **CAPTURE** (recording, audio, camera, general, sounds), **REPLAY + KEYS** (instant replay, games,
-keybinds) and **CLIPS** ([what you recorded](#clips)). Click a page's name at the top or press Ctrl+Tab to switch; javil
+There are four pages: **CAPTURE** (recording, audio, camera, general, sounds), **REPLAY + KEYS** (instant replay, games,
+keybinds), **CLIPS** ([what you recorded](#clips)) and **SCREENSHOTS** ([pictures and GIFs](#your-screenshots)). Click a page's name at the top or press Ctrl+Tab to switch; javil
 opens the page you used last. The arch at the top right is the theme in use; click it to show the others, and click one to
 pick it. The newest clips are listed beside the picture. Drag the top strip to move the window. On a screen too short for
 it, the mouse wheel scrolls everything below that strip.
@@ -484,6 +484,23 @@ that are links to other places are not opened.
 
 Clips that other programs made play too if Windows can read them. CANNOT OPEN means it can't.
 
+## Your screenshots
+
+The **SCREENSHOTS** page of Settings shows the screenshots and GIFs javil saved, newest first: every `javil-*.png` and
+`javil-*.gif` in the save folder and in its `Screenshots` folder, where new ones go. Other pictures are left out, and so
+are links.
+
+- **Find:** pick ALL, SCREENSHOTS or GIFS on the left, and scroll with the mouse wheel. **OPEN FOLDER** opens the
+  `Screenshots` folder.
+- **Look:** click one to see it large; a GIF plays. Left, Right and the mouse wheel show the next one. **CLOSE** or Esc
+  goes back.
+- **COPY** copies it again, as the editor does. **FOLDER** shows the file in Explorer.
+- **DELETE**, or the Delete key twice, moves it to the Recycle Bin, as for [clips](#clips).
+- **KEEP COPIED ONES** (off by default): **Copy** in the screenshot and GIF editors also saves the picture in
+  `Screenshots`. When off, a copied picture that you don't save leaves no file.
+
+CANNOT OPEN means the file is damaged, or too large to show.
+
 ## Sound tracks
 
 With **SEPARATE TRACKS** on (the default), clips with all system sound, which includes every instant replay, have these
@@ -608,7 +625,7 @@ alongside `javil.exe` (see `docs/gpu-test-checklist.md`).
 | `javil.exe --record-gif <file.gif> --target rect:<l>,<t>,<r>,<b> --seconds <n> [--low]` | Records a GIF of that area without the editor and writes it at HIGH (or LOW). Prints `saved=<path> frames=<n> written=<n> out=<W>x<H> fps=<n> ...`, or `failed...` (exit code 3). |
 | `javil.exe --pick <mode> [--out <file>] [--capturable]` | Runs the picker only and prints what was picked. `--capturable` lets screenshots show the overlay. |
 | `javil.exe --render-test <file.png> --theme <key> --scale <f>` | Draws the widget sampler into a PNG. |
-| `javil.exe --render-settings <file.png> --theme <key> --scale <f> [--page <capture\|replay\|clips> [--open]] [--sample] [--themes]` | Draws a page of the Settings window into a PNG; `--open` with a clip open, `--sample` fills in made-up games and clips, `--themes` shows every theme's arch. |
+| `javil.exe --render-settings <file.png> --theme <key> --scale <f> [--page <capture\|replay\|clips\|screenshots> [--open]] [--sample] [--themes]` | Draws a page of the Settings window into a PNG; `--open` with a clip or a picture open, `--sample` fills in made-up games and clips, `--themes` shows every theme's arch. |
 | `javil.exe --render-shot <file.png> --theme <key> --scale <f> [--tool <draw\|marker\|text\|shape\|eraser\|fonts>]` | Draws the screenshot editor over a made-up screen, with that tool's options open, into a PNG. With `eraser`, parts of the sample drawings are erased. |
 | `javil.exe --render-gif <file.png> --theme <key> --scale <f> [--tool <draw\|marker\|text\|shape\|eraser>]` | The same for the GIF editor, over a made-up recording. |
 | `javil.exe --render-intro <file.png> --theme <key> --scale <f> --ms <n> [--hover <0..1>] [--zoom-ms <n>] [--quote <i>] [--scene dust [--press <0..1>]]` | Draws one frame of the intro, `--ms` after it opened (2500 and later: unrolled), into a PNG. |

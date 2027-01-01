@@ -23,6 +23,8 @@
 #include <string>
 
 #include "core/format.h"
+#include "core/shot_list.h"
+#include "shot/shot_read.h"
 #include "ui/gfx.h"
 
 using Microsoft::WRL::ComPtr;
@@ -177,8 +179,8 @@ std::wstring save_dialog(HWND owner, const std::wstring& folder, const std::wstr
   return out;
 }
 
-bool copy_image(HWND owner, const ShotImage& img) {
-  const std::vector<uint8_t> d = dib(img), png = png_bytes(img);
+// A bitmap on the clipboard, and the same as PNG.
+static bool set_picture(HWND owner, const std::vector<uint8_t>& d, const std::vector<uint8_t>& png) {
   if (!OpenClipboard(owner)) return false;
   EmptyClipboard();
   bool ok = false;
@@ -192,6 +194,62 @@ bool copy_image(HWND owner, const ShotImage& img) {
     }
   }
   CloseClipboard();
+  return ok;
+}
+
+bool copy_image(HWND owner, const ShotImage& img, std::vector<uint8_t>* png) {
+  std::vector<uint8_t> bytes = png_bytes(img);
+  const bool ok = set_picture(owner, dib(img), bytes);
+  if (png) *png = std::move(bytes);
+  return ok;
+}
+
+static std::vector<uint8_t> file_bytes(const std::wstring& path) {
+  std::vector<uint8_t> bytes;
+  HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+  if (f == INVALID_HANDLE_VALUE) return bytes;
+  LARGE_INTEGER size{};
+  if (GetFileSizeEx(f, &size) && size.QuadPart > 0 && size.QuadPart < (int64_t(1) << 31)) {
+    bytes.resize(size_t(size.QuadPart));
+    DWORD got = 0;
+    if (!ReadFile(f, bytes.data(), DWORD(bytes.size()), &got, nullptr) || got != bytes.size()) bytes.clear();
+  }
+  CloseHandle(f);
+  return bytes;
+}
+
+bool copy_shot_file(HWND owner, const std::wstring& path, bool gif) {
+  Size size{};
+  ClipFrame f;
+  if (FAILED(read_shot(path, {}, size, f))) return false;
+  for (uint32_t& p : f.px) p |= 0xFF000000u;
+  const ShotImage img{f.w, f.h, std::move(f.px)};
+  return gif ? copy_gif(owner, path, img) : set_picture(owner, dib(img), file_bytes(path));
+}
+
+std::wstring shots_folder(const std::wstring& save_dir) {
+  const std::wstring dir = shots_dir(save_dir);
+  SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr);
+  const DWORD is = GetFileAttributesW(dir.c_str());
+  const bool own = is != INVALID_FILE_ATTRIBUTES && (is & FILE_ATTRIBUTE_DIRECTORY) && !(is & FILE_ATTRIBUTE_REPARSE_POINT);
+  return own ? dir : save_dir;
+}
+
+bool keep_shot_file(const std::wstring& save_dir, const std::wstring& name, const std::wstring& path) {
+  return keep_shot(save_dir, name, file_bytes(path));
+}
+
+bool keep_shot(const std::wstring& save_dir, const std::wstring& name, const std::vector<uint8_t>& bytes) {
+  if (bytes.empty()) return false;
+  const std::wstring path = unique_file(shots_folder(save_dir), name, [](const std::wstring& p) {
+    return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES;
+  });
+  HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (f == INVALID_HANDLE_VALUE) return false;
+  DWORD n = 0;
+  const bool ok = WriteFile(f, bytes.data(), DWORD(bytes.size()), &n, nullptr) && n == bytes.size();
+  CloseHandle(f);
+  if (!ok) DeleteFileW(path.c_str());
   return ok;
 }
 
@@ -237,16 +295,7 @@ std::wstring gif_temp_path() {
 }
 
 bool copy_gif(HWND owner, const std::wstring& path, const ShotImage& still) {
-  HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-  if (f == INVALID_HANDLE_VALUE) return false;
-  LARGE_INTEGER size{};
-  std::vector<uint8_t> bytes;
-  if (GetFileSizeEx(f, &size) && size.QuadPart > 0 && size.QuadPart < (int64_t(1) << 31)) {
-    bytes.resize(size_t(size.QuadPart));
-    DWORD got = 0;
-    if (!ReadFile(f, bytes.data(), DWORD(bytes.size()), &got, nullptr) || got != bytes.size()) bytes.clear();
-  }
-  CloseHandle(f);
+  const std::vector<uint8_t> bytes = file_bytes(path);
   if (bytes.empty() || !OpenClipboard(owner)) return false;
   EmptyClipboard();
   bool ok = false;

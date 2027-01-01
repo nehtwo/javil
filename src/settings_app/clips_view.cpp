@@ -5,102 +5,24 @@
 
 #include "core/replay_logic.h"
 #include "settings_app/panel_painter.h"
+#include "settings_app/picture_cell.h"
 
 namespace javil::panel {
 namespace {
 
-// Gfx::video_frame slots; the webcam's is 0.
-constexpr int kRecentSlot = 10, kCellSlot = 20, kOpenSlot = 40, kPlayingSlot = 41;
+// Gfx::video_frame slots; the webcam's is 0, the screenshots' are 50 and up.
+constexpr int kRecentSlot = 10, kCellSlot = 20, kOpenSlot = 40;
 constexpr RectI kRecentGround{640, 58, 779, 452}, kTopLine{31, 58, 636, 84};
 
-std::wstring when_of(const ClipFile& c, const SYSTEMTIME& now) {
-  const FILETIME f{DWORD(c.written), DWORD(c.written >> 32)};
-  SYSTEMTIME utc{}, local{};
-  FileTimeToSystemTime(&f, &utc);
-  SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local);
-  return clip_when(local, now);
-}
 std::wstring size_of(uint64_t bytes) { return replay_size_text(std::max<uint64_t>(bytes, 1'000'000)); }
 
-// Where a w x h picture goes in `r`: as large as fits, in the middle. A few pixels short of an edge reach it.
-RectI fitted(RectI r, int w, int h) {
-  const Size s = fit_inside({w, h}, {r.w(), r.h()});
-  auto span = [](int lo, int room, int want) {
-    if (want * 20 >= room * 19) want = room;
-    return std::pair{lo + (room - want) / 2, lo + (room - want) / 2 + want};
-  };
-  const auto [l, rr] = span(r.l, r.w(), s.w);
-  const auto [t, b] = span(r.t, r.h(), s.h);
-  return {l, t, rr, b};
-}
-
-void picture(const PaintKit& k, int slot, RectI d, const ClipFrame& f) {
-  const RectI p = k.m.at(d);
-  k.g.fill(p, k.pc.screen);
-  k.g.video_frame(slot, f.w, f.h, f.px, {0, 0, f.w, f.h}, fitted(p, f.w, f.h), f.id);
-}
-
-void centred(const PaintKit& k, std::wstring_view s, RectI d) {
-  const int w = text_w(s.size()), x = (d.l + d.r - w) / 2, y = (d.t + d.b) / 2 - kLine / 2;
-  const RectI r{x, y, x + w, y + kLine};
-  plate(k.g, k.m.at(r), k.scr, k.sc);
-  label(k.g, s, k.m.at(r), k.scr, k.sc);
-}
-
-// A line with `left` cut short where `right` needs the room.
-void pair_line(const PaintKit& k, const std::wstring& left, const std::wstring& right, RectI d, Ink c) {
-  const int room = d.w() / text_w(1) - (right.empty() ? 0 : int(right.size()) + 1);
-  label(k.g, device_label(left, size_t(std::max(room, 0))), k.m.at(d), c, k.sc);
-  label(k.g, right, k.m.at(d), c, k.sc, TextStyle::Right);
-}
-
-struct Cell {
-  const ClipFile& file;
-  const ClipPictures::Entry* entry;  // null: being read
-  bool selected, hover, focus;
-  bool sure = false;
-  int del = 0;  // DELETE: 0 hidden, 1 shown, 2 under the mouse
-  const ClipFrame* playing = nullptr;
-  int64_t playing_ms = 0;
-};
-
-void paint_cell(const PaintKit& k, const ClipRects& r, int slot, const Cell& c) {
-  const int u = design_px(1, k.sc);
-  const RectI d = r.picture, p = k.m.at(d);
-  const ClipFrame* still = c.entry && c.entry->picture.w ? &c.entry->picture : nullptr;
-  if (c.playing) {
-    picture(k, kPlayingSlot, d, *c.playing);
-  } else if (still) {
-    picture(k, slot, d, *still);
-  } else {
-    k.g.fill(p, k.pc.screen);
-    k.g.dither_cover(p, k.pc.screen_ink, 0.25f, u);
-    if (c.entry) centred(k, FAILED(c.entry->hr) ? L"CANNOT OPEN" : L"NO PICTURE", d);
-  }
-  if (c.playing) {
-    const std::wstring at = clip_length(c.playing_ms);
-    const RectI t{d.l + 5, d.t + 4, d.l + 5 + text_w(at.size()), d.t + 4 + kLine};
-    plate(k.g, k.m.at(t), k.scr, k.sc);
-    label(k.g, at, k.m.at(t), k.scr, k.sc);
-    const int64_t all = c.entry ? std::max<int64_t>(c.entry->facts.ms, 1) : 1;
-    k.g.fill(k.m.at({d.l, d.b - 7, d.r, d.b}), k.pc.screen);
-    const int w = int((d.w() - 4) * std::min(c.playing_ms, all) / all);
-    k.g.fill(k.m.at({d.l + 2, d.b - 5, d.l + 2 + w, d.b - 2}), k.pc.screen_ink);
-  }
-  k.g.frame(p, k.pc.screen_ink, u);
-  if (c.selected) k.g.frame(k.m.at({d.l - 3, d.t - 3, d.r + 3, d.b + 3}), k.pc.screen_ink, 2 * u);
-  else if (c.hover) k.g.frame(k.m.at({d.l - 2, d.t - 2, d.r + 2, d.b + 2}), k.pc.screen_ink, u);
-
-  if (c.del) button(k.g, k.m.at(cell_delete(r)), c.sure ? L"SURE?" : L"DELETE", {c.del == 2, false, 0}, k.scr, k.sc);
-  const Ink ink = c.selected ? Ink{k.pc.screen_ink, k.pc.screen} : k.scr;
-  if (c.selected) k.g.fill(k.m.at({r.all.l, r.line1.t, r.all.r, r.all.b}), k.pc.screen_ink);
-  const bool read = c.entry && c.entry->facts.ms > 0;
-  pair_line(k, when_of(c.file, k.v.clips.now), read ? clip_length(c.entry->facts.ms) : L"", r.line1, ink);
-  if (r.line2.w() > 0) {
-    if (c.sure) label(k.g, L"SURE?", k.m.at(r.line2), ink, k.sc);
-    else pair_line(k, clip_label(c.file), size_of(c.file.bytes), r.line2, ink);
-  }
-  if (c.focus) focus_outline(k.g, k.m.at(r.all), k.scr, k.sc);
+PictureCell clip_cell(const ClipFile& f, const ClipPictures::Entry* e, const SYSTEMTIME& now) {
+  PictureCell p{e};
+  p.top_left = when_of(f, now);
+  if (e && e->facts.ms > 0) p.top_right = clip_length(e->facts.ms);
+  p.left = clip_label(f);
+  p.right = size_of(f.bytes);
+  return p;
 }
 
 void paint_recent(const PaintKit& k) {
@@ -111,9 +33,11 @@ void paint_recent(const PaintKit& k) {
   const State st = k.state(kCtlRecent);
   for (int i = 0; i < v.shown.recent; ++i) {
     const ClipFile& c = *recent_clip(v, i);
-    paint_cell(k, l.recent[size_t(i)], kRecentSlot + i,
-               {c, v.clips.recent[size_t(i)].get(), v.shown.open && c.path == v.clips.open.file.path,
-                st.hover && st.hover_part == i, st.focus && v.clips.at.recent_top + i == v.clips.at.recent_sel});
+    PictureCell p = clip_cell(c, v.clips.recent[size_t(i)].get(), v.clips.now);
+    p.selected = v.shown.open && c.path == v.clips.open.file.path;
+    p.hover = st.hover && st.hover_part == i;
+    p.focus = st.focus && v.clips.at.recent_top + i == v.clips.at.recent_sel;
+    paint_cell(k, l.recent[size_t(i)], kRecentSlot + i, p);
   }
   if (v.shown.recent == 0 && v.clips.scanned)
     label(k.g, L"NO CLIPS YET", k.m.at({l.recent_all.l, l.recent_all.t + 30, l.recent_all.r, l.recent_all.t + 30 + kLine}),
@@ -137,14 +61,8 @@ void paint_grid(const PaintKit& k) {
   const State in_list = k.state(kCtlClipGroup);
   for (int i = 0; i < v.shown.groups; ++i) {
     const ClipGroup& g = c.groups[size_t(c.at.group_top + i)];
-    const RectI d = l.group[size_t(i)];
-    const bool chosen = c.at.group_top + i == c.at.group;
-    if (chosen) k.g.fill(k.m.at(d), k.pc.screen_ink);
-    else if (in_list.hover && in_list.hover_part == i) k.g.frame(k.m.at(d), k.pc.screen_ink, design_px(1, k.sc));
-    const int mid = (d.t + d.b - kLine) / 2;
-    pair_line(k, clip_group_label(g), std::to_wstring(g.count), {d.l + 4, mid, d.r - 4, mid + kLine},
-              chosen ? Ink{k.pc.screen_ink, k.pc.screen} : k.scr);
-    if (chosen && in_list.focus) focus_outline(k.g, k.m.at(d), k.scr, k.sc);
+    group_row(k, l.group[size_t(i)], clip_group_label(g), g.count, c.at.group_top + i == c.at.group,
+              in_list.hover && in_list.hover_part == i, in_list.focus);
   }
   RectI rule = k.m.at(l.games_rule);
   rule.r = rule.l + design_px(1, k.sc);
@@ -171,9 +89,15 @@ void paint_grid(const PaintKit& k) {
   for (int i = 0; i < v.shown.cells; ++i) {
     const bool selected = first + i == c.at.sel, plays = i == c.playing_cell && c.playing;
     const bool on_delete = over.hover && over.hover_part == i, hover = on_delete || (st.hover && st.hover_part == i);
-    paint_cell(k, l.cell[size_t(i)], kCellSlot + i,
-               {*grid_clip(v, i), c.cell[size_t(i)].get(), selected, hover, selected && st.focus,
-                selected && c.sure, on_delete ? 2 : hover || (selected && (st.focus || c.sure)) ? 1 : 0, plays ? c.playing.get() : nullptr, c.playing_ms});
+    PictureCell p = clip_cell(*grid_clip(v, i), c.cell[size_t(i)].get(), c.now);
+    p.selected = selected;
+    p.hover = hover;
+    p.focus = selected && st.focus;
+    p.sure = selected && c.sure;
+    p.del = on_delete ? 2 : hover || (selected && (st.focus || c.sure)) ? 1 : 0;
+    p.playing = plays ? c.playing.get() : nullptr;
+    p.playing_ms = c.playing_ms;
+    paint_cell(k, l.cell[size_t(i)], kCellSlot + i, p);
   }
 }
 
@@ -200,12 +124,12 @@ void lines(const PaintKit& k, const Lines& s, const std::array<RectI, 2>& d) {
     if (s[i]) k.text(s[i], d[i], k.win);
 }
 
-// Some of a group of segments: those from `first` on, in one row.
-void part_of(const PaintKit& k, int ctl, const std::vector<RectI>& d, const std::vector<std::wstring>& names, int chosen, int first) {
+// Some of a group of segments: those from `first` on, in one row. `dead`: one that does nothing now.
+void part_of(const PaintKit& k, int ctl, const std::vector<RectI>& d, const std::vector<std::wstring>& names, int chosen, int first, int dead = -1) {
   if (k.under(around(d), k.win)) return;
   State st = k.state(ctl);
   st.focus = false;  // round all of them instead
-  st.hover_part -= first;
+  st.hover_part = st.hover_part == dead ? -1 : st.hover_part - first;
   segments(k.g, placed(d, k.m), names, chosen - first, st, k.win, k.sc);
 }
 
@@ -295,8 +219,8 @@ void paint_tools(const PaintKit& k) {
 
   const SizeRange range = edit_range(e, o.shape);
   const bool fits = share_fits(o), choice = range.lo < range.hi;
-  part_of(k, kCtlSaveAs, {l.save_as.begin(), l.save_as.begin() + 2}, {L"ORIGINAL", L"CUSTOM"}, int(e.size), 0);
-  part_of(k, kCtlSaveAs, {l.save_as[2]}, {L"UNDER 20 MB"}, int(e.size), 2);
+  part_of(k, kCtlSaveAs, {l.save_as.begin(), l.save_as.begin() + 2}, {L"ORIGINAL", L"CUSTOM"}, int(e.size), 0, choice ? -1 : 1);
+  part_of(k, kCtlSaveAs, {l.save_as[2]}, {L"UNDER 20 MB"}, int(e.size), 2, fits ? -1 : 2);
   if (!fits) grey(k, l.save_as[2]);
   if (!choice) grey(k, l.save_as[1]);
   if (!k.plates && k.state(kCtlSaveAs).focus) focus_outline(k.g, k.m.at(focus_rect(v, kCtlSaveAs)), k.win, k.sc);
@@ -335,8 +259,12 @@ void paint_tools(const PaintKit& k) {
       button(k.g, k.m.at(l.save_clip), L"SAVE NEW CLIP", {can && !st.hover, st.focus, -1}, k.win, k.sc);
     }
     if (!can) grey(k, l.save_clip);
-    k.push(kCtlSaveUndo, l.save_undo, L"UNDO ALL CHANGES");
-    if (!anything_changed(e, o.shape)) grey(k, l.save_undo);
+    const bool changed = anything_changed(e, o.shape);
+    if (!k.under(l.save_undo, k.win)) {
+      const State st = k.state(kCtlSaveUndo);
+      button(k.g, k.m.at(l.save_undo), L"UNDO ALL CHANGES", {changed && st.hover, st.focus, -1}, k.win, k.sc);
+    }
+    if (!changed) grey(k, l.save_undo);
   }
   lines(k, save_lines(c), l.save_text);
 }
@@ -438,6 +366,7 @@ const ClipFile* grid_clip(const View& v, int cell) {
 }
 
 void paint_clips(const PaintKit& k) {
+  if (k.v.page == Page::Shots) return;
   if (k.v.page == Page::Clips && !k.v.shown.open) return paint_grid(k);
   paint_recent(k);
   if (k.v.page == Page::Clips) paint_open(k);
@@ -453,7 +382,7 @@ RectI clip_focus_rect(const View& v, int ctl) {
 }
 
 // A sky, a sun and hills, different for each `n`.
-static ClipFrame sample_scene(int n, Size size) {
+ClipFrame sample_scene(int n, Size size) {
   struct Sky {
     uint32_t top, bottom, hill, ground;
   };

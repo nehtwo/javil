@@ -36,6 +36,7 @@
 #include "media/camera.h"
 #include "media/mic_model.h"
 #include "settings_app/clips_pane.h"
+#include "settings_app/shots_pane.h"
 #include "settings_app/intro_window.h"
 #include "settings_app/mic_test.h"
 #include "settings_app/panel_view.h"
@@ -104,6 +105,7 @@ struct App {
   ULONGLONG games_scanned = 0;  // GetTickCount64 at the last game scan, for the activation throttle
   bool games_refresh_pending = false;  // an activation by a click: scan once the button is up
   ClipsPane clips{v};
+  ShotsPane shots{v};
 };
 
 App* g_app = nullptr;
@@ -655,6 +657,7 @@ void pick_folder(App& a) {
   a.v.s.save_dir = dir;
   a.v.save_dir_shown = dir;
   a.clips.set_dir(dir);
+  a.shots.set_dir(dir);
   commit(a);
 }
 
@@ -995,17 +998,20 @@ void show_page(App& a, Page page) {
   stop_listen(a);
   if (a.v.mic_test != MicTestState::Off) stop_mic_test(a, MicTestState::Off);
   a.clips.leave();
+  a.shots.leave();
   a.v.key_message.clear();
   a.v.page = page;
   a.v.focus = kCtlPage;
   a.v.hover = {};
   a.v.scroll = 0;
   a.clips.changed();
+  a.shots.changed();
+  a.shots.look();
 }
 
 // The user's choice of page: remembered in the ini, without the reload message, so the tray restarts nothing for it.
 void set_page(App& a, Page page) {
-  if ((page == a.v.page && !a.v.shown.open) || !a.clips.may_leave(L"page " + std::to_wstring(int(page)))) return;
+  if ((page == a.v.page && !a.v.shown.open && !a.v.shown.shot) || !a.clips.may_leave(L"page " + std::to_wstring(int(page)))) return;
   show_page(a, page);
   save_page(a.ini, page);
 }
@@ -1019,6 +1025,7 @@ void activate(App& a, CtlRef t, int x, int y = -1) {
     return;
   }
   if (t.ctl >= kCtlRecent && t.ctl <= kCtlClipLast) return a.clips.press(t, x, y);
+  if (t.ctl >= kCtlShotGroup && t.ctl <= kCtlShotLast && t.ctl != kCtlKeepCopied) return a.shots.press(t, x >= 0);
   if (is_slider(t.ctl)) {
     if (x < 0) return;
     a.dragging = t.ctl;
@@ -1102,6 +1109,7 @@ void activate(App& a, CtlRef t, int x, int y = -1) {
     case kCtlSysSound: set_system_sound(s, !s.system_sound); break;
     case kCtlSeparateTracks: s.separate_tracks = !s.separate_tracks; break;
     case kCtlAutostart: s.start_with_windows = !s.start_with_windows; break;
+    case kCtlKeepCopied: s.keep_copied_shots = !s.keep_copied_shots; break;
     case kCtlSkipIntro: s.skip_intro = !s.skip_intro; break;
     case kCtlPicker: open_list(a, PopupKind::App); return;
     case kCtlChange: pick_folder(a); return;
@@ -1138,7 +1146,7 @@ void arrow(App& a, int delta, bool vertical) {
   // The next of a row of segments, `current` being the chosen one.
   auto segment = [&](int current, int count) { activate(a, {ctl, radio_move(current, count, delta)}, -1); };
   switch (ctl) {
-    case kCtlPage: segment(int(a.v.page), 3); break;
+    case kCtlPage: segment(int(a.v.page), 4); break;
     case kCtlTheme: segment(theme_order(s.theme), kThemeCount); break;
     case kCtlFps: {
       auto it = std::find(a.v.fps_values.begin(), a.v.fps_values.end(), s.fps);
@@ -1196,7 +1204,7 @@ void on_keydown(App& a, UINT vk, bool again) {
     redraw(a);
   }
   if (vk == VK_TAB && GetKeyState(VK_CONTROL) < 0)
-    return set_page(a, Page(radio_move(int(a.v.page), 3, GetKeyState(VK_SHIFT) < 0 ? -1 : 1)));
+    return set_page(a, Page(radio_move(int(a.v.page), 4, GetKeyState(VK_SHIFT) < 0 ? -1 : 1)));
   if (a.v.popup != PopupKind::None) {
     // Every row is reachable (the list scrolls); a list of just a note has none.
     const int rows = int(a.v.popup_rows.size());
@@ -1216,13 +1224,14 @@ void on_keydown(App& a, UINT vk, bool again) {
     }
     return;
   }
-  if (!a.v.themes_open && a.clips.on_key(vk, by_mouse, again)) return;
+  if (!a.v.themes_open && (a.clips.on_key(vk, by_mouse, again) || a.shots.on_key(vk, by_mouse, again))) return;
   switch (vk) {
     case VK_ESCAPE:
-      switch (esc_step(a.v.themes_open, a.v.shown.open)) {
+      switch (esc_step(a.v.themes_open, a.v.shown.open || a.v.shown.shot)) {
         case EscStep::Themes: show_themes(a, false); break;
         case EscStep::Clip:
-          if (a.clips.may_leave(L"esc")) a.clips.close_clip();
+          if (a.v.shown.shot) a.shots.close();
+          else if (a.clips.may_leave(L"esc")) a.clips.close_clip();
           break;
         case EscStep::Window: DestroyWindow(a.hwnd); break;
       }
@@ -1257,13 +1266,14 @@ void on_lbuttondown(App& a, int x, int y) {
   redraw(a);
   if (t.ctl != kCtlTheme) show_themes(a, false);
   a.clips.mouse_on(t.ctl);
+  a.shots.mouse_on(t.ctl);
   if (t.ctl < 0) return;
   if (t.ctl != kCtlClose) {
     if (t.ctl == kCtlReplayRemove) {  // X is no focus stop: the list takes focus, on that row
       a.v.replay_sel = a.v.replay_top + t.sub;
       set_focus(a, kCtlReplayList);
     } else {
-      set_focus(a, t.ctl == kCtlCellDelete ? int(kCtlClipGrid) : t.ctl);
+      set_focus(a, t.ctl == kCtlCellDelete ? int(kCtlClipGrid) : t.ctl == kCtlShotCellDelete ? int(kCtlShotGrid) : t.ctl);
     }
     redraw(a);
   }
@@ -1293,6 +1303,7 @@ void on_mousemove(App& a, int x, int y) {
   if (!(t == a.v.hover)) {
     a.v.hover = t;
     a.clips.hover(t);
+    a.shots.hover(t);
     redraw(a);
   }
 }
@@ -1317,15 +1328,17 @@ void on_wheel(App& a, int delta, int x, int y) {
     }
     return;
   }
-  const bool clips = a.clips.scrolls(x, y, metrics(a));
+  const bool clips = a.clips.scrolls(x, y, metrics(a)), shots = a.shots.scrolls(x, y, metrics(a));
   const bool minutes = over(a, l.replay_slider, x, y);
   const bool list = a.v.s.replay_mode != ReplayMode::Desktop && int(a.v.replay_rows.size()) > kReplayRows && over(a, l.replay_list, x, y);
-  if (clips || minutes || list) {
+  if (clips || shots || minutes || list) {
     a.wheel_rest += delta;
     const int notches = a.wheel_rest / WHEEL_DELTA;
     a.wheel_rest -= notches * WHEEL_DELTA;
     if (notches && clips) {
       a.clips.scroll(x, y, metrics(a), notches);
+    } else if (notches && shots) {
+      a.shots.scroll(notches);
     } else if (notches && minutes) {
       a.v.replay_custom = true;
       set_replay_minutes(a, clamp_replay_minutes(clamp_replay_minutes(a.v.s.replay_minutes) + notches));
@@ -1362,6 +1375,10 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   App& a = *ap;
   if (msg >= ClipsPane::kFirstMsg && msg <= ClipsPane::kLastMsg) {
     a.clips.on_message(msg, lp);
+    return 0;
+  }
+  if (msg >= ShotsPane::kFirstMsg && msg <= ShotsPane::kLastMsg) {
+    a.shots.on_message(msg);
     return 0;
   }
   switch (msg) {
@@ -1436,6 +1453,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (a.v.hover.ctl >= 0) {
         a.v.hover = {};
         a.clips.hover({});
+        a.shots.hover({});
         redraw(a);
       }
       return 0;
@@ -1456,6 +1474,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         a.sizes.reset();
         refresh_games_on_activation(a);  // a library scan, about 7 ms here; throttled
         a.clips.look();
+        a.shots.look();
       }
       break;  // DefWindowProc gives the window keyboard focus on activation
     case WM_TIMER:
@@ -1477,6 +1496,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         redraw(a);
       } else if (wp >= ClipsPane::kFirstTimer && wp <= ClipsPane::kLastTimer) {
         a.clips.on_timer(wp);
+      } else if (wp >= ShotsPane::kFirstTimer && wp <= ShotsPane::kLastTimer) {
+        a.shots.on_timer(wp);
       }
       return 0;
     case WM_SIZE:
@@ -1494,6 +1515,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       SetWindowPos(hwnd, nullptr, r->left, r->top, sz.cx, sz.cy, SWP_NOZORDER | SWP_NOACTIVATE);
       a.gfx.set_scale(a.scale);
       a.clips.set_scale(a.scale);
+      a.shots.set_scale(a.scale);
       set_scroll(a, a.v.scroll);
       redraw(a);
       return 0;
@@ -1519,6 +1541,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       KillTimer(hwnd, kStepTimer);
       stop_listening(a);
       a.clips.stop();
+      a.shots.stop();
       a.mic.stop();
       if (listen_busy(a.v.listen)) stop_wav();
       drop_listen_job(a);
@@ -1592,6 +1615,8 @@ int run_window(App& a, int line) {
     show_page(a, page);
     if (chosen) save_page(a.ini, page);
   });
+  a.shots.start(hwnd, a.scale, a.v.save_dir_shown);
+  a.shots.changed();
   ShowWindow(hwnd, SW_SHOW);
   SetForegroundWindow(hwnd);
 
@@ -1633,7 +1658,9 @@ bool render_settings_png(const std::wstring& path, ThemeId theme, float scale, i
   v.s = default_settings();
   v.s.theme = theme;
   v.page = Page(page);
-  v.shown.open = clip_open;
+  v.shown.open = clip_open && v.page != Page::Shots;
+  v.shown.shot = clip_open && v.page == Page::Shots;
+  v.shots.scanned = true;
   v.clips.scanned = true;
   v.fps_values = {24, 30, 60, 120};
   v.save_dir_shown = L"C:\\VIDEOS\\JAVIL";
@@ -1650,8 +1677,10 @@ bool render_settings_png(const std::wstring& path, ThemeId theme, float scale, i
     v.saved_visible = true;
     v.keys_in_use = 1u << int(HotkeyAction::Window);
     sample_clips(v, scale);
+    sample_shots(v, scale);
   }
   show_clips(v);
+  if (v.page == Page::Shots) show_shots(v);
   v.popup = PopupKind(popup);
   switch (v.popup) {
     case PopupKind::Resolution:

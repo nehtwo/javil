@@ -19,11 +19,13 @@ struct Screen {
   p::Page page;
   p::ClipsShown clips;
 };
-constexpr p::ClipsShown kGrid{false, 0, 3, p::kGridCells, 0}, kPlayer{true, 4, 0, 0, p::kTrackRows, true, true, 0.25f, 0.75f}, kBeside{false, 4, 0, 0, 0};
+constexpr p::ClipsShown kGrid{false, 0, 3, p::kGridCells, 0}, kPlayer{true, 4, 0, 0, p::kTrackRows, true, true, 0.25f, 0.75f}, kBeside{false, 4, 0, 0, 0},
+                         kShots{.shots = p::kGridCells}, kShot{.shot = true};
 constexpr Screen kScreens[] = {
-    {p::Page::Capture, kBeside}, {p::Page::ReplayKeys, kBeside}, {p::Page::Clips, kGrid}, {p::Page::Clips, kPlayer}};
+    {p::Page::Capture, kBeside}, {p::Page::ReplayKeys, kBeside}, {p::Page::Clips, kGrid}, {p::Page::Clips, kPlayer},
+    {p::Page::Shots, kShots}, {p::Page::Shots, kShot}};
 p::Layout lay(const Screen& s) {
-  return p::layout(s.page, {24, 30, 60, 120}, {11, 11, 11, 11, 5, 11, 13, 11, 11}, s.clips.open);
+  return p::layout(s.page, {24, 30, 60, 120}, {11, 11, 11, 11, 5, 11, 13, 11, 11}, s.clips.open || s.clips.shot);
 }
 
 }  // namespace
@@ -36,7 +38,8 @@ TEST(panel_stops_and_targets_match) {
     for (int s : stops) CHECK(count(rects, s) > 0);
     for (const p::CtlRect& c : rects) {
       seen.insert(c.ref.ctl);
-      const bool click_only = c.ref.ctl == p::kCtlReplayRemove || c.ref.ctl == p::kCtlCellDelete || c.ref.ctl == p::kCtlClose;
+      const bool click_only = c.ref.ctl == p::kCtlReplayRemove || c.ref.ctl == p::kCtlCellDelete ||
+                              c.ref.ctl == p::kCtlShotCellDelete || c.ref.ctl == p::kCtlClose;
       CHECK_EQ(has(stops, c.ref.ctl), !click_only);
       const auto on = p::page_of(c.ref.ctl);
       CHECK(!on || *on == sc.page);
@@ -78,7 +81,24 @@ TEST(panel_clip_stops) {
   CHECK_EQ(count(p::control_rects(lay(two), 0, ReplayMode::Games, -1, two.clips), p::kCtlClipGroup), 2);
 }
 
+TEST(panel_shot_stops) {
+  using V = std::vector<int>;
+  CHECK(p::focus_stops(p::Page::Shots, false, ReplayMode::Games, {.recent = 4, .shots = 1}) ==
+        (V{p::kCtlPage, p::kCtlTheme, p::kCtlShotGroup, p::kCtlShotGrid, p::kCtlKeepCopied, p::kCtlShotsFolder}));
+  CHECK(p::focus_stops(p::Page::Shots, false, ReplayMode::Games, {.recent = 4}) ==
+        (V{p::kCtlPage, p::kCtlTheme, p::kCtlShotGroup, p::kCtlKeepCopied, p::kCtlShotsFolder}));  // none
+  CHECK(p::focus_stops(p::Page::Shots, false, ReplayMode::Games, {.recent = 4, .shots = 1, .shot = true}) ==
+        (V{p::kCtlPage, p::kCtlTheme, p::kCtlShotCopy, p::kCtlShotFolder, p::kCtlShotDelete, p::kCtlShotClose}));
+  const Screen two{p::Page::Shots, {.shots = 2}};
+  const auto grid = p::control_rects(lay(two), 0, ReplayMode::Games, -1, two.clips);
+  CHECK(count(grid, p::kCtlShotGrid) == 2 && count(grid, p::kCtlShotCellDelete) == 2 && count(grid, p::kCtlShotGroup) == 3);
+  CHECK(count(grid, p::kCtlClipGrid) == 0 && count(grid, p::kCtlClipGroup) == 0 && count(grid, p::kCtlOpenFolder) == 0);
+  const RectI del = p::cell_delete(lay(two).cell[1]);
+  CHECK(p::hit_control(grid, del.l + 1, del.t + 1) == (p::CtlRef{p::kCtlShotCellDelete, 1}));
+}
+
 TEST(panel_page_of) {
+  CHECK(p::page_of(p::kCtlShotGroup) == p::Page::Shots && p::page_of(p::kCtlShotLast) == p::Page::Shots);
   CHECK(!p::page_of(p::kCtlRecent) && !p::page_of(p::kCtlAllClips));
   CHECK(p::page_of(p::kCtlClipGroup) == p::Page::Clips && p::page_of(p::kCtlClipLast) == p::Page::Clips);
   CHECK(!p::page_of(p::kCtlPage) && !p::page_of(p::kCtlTheme) && !p::page_of(p::kCtlClose));
@@ -115,7 +135,7 @@ TEST(panel_hits_say_which_part) {
   p::make_room_for_themes(moved);
   for (int chosen = 0; chosen < kThemeCount; ++chosen) {
     const auto open = p::control_rects(moved, 0, ReplayMode::Games, chosen);
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 4; ++i)
       CHECK(p::hit_control(open, moved.pages[size_t(i)].r - 2, 30) == (p::CtlRef{p::kCtlPage, i}));
     CHECK_EQ(count(open, p::kCtlTheme), kThemeCount);
     CHECK(p::hit_control(open, l.theme_button.l, l.theme_button.t) == (p::CtlRef{p::kCtlTheme, p::kThemeToggle}));
@@ -149,6 +169,7 @@ TEST(panel_page_is_remembered) {
   CHECK(save_settings(tmp, s));  // a settings save keeps the page
   CHECK(p::load_page(tmp) == p::Page::ReplayKeys);
   CHECK(p::save_page(tmp, p::Page::Clips) && p::load_page(tmp) == p::Page::Clips);
+  CHECK(p::save_page(tmp, p::Page::Shots) && p::load_page(tmp) == p::Page::Shots);
   WritePrivateProfileStringW(L"settings_ui", L"page", L"banana", tmp.c_str());
   CHECK(p::load_page(tmp) == p::Page::Capture);
   CHECK(p::save_page(tmp, p::Page::Capture) && p::load_page(tmp) == p::Page::Capture);

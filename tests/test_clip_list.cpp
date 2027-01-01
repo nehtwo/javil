@@ -5,53 +5,21 @@
 
 #include "check.h"
 #include "core/clip_list.h"
+#include "made_files.h"
 
 using namespace javil;
+using javil_test::Folder;
+using javil_test::put;
 
 namespace {
 
 ClipFile clip(const wchar_t* folder, const wchar_t* name) { return {L"", folder, name}; }
 
-// Writes a small file, last changed `age_s` seconds ago.
-void put(const std::wstring& path, int age_s = 60) {
-  HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
-  CHECK(h != INVALID_HANDLE_VALUE);
-  DWORD n = 0;
-  WriteFile(h, "clip", 4, &n, nullptr);
-  FILETIME t;
-  GetSystemTimeAsFileTime(&t);
-  ULARGE_INTEGER u{{t.dwLowDateTime, t.dwHighDateTime}};
-  u.QuadPart -= uint64_t(age_s) * 10'000'000;
-  t = {u.LowPart, u.HighPart};
-  SetFileTime(h, nullptr, nullptr, &t);
-  CloseHandle(h);
-}
 bool lists(const std::vector<ClipFile>& v, const wchar_t* name) {
   for (const ClipFile& c : v)
     if (c.name == name) return true;
   return false;
 }
-struct Folder {  // a new one, removed with everything in it
-  std::wstring dir;
-  explicit Folder(const wchar_t* name) : dir(javil_test::tmp_path(name)) { CreateDirectoryW(dir.c_str(), nullptr); }
-  ~Folder() { empty(dir); }
-  static void empty(const std::wstring& d) {
-    WIN32_FIND_DATAW fd;
-    const HANDLE h = FindFirstFileW((d + L"\\*").c_str(), &fd);
-    if (h != INVALID_HANDLE_VALUE) {
-      do {
-        const std::wstring name = fd.cFileName, path = d + L"\\" + name;
-        if (name == L"." || name == L"..") continue;
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) RemoveDirectoryW(path.c_str());
-        else if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) empty(path);
-        else DeleteFileW(path.c_str());
-      } while (FindNextFileW(h, &fd));
-      FindClose(h);
-    }
-    RemoveDirectoryW(d.c_str());
-  }
-};
-
 }  // namespace
 
 TEST(clip_kind_by_place_and_name) {

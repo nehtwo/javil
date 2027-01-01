@@ -51,6 +51,7 @@ struct Settings {
   ThemeId theme = ThemeId::Monochrome;
   std::wstring save_dir;  // empty: the default folder
   bool start_with_windows = false;
+  bool keep_copied_shots = false;  // COPY in the screenshot editor also leaves the picture in Screenshots
   bool skip_intro = false;  // a manual start behaves like the start at sign-in: no intro, no Settings window
   // Volume of each action sound, 0-100 in steps of 10; 0 is off. GIF covers both the start and the end sound.
   int sound_record_start = 60, sound_record_stop = 60, sound_replay_saved = 60, sound_screenshot = 60, sound_gif = 60;

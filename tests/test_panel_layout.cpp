@@ -20,18 +20,18 @@ bool inside(RectI in, RectI out) { return in.l >= out.l && in.t >= out.t && in.r
 bool overlap(RectI a, RectI b) { return a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b; }
 p::Layout lay(p::Page page, bool clip_open = false) { return p::layout(page, kFps, kKeys, clip_open); }
 constexpr p::ClipsShown kGrid{false, 0, p::kGroupRows, p::kGridCells, 0}, kPlayer{true, p::kRecentClips, 0, 0, p::kTrackRows, true, true, 0.25f, 0.75f},
-    kBeside{false, p::kRecentClips, 0, 0, 0};
+    kBeside{false, p::kRecentClips, 0, 0, 0}, kShots{.shots = p::kGridCells}, kShot{.shot = true};
 
 }  // namespace
 
 TEST(panel_layout_fixed_places) {
-  for (p::Page page : {p::Page::Capture, p::Page::ReplayKeys, p::Page::Clips}) {
+  for (p::Page page : {p::Page::Capture, p::Page::ReplayKeys, p::Page::Clips, p::Page::Shots}) {
     const p::Layout l = lay(page);
     CHECK(l.close == (RectI{760, 15, 789, 44}));  // as far from the frame above and beside it as from the rule below
     CHECK(l.wordmark == (RectI{22, 17, 100, 48}));
     CHECK(l.close.w() == kCross && l.close.h() == kCross && l.close.b < 48);
-    CHECK(l.pages[0].r == l.pages[1].l && l.pages[1].r == l.pages[2].l && l.pages[2].r + 3 < l.theme_arrow.l);
-    CHECK(l.pages[0].l == 496 && l.pages[2].r == 708 && l.pages[0].b < 48);
+    for (size_t i = 1; i < l.pages.size(); ++i) CHECK_EQ(l.pages[i - 1].r, l.pages[i].l);
+    CHECK(l.pages[0].l == 405 && l.pages[3].r == 708 && l.pages[3].r + 3 < l.theme_arrow.l && l.pages[0].b < 48);
     CHECK(l.tagline.l == 113 && l.tagline.r == 393 && l.tagline.r + 3 < l.pages[0].l);
     // The chosen theme's arch and the arrow before it keep their place; the others open to their left.
     CHECK(l.theme_shown == (RectI{730, 15, 747, 39}));
@@ -44,8 +44,8 @@ TEST(panel_layout_fixed_places) {
     // While the others are open, the tabs make room over the quote.
     p::Layout open = l;
     p::make_room_for_themes(open);
-    CHECK(open.pages[2].r + 3 < l.theme[0].l && open.pages[0].l > l.wordmark.r + 3);
-    for (size_t i = 0; i < 3; ++i) CHECK(open.pages[i].w() == l.pages[i].w() && open.pages[i].t == l.pages[i].t);
+    CHECK(open.pages[3].r + 3 < l.theme[0].l && open.pages[0].l > l.wordmark.r + 3);
+    for (size_t i = 0; i < 4; ++i) CHECK(open.pages[i].w() == l.pages[i].w() && open.pages[i].t == l.pages[i].t);
   }
   for (const p::Layout& l : {lay(p::Page::Capture), lay(p::Page::ReplayKeys), lay(p::Page::Clips, true)}) {
     CHECK(l.stage == (RectI{31, 84, 635, 446}));
@@ -92,6 +92,20 @@ TEST(panel_layout_clip_grid) {
   }
   CHECK(l.group[p::kGroupRows - 1].b < l.disk_lines.t && l.disk_lines.h() == 28 && l.disk_lines.b < l.open_folder.t);
   CHECK(l.open_folder.b < l.screen.b && l.games_rule.r < l.cell[0].all.l && l.grid_range.b <= l.cell[0].all.t);
+}
+
+TEST(panel_layout_shots) {
+  const p::Layout c = lay(p::Page::Clips), l = lay(p::Page::Shots), one = lay(p::Page::Shots, true);
+  for (int i = 0; i < p::kGridCells; ++i) CHECK(l.cell[size_t(i)].all == c.cell[size_t(i)].all);  // the same grid
+  CHECK(l.screen == c.screen && l.open_folder == c.open_folder && l.group[2] == c.group[2] && l.group[3].w() == 0);
+  CHECK(l.keep_copied.w() == 16 + p::text_w(16) && l.keep_copied.t > l.group[2].b && l.keep_copied.b < l.disk_lines.t);
+  CHECK(l.keep_copied.r < l.games_rule.l && c.keep_copied.w() == 0 && one.keep_copied.w() == 0);
+  CHECK(l.recent[0].all.w() == 0 && one.recent[0].all.w() == 0 && one.cell[0].all.w() == 0 && l.shot.w() == 0);
+  CHECK(one.screen == c.screen && inside(one.shot, one.screen) && one.shot.w() > 700 && one.shot.h() > 540);
+  CHECK(one.shot_line.r < one.shot_copy.l && one.shot_copy.r < one.shot_folder.l && one.shot_folder.r < one.shot_delete.l &&
+        one.shot_delete.r < one.shot_close.l && one.shot_line.w() >= p::text_w(45));
+  for (RectI r : {one.shot_line, one.shot_copy, one.shot_folder, one.shot_delete, one.shot_close})
+    CHECK(inside(r, one.screen) && r.b < one.shot.t);
 }
 
 TEST(panel_layout_player) {
@@ -148,7 +162,9 @@ TEST(panel_layout_controls_inside_and_apart) {
   const std::pair<p::Layout, p::ClipsShown> all[] = {{lay(p::Page::Capture), kBeside},
                                                      {lay(p::Page::ReplayKeys), kBeside},
                                                      {lay(p::Page::Clips), kGrid},
-                                                     {lay(p::Page::Clips, true), kPlayer}};
+                                                     {lay(p::Page::Clips, true), kPlayer},
+                                                     {lay(p::Page::Shots), kShots},
+                                                     {lay(p::Page::Shots, true), kShot}};
   for (const auto& [l, clips] : all) {
     const auto rects = p::control_rects(l, p::kReplayRows, ReplayMode::Games, -1, clips);
     for (size_t i = 0; i < rects.size(); ++i) {
@@ -156,6 +172,7 @@ TEST(panel_layout_controls_inside_and_apart) {
       for (size_t j = i + 1; j < rects.size(); ++j) {
         const bool list = (rects[i].ref.ctl == p::kCtlReplayRemove && rects[j].ref.ctl == p::kCtlReplayList) ||
                           (rects[i].ref.ctl == p::kCtlCellDelete && rects[j].ref.ctl == p::kCtlClipGrid) ||
+                          (rects[i].ref.ctl == p::kCtlShotCellDelete && rects[j].ref.ctl == p::kCtlShotGrid) ||
                           ((rects[i].ref.ctl == p::kCtlTrimFrom || rects[i].ref.ctl == p::kCtlTrimTo) &&
                            rects[j].ref.ctl == p::kCtlSeek);
         if (!list) CHECK(!overlap(rects[i].rect, rects[j].rect));  // a row or a clip lies under its own X or DELETE, the bar under the handles
@@ -190,7 +207,7 @@ TEST(panel_layout_frame_rates_fill_the_column) {
 TEST(panel_layout_segment_labels_fit) {
   const p::Layout c = lay(p::Page::Capture), r = lay(p::Page::ReplayKeys);
   auto fits = [](RectI x, size_t chars) { return x.w() >= p::text_w(chars) + 3; };
-  CHECK(fits(c.pages[0], 7) && fits(c.pages[1], 13) && fits(c.pages[2], 5));
+  CHECK(fits(c.pages[0], 7) && fits(c.pages[1], 13) && fits(c.pages[2], 5) && fits(c.pages[3], 11));
   CHECK(fits(c.encoder[0], 3) && fits(c.encoder[1], 3));
   for (RectI x : c.camera_aspect) CHECK(fits(x, 4));
   for (RectI x : c.camera_size) CHECK(fits(x, 6));

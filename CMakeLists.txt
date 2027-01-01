@@ -31,6 +31,7 @@ set(JAVIL_CORE_SOURCES
   src/core/replay_watch.cpp
   src/core/format.cpp
   src/core/clip_list.cpp
+  src/core/shot_list.cpp
   src/core/clip_play.cpp
   src/core/clip_edit.cpp
   src/core/pixelart.cpp
@@ -133,6 +134,9 @@ add_executable(javil WIN32
   src/settings_app/backdrop_art.cpp
   src/settings_app/clips_pane.cpp
   src/settings_app/clips_view.cpp
+  src/settings_app/picture_cell.cpp
+  src/settings_app/shots_pane.cpp
+  src/settings_app/shots_view.cpp
   src/settings_app/panel_view.cpp
   src/settings_app/audio_apps.cpp
   src/settings_app/mic_test.cpp
@@ -142,6 +146,7 @@ add_executable(javil WIN32
   src/shot/shot_render.cpp
   src/shot/shot_ui.cpp
   src/shot/shot_output.cpp
+  src/shot/shot_read.cpp
   src/shot/shot_window.cpp
   src/shot/gif_capture.cpp
   src/shot/gif_clip.cpp
@@ -212,6 +217,9 @@ set(JAVIL_TEST_SOURCES
   tests/test_replay_watch.cpp
   tests/test_format.cpp
   tests/test_clip_list.cpp
+  tests/test_shot_list.cpp
+  tests/test_shot_read.cpp
+  tests/test_shot_output.cpp
   tests/test_clip_play.cpp
   tests/test_clip_edit.cpp
   tests/test_pixelart.cpp
@@ -240,8 +248,10 @@ set(JAVIL_TEST_SOURCES
   tests/test_client_crop.cpp
 )
 
-add_executable(javil_tests ${JAVIL_TEST_SOURCES} src/media/mic_dpdfnet.cpp)
+add_executable(javil_tests ${JAVIL_TEST_SOURCES} src/media/mic_dpdfnet.cpp src/shot/shot_read.cpp
+  src/shot/shot_output.cpp src/ui/gfx.cpp)
 target_include_directories(javil_tests PRIVATE tests)
-target_link_libraries(javil_tests PRIVATE javil_core ole32 oleaut32 runtimeobject)
+target_link_libraries(javil_tests PRIVATE javil_core ole32 oleaut32 runtimeobject comdlg32 shlwapi
+  d2d1 dwrite d3d11 dxgi dwmapi uuid)
 target_compile_definitions(javil_tests PRIVATE JAVIL_RNNOISE_BIN="${JAVIL_RNNOISE_BIN}"
   JAVIL_DPDFNET_ONNX="${JAVIL_DPDFNET_ONNX}")

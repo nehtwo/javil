@@ -12,7 +12,7 @@ namespace javil::panel {
 // Focus (Tab) order: each column top to bottom, left to right. A group of segments, a stepper and the game list are one
 // stop each.
 enum Ctl : int {
-  kCtlPage,   // CAPTURE / REPLAY + KEYS / CLIPS
+  kCtlPage,   // CAPTURE / REPLAY + KEYS / CLIPS / SCREENSHOTS
   kCtlTheme,  // the swatches (sub = place in theme_in_order, or kThemeToggle)
 
   kCtlRes,  // stepper
@@ -56,7 +56,7 @@ enum Ctl : int {
   kCtlKey0,  // + HotkeyAction index
   kCtlKeyLast = kCtlKey0 + kHotkeyActionCount - 1,
 
-  // On every page but the grid (sub = visible row)
+  // On every page but the grids (sub = visible row)
   kCtlRecent,
   kCtlAllClips,
 
@@ -81,6 +81,17 @@ enum Ctl : int {
   kCtlSaveUndo,  // UNDO ALL CHANGES, or CANCEL
   kCtlClipLast = kCtlSaveUndo,
 
+  kCtlShotGroup,       // sub = ShotGroup
+  kCtlShotGrid,        // sub = visible cell
+  kCtlShotCellDelete,  // takes clicks only
+  kCtlKeepCopied,
+  kCtlShotsFolder,
+  kCtlShotCopy,  // from here on: one is open
+  kCtlShotFolder,
+  kCtlShotDelete,
+  kCtlShotClose,
+  kCtlShotLast = kCtlShotClose,
+
   kCtlClose,  // takes clicks only
 };
 
@@ -103,12 +114,14 @@ struct CtlRect {
 // The page a control is on; nothing for the ones on several.
 std::optional<Page> page_of(int ctl);
 
-// What of the clips is on screen: a clip open on CLIPS, and how many rows, cells and tracks are filled.
+// What of the clips and the screenshots is on screen: one of them open, and how many rows, cells and tracks are filled.
 struct ClipsShown {
   bool open = false;
   int recent = 0, groups = 0, cells = 0, tracks = 0;
   bool edits = false, crop = false;  // it can be edited; a box is on its picture
   float from = 0, to = 1;            // what the trim keeps, of the whole
+  int shots = 0;                     // cells filled on SCREENSHOTS
+  bool shot = false;                 // one of them is open
 };
 
 // Every click target of the layout's page; the first match wins. `replay_rows`: game rows visible (0..kReplayRows).
@@ -124,7 +137,7 @@ CtlRef hit_control(const std::vector<CtlRect>& rects, int x, int y);
 int cell_of(CtlRef t);
 // What Esc closes, with no list open.
 enum class EscStep { Themes, Clip, Window };
-EscStep esc_step(bool themes_open, bool clip_open);
+EscStep esc_step(bool themes_open, bool clip_open);  // clip_open: or a screenshot
 
 // The page's focus stops in Tab order. A list is one only when it has rows.
 std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, const ClipsShown& clips = {});
@@ -133,7 +146,7 @@ std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, c
 // the first or the last.
 int step_to(int current, int count, int delta);
 
-// The page Settings opens on: [settings_ui] page = capture | replay | clips. Anything else is CAPTURE.
+// The page Settings opens on: [settings_ui] page = capture | replay | clips | screenshots. Anything else is CAPTURE.
 Page load_page(const std::wstring& ini_path);
 bool save_page(const std::wstring& ini_path, Page page);
 

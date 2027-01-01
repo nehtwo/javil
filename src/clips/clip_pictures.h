@@ -1,5 +1,5 @@
 #pragma once
-// The facts and a still picture of each clip on screen, read on a thread of its own and kept in memory only.
+// The facts and a still picture of each clip (or screenshot) on screen, read on a thread of its own and kept in memory only.
 #include <windows.h>
 
 #include <condition_variable>
@@ -22,7 +22,9 @@ class ClipPictures {
     HRESULT hr = S_OK;
   };
 
-  ClipPictures(HWND hwnd, UINT msg);  // posts `msg` to `hwnd` whenever a clip has been read
+  using Reader = HRESULT (*)(const std::wstring& path, Size fit, Entry& out);
+  // Posts `msg` to `hwnd` whenever one has been read. `reader`: for other files than clips. `most`: pictures kept.
+  ClipPictures(HWND hwnd, UINT msg, Reader reader = nullptr, size_t most = 96);  // 96: six screens of the grid
   ~ClipPictures();                    // waits half a second at most for the clip being read
   ClipPictures(const ClipPictures&) = delete;
   ClipPictures& operator=(const ClipPictures&) = delete;
@@ -46,6 +48,8 @@ class ClipPictures {
   struct Shared {
     HWND hwnd;
     UINT msg;
+    Reader reader;
+    size_t most;
     std::mutex mu;
     std::condition_variable wake;
     std::vector<Key> queue;  // the most wanted last

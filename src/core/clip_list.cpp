@@ -71,41 +71,43 @@ std::wstring clip_label(const ClipFile& c) {
   return k == ClipKind::Game ? upper(c.folder) : k == ClipKind::Desktop ? L"DESKTOP" : L"RECORDING";
 }
 
-std::vector<ClipFile> scan_clips(const std::wstring& dir, const std::vector<ClipFile>& before) {
-  std::vector<ClipFile> clips;
-  if (dir.empty()) return clips;
+std::vector<ClipFile> scan_files(const std::vector<ClipFolder>& folders, const std::function<bool(std::wstring_view)>& wanted,
+                                 const std::vector<ClipFile>& before, bool links) {
+  std::vector<ClipFile> files;
   std::unordered_map<std::wstring_view, const ClipFile*> known;
   for (const ClipFile& c : before) known.emplace(c.path, &c);
   FILETIME f;
   GetSystemTimeAsFileTime(&f);
   const uint64_t now = ticks(f);
-  std::vector<std::wstring> folders;
-  auto take = [&](const std::wstring& in, const std::wstring& folder, const WIN32_FIND_DATAW& fd) {
-    if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !is_mp4(fd.cFileName)) return;
-    ClipFile c{join_path(in, fd.cFileName), folder, fd.cFileName, uint64_t(fd.nFileSizeHigh) << 32 | fd.nFileSizeLow,
-               ticks(fd.ftLastWriteTime)};
-    const auto was = known.find(c.path);
-    if (was == known.end() || !(*was->second == c)) {
-      if (c.written <= now && now - c.written < kSettled) return;
-      if (being_written(c.path)) return;
-    }
-    clips.push_back(std::move(c));
-  };
+  for (const ClipFolder& in : folders)
+    each_entry(in.path, [&](const WIN32_FIND_DATAW& fd) {
+      if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !wanted(fd.cFileName)) return;
+      if (!links && (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && fd.dwReserved0 == IO_REPARSE_TAG_SYMLINK) return;
+      ClipFile c{join_path(in.path, fd.cFileName), in.name, fd.cFileName, uint64_t(fd.nFileSizeHigh) << 32 | fd.nFileSizeLow,
+                 ticks(fd.ftLastWriteTime)};
+      const auto was = known.find(c.path);
+      if (was == known.end() || !(*was->second == c)) {
+        if (c.written <= now && now - c.written < kSettled) return;
+        if (being_written(c.path)) return;
+      }
+      files.push_back(std::move(c));
+    });
+  std::sort(files.begin(), files.end(), [](const ClipFile& a, const ClipFile& b) {
+    return a.written != b.written ? a.written > b.written : a.path > b.path;
+  });
+  return files;
+}
+
+std::vector<ClipFile> scan_clips(const std::wstring& dir, const std::vector<ClipFile>& before) {
+  if (dir.empty()) return {};
+  std::vector<ClipFolder> folders{{dir, L""}};
   each_entry(dir, [&](const WIN32_FIND_DATAW& fd) {
     const std::wstring_view name = fd.cFileName;
     if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
         name != L"." && name != L"..")
-      folders.emplace_back(name);
-    take(dir, L"", fd);
+      folders.push_back({join_path(dir, fd.cFileName), fd.cFileName});
   });
-  for (const std::wstring& folder : folders) {
-    const std::wstring in = join_path(dir, folder);
-    each_entry(in, [&](const WIN32_FIND_DATAW& fd) { take(in, folder, fd); });
-  }
-  std::sort(clips.begin(), clips.end(), [](const ClipFile& a, const ClipFile& b) {
-    return a.written != b.written ? a.written > b.written : a.path > b.path;
-  });
-  return clips;
+  return scan_files(folders, is_mp4, before);
 }
 
 std::vector<ClipGroup> clip_groups(const std::vector<ClipFile>& clips) {

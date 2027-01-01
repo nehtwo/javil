@@ -150,6 +150,23 @@ void grid_page(Layout& l) {
   }
 }
 
+void shots_page(Layout& l) {
+  grid_page(l);
+  l.games_list_head = head(34, 66, 4);
+  for (size_t i = 3; i < l.group.size(); ++i) l.group[i] = {};
+  l.keep_copied = tick(34, 552, 16);
+}
+
+void shot_page(Layout& l) {
+  l.screen = {22, 55, 782, 656};
+  l.shot_line = line(33, 64, 520);
+  l.shot_copy = button(538, 63, 582);
+  l.shot_folder = button(588, 63, 643);
+  l.shot_delete = button(649, 63, 704);
+  l.shot_close = button(710, 63, 771);
+  l.shot = {32, 86, 772, 646};
+}
+
 void player_page(Layout& l) {
   l.clip_line = line(33, 64, 440);
   l.clip_folder = button(460, 63, 515);
@@ -217,19 +234,24 @@ void make_room_for_themes(Layout& l) {
 }
 
 Layout layout(Page page, const std::vector<int>& fps_values, const std::array<size_t, kHotkeyActionCount>& key_chars,
-              bool clip_open) {
+              bool open) {
   Layout l{};
   l.header = {11, 11, 793, kHeaderBottom};
   l.wordmark = {22, 17, 100, 48};
   l.tagline = line(113, 17, 393);  // 40 characters, and a second line under it
-  l.pages = {button(496, 22, 557), button(557, 22, 659), button(659, 22, 708)};
+  l.pages = {button(405, 22, 466), button(466, 22, 568), button(568, 22, 617), button(617, 22, 708)};
   for (int i = 0; i < kThemeCount - 1; ++i) l.theme[size_t(i)] = {582 + 22 * i, 15, 582 + 22 * i + kArchW, 15 + kArchH};
   l.theme_shown = {730, 15, 730 + kArchW, 15 + kArchH};
   l.theme_arrow = {717, 20, 723, 34};
   l.theme_button = {714, l.theme_shown.t, l.theme_shown.r, l.theme_shown.b};
   l.close = {789 - kCross, 15, 789, 15 + kCross};
   for (const auto& [a, b] : {std::pair{22, 182}, {190, 464}, {472, 782}}) l.rules.push_back({a, 48, b, 49});
-  if (page == Page::Clips && !clip_open) {
+  if (page == Page::Shots) {
+    if (open) shot_page(l);
+    else shots_page(l);
+    return l;
+  }
+  if (page == Page::Clips && !open) {
     grid_page(l);
     return l;
   }

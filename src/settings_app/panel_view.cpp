@@ -91,7 +91,7 @@ void Painter::picture_and_frames() const {
   const Layout& l = v.layout;
   g.fill(m.at({0, 0, kW, kH}), pc.ground);
   paint_picture(g, m, kGround, pc.ground, pc.art, kGroundGrid);
-  if (l.grid.w() > 0) g.fill(m.at(l.screen), pc.screen);  // the grid of clips has no picture behind it
+  if (l.grid.w() > 0 || l.shot.w() > 0) g.fill(m.at(l.screen), pc.screen);  // the grids have no picture behind them
   else paint_picture(g, m, l.screen, pc.screen, pc.screen_art, kScreenGrid);
   trim({l.screen.l - 3, l.screen.t - 3, l.screen.r + 3, l.screen.b + 3});
   const int u = design_px(1, sc);
@@ -152,7 +152,7 @@ void Painter::header() const {
     at.t = at.b;
     at.b += l.tagline.h();
   }
-  pick(kCtlPage, l.pages, {L"CAPTURE", L"REPLAY + KEYS", L"CLIPS"}, int(v.page));
+  pick(kCtlPage, l.pages, {L"CAPTURE", L"REPLAY + KEYS", L"CLIPS", L"SCREENSHOTS"}, int(v.page));
 
   if (!under(l.theme_arrow, win)) arrow(g, m.at(l.theme_arrow), !v.themes_open, pc.ink, sc);
   for (int i = 0; i < kThemeCount && !plates; ++i) {
@@ -393,7 +393,7 @@ RectI Metrics::at(RectI r) const {
 void relayout(View& v) {
   std::array<size_t, kHotkeyActionCount> chars{};
   for (size_t i = 0; i < chars.size(); ++i) chars[i] = key_text(v.s.hotkeys[i], kKeyChars).size();
-  v.layout = layout(v.page, v.fps_values, chars, v.shown.open);
+  v.layout = layout(v.page, v.fps_values, chars, v.page == Page::Shots ? v.shown.shot : v.shown.open);
   if (v.themes_open) make_room_for_themes(v.layout);
 }
 
@@ -459,6 +459,7 @@ CtlRef hit(const View& v, const Metrics& m, int x, int y) {
 
 RectI focus_rect(const View& v, int ctl) {
   if (const RectI r = clip_focus_rect(v, ctl); r.w() > 0) return r;
+  if (const RectI r = shot_focus_rect(v, ctl); r.w() > 0) return r;
   if (ctl == kCtlReplayList) {
     const int i = v.replay_sel - v.replay_top;
     return i >= 0 && i < kReplayRows ? v.layout.replay_rows[size_t(i)].row : v.layout.replay_list;
@@ -478,10 +479,11 @@ void paint(Gfx& g, const View& v, const Metrics& m) {
   for (bool plates : {true, false}) {
     const Painter p{{g, v, m, plates}};
     if (m.scroll == 0) p.header();
-    if (v.page != Page::Clips) p.screen();
+    if (v.page == Page::Capture || v.page == Page::ReplayKeys) p.screen();
     if (v.page == Page::Capture) p.capture_page();
     if (v.page == Page::ReplayKeys) p.replay_page();
     paint_clips(p);
+    paint_shots(p);
   }
   Painter{{g, v, m, false}}.popup();
   if (m.scroll > 0) {  // the header stays put over the scrolled rest

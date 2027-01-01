@@ -30,7 +30,7 @@ inline constexpr size_t kDeviceChars = 20, kPickerChars = 24, kPathChars = 24, k
 
 int text_w(size_t chars);
 
-enum class Page { Capture, ReplayKeys, Clips };
+enum class Page { Capture, ReplayKeys, Clips, Shots };
 
 struct StepperRects {  // < NAME >
   RectI all, prev, name, next;
@@ -49,7 +49,7 @@ struct Layout {
   // Every page
   RectI header;  // drags the window
   RectI wordmark, tagline, close;
-  std::array<RectI, 3> pages{};
+  std::array<RectI, 4> pages{};
   std::array<RectI, size_t(kThemeCount - 1)> theme{};  // the themes not chosen, in theme_in_order order, while open
   // The chosen theme's arch and an arrow: one button that opens and closes the picker and never moves.
   RectI theme_shown, theme_arrow, theme_button;
@@ -57,12 +57,12 @@ struct Layout {
   RectI playing_head, playing, no_game;  // the running game's title, at twice the usual size, or that there is none
   std::vector<RectI> rules;  // 1 px lines
 
-  // Right of the stage, on every page but the grid of clips
+  // Right of the stage, on every page that has one
   RectI recent_head, recent_all, all_clips;
   std::array<ClipRects, kRecentClips> recent{};
 
-  // CLIPS, the grid
-  RectI games_list_head, games_list, games_rule, disk_lines, open_folder, grid_title, grid_range, grid;
+  // CLIPS, the grid; SCREENSHOTS has the same one, with three groups and KEEP COPIED ONES
+  RectI games_list_head, games_list, games_rule, disk_lines, open_folder, grid_title, grid_range, grid, keep_copied;
   std::array<RectI, kGroupRows> group{};
   std::array<ClipRects, kGridCells> cell{};
   // CLIPS, a clip open
@@ -73,6 +73,9 @@ struct Layout {
   std::array<RectI, 6> crop{};
   std::array<RectI, 3> save_as{};
   std::array<RectI, 2> crop_text{}, size_text{}, save_text{};
+
+  // SCREENSHOTS, one open
+  RectI shot_line, shot_copy, shot_folder, shot_delete, shot_close, shot;
 
   // CAPTURE
   RectI recording_head, res_label, fps_label, bitrate_label, bitrate, bitrate_band, drawing, encoder_label;
@@ -100,9 +103,9 @@ struct Layout {
 };
 
 // fps_values: the frame rates offered, in order. key_chars: the length of each key's text.
-// clip_open: CLIPS shows a clip, not the grid.
+// open: CLIPS shows a clip, or SCREENSHOTS a picture, not the grid.
 Layout layout(Page page, const std::vector<int>& fps_values, const std::array<size_t, kHotkeyActionCount>& key_chars,
-              bool clip_open = false);
+              bool open = false);
 // The handle on the bar where the kept part begins or ends; `share` of the whole clip.
 RectI trim_handle(const Layout& l, float share, bool end);
 // With every theme's arch open, the tabs move left of them, over the quote.

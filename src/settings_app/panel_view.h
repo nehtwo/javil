@@ -12,6 +12,7 @@
 #include "core/settings_model.h"
 #include "media/camera.h"
 #include "settings_app/clips_view.h"
+#include "settings_app/shots_view.h"
 #include "ui/gfx.h"
 
 namespace javil::panel {
@@ -67,7 +68,8 @@ struct View {
   ListenState listen = ListenState::Off;
   int listen_left = 0;  // ms of LISTEN's recording still to go
   ClipsView clips;
-  ClipsShown shown;     // of the clips, on this page; see show_clips
+  ShotsView shots;
+  ClipsShown shown;     // of both, on this page; see show_clips and show_shots
 };
 
 // Design px to physical px for one paint. The header strip never scrolls.

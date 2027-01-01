@@ -52,7 +52,7 @@ const wchar_t* arg_value(int argc, wchar_t** argv, const wchar_t* name) {
   return nullptr;
 }
 
-// --render-settings <png> --theme <key> --scale <f> [--page capture|replay|clips] [--open] [--focus <n>] [--popup <n>] [--sample] [--themes]
+// --render-settings <png> --theme <key> --scale <f> [--page capture|replay|clips|screenshots] [--open] [--focus <n>] [--popup <n>] [--sample] [--themes]
 int run_render_settings(int argc, wchar_t** argv) {
   const wchar_t* png = arg_value(argc, argv, L"--render-settings");
   const wchar_t* theme_arg = arg_value(argc, argv, L"--theme");
@@ -62,10 +62,10 @@ int run_render_settings(int argc, wchar_t** argv) {
   const float scale = std::wcstof(scale_arg, nullptr);
   if (!theme || !(scale >= 0.5f && scale <= 8.0f)) return 2;
   const wchar_t* page = arg_value(argc, argv, L"--page");
-  const wchar_t* const kPages[] = {L"capture", L"replay", L"clips"};
+  const wchar_t* const kPages[] = {L"capture", L"replay", L"clips", L"screenshots"};
   int shown = 0;
-  while (page && shown < 3 && std::wcscmp(page, kPages[shown]) != 0) ++shown;
-  if (shown == 3) return 2;
+  while (page && shown < 4 && std::wcscmp(page, kPages[shown]) != 0) ++shown;
+  if (shown == 4) return 2;
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
   const wchar_t* focus = arg_value(argc, argv, L"--focus");
   const wchar_t* popup = arg_value(argc, argv, L"--popup");

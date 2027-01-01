@@ -7,14 +7,15 @@
 namespace javil {
 namespace {
 
-constexpr size_t kKept = 96;           // six screens of the grid
 constexpr int64_t kPictureAtMs = 1000;  // past a fade or a black first picture
 
 }  // namespace
 
-ClipPictures::ClipPictures(HWND hwnd, UINT msg) : s_(std::make_shared<Shared>()) {
+ClipPictures::ClipPictures(HWND hwnd, UINT msg, Reader reader, size_t most) : s_(std::make_shared<Shared>()) {
   s_->hwnd = hwnd;
   s_->msg = msg;
+  s_->reader = reader;
+  s_->most = most;
   std::thread([s = s_] {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -72,12 +73,12 @@ void ClipPictures::run(Shared& s) {
     if (have != s.kept.end() && have->second.fit == fit) continue;
     lock.unlock();
 
-    if (!tried || (device.d3d && FAILED(device.d3d->GetDeviceRemovedReason())))
+    if (!s.reader && (!tried || (device.d3d && FAILED(device.d3d->GetDeviceRemovedReason()))))
       make_clip_device(device);  // without one the processor does it
     tried = true;
     auto e = std::make_shared<Entry>();
-    e->hr = read_facts(key.path, e->facts);
-    if (SUCCEEDED(e->hr) && e->facts.w) {
+    e->hr = s.reader ? s.reader(key.path, fit, *e) : read_facts(key.path, e->facts);
+    if (!s.reader && SUCCEEDED(e->hr) && e->facts.w) {
       const int64_t at = std::min(kPictureAtMs, e->facts.ms / 2);
       e->hr = read_picture(key.path, at, device, fit, e->picture);
       if (FAILED(e->hr)) e->picture = {};
@@ -85,7 +86,7 @@ void ClipPictures::run(Shared& s) {
 
     lock.lock();
     s.kept[key] = {std::move(e), fit, turn};
-    while (s.kept.size() > kKept)
+    while (s.kept.size() > s.most)
       s.kept.erase(std::min_element(s.kept.begin(), s.kept.end(),
                                     [](const auto& a, const auto& b) { return a.second.used < b.second.used; }));
     if (!s.quit) PostMessageW(s.hwnd, s.msg, 0, 0);
