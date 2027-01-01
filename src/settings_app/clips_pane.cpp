@@ -118,7 +118,9 @@ void ClipsPane::on_scan() {
     c.clips = std::move(found);
     forget_question();
     changed();
-  } else if (first || day != c.now.wDay) {
+  } else if (first) {
+    changed();  // an empty folder: ALL CLIPS with 0
+  } else if (day != c.now.wDay) {
     redraw();
   }
 }

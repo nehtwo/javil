@@ -1,10 +1,12 @@
 // javil_clip_probe: makes test clips for the clip player, and checks it on them. Synthetic pictures and sounds only.
 //
 // make <out.mp4> --seconds <n> [--size <w>x<h>] [--fps <n>] [--tracks <n>] [--gop <frames>] [--rate <hz>] [--mono]
+//      [--quiet <k>]
 //   A dark picture with a moving bar; the first frame of every second is white. A row of 16 black or white squares at
 //   the top left gives the frame's number, the lowest bit first. The first 20 ms of every second are a 3 kHz beep in
 //   every sound track. Between beeps track k (from 2) is a quiet tone of 400 Hz x k, and track 1 is the sum of the
 //   others; a single track is a 400 Hz tone. --tracks 0: no sound. Two or more tracks get names.
+//   --quiet: nothing on track k (from 2).
 //   Prints `made frames=<n> tracks=<n> bytes=<n>`.
 // check <clip.mp4> <the arguments it was made with> [--fit <w>x<h>]: its facts and pictures. --broken: expects errors.
 // play <clip.mp4> <the same arguments> [--only <part>]: plays it at volume 0 and checks the pictures against the sound.
@@ -55,7 +57,7 @@ constexpr double kPi = 3.14159265358979323846;
 
 struct MakeArgs {
   std::wstring out;
-  int seconds = 5, w = 1280, h = 720, fps = 60, tracks = 6, gop = 60, rate = 48000, channels = 2;
+  int seconds = 5, w = 1280, h = 720, fps = 60, tracks = 6, gop = 60, rate = 48000, channels = 2, quiet = 0;
 };
 
 const wchar_t* arg(int argc, wchar_t** argv, const wchar_t* name) {
@@ -90,6 +92,7 @@ void draw(const MakeArgs& a, int64_t n, uint8_t* p) {
 }
 
 double track_sample(const MakeArgs& a, int track, int64_t i) {
+  if (track + 1 == a.quiet) return 0;
   const int64_t in_second = i % a.rate;
   if (in_second < a.rate / 50) return 0.15 * std::sin(2 * kPi * 3000 * double(in_second) / a.rate);
   return 0.05 * std::sin(2 * kPi * 400 * (track + 1) * double(in_second) / a.rate);
@@ -583,6 +586,7 @@ int run(int argc, wchar_t** argv) {
     a.tracks = number(argc, argv, L"--tracks", a.tracks);
     a.gop = number(argc, argv, L"--gop", a.fps);
     a.rate = number(argc, argv, L"--rate", a.rate);
+    a.quiet = number(argc, argv, L"--quiet", 0);
     if (flag(argc, argv, L"--mono")) a.channels = 1;
     if (a.seconds < 1 || a.fps < 1 || a.tracks < 0 || a.w < 64 || a.h < 64 || a.w % 2 || a.h % 2) return 2;
     if (argv[1][0] == L'm') return FAILED(make(a)) ? 1 : 0;
