@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cwchar>
+#include <numeric>
 #include <unordered_map>
 
 namespace javil {
@@ -163,6 +164,115 @@ std::wstring clip_length(int64_t ms) {
   if (s >= 3600) swprintf_s(b, L"%lld:%02lld:%02lld", s / 3600, s / 60 % 60, s % 60);
   else swprintf_s(b, L"%lld:%02lld", s / 60, s % 60);
   return b;
+}
+
+namespace {
+
+// The group `p` has chosen, as indexes into `clips`. Empty for a group that is not there.
+std::vector<size_t> members(const std::vector<ClipFile>& clips, int group) {
+  const std::vector<ClipGroup> groups = clip_groups(clips);
+  return group >= 0 && group < int(groups.size()) ? clips_of(clips, groups[size_t(group)]) : std::vector<size_t>{};
+}
+
+int clamp_top(int top, int count, int rows) { return std::clamp(top, 0, std::max(0, count - rows)); }
+int into_view(int top, int at, int rows) { return std::clamp(top, at - rows + 1, at); }
+
+// The place in `now` of entry `i` of `was`, or of the first one after it that is still there; else the last. 0 when empty.
+int follow(const std::vector<ClipFile>& before, const std::vector<size_t>& was, int i,
+           const std::vector<ClipFile>& after, const std::vector<size_t>& now) {
+  std::unordered_map<std::wstring_view, int> at;
+  for (size_t k = 0; k < now.size(); ++k) at.emplace(after[now[k]].path, int(k));
+  for (size_t k = size_t(std::max(i, 0)); k < was.size(); ++k)
+    if (const auto it = at.find(before[was[k]].path); it != at.end()) return it->second;
+  return std::max(0, int(now.size()) - 1);
+}
+
+}  // namespace
+
+ClipPlace clamp_place(ClipPlace p, const std::vector<ClipFile>& clips) {
+  const int groups = int(clip_groups(clips).size());
+  p.group = std::clamp(p.group, 0, groups - 1);
+  const int all = int(clips.size()), shown = int(members(clips, p.group).size());
+  p.group_top = clamp_top(p.group_top, groups, kClipGroupRows);
+  p.recent_top = clamp_top(p.recent_top, all, kClipRecentRows);
+  p.grid_top = clamp_top(p.grid_top, (shown + kClipCols - 1) / kClipCols, kClipGridRows);
+  p.recent_sel = std::clamp(p.recent_sel, 0, std::max(0, all - 1));
+  p.sel = std::clamp(p.sel, 0, std::max(0, shown - 1));
+  return p;
+}
+
+ClipPlace move_selection(ClipPlace p, const std::vector<ClipFile>& clips, int delta) {
+  const int to = p.sel + delta;
+  if (to < 0 || to >= int(members(clips, p.group).size())) return p;
+  p.sel = to;
+  p.grid_top = into_view(p.grid_top, to / kClipCols, kClipGridRows);
+  return clamp_place(p, clips);
+}
+
+ClipPlace move_recent(ClipPlace p, const std::vector<ClipFile>& clips, int delta) {
+  p.recent_sel = std::clamp(p.recent_sel + delta, 0, std::max(0, int(clips.size()) - 1));
+  p.recent_top = into_view(p.recent_top, p.recent_sel, kClipRecentRows);
+  return clamp_place(p, clips);
+}
+
+ClipPlace keep_place(const ClipPlace& was, const std::vector<ClipFile>& before, const std::vector<ClipFile>& now) {
+  ClipPlace p = was;
+  const std::vector<ClipGroup> old_groups = clip_groups(before), groups = clip_groups(now);
+  auto same = [&](int i) {  // a group's place now, or -1
+    if (i < 0 || i >= int(old_groups.size())) return -1;
+    const ClipGroup& g = old_groups[size_t(i)];
+    for (size_t k = 0; k < groups.size(); ++k)
+      if (groups[k].kind == g.kind && groups[k].folder == g.folder) return int(k);
+    return -1;
+  };
+  if (p.group_top > 0) p.group_top = std::max(0, same(p.group_top));
+  p.group = same(was.group);
+  if (p.group < 0) {
+    p.group = p.sel = p.grid_top = 0;
+  } else {
+    const std::vector<size_t> old_shown = members(before, was.group), shown = members(now, p.group);
+    p.sel = follow(before, old_shown, was.sel, now, shown);
+    if (was.grid_top > 0) p.grid_top = follow(before, old_shown, was.grid_top * kClipCols, now, shown) / kClipCols;
+  }
+  std::vector<size_t> old_all(before.size()), all(now.size());
+  std::iota(old_all.begin(), old_all.end(), size_t(0));
+  std::iota(all.begin(), all.end(), size_t(0));
+  p.recent_sel = follow(before, old_all, was.recent_sel, now, all);
+  if (was.recent_top > 0) p.recent_top = follow(before, old_all, was.recent_top, now, all);
+  return clamp_place(p, now);
+}
+
+std::vector<TrackTick> track_ticks(const std::vector<std::wstring>& names) {
+  constexpr size_t kMost = 9, kLongest = 16;
+  if (names.empty()) return {};
+  if (names.size() <= 2) return {{L"ONE SOUND TRACK", 0}};
+  struct Known {
+    const wchar_t *name, *label;
+    int place;
+  };
+  constexpr Known kKnown[] = {{L"GAME", L"GAME", 0},       {L"RECORDED WINDOW", L"RECORDED WINDOW", 0},
+                              {L"MIC", L"MICROPHONE", 1},  {L"DISCORD", L"DISCORD", 2},
+                              {L"BROWSER", L"BROWSER", 3}, {L"SYSTEM", L"SYSTEM", 5},
+                              {L"OTHER", L"OTHER", 6}};
+  std::vector<std::pair<int, TrackTick>> v;
+  for (size_t i = 1; i < names.size(); ++i) {
+    std::wstring label = upper(names[i]);
+    if (label.size() > 4 && label.ends_with(L".EXE")) label.resize(label.size() - 4);
+    int place = 4;  // a program
+    for (const Known& k : kKnown)
+      if (label == k.name) {
+        label = k.label;
+        place = k.place;
+        break;
+      }
+    label.resize(std::min(label.size(), kLongest));
+    v.push_back({place, {std::move(label), int(i)}});
+  }
+  std::stable_sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+  v.resize(std::min(v.size(), kMost));
+  std::vector<TrackTick> ticks;
+  for (auto& t : v) ticks.push_back(std::move(t.second));
+  return ticks;
 }
 
 }  // namespace javil

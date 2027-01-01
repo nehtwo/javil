@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <vector>
 
+#include "core/clip_list.h"
 #include "core/hotkey.h"
 #include "core/resolution.h"
 #include "core/settings.h"
@@ -17,8 +18,9 @@ inline constexpr int kHeaderBottom = 48;  // the strip above the first rule drag
 inline constexpr int kFocusMargin = 2;    // the focus outline paints up to 2 px outside a rect
 inline constexpr int kReplayRows = 5;     // game list rows shown; more scroll
 inline constexpr int kPopupRow = 16;
-inline constexpr int kRecentClips = 4, kGridCols = 4, kGridRows = 4, kGridCells = kGridCols * kGridRows;
-inline constexpr int kGroupRows = 24, kTrackRows = 9;  // the clips' games, and a clip's sound tracks
+inline constexpr int kRecentClips = kClipRecentRows, kGridCols = kClipCols, kGridRows = kClipGridRows;
+inline constexpr int kGridCells = kGridCols * kGridRows;
+inline constexpr int kGroupRows = kClipGroupRows, kTrackRows = 9;  // the clips' games, and a clip's sound tracks
 
 // Characters that fit: device names, the program button, the save path, a game's name, a key, the running
 // game's title, a sound track.

@@ -108,6 +108,10 @@ std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode 
 int theme_slot(int place, int chosen);
 // The target under a design point, or {}.
 CtlRef hit_control(const std::vector<CtlRect>& rects, int x, int y);
+// What Esc closes, with no list open.
+enum class EscStep { Themes, Clip, Window };
+EscStep esc_step(bool themes_open, bool clip_open);
+
 // The page's focus stops in Tab order. A list is one only when it has rows.
 std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, const ClipsShown& clips = {});
 

@@ -169,3 +169,10 @@ TEST(panel_scale_fits_a_narrow_screen) {
   CHECK(s < 2.0f && s * p::kW <= 1366.0f && s * p::kW > 1365.0f);
   CHECK(p::fit_scale(1.0f, 0) == 1.0f);  // no work area to go by
 }
+
+TEST(esc_step_order) {
+  CHECK(p::esc_step(true, true) == p::EscStep::Themes);
+  CHECK(p::esc_step(true, false) == p::EscStep::Themes);
+  CHECK(p::esc_step(false, true) == p::EscStep::Clip);
+  CHECK(p::esc_step(false, false) == p::EscStep::Window);
+}

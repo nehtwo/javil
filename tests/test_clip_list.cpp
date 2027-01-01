@@ -167,3 +167,112 @@ TEST(scan_clips_2000_files) {
   CHECK(GetTickCount64() - t < 1000);
   CHECK_EQ(v.size(), size_t(2000));
 }
+
+namespace {
+
+// Clips named by letters, newest first: a capital is a game's, in folder g.
+std::vector<ClipFile> named(const char* letters) {
+  std::vector<ClipFile> v;
+  for (const char* c = letters; *c; ++c) {
+    const std::wstring n(1, wchar_t(*c));
+    v.push_back({L"x\\" + n + L".mp4", *c < 'a' ? L"g" : L"", n + L".mp4"});
+  }
+  return v;
+}
+
+}  // namespace
+
+TEST(keep_place_stays_on_the_clip) {
+  const auto before = named("abcdef");
+  ClipPlace p;
+  p.sel = 2;
+  p.recent_sel = 1;
+  p = keep_place(p, before, named("zabcdef"));
+  CHECK_EQ(p.sel, 3);
+  CHECK_EQ(p.recent_sel, 2);
+  CHECK_EQ(p.grid_top, 0);
+  CHECK_EQ(p.recent_top, 0);  // at the top, so the new clip shows
+  CHECK_EQ(keep_place({0, 0, 0, 0, 0, 2}, before, named("abdef")).sel, 2);   // the next one
+  CHECK_EQ(keep_place({0, 0, 0, 0, 0, 2}, before, named("abf")).sel, 2);     // the next one still there
+  CHECK_EQ(keep_place({0, 0, 0, 0, 0, 5}, before, named("abcde")).sel, 4);   // the last
+  CHECK(keep_place({0, 0, 1, 2, 0, 5}, before, {}) == ClipPlace{});
+}
+
+TEST(keep_place_stays_on_the_game) {
+  const auto before = named("aBcD");  // ALL CLIPS, g, RECORDINGS
+  ClipPlace p;
+  p.group = 2;
+  p.sel = 1;  // c
+  CHECK_EQ(keep_place(p, before, named("ac")).group, 1);
+  CHECK_EQ(keep_place(p, before, named("ac")).sel, 1);
+  p.group = 1;
+  CHECK(keep_place(p, before, named("ac")) == ClipPlace{});  // its last clip went: ALL CLIPS
+}
+
+TEST(keep_place_keeps_the_scroll) {
+  const char* many = "abcdefghijklmnopqrstuvwxyz";
+  const auto before = named(many);
+  ClipPlace p;
+  p.grid_top = 2;  // i is at the top left
+  p.sel = 9;
+  p.recent_top = 8;
+  p.recent_sel = 9;
+  const ClipPlace n = keep_place(p, before, named("1234abcdefghijklmnopqrstuvwxyz"));
+  CHECK_EQ(n.grid_top, 3);
+  CHECK_EQ(n.recent_top, 12);
+  CHECK_EQ(n.sel, 13);
+  p.grid_top = 3;  // the last rows: 26 clips are 7 rows
+  p.sel = 25;
+  CHECK_EQ(keep_place(p, before, named("abcdefghijklmnopq")).grid_top, 1);
+}
+
+TEST(clip_selection_moves_and_scrolls) {
+  const auto clips = named("abcdefghijklmnopqrstuv");  // 22: rows of 4, the last with 2
+  ClipPlace p;
+  CHECK(move_selection(p, clips, -1) == p);
+  CHECK(move_selection(p, clips, -4) == p);
+  p = move_selection(p, clips, 1);
+  CHECK_EQ(p.sel, 1);
+  for (int i = 0; i < 4; ++i) p = move_selection(p, clips, 4);
+  CHECK_EQ(p.sel, 17);
+  CHECK_EQ(p.grid_top, 1);
+  p = move_selection(p, clips, 4);
+  CHECK_EQ(p.sel, 21);
+  CHECK_EQ(p.grid_top, 2);
+  CHECK(move_selection(p, clips, 4) == p);
+  p.sel = 0;  // scrolled out of view by the wheel
+  CHECK_EQ(move_selection(p, clips, 1).grid_top, 0);
+  ClipPlace r;
+  for (int i = 0; i < 5; ++i) r = move_recent(r, clips, 1);
+  CHECK_EQ(r.recent_sel, 5);
+  CHECK_EQ(r.recent_top, 2);
+  CHECK(move_selection({}, {}, 1) == ClipPlace{});
+}
+
+TEST(clip_place_is_clamped) {
+  ClipPlace p{0, 9, 99, 99, 99, 99};
+  const ClipPlace c = clamp_place(p, named("abcdefghijklmnopqrstuv"));
+  CHECK_EQ(c.group_top, 0);
+  CHECK_EQ(c.recent_top, 18);
+  CHECK_EQ(c.grid_top, 2);
+  CHECK_EQ(c.sel, 21);
+  CHECK(clamp_place({0, 0, -3, -3, -3, -3}, named("ab")) == ClipPlace{});
+}
+
+TEST(track_ticks_by_name) {
+  using V = std::vector<TrackTick>;
+  CHECK(track_ticks({L"Mix", L"Mic", L"Game", L"Discord", L"Browser", L"Other"}) ==
+        (V{{L"GAME", 2}, {L"MICROPHONE", 1}, {L"DISCORD", 3}, {L"BROWSER", 4}, {L"OTHER", 5}}));
+  CHECK(track_ticks({L"Mix", L"System", L"spotify.exe", L"Recorded window"}) ==
+        (V{{L"RECORDED WINDOW", 3}, {L"SPOTIFY", 2}, {L"SYSTEM", 1}}));
+  CHECK(track_ticks({L"Mix", L"Mic", L"averyveryverylongname.exe"})[1].label.size() <= 16);
+  CHECK(track_ticks({L"Track 1", L"Track 2", L"Track 3"}) == (V{{L"TRACK 2", 1}, {L"TRACK 3", 2}}));
+}
+
+TEST(track_ticks_without_parts) {
+  using V = std::vector<TrackTick>;
+  CHECK(track_ticks({}).empty());
+  CHECK(track_ticks({L"Track 1"}) == (V{{L"ONE SOUND TRACK", 0}}));
+  CHECK(track_ticks({L"Mix", L"Mic"}) == (V{{L"ONE SOUND TRACK", 0}}));  // one part cannot make up its mix
+  CHECK_EQ(track_ticks(std::vector<std::wstring>(14, L"Track 1")).size(), size_t(9));
+}

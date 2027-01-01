@@ -40,4 +40,30 @@ std::vector<size_t> clips_of(const std::vector<ClipFile>& clips, const ClipGroup
 std::wstring clip_when(const SYSTEMTIME& local, const SYSTEMTIME& now);
 std::wstring clip_length(int64_t ms);  // 0:42, 12:05, 1:02:05
 
+// Where the lists stand. Tops are rows: of games, of RECENT CLIPS (a clip each) and of the grid (kClipCols clips each).
+// `sel` counts within the chosen group, `recent_sel` from the newest clip.
+struct ClipPlace {
+  int group = 0, group_top = 0, recent_top = 0, recent_sel = 0, grid_top = 0, sel = 0;
+  bool operator==(const ClipPlace&) const = default;
+};
+inline constexpr int kClipCols = 4, kClipGridRows = 4, kClipRecentRows = 4, kClipGroupRows = 24;  // on screen
+
+// Within what there is to show, the tops and both selections.
+ClipPlace clamp_place(ClipPlace p, const std::vector<ClipFile>& clips);
+// Moves the grid's selection by `delta` clips, or stays when there is none there, and scrolls to keep it in view.
+ClipPlace move_selection(ClipPlace p, const std::vector<ClipFile>& clips, int delta);
+ClipPlace move_recent(ClipPlace p, const std::vector<ClipFile>& clips, int delta);
+// The same clips and the same game after the list changed: a selected clip that is gone gives its place to the next one.
+// A list at its top stays there, so a new clip shows.
+ClipPlace keep_place(const ClipPlace& was, const std::vector<ClipFile>& before, const std::vector<ClipFile>& now);
+
+// The tick boxes for a clip's sound tracks, of which the first is the mix of the others. Up to two tracks are one box for
+// the mix: the other cannot make up what the mix has more.
+struct TrackTick {
+  std::wstring label;
+  int track = 0;
+  bool operator==(const TrackTick&) const = default;
+};
+std::vector<TrackTick> track_ticks(const std::vector<std::wstring>& names);
+
 }  // namespace javil

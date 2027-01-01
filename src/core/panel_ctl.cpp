@@ -104,6 +104,10 @@ CtlRef hit_control(const std::vector<CtlRect>& rects, int x, int y) {
   return {};
 }
 
+EscStep esc_step(bool themes_open, bool clip_open) {
+  return themes_open ? EscStep::Themes : clip_open ? EscStep::Clip : EscStep::Window;
+}
+
 std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, const ClipsShown& clips) {
   const bool games = replay_follows_games(mode), grid = page == Page::Clips && !clips.open;
   std::vector<int> v;
