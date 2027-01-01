@@ -47,11 +47,10 @@ struct ClipRects {  // a clip: where a click counts, its picture and the lines u
 struct Layout {
   // Every page
   RectI header;  // drags the window
-  RectI wordmark, tagline, theme_name, close;
+  RectI wordmark, tagline, close;
   std::array<RectI, 3> pages{};
   std::array<RectI, size_t(kThemeCount - 1)> theme{};  // the themes not chosen, in theme_in_order order, while open
-  // The chosen theme's arch and an arrow: one button that opens and closes the picker and never moves. The name
-  // (theme_name) shows only while open, in the tagline's place.
+  // The chosen theme's arch and an arrow: one button that opens and closes the picker and never moves.
   RectI theme_shown, theme_arrow, theme_button;
   RectI screen, stage, saved;
   RectI playing_head, playing, no_game;  // the running game's title, at twice the usual size, or that there is none

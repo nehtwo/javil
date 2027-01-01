@@ -188,7 +188,6 @@ Layout layout(Page page, const std::vector<int>& fps_values, const std::array<si
   l.wordmark = {22, 17, 100, 48};
   l.tagline = line(113, 17, 323);  // 30 characters, and a second line under it
   l.pages = {button(328, 22, 389), button(389, 22, 491), button(491, 22, 540)};
-  l.theme_name = line(113, 24, 323);
   for (int i = 0; i < kThemeCount - 1; ++i) l.theme[size_t(i)] = {582 + 22 * i, 15, 582 + 22 * i + kArchW, 15 + kArchH};
   l.theme_shown = {730, 15, 730 + kArchW, 15 + kArchH};
   l.theme_arrow = {717, 20, 723, 34};

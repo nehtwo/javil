@@ -143,10 +143,7 @@ void Painter::header() const {
     g.pixels(kWordSlot, wl.w, wl.h, px, float(w.l), float(w.t), sc);
   }
   const State ts = state(kCtlTheme);
-  const bool over_one = ts.hover && ts.hover_part < kThemeCount;
-  const ThemeId named = over_one ? theme_in_order(ts.hover_part) : v.s.theme;
-  if (v.themes_open) text(theme_label(named), l.theme_name, win);
-  const auto said = v.themes_open ? std::vector<std::wstring>{} : wrap_words(std::wstring(header_line(v.header_line)), size_t(l.tagline.w() / text_w(1)));
+  const auto said = wrap_words(std::wstring(header_line(v.header_line)), size_t(l.tagline.w() / text_w(1)));
   RectI at = l.tagline;
   if (said.size() == 1) at.t += at.h() / 2, at.b = at.t + l.tagline.h();  // one line sits half way down
   for (const std::wstring& s : said) {

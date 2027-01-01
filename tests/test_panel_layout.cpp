@@ -40,8 +40,6 @@ TEST(panel_layout_fixed_places) {
     for (size_t i = 1; i < l.theme.size(); ++i) CHECK(l.theme[i - 1].r + 3 < l.theme[i].l);
     for (RectI r : l.theme) CHECK(!overlap(r, l.theme_button) && r.t == 15 && r.w() == kArchW && r.h() == kArchH);
     CHECK(l.theme[0].l > l.pages[2].r + 3);
-    // Beside the tabs there is no room for a name such as BLUE SCREEN: it takes the tagline's place.
-    CHECK(l.theme_name.l == l.tagline.l && l.theme_name.r == l.tagline.r && l.theme_name.b < 48);
   }
   for (const p::Layout& l : {lay(p::Page::Capture), lay(p::Page::ReplayKeys), lay(p::Page::Clips, true)}) {
     CHECK(l.stage == (RectI{31, 84, 635, 446}));
