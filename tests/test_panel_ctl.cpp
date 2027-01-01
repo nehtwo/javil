@@ -15,30 +15,57 @@ bool has(const std::vector<int>& v, int x) { return std::find(v.begin(), v.end()
 int count(const std::vector<p::CtlRect>& v, int ctl) {
   return int(std::count_if(v.begin(), v.end(), [ctl](const p::CtlRect& c) { return c.ref.ctl == ctl; }));
 }
-constexpr p::Page kPages[] = {p::Page::Capture, p::Page::ReplayKeys};
+struct Screen {
+  p::Page page;
+  p::ClipsShown clips;
+};
+constexpr p::ClipsShown kGrid{false, 0, 3, p::kGridCells, 0}, kPlayer{true, 4, 0, 0, p::kTrackRows}, kBeside{false, 4, 0, 0, 0};
+constexpr Screen kScreens[] = {
+    {p::Page::Capture, kBeside}, {p::Page::ReplayKeys, kBeside}, {p::Page::Clips, kGrid}, {p::Page::Clips, kPlayer}};
+p::Layout lay(const Screen& s) {
+  return p::layout(s.page, {24, 30, 60, 120}, {11, 11, 11, 11, 5, 11, 13, 11, 11}, s.clips.open);
+}
 
 }  // namespace
 
 TEST(panel_stops_and_targets_match) {
   std::set<int> seen;
-  for (p::Page page : kPages) {
-    const auto rects = p::control_rects(lay(page), p::kReplayRows, ReplayMode::Games);
-    const auto stops = p::focus_stops(page, true, ReplayMode::Games);
+  for (const Screen& sc : kScreens) {
+    const auto rects = p::control_rects(lay(sc), p::kReplayRows, ReplayMode::Games, -1, sc.clips);
+    const auto stops = p::focus_stops(sc.page, true, ReplayMode::Games, sc.clips);
     for (int s : stops) CHECK(count(rects, s) > 0);
     for (const p::CtlRect& c : rects) {
       seen.insert(c.ref.ctl);
       const bool click_only = c.ref.ctl == p::kCtlReplayRemove || c.ref.ctl == p::kCtlClose;
       CHECK_EQ(has(stops, c.ref.ctl), !click_only);
       const auto on = p::page_of(c.ref.ctl);
-      CHECK(!on || *on == page);
+      CHECK(!on || *on == sc.page);
     }
     CHECK(std::is_sorted(stops.begin(), stops.end()));
     CHECK(stops[0] == p::kCtlPage && stops[1] == p::kCtlTheme);
   }
-  for (int c = 0; c <= p::kCtlClose; ++c) CHECK(seen.count(c) == 1);  // every control is on a page
+  for (int c = 0; c <= p::kCtlClose; ++c) CHECK(seen.count(c) == 1);  // every control is on a screen
+}
+
+TEST(panel_clip_stops) {
+  using V = std::vector<int>;
+  CHECK(p::focus_stops(p::Page::Clips, false, ReplayMode::Games, kGrid) ==
+        (V{p::kCtlPage, p::kCtlTheme, p::kCtlClipGroup, p::kCtlClipGrid, p::kCtlOpenFolder}));
+  CHECK(p::focus_stops(p::Page::Clips, false, ReplayMode::Games, {false, 0, 1, 0, 0}) ==
+        (V{p::kCtlPage, p::kCtlTheme, p::kCtlClipGroup, p::kCtlOpenFolder}));  // no clips
+  CHECK(p::focus_stops(p::Page::Clips, false, ReplayMode::Games, {true, 2, 0, 0, 2}) ==
+        (V{p::kCtlPage, p::kCtlTheme, p::kCtlRecent, p::kCtlAllClips, p::kCtlPlay, p::kCtlSeek, p::kCtlClipFolder,
+           p::kCtlClipDelete, p::kCtlClipClose, p::kCtlTrack0, p::kCtlTrack0 + 1}));
+  CHECK(!has(p::focus_stops(p::Page::Capture, false, ReplayMode::Games, {}), p::kCtlRecent));  // none yet
+  CHECK(has(p::focus_stops(p::Page::Capture, false, ReplayMode::Games, {}), p::kCtlAllClips));
+  const Screen two{p::Page::Clips, {false, 0, 2, 3, 0}};
+  CHECK_EQ(count(p::control_rects(lay(two), 0, ReplayMode::Games, -1, two.clips), p::kCtlClipGrid), 3);
+  CHECK_EQ(count(p::control_rects(lay(two), 0, ReplayMode::Games, -1, two.clips), p::kCtlClipGroup), 2);
 }
 
 TEST(panel_page_of) {
+  CHECK(!p::page_of(p::kCtlRecent) && !p::page_of(p::kCtlAllClips));
+  CHECK(p::page_of(p::kCtlClipGroup) == p::Page::Clips && p::page_of(p::kCtlTrackLast) == p::Page::Clips);
   CHECK(!p::page_of(p::kCtlPage) && !p::page_of(p::kCtlTheme) && !p::page_of(p::kCtlClose));
   CHECK(p::page_of(p::kCtlRes) == p::Page::Capture);
   CHECK(p::page_of(p::kCtlSoundLast) == p::Page::Capture);
@@ -102,6 +129,7 @@ TEST(panel_page_is_remembered) {
   CHECK_EQ(load_settings(tmp).fps, 30);
   CHECK(save_settings(tmp, s));  // a settings save keeps the page
   CHECK(p::load_page(tmp) == p::Page::ReplayKeys);
+  CHECK(p::save_page(tmp, p::Page::Clips) && p::load_page(tmp) == p::Page::Clips);
   WritePrivateProfileStringW(L"settings_ui", L"page", L"banana", tmp.c_str());
   CHECK(p::load_page(tmp) == p::Page::Capture);
   CHECK(p::save_page(tmp, p::Page::Capture) && p::load_page(tmp) == p::Page::Capture);

@@ -12,7 +12,7 @@ namespace javil::panel {
 // Focus (Tab) order: each column top to bottom, left to right. A group of segments, a stepper and the game list are one
 // stop each.
 enum Ctl : int {
-  kCtlPage,   // CAPTURE / REPLAY + KEYS
+  kCtlPage,   // CAPTURE / REPLAY + KEYS / CLIPS
   kCtlTheme,  // the swatches (sub = place in theme_in_order, or kThemeToggle)
 
   kCtlRes,  // stepper
@@ -56,6 +56,21 @@ enum Ctl : int {
   kCtlKey0,  // + HotkeyAction index
   kCtlKeyLast = kCtlKey0 + kHotkeyActionCount - 1,
 
+  // On every page but the grid (sub = visible row)
+  kCtlRecent,
+  kCtlAllClips,
+
+  kCtlClipGroup,  // the games (sub = visible row)
+  kCtlClipGrid,   // sub = visible cell
+  kCtlOpenFolder,
+  kCtlPlay,  // from here on: a clip is open
+  kCtlSeek,
+  kCtlClipFolder,
+  kCtlClipDelete,
+  kCtlClipClose,
+  kCtlTrack0,  // + row
+  kCtlTrackLast = kCtlTrack0 + kTrackRows - 1,
+
   kCtlClose,  // takes clicks only
 };
 
@@ -75,25 +90,32 @@ struct CtlRect {
   RectI rect;
 };
 
-// The page a control is on; nothing for the ones on both.
+// The page a control is on; nothing for the ones on several.
 std::optional<Page> page_of(int ctl);
+
+// What of the clips is on screen: a clip open on CLIPS, and how many rows, cells and tracks are filled.
+struct ClipsShown {
+  bool open = false;
+  int recent = 0, groups = 0, cells = 0, tracks = 0;
+};
 
 // Every click target of the layout's page; the first match wins. `replay_rows`: game rows visible (0..kReplayRows).
 // DESKTOP leaves the game list and its buttons without targets. `chosen_theme`: its place in
 // theme_in_order while the theme picker is open, or -1: closed, only its button is a target.
-std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode mode, int chosen_theme = -1);
+std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode mode, int chosen_theme = -1,
+                                   const ClipsShown& clips = {});
 // Which of Layout::theme holds the theme at `place` while `chosen` (another one) has the button.
 int theme_slot(int place, int chosen);
 // The target under a design point, or {}.
 CtlRef hit_control(const std::vector<CtlRect>& rects, int x, int y);
-// The page's focus stops in Tab order. The game list is one only when it has rows.
-std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode);
+// The page's focus stops in Tab order. A list is one only when it has rows.
+std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, const ClipsShown& clips = {});
 
 // The row a stepper's arrow moves to (delta 1 or -1), wrapping. `current` -1, a choice that is no longer in the list:
 // the first or the last.
 int step_to(int current, int count, int delta);
 
-// The page Settings opens on: [settings_ui] page = capture | replay. Anything else is CAPTURE.
+// The page Settings opens on: [settings_ui] page = capture | replay | clips. Anything else is CAPTURE.
 Page load_page(const std::wstring& ini_path);
 bool save_page(const std::wstring& ini_path, Page page);
 

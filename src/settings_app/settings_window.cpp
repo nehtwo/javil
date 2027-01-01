@@ -1027,7 +1027,7 @@ void activate(App& a, CtlRef t, int x) {
     return;
   }
   switch (t.ctl) {
-    case kCtlPage: set_page(a, t.sub == 0 ? Page::Capture : Page::ReplayKeys); return;
+    case kCtlPage: set_page(a, Page(t.sub)); return;
     case kCtlFps:
       if (s.fps == a.v.fps_values[size_t(t.sub)]) return;
       s.fps = a.v.fps_values[size_t(t.sub)];
@@ -1131,7 +1131,7 @@ void arrow(App& a, int delta, bool vertical) {
   // The next of a row of segments, `current` being the chosen one.
   auto segment = [&](int current, int count) { activate(a, {ctl, radio_move(current, count, delta)}, -1); };
   switch (ctl) {
-    case kCtlPage: segment(int(a.v.page), 2); break;
+    case kCtlPage: segment(int(a.v.page), 3); break;
     case kCtlTheme: segment(theme_order(s.theme), kThemeCount); break;
     case kCtlFps: {
       auto it = std::find(a.v.fps_values.begin(), a.v.fps_values.end(), s.fps);
@@ -1188,7 +1188,7 @@ void on_keydown(App& a, UINT vk) {
     redraw(a);
   }
   if (vk == VK_TAB && GetKeyState(VK_CONTROL) < 0)
-    return set_page(a, a.v.page == Page::Capture ? Page::ReplayKeys : Page::Capture);
+    return set_page(a, Page(radio_move(int(a.v.page), 3, GetKeyState(VK_SHIFT) < 0 ? -1 : 1)));
   if (a.v.popup != PopupKind::None) {
     // Every row is reachable (the list scrolls); a list of just a note has none.
     const int rows = int(a.v.popup_rows.size());
@@ -1590,13 +1590,14 @@ int run_settings(bool intro, int line, IntroScene scene) {
   return rc;
 }
 
-bool render_settings_png(const std::wstring& path, ThemeId theme, float scale, bool replay_page, int focus, int popup,
-                         bool sample, bool themes) {
+bool render_settings_png(const std::wstring& path, ThemeId theme, float scale, int page, int focus, int popup, bool sample,
+                         bool themes, bool clip_open) {
   View v;
   v.themes_open = themes;
   v.s = default_settings();
   v.s.theme = theme;
-  v.page = replay_page ? Page::ReplayKeys : Page::Capture;
+  v.page = Page(page);
+  v.shown.open = clip_open;
   v.fps_values = {24, 30, 60, 120};
   v.save_dir_shown = L"C:\\VIDEOS\\JAVIL";
   v.focus = focus;

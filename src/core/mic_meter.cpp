@@ -69,4 +69,10 @@ std::wstring listen_status(ListenState s, int ms_left) {
   }
 }
 
+MicLine mic_line(MicTestState test, ListenState listen, int ms_left) {
+  if (const std::wstring_view error = mic_test_message(test); !error.empty()) return {std::wstring(error), false};
+  const std::wstring said = listen_status(listen, ms_left);
+  return {said.empty() ? L"MIC LEVEL" : said, true};
+}
+
 }  // namespace javil

@@ -72,14 +72,19 @@ TEST(listen_says_what_it_is_doing) {
   for (ListenState s : {ListenState::Opening, ListenState::Speak, ListenState::Working, ListenState::Before, ListenState::After}) CHECK(listen_busy(s));
 }
 
-TEST(mic_messages_fit_their_two_lines) {
-  for (panel::Page page : {panel::Page::Capture, panel::Page::ReplayKeys}) {
-    const RectI r = panel::layout(page, {24, 30, 60, 120}, {}).mic_message;
-    auto fits = [&](std::wstring_view text) { return wrap_words(std::wstring(text), size_t(r.w() / 7)).size() <= size_t(r.h() / 14); };
-    for (MicTestState s : {MicTestState::Opening, MicTestState::Blocked, MicTestState::NoDevice, MicTestState::Failed})
-      CHECK(fits(mic_test_message(s)));
-    for (ListenState s : {ListenState::Opening, ListenState::Speak, ListenState::Working, ListenState::Before, ListenState::After,
-                          ListenState::NoFilter})
-      CHECK(fits(listen_status(s, kListenMs)));
+TEST(mic_line_shows_one_thing_at_a_time) {
+  const panel::Layout l = panel::layout(panel::Page::Capture, {24, 30, 60, 120}, {});
+  const MicLine idle = mic_line(MicTestState::Off, ListenState::Off, 0);
+  CHECK(idle.text == L"MIC LEVEL" && idle.bar);
+  CHECK(mic_line(MicTestState::Running, ListenState::Speak, kListenMs).text == L"SPEAK: 5");
+  CHECK(mic_line(MicTestState::Blocked, ListenState::Off, 0).text == L"BLOCKED: WINDOWS PRIVACY");
+  for (MicTestState s : {MicTestState::Blocked, MicTestState::NoDevice, MicTestState::Failed}) {
+    const MicLine m = mic_line(s, ListenState::Off, 0);
+    CHECK(!m.bar && panel::text_w(m.text.size()) <= l.mic_line.w());
+  }
+  for (ListenState s : {ListenState::Opening, ListenState::Speak, ListenState::Working, ListenState::Before, ListenState::After,
+                        ListenState::NoFilter}) {
+    const MicLine m = mic_line(MicTestState::Running, s, kListenMs);
+    CHECK(m.bar && l.mic_line.l + panel::text_w(m.text.size()) < l.mic_bar.l);
   }
 }

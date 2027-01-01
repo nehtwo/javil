@@ -89,10 +89,7 @@ ResolutionCap resolution_at(int i);
 int resolution_index(ResolutionCap cap);
 std::wstring resolution_text(ResolutionCap cap);  // "1080P", or "ORIGINAL"
 
-// The BITRATE slider's info line, e.g. "25 MBPS . ABOUT 190 MB A MINUTE . GOOD FOR MOST GAMES" (a middle dot).
-// Video only. At most kBitrateInfoChars characters, the width of one 12 px line.
-// mbps * 60 / 8 and the sound tracks after the first, to the nearest 5 below 100 and the nearest 10 from 100 up.
-int bitrate_mb_per_minute(int mbps, int tracks = 1);
+// What the bitrate is good for, under its slider.
 const wchar_t* bitrate_band(int mbps);
 
 inline constexpr int kEncoderCount = 2;
@@ -133,9 +130,6 @@ ReplayListPos replay_list_after_rebuild(const std::vector<ReplayGameRow>& old_ro
 // Where the slider starts when CUSTOM is picked: the current length (1-60; out of range gives 10).
 int replay_custom_start(int minutes);
 
-// The level beside the microphone meter: OFF with the microphone unticked, -- until TEST or LISTEN runs, then dBFS from
-// the meter's position (0..1 is -60..0).
-std::wstring mic_level_text(bool mic_on, bool running, float level);
 // A key with its modifiers as one letter each: "A+S+F10".
 std::wstring replay_key_short(const Hotkey& h);
 // A key's full name, or the short one when that is over max_chars (cut if even that is too long).

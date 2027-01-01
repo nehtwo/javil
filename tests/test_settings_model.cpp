@@ -203,18 +203,6 @@ TEST(exe_names_normalised) {
         std::vector<std::wstring>{L"discord.exe", L"firefox.exe", L"spotify.exe"});
 }
 
-TEST(bitrate_mb_per_minute) {
-  CHECK_EQ(bitrate_mb_per_minute(5), 40);    // 37.5, nearest 5
-  CHECK_EQ(bitrate_mb_per_minute(10), 75);
-  CHECK_EQ(bitrate_mb_per_minute(15), 110);  // 112.5, nearest 10 from 100 up
-  CHECK_EQ(bitrate_mb_per_minute(25), 190);  // 187.5
-  CHECK_EQ(bitrate_mb_per_minute(40), 300);
-  CHECK_EQ(bitrate_mb_per_minute(100), 750);
-  CHECK_EQ(bitrate_mb_per_minute(15, 1), 110);
-  CHECK_EQ(bitrate_mb_per_minute(15, 0), 110);
-  CHECK_EQ(bitrate_mb_per_minute(15, 6), 120);  // 112.5, and 1.44 for each track after the first
-}
-
 TEST(bitrate_bands) {
   CHECK(std::wstring(bitrate_band(5)) == L"DESKTOP AND SLIDES");
   CHECK(std::wstring(bitrate_band(10)) == L"DESKTOP AND SLIDES");
@@ -462,14 +450,6 @@ TEST(replay_list_after_rebuild_follows_the_games_by_path) {
   CHECK(row(L"x") == row(L"x") && !(row(L"x") == row(L"y")));
 }
 
-TEST(mic_level_text_only_while_listening) {
-  CHECK(mic_level_text(false, true, 1.0f) == L"OFF");
-  CHECK(mic_level_text(true, false, 1.0f) == L"--");
-  CHECK(mic_level_text(true, true, 1.0f) == L"0 DB");
-  CHECK(mic_level_text(true, true, 0.0f) == L"-60 DB");
-  CHECK(mic_level_text(true, true, 0.5f) == L"-30 DB");
-  CHECK(mic_level_text(true, true, 7.0f) == L"0 DB");  // out of range is clamped
-}
 TEST(key_text_shortens_only_when_it_must) {
   const Hotkey f10{MOD_ALT | MOD_SHIFT, VK_F10}, all{MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_WIN, VK_SCROLL};
   CHECK(replay_key_short(f10) == L"A+S+F10");

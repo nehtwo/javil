@@ -31,7 +31,14 @@ inline constexpr int kListenMs = 5000;
 enum class ListenState { Off, Opening, Speak, Working, Before, After, NoFilter };
 // The microphone or the playback is in use, so the button reads STOP.
 bool listen_busy(ListenState s);
-// What stands next to the button. `ms_left`: of the recording.
+// What stands before the level bar. `ms_left`: of the recording.
 std::wstring listen_status(ListenState s, int ms_left);
+
+// The line under AUDIO: what LISTEN is doing, or MIC LEVEL, before the bar; or, without a bar, why the mic can't be used.
+struct MicLine {
+  std::wstring text;
+  bool bar = true;
+};
+MicLine mic_line(MicTestState test, ListenState listen, int ms_left);
 
 }  // namespace javil

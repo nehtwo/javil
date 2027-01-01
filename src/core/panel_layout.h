@@ -17,15 +17,17 @@ inline constexpr int kHeaderBottom = 48;  // the strip above the first rule drag
 inline constexpr int kFocusMargin = 2;    // the focus outline paints up to 2 px outside a rect
 inline constexpr int kReplayRows = 5;     // game list rows shown; more scroll
 inline constexpr int kPopupRow = 16;
+inline constexpr int kRecentClips = 4, kGridCols = 4, kGridRows = 4, kGridCells = kGridCols * kGridRows;
+inline constexpr int kGroupRows = 24, kTrackRows = 9;  // the clips' games, and a clip's sound tracks
 
 // Characters that fit: device names, the program button, the save path, a game's name, a key, the running
-// game's title.
+// game's title, a sound track.
 inline constexpr size_t kDeviceChars = 20, kPickerChars = 24, kPathChars = 24, kGameNameChars = 18, kKeyChars = 18,
-                        kPlayingChars = 41;
+                        kPlayingChars = 41, kTrackChars = 16;
 
 int text_w(size_t chars);
 
-enum class Page { Capture, ReplayKeys };
+enum class Page { Capture, ReplayKeys, Clips };
 
 struct StepperRects {  // < NAME >
   RectI all, prev, name, next;
@@ -34,30 +36,43 @@ struct GameRowRects {  // the row, its game's name, where it was found, and X
   RectI row, name, source, remove;
 };
 
-// The rects of the page that is not shown are empty.
+struct ClipRects {  // a clip: where a click counts, its picture and the lines under it (line2 only in the grid)
+  RectI all, picture, line1, line2;
+};
+
+// The rects of the pages that are not shown are empty.
 struct Layout {
-  // Both pages
+  // Every page
   RectI header;  // drags the window
   RectI wordmark, tagline, theme_name, close;
-  std::array<RectI, 2> pages{};
+  std::array<RectI, 3> pages{};
   std::array<RectI, size_t(kThemeCount - 1)> theme{};  // the themes not chosen, in theme_in_order order, while open
   // The chosen theme's arch and an arrow: one button that opens and closes the picker and never moves. The name
-  // (theme_name) shows only while open, before the other arches.
+  // (theme_name) shows only while open, in the tagline's place.
   RectI theme_shown, theme_arrow, theme_button;
   RectI screen, stage, saved;
   RectI playing_head, playing, no_game;  // the running game's title, at twice the usual size, or that there is none
-  RectI ro_fps, mic_level, meter, replay_kept, replay_bar, mic_message;
-  std::array<RectI, 3> ro_row{};    // PICTURE, BITRATE, A MINUTE
-  std::array<RectI, 5> ro_state{};  // MIC, APP SOUND, SYSTEM, WEBCAM, REPLAY
-  std::array<RectI, 5> ro_more{};   // ON DISK, MODE, SAVE; FILE, ENCODER
   std::vector<RectI> rules;  // 1 px lines
+
+  // Right of the stage, on every page but the grid of clips
+  RectI recent_head, recent_all, all_clips;
+  std::array<ClipRects, kRecentClips> recent{};
+
+  // CLIPS, the grid
+  RectI games_list_head, games_list, games_rule, disk_lines, open_folder, grid_title, grid_range, grid;
+  std::array<RectI, kGroupRows> group{};
+  std::array<ClipRects, kGridCells> cell{};
+  // CLIPS, a clip open
+  RectI clip_line, clip_folder, clip_delete, clip_close, video, play, clip_time, seek, tracks_head;
+  std::array<RectI, kTrackRows> track{};
 
   // CAPTURE
   RectI recording_head, res_label, fps_label, bitrate_label, bitrate, bitrate_band, drawing, encoder_label;
   StepperRects res;
   std::vector<RectI> fps;
   std::array<RectI, 2> encoder{};
-  RectI audio_head, mic, mic_test, noise, listen, app_sound, picker, sys_sound, separate;
+  RectI audio_head, mic, mic_test, noise, listen, app_sound, picker, sys_sound, separate, mic_line,
+      mic_bar;
   StepperRects mic_device;
   RectI camera_head, camera, camera_test, camera_res_label, camera_aspect_label, camera_size_label, camera_on_screen;
   StepperRects camera_device, camera_res, camera_pos;
@@ -77,7 +92,9 @@ struct Layout {
 };
 
 // fps_values: the frame rates offered, in order. key_chars: the length of each key's text.
-Layout layout(Page page, const std::vector<int>& fps_values, const std::array<size_t, kHotkeyActionCount>& key_chars);
+// clip_open: CLIPS shows a clip, not the grid.
+Layout layout(Page page, const std::vector<int>& fps_values, const std::array<size_t, kHotkeyActionCount>& key_chars,
+              bool clip_open = false);
 
 // The window's scale: the monitor's, or less where the window would be wider than the work area. It scrolls when it is
 // too tall, but never sideways.

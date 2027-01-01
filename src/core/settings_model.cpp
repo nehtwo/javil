@@ -192,11 +192,6 @@ std::wstring resolution_text(ResolutionCap cap) {
   return std::wstring(kRes[resolution_index(cap)].label) + (cap == ResolutionCap::Original ? L"" : L"P");
 }
 
-int bitrate_mb_per_minute(int mbps, int tracks) {
-  const double mb = (double(mbps) + std::max(tracks - 1, 0) * kTrackBitsPerSecond / 1e6) * 60.0 / 8.0;
-  return mb >= 100.0 ? int(std::lround(mb / 10.0)) * 10 : int(std::lround(mb / 5.0)) * 5;
-}
-
 const wchar_t* bitrate_band(int mbps) {
   if (mbps <= 10) return L"DESKTOP AND SLIDES";
   if (mbps <= 20) return L"EVERYDAY RECORDING";
@@ -302,12 +297,6 @@ ReplayListPos replay_list_after_rebuild(const std::vector<ReplayGameRow>& old_ro
 }
 
 int replay_custom_start(int minutes) { return clamp_replay_minutes(minutes); }
-
-std::wstring mic_level_text(bool mic_on, bool running, float level) {
-  if (!mic_on) return L"OFF";
-  if (!running) return L"--";
-  return std::to_wstring(std::lround(60.0f * std::clamp(level, 0.0f, 1.0f)) - 60) + L" DB";
-}
 
 std::wstring replay_key_short(const Hotkey& h) {
   if (h.empty()) return hotkey_to_string(h);

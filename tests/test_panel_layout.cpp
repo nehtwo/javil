@@ -18,19 +18,19 @@ constexpr RectI kFrame{11, 11, 793, 665};  // inside the inner frame line
 
 bool inside(RectI in, RectI out) { return in.l >= out.l && in.t >= out.t && in.r <= out.r && in.b <= out.b; }
 bool overlap(RectI a, RectI b) { return a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b; }
-p::Layout lay(p::Page page) { return p::layout(page, kFps, kKeys); }
+p::Layout lay(p::Page page, bool clip_open = false) { return p::layout(page, kFps, kKeys, clip_open); }
+constexpr p::ClipsShown kGrid{false, 0, p::kGroupRows, p::kGridCells, 0}, kPlayer{true, p::kRecentClips, 0, 0, p::kTrackRows},
+    kBeside{false, p::kRecentClips, 0, 0, 0};
 
 }  // namespace
 
 TEST(panel_layout_fixed_places) {
-  for (p::Page page : {p::Page::Capture, p::Page::ReplayKeys}) {
+  for (p::Page page : {p::Page::Capture, p::Page::ReplayKeys, p::Page::Clips}) {
     const p::Layout l = lay(page);
-    CHECK(l.stage == (RectI{31, 84, 635, 446}));
     CHECK(l.close == (RectI{760, 15, 789, 44}));  // as far from the frame above and beside it as from the rule below
-    CHECK(l.screen == (RectI{22, 55, 782, 455}));
     CHECK(l.wordmark == (RectI{22, 17, 100, 48}));
     CHECK(l.close.w() == kCross && l.close.h() == kCross && l.close.b < 48);
-    CHECK(l.pages[0].r == l.pages[1].l && l.pages[1].r == 491 && l.tagline.r + 3 < l.pages[0].l);
+    CHECK(l.pages[0].r == l.pages[1].l && l.pages[1].r == l.pages[2].l && l.pages[2].r == 540 && l.tagline.r + 3 < l.pages[0].l);
     // The chosen theme's arch and the arrow before it keep their place; the others open to their left.
     CHECK(l.theme_shown == (RectI{730, 15, 747, 39}));
     CHECK(l.theme_shown.r + 3 < l.close.l);  // its ring stays clear of the cross
@@ -39,16 +39,78 @@ TEST(panel_layout_fixed_places) {
     CHECK_EQ(l.theme.size(), size_t(kThemeCount - 1));
     for (size_t i = 1; i < l.theme.size(); ++i) CHECK(l.theme[i - 1].r + 3 < l.theme[i].l);
     for (RectI r : l.theme) CHECK(!overlap(r, l.theme_button) && r.t == 15 && r.w() == kArchW && r.h() == kArchH);
-    CHECK(l.theme_name.r + 3 < l.theme[0].l && l.theme_name.l > l.pages[1].r);
-    CHECK(l.theme_name.w() >= p::text_w(11));  // BLUE SCREEN
+    CHECK(l.theme[0].l > l.pages[2].r + 3);
+    // Beside the tabs there is no room for a name such as BLUE SCREEN: it takes the tagline's place.
+    CHECK(l.theme_name.l == l.tagline.l && l.theme_name.r == l.tagline.r && l.theme_name.b < 48);
+  }
+  for (const p::Layout& l : {lay(p::Page::Capture), lay(p::Page::ReplayKeys), lay(p::Page::Clips, true)}) {
+    CHECK(l.stage == (RectI{31, 84, 635, 446}));
+    CHECK(l.screen == (RectI{22, 55, 782, 455}));
   }
   CHECK_EQ(p::text_w(10), 70);
 }
 
+TEST(panel_layout_recent_clips) {
+  for (const p::Layout& l : {lay(p::Page::Capture), lay(p::Page::ReplayKeys), lay(p::Page::Clips, true)}) {
+    for (int i = 0; i < p::kRecentClips; ++i) {
+      const p::ClipRects& c = l.recent[size_t(i)];
+      CHECK(c.picture == (RectI{648, 80 + 86 * i, 769, 149 + 86 * i}));
+      CHECK(inside(c.picture, l.screen) && inside(c.line1, l.screen) && c.line2.w() == 0);
+      CHECK(inside(c.picture, c.all) && inside(c.line1, c.all) && !overlap(c.picture, c.line1));
+      CHECK(c.line1.w() >= p::text_w(17));  // TODAY 21:14 12:05
+      if (i) CHECK(!overlap(c.all, l.recent[size_t(i - 1)].all));
+    }
+    CHECK(l.all_clips == (RectI{644, 428, 774, 444}));
+    CHECK(l.recent_head.b <= l.recent[0].all.t && l.recent[3].all.b <= l.all_clips.t && l.recent_head.l > l.stage.r);
+  }
+  CHECK(lay(p::Page::Clips).recent[0].picture.w() == 0 && lay(p::Page::Clips).all_clips.w() == 0);
+}
+
+TEST(panel_layout_clip_grid) {
+  const p::Layout l = lay(p::Page::Clips);
+  CHECK(l.video.w() == 0 && l.stage.w() == 0 && l.track[0].w() == 0);
+  for (int i = 0; i < p::kGridCells; ++i) {
+    const p::ClipRects& c = l.cell[size_t(i)];
+    const int x = 144 * (i % p::kGridCols), y = 140 * (i / p::kGridCols);
+    CHECK(c.picture == (RectI{200 + x, 88 + y, 336 + x, 166 + y}));
+    CHECK(inside(c.all, l.screen) && inside(c.picture, c.all) && inside(c.line1, c.all) && inside(c.line2, c.all));
+    CHECK(c.line1.b == c.line2.t && c.picture.b < c.line1.t);
+    CHECK(c.line1.w() >= p::text_w(19));  // TODAY 21:14 1:02:05
+    for (int j = 0; j < i; ++j) CHECK(!overlap(c.all, l.cell[size_t(j)].all));
+  }
+  for (int i = 0; i < p::kGroupRows; ++i) {
+    CHECK(inside(l.group[size_t(i)], l.screen) && l.group[size_t(i)].r < l.games_rule.l);
+    CHECK(l.group[size_t(i)].w() >= p::text_w(19) + 6);
+    if (i) CHECK_EQ(l.group[size_t(i)].t - l.group[size_t(i - 1)].t, 20);
+  }
+  CHECK(l.group[p::kGroupRows - 1].b < l.disk_lines.t && l.disk_lines.h() == 28 && l.disk_lines.b < l.open_folder.t);
+  CHECK(l.open_folder.b < l.screen.b && l.games_rule.r < l.cell[0].all.l && l.grid_range.b <= l.cell[0].all.t);
+}
+
+TEST(panel_layout_player) {
+  const p::Layout l = lay(p::Page::Clips, true);
+  CHECK(l.cell[0].picture.w() == 0 && l.group[0].w() == 0);
+  CHECK(l.video == (RectI{32, 85, 634, 423}) && inside(l.video, l.stage));
+  for (RectI r : {l.play, l.clip_time, l.seek}) CHECK(inside(r, l.stage) && r.t >= l.video.b);
+  CHECK(l.play.r < l.clip_time.l && l.clip_time.r < l.seek.l);
+  CHECK(l.clip_time.w() >= p::text_w(17));  // 1:02:05 / 1:10:00
+  CHECK(l.play.w() >= p::text_w(5) + 6 && l.clip_folder.w() >= p::text_w(6) + 6 && l.clip_delete.w() >= p::text_w(6) + 6);
+  CHECK(l.clip_line.r < l.clip_folder.l && l.clip_folder.r < l.clip_delete.l && l.clip_delete.r < l.clip_close.l);
+  for (RectI r : {l.clip_line, l.clip_folder, l.clip_delete, l.clip_close}) CHECK(inside(r, l.screen) && r.b < l.stage.t);
+  for (int i = 0; i < p::kTrackRows; ++i) {
+    const RectI r = l.track[size_t(i)];
+    CHECK(inside(r, kFrame) && r.t > l.tracks_head.b && r.w() >= 16 + p::text_w(p::kTrackChars) + 6 + p::text_w(6));
+    if (i) CHECK(!overlap(r, l.track[size_t(i - 1)]));
+  }
+}
+
 TEST(panel_layout_controls_inside_and_apart) {
-  for (p::Page page : {p::Page::Capture, p::Page::ReplayKeys}) {
-    const p::Layout l = lay(page);
-    const auto rects = p::control_rects(l, p::kReplayRows, ReplayMode::Games);
+  const std::pair<p::Layout, p::ClipsShown> all[] = {{lay(p::Page::Capture), kBeside},
+                                                     {lay(p::Page::ReplayKeys), kBeside},
+                                                     {lay(p::Page::Clips), kGrid},
+                                                     {lay(p::Page::Clips, true), kPlayer}};
+  for (const auto& [l, clips] : all) {
+    const auto rects = p::control_rects(l, p::kReplayRows, ReplayMode::Games, -1, clips);
     for (size_t i = 0; i < rects.size(); ++i) {
       CHECK(inside(rects[i].rect, kFrame));
       for (size_t j = i + 1; j < rects.size(); ++j) {
@@ -85,7 +147,7 @@ TEST(panel_layout_frame_rates_fill_the_column) {
 TEST(panel_layout_segment_labels_fit) {
   const p::Layout c = lay(p::Page::Capture), r = lay(p::Page::ReplayKeys);
   auto fits = [](RectI x, size_t chars) { return x.w() >= p::text_w(chars) + 3; };
-  CHECK(fits(c.pages[0], 7) && fits(c.pages[1], 13));
+  CHECK(fits(c.pages[0], 7) && fits(c.pages[1], 13) && fits(c.pages[2], 5));
   CHECK(fits(c.encoder[0], 3) && fits(c.encoder[1], 3));
   for (RectI x : c.camera_aspect) CHECK(fits(x, 4));
   for (RectI x : c.camera_size) CHECK(fits(x, 6));
@@ -135,28 +197,15 @@ TEST(panel_layout_messages_fit_two_lines) {
   for (const wchar_t* m : {L"JAVIL IS NOT RUNNING. KEY SAVED, ACTIVE ON NEXT START.", L"RECORD DESKTOP REGION: IN USE BY ANOTHER APP. PICK ANOTHER.",
                            L"JAVIL DID NOT ANSWER. KEY NOT SAVED. TRY AGAIN.", L"ANOTHER APP ALSO USES THIS KEY. BOTH MAY REACT."})
     CHECK(wrap_words(m, cols).size() <= 2);
-  CHECK(r.mic_message.h() >= 28);
-  CHECK(wrap_words(L"BLOCKED: WINDOWS PRIVACY", size_t(r.mic_message.w() / 7)).size() == 2);
-}
-
-TEST(panel_layout_readouts_right_of_the_stage) {
-  const p::Layout l = lay(p::Page::Capture);
-  std::vector<RectI> v{l.ro_fps, l.mic_level, l.meter, l.replay_kept, l.replay_bar, l.mic_message};
-  v.insert(v.end(), l.ro_row.begin(), l.ro_row.end());
-  v.insert(v.end(), l.ro_state.begin(), l.ro_state.end());
-  v.insert(v.end(), l.ro_more.begin(), l.ro_more.end());
-  for (size_t i = 0; i < v.size(); ++i) {
-    CHECK(inside(v[i], l.screen));
-    CHECK(v[i].l > l.stage.r);
-    for (size_t j = i + 1; j < v.size(); ++j) CHECK(!overlap(v[i], v[j]));
-  }
-  CHECK(inside(l.stage, l.screen));
-  CHECK(l.saved.b < l.stage.t && l.saved.t >= l.screen.t);
-  CHECK(l.ro_more[0].t > l.replay_bar.b);
+  const p::Layout c = lay(p::Page::Capture);
+  CHECK(c.mic_line == (RectI{218, 616, 394, 630}) && c.mic_bar == (RectI{287, 616, 394, 629}));
+  CHECK(c.mic_line.t > c.separate.b && c.mic_line.w() >= p::text_w(24));  // BLOCKED: WINDOWS PRIVACY
+  CHECK(c.mic_line.l + p::text_w(9) < c.mic_bar.l);                       // MIC LEVEL
 }
 
 TEST(panel_layout_game_title_is_in_the_stage) {
   const p::Layout l = lay(p::Page::Capture);
+  CHECK(inside(l.stage, l.screen) && l.saved.b < l.stage.t && l.saved.t >= l.screen.t);
   for (RectI r : {l.playing_head, l.playing, l.no_game}) CHECK(inside(r, l.stage));
   CHECK(!overlap(l.playing_head, l.playing));
   CHECK(l.playing.h() == 24 && l.playing.w() >= 2 * p::text_w(p::kPlayingChars));  // twice the usual size

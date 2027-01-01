@@ -65,6 +65,7 @@ struct View {
   float mic_level = 0;  // the meter, 0..1
   ListenState listen = ListenState::Off;
   int listen_left = 0;  // ms of LISTEN's recording still to go
+  ClipsShown shown;     // of the clips, on this page
 };
 
 // Design px to physical px for one paint. The header strip never scrolls.

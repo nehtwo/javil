@@ -53,6 +53,8 @@ void capture_page(Layout& l, const std::vector<int>& fps_values) {
   l.picker = button(218, 558, 394);
   l.sys_sound = tick(218, 577, 17);
   l.separate = tick(218, 593, 15);
+  l.mic_line = line(218, 616, 394);
+  l.mic_bar = {287, 616, 394, 616 + kSliderH};
 
   l.camera_head = head(414, 469, 6);
   l.camera = tick(414, 488, 6);
@@ -120,6 +122,47 @@ void replay_page(Layout& l, const std::array<size_t, kHotkeyActionCount>& key_ch
   for (int x : {232, 484}) l.rules.push_back({x, 469, x + 1, 659});
 }
 
+void recent_clips(Layout& l) {
+  l.recent_head = line(644, 62, 774);
+  for (int i = 0; i < kRecentClips; ++i) {
+    const int t = 80 + 86 * i;
+    l.recent[size_t(i)] = {{644, t - 2, 774, t + 84}, {648, t, 769, t + 69}, line(647, t + 70, 771), {}};
+  }
+  l.recent_all = {644, 78, 774, 424};
+  l.all_clips = button(644, 428, 774);
+}
+
+void grid_page(Layout& l) {
+  l.screen = {22, 55, 782, 656};
+  l.games_list_head = head(34, 66, 5);
+  l.games_list = {32, 87, 179, 87 + 20 * kGroupRows};
+  for (int i = 0; i < kGroupRows; ++i) l.group[size_t(i)] = {32, 87 + 20 * i, 179, 105 + 20 * i};
+  l.games_rule = {188, 66, 189, 645};
+  l.disk_lines = {34, 590, 179, 590 + 2 * kLine};
+  l.open_folder = button(34, 626, 178);
+  l.grid_title = line(200, 66, 500);
+  l.grid_range = line(600, 66, 761);
+  l.grid = {197, 84, 771, 645};
+  for (int i = 0; i < kGridCells; ++i) {
+    const int x = 200 + 144 * (i % kGridCols), y = 88 + 140 * (i / kGridCols);
+    l.cell[size_t(i)] = {{x - 3, y - 3, x + 139, y + 115}, {x, y, x + 136, y + 78}, line(x + 1, y + 84, x + 135),
+                         line(x + 1, y + 84 + kLine, x + 135)};
+  }
+}
+
+void player_page(Layout& l) {
+  l.clip_line = line(33, 64, 440);
+  l.clip_folder = button(460, 63, 515);
+  l.clip_delete = button(521, 63, 576);
+  l.clip_close = button(582, 63, 632);
+  l.video = {32, 85, 634, 423};
+  l.play = button(36, 427, 82);
+  l.clip_time = line(92, 428, 212);
+  l.seek = {222, 428, 626, 428 + kSliderH};
+  l.tracks_head = head(22, 469, 12);
+  for (int i = 0; i < kTrackRows; ++i) l.track[size_t(i)] = {22, 489 + 18 * i, 198, 504 + 18 * i};
+}
+
 // Where a popup next to a button goes: under it, else over it, else on the side with more room. `fixed` is its height
 // without rows.
 Popup place(RectI button, int left, int w, int fixed, int rows) {
@@ -138,19 +181,24 @@ Popup place(RectI button, int left, int w, int fixed, int rows) {
 
 int text_w(size_t chars) { return int(chars) * 7; }
 
-Layout layout(Page page, const std::vector<int>& fps_values, const std::array<size_t, kHotkeyActionCount>& key_chars) {
+Layout layout(Page page, const std::vector<int>& fps_values, const std::array<size_t, kHotkeyActionCount>& key_chars,
+              bool clip_open) {
   Layout l{};
   l.header = {11, 11, 793, kHeaderBottom};
   l.wordmark = {22, 17, 100, 48};
   l.tagline = line(113, 17, 323);  // 30 characters, and a second line under it
-  l.pages = {button(328, 22, 389), button(389, 22, 491)};
-  l.theme_name = line(499, 20, 576);
+  l.pages = {button(328, 22, 389), button(389, 22, 491), button(491, 22, 540)};
+  l.theme_name = line(113, 24, 323);
   for (int i = 0; i < kThemeCount - 1; ++i) l.theme[size_t(i)] = {582 + 22 * i, 15, 582 + 22 * i + kArchW, 15 + kArchH};
   l.theme_shown = {730, 15, 730 + kArchW, 15 + kArchH};
   l.theme_arrow = {717, 20, 723, 34};
   l.theme_button = {714, l.theme_shown.t, l.theme_shown.r, l.theme_shown.b};
   l.close = {789 - kCross, 15, 789, 15 + kCross};
   for (const auto& [a, b] : {std::pair{22, 182}, {190, 464}, {472, 782}}) l.rules.push_back({a, 48, b, 49});
+  if (page == Page::Clips && !clip_open) {
+    grid_page(l);
+    return l;
+  }
   for (const auto& [a, b] : {std::pair{22, 296}, {304, 594}, {602, 782}}) l.rules.push_back({a, 461, b, 462});
 
   l.screen = {22, 55, 782, 455};
@@ -159,18 +207,11 @@ Layout layout(Page page, const std::vector<int>& fps_values, const std::array<si
   l.playing_head = line(41, 397, 623);
   l.playing = {41, 412, 623, 436};
   l.no_game = line(41, 422, 623);
-  l.ro_fps = {644, 83, 773, 107};
-  for (int i = 0; i < 3; ++i) l.ro_row[size_t(i)] = line(644, 107 + i * kLine, 773);
-  for (int i = 0; i < 5; ++i) l.ro_state[size_t(i)] = line(644, 161 + i * kLine, 773);
-  l.mic_level = line(644, 243, 773);
-  l.meter = {644, 260, 773, 272};
-  l.replay_kept = line(644, 277, 773);
-  l.replay_bar = {644, 294, 773, 307};
-  for (int i = 0; i < 5; ++i) l.ro_more[size_t(i)] = line(644, (i < 3 ? 312 : 319) + i * kLine, 773);
-  l.mic_message = {644, 410, 773, 438};
+  recent_clips(l);
 
   if (page == Page::Capture) capture_page(l, fps_values);
-  else replay_page(l, key_chars);
+  else if (page == Page::ReplayKeys) replay_page(l, key_chars);
+  else player_page(l);
   return l;
 }
 

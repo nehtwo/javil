@@ -10,18 +10,20 @@
 namespace javil::panel {
 namespace {
 constexpr wchar_t kSection[] = L"settings_ui", kPageKey[] = L"page", kLineKey[] = L"line",
-                  kCapture[] = L"capture", kReplay[] = L"replay";
+                  kCapture[] = L"capture", kReplay[] = L"replay", kClips[] = L"clips";
 }
 
 std::optional<Page> page_of(int ctl) {
   if (ctl >= kCtlRes && ctl <= kCtlSoundLast) return Page::Capture;
   if (ctl >= kCtlReplay && ctl <= kCtlKeyLast) return Page::ReplayKeys;
+  if (ctl >= kCtlClipGroup && ctl <= kCtlTrackLast) return Page::Clips;
   return std::nullopt;
 }
 
 int theme_slot(int place, int chosen) { return place < chosen ? place : place - 1; }
 
-std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode mode, int chosen_theme) {
+std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode mode, int chosen_theme,
+                                   const ClipsShown& clips) {
   std::vector<CtlRect> v;
   auto one = [&](int ctl, RectI r, int sub = 0) {
     if (r.w() > 0 && r.h() > 0) v.push_back({{ctl, sub}, r});  // the other page's rects are empty
@@ -81,6 +83,18 @@ std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode 
     one(kCtlReplayAdd, l.replay_add);
   }
   for (int i = 0; i < kHotkeyActionCount; ++i) one(kCtlKey0 + i, l.key_box[size_t(i)]);
+
+  for (int i = 0; i < std::min(clips.recent, kRecentClips); ++i) one(kCtlRecent, l.recent[size_t(i)].all, i);
+  one(kCtlAllClips, l.all_clips);
+  for (int i = 0; i < std::min(clips.groups, kGroupRows); ++i) one(kCtlClipGroup, l.group[size_t(i)], i);
+  for (int i = 0; i < std::min(clips.cells, kGridCells); ++i) one(kCtlClipGrid, l.cell[size_t(i)].all, i);
+  one(kCtlOpenFolder, l.open_folder);
+  one(kCtlPlay, l.play);
+  one(kCtlSeek, l.seek);
+  one(kCtlClipFolder, l.clip_folder);
+  one(kCtlClipDelete, l.clip_delete);
+  one(kCtlClipClose, l.clip_close);
+  for (int i = 0; i < std::min(clips.tracks, kTrackRows); ++i) one(kCtlTrack0 + i, l.track[size_t(i)]);
   return v;
 }
 
@@ -90,12 +104,17 @@ CtlRef hit_control(const std::vector<CtlRect>& rects, int x, int y) {
   return {};
 }
 
-std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode) {
-  const bool games = replay_follows_games(mode);
+std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, const ClipsShown& clips) {
+  const bool games = replay_follows_games(mode), grid = page == Page::Clips && !clips.open;
   std::vector<int> v;
   for (int c = 0; c < kCtlClose; ++c) {
     if (const auto on = page_of(c); on && *on != page) continue;
     if (c == kCtlReplayRemove || (c == kCtlReplayList && !(games && replay_has_rows))) continue;
+    if ((grid || clips.recent == 0) && c == kCtlRecent) continue;
+    if (grid && (c == kCtlAllClips || c >= kCtlPlay)) continue;
+    if (!grid && c >= kCtlClipGroup && c <= kCtlOpenFolder) continue;
+    if (c == kCtlClipGrid && clips.cells == 0) continue;
+    if (c >= kCtlTrack0 && c - kCtlTrack0 >= clips.tracks) continue;
     if (!games && (c == kCtlReplayRefresh || c == kCtlReplayAdd)) continue;
     v.push_back(c);
   }
@@ -110,12 +129,13 @@ int step_to(int current, int count, int delta) {
 Page load_page(const std::wstring& ini_path) {
   wchar_t buf[32];
   GetPrivateProfileStringW(kSection, kPageKey, kCapture, buf, 32, ini_path.c_str());
-  return CompareStringOrdinal(buf, -1, kReplay, -1, TRUE) == CSTR_EQUAL ? Page::ReplayKeys : Page::Capture;
+  auto is = [&](const wchar_t* name) { return CompareStringOrdinal(buf, -1, name, -1, TRUE) == CSTR_EQUAL; };
+  return is(kReplay) ? Page::ReplayKeys : is(kClips) ? Page::Clips : Page::Capture;
 }
 
 bool save_page(const std::wstring& ini_path, Page page) {
-  return ensure_settings_file(ini_path) &&
-         WritePrivateProfileStringW(kSection, kPageKey, page == Page::ReplayKeys ? kReplay : kCapture, ini_path.c_str());
+  const wchar_t* name = page == Page::ReplayKeys ? kReplay : page == Page::Clips ? kClips : kCapture;
+  return ensure_settings_file(ini_path) && WritePrivateProfileStringW(kSection, kPageKey, name, ini_path.c_str());
 }
 
 int load_header_line(const std::wstring& ini_path) {

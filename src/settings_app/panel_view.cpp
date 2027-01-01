@@ -63,9 +63,6 @@ std::wstring mic_choice(const View& v) {
 std::wstring camera_choice(const Settings& s) {
   return s.camera_device.empty() || s.camera_name.empty() ? L"FIRST CAMERA" : device_label(s.camera_name, kDeviceChars);
 }
-const wchar_t* mode_name(ReplayMode m) {
-  return m == ReplayMode::Games ? L"GAMES" : m == ReplayMode::Desktop ? L"DESKTOP" : L"AUTO";
-}
 uint64_t replay_bytes(const View& v) {
   return replay_estimate_bytes(v.s.bitrate_mbps, clamp_replay_minutes(v.s.replay_minutes),
                                sound_track_count(v.s, true));
@@ -164,7 +161,8 @@ void Painter::picture_and_frames() const {
   const Layout& l = v.layout;
   g.fill(m.at({0, 0, kW, kH}), pc.ground);
   paint_picture(g, m, kGround, pc.ground, pc.art, kGroundGrid);
-  paint_picture(g, m, l.screen, pc.screen, pc.screen_art, kScreenGrid);
+  if (l.grid.w() > 0) g.fill(m.at(l.screen), pc.screen);  // the grid of clips has no picture behind it
+  else paint_picture(g, m, l.screen, pc.screen, pc.screen_art, kScreenGrid);
   trim({l.screen.l - 3, l.screen.t - 3, l.screen.r + 3, l.screen.b + 3});
   const int u = design_px(1, sc);
   for (int inset : {0, 7, 10}) g.frame(m.at({inset, inset, kW - inset, kH - inset}), pc.ink, u);
@@ -214,7 +212,11 @@ void Painter::header() const {
     const RectI w = m.at(l.wordmark);
     g.pixels(kWordSlot, wl.w, wl.h, px, float(w.l), float(w.t), sc);
   }
-  const auto said = wrap_words(std::wstring(header_line(v.header_line)), size_t(l.tagline.w() / text_w(1)));
+  const State ts = state(kCtlTheme);
+  const bool over_one = ts.hover && ts.hover_part < kThemeCount;
+  const ThemeId named = over_one ? theme_in_order(ts.hover_part) : v.s.theme;
+  if (v.themes_open) text(theme_label(named), l.theme_name, win);
+  const auto said = v.themes_open ? std::vector<std::wstring>{} : wrap_words(std::wstring(header_line(v.header_line)), size_t(l.tagline.w() / text_w(1)));
   RectI at = l.tagline;
   if (said.size() == 1) at.t += at.h() / 2, at.b = at.t + l.tagline.h();  // one line sits half way down
   for (const std::wstring& s : said) {
@@ -222,12 +224,8 @@ void Painter::header() const {
     at.t = at.b;
     at.b += l.tagline.h();
   }
-  pick(kCtlPage, l.pages, {L"CAPTURE", L"REPLAY + KEYS"}, int(v.page));
+  pick(kCtlPage, l.pages, {L"CAPTURE", L"REPLAY + KEYS", L"CLIPS"}, int(v.page));
 
-  const State ts = state(kCtlTheme);
-  const bool over_one = ts.hover && ts.hover_part < kThemeCount;
-  const ThemeId named = over_one ? theme_in_order(ts.hover_part) : v.s.theme;
-  if (v.themes_open) text(theme_label(named), l.theme_name, win, TextStyle::Right);
   if (!under(l.theme_arrow, win)) arrow(g, m.at(l.theme_arrow), !v.themes_open, pc.ink, sc);
   for (int i = 0; i < kThemeCount && !plates; ++i) {
     const ThemeId id = theme_in_order(i);
@@ -246,45 +244,11 @@ void Painter::screen() const {
   g.frame(m.at(l.stage), pc.screen_ink, design_px(1, sc));
   if (v.saved_visible) text(L"SETTINGS SAVED", l.saved, scr);
 
-  big_text(std::to_wstring(v.s.fps) + L" FPS", l.ro_fps);
   if (v.game.empty()) {
     text(L"NO GAME RUNNING", l.no_game, scr);
   } else {
     text(L"NOW PLAYING", l.playing_head, scr);
     big_text(device_label(v.game, kPlayingChars), l.playing);
-  }
-  row(L"PICTURE", resolution_text(v.s.resolution), l.ro_row[0], scr);
-  row(L"BITRATE", std::to_wstring(v.s.bitrate_mbps) + L" MBPS", l.ro_row[1], scr);
-  row(L"A MINUTE", std::to_wstring(bitrate_mb_per_minute(v.s.bitrate_mbps, sound_track_count(v.s, false))) + L" MB",
-      l.ro_row[2], scr);
-  const std::pair<bool, const wchar_t*> on[5] = {{v.s.mic, L"MIC"},
-                                                 {v.s.app_sound, L"APP SOUND"},
-                                                 {v.s.system_sound, L"SYSTEM"},
-                                                 {v.s.camera, L"WEBCAM"},
-                                                 {v.s.replay, L"REPLAY"}};
-  for (size_t i = 0; i < 5; ++i) text(std::wstring(on[i].first ? L"ON   " : L"OFF  ") + on[i].second, l.ro_state[i], scr);
-
-  const bool running = mic_running(v);
-  row(L"MIC LEVEL", mic_level_text(v.s.mic || running, running, v.mic_level), l.mic_level, scr);
-  if (!under(l.meter, scr)) meter(g, m.at(l.meter), running ? v.mic_level : 0.0f, scr, sc);
-  const int minutes = clamp_replay_minutes(v.s.replay_minutes);
-  row(L"REPLAY", v.s.replay ? std::to_wstring(minutes) + L" MIN" : L"OFF", l.replay_kept, scr);
-  if (!under(l.replay_bar, scr))
-    fill_bar(g, m.at(l.replay_bar), v.s.replay ? float(minutes) / 60.0f : 0.0f, scr, sc);
-  row(L"ON DISK", v.s.replay ? replay_size_text(replay_bytes(v)) : L"OFF", l.ro_more[0], scr);
-  row(L"MODE", mode_name(v.s.replay_mode), l.ro_more[1], scr);
-  row(L"SAVE", key_text(v.s.hotkeys[size_t(HotkeyAction::SaveReplay)], 12), l.ro_more[2], scr);
-  row(L"FILE", L"MP4", l.ro_more[3], scr);
-  row(L"ENCODER", v.s.encoder == VideoEncoder::Cpu ? L"CPU" : L"GPU", l.ro_more[4], scr);
-
-  std::wstring note(mic_test_message(v.mic_test));
-  if (note.empty()) note = listen_status(v.listen, v.listen_left);
-  RectI line{l.mic_message.l, l.mic_message.t, l.mic_message.r, l.mic_message.t + 14};
-  for (const std::wstring& s : wrap_words(note, size_t(line.w() / 7))) {
-    if (line.b > l.mic_message.b) break;
-    text(s, line, scr);
-    line.t += 14;
-    line.b += 14;
   }
 }
 
@@ -316,6 +280,9 @@ void Painter::capture_page() const {
   push(kCtlPicker, l.picker, app_choices_label(s.app_exes, kPickerChars));
   check(kCtlSysSound, l.sys_sound, L"ALL SYSTEM SOUNDS", s.system_sound);
   check(kCtlSeparateTracks, l.separate, L"SEPARATE TRACKS", s.separate_tracks);
+  const MicLine mic = mic_line(v.mic_test, v.listen, v.listen_left);
+  text(mic.text, l.mic_line, win);
+  if (mic.bar && !under(l.mic_bar, win)) meter(g, m.at(l.mic_bar), mic_running(v) ? v.mic_level : 0.0f, win, sc);
 
   heading(g, L"CAMERA", m.at(l.camera_head), win, sc);
   check(kCtlCamera, l.camera, L"WEBCAM", s.camera);
@@ -498,12 +465,12 @@ RectI Metrics::at(RectI r) const {
 void relayout(View& v) {
   std::array<size_t, kHotkeyActionCount> chars{};
   for (size_t i = 0; i < chars.size(); ++i) chars[i] = key_text(v.s.hotkeys[i], kKeyChars).size();
-  v.layout = layout(v.page, v.fps_values, chars);
+  v.layout = layout(v.page, v.fps_values, chars, v.shown.open);
 }
 
 bool mic_running(const View& v) { return v.mic_test == MicTestState::Running; }
 
-std::vector<int> stops_of(const View& v) { return focus_stops(v.page, !v.replay_rows.empty(), v.s.replay_mode); }
+std::vector<int> stops_of(const View& v) { return focus_stops(v.page, !v.replay_rows.empty(), v.s.replay_mode, v.shown); }
 
 int replay_minutes_selected(const View& v) {
   if (v.replay_custom || !is_replay_preset(v.s.replay_minutes)) return 3;
@@ -555,7 +522,7 @@ CtlRef hit(const View& v, const Metrics& m, int x, int y) {
   const bool in_header = y < m.header_bottom();
   const int rows = std::clamp(int(v.replay_rows.size()) - v.replay_top, 0, kReplayRows);
   std::vector<CtlRect> on_screen;
-  for (const CtlRect& c : control_rects(v.layout, rows, v.s.replay_mode, chosen_theme(v)))
+  for (const CtlRect& c : control_rects(v.layout, rows, v.s.replay_mode, chosen_theme(v), v.shown))
     if ((c.rect.t < kHeaderBottom) == in_header)
       on_screen.push_back({c.ref, in_header ? m.fixed(c.rect) : m.at(c.rect)});
   return hit_control(on_screen, x, y);
@@ -568,7 +535,7 @@ RectI focus_rect(const View& v, int ctl) {
   }
   if (ctl == kCtlTheme && !v.themes_open) return v.layout.theme_shown;
   RectI all{};
-  for (const CtlRect& c : control_rects(v.layout, 0, v.s.replay_mode, chosen_theme(v))) {
+  for (const CtlRect& c : control_rects(v.layout, 0, v.s.replay_mode, chosen_theme(v), v.shown)) {
     if (c.ref.ctl != ctl) continue;
     if (all.w() == 0) all = c.rect;
     all = {std::min(all.l, c.rect.l), std::min(all.t, c.rect.t), std::max(all.r, c.rect.r), std::max(all.b, c.rect.b)};
@@ -581,9 +548,9 @@ void paint(Gfx& g, const View& v, const Metrics& m) {
   for (bool plates : {true, false}) {
     const Painter p{g, v, m, plates};
     if (m.scroll == 0) p.header();
-    p.screen();
+    if (v.page != Page::Clips) p.screen();
     if (v.page == Page::Capture) p.capture_page();
-    else p.replay_page();
+    if (v.page == Page::ReplayKeys) p.replay_page();
   }
   Painter{g, v, m, false}.popup();
   if (m.scroll > 0) {  // the header stays put over the scrolled rest
