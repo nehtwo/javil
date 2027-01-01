@@ -177,6 +177,170 @@ void paint_grid(const PaintKit& k) {
   }
 }
 
+// Two lines of text, or one.
+using Lines = std::array<const wchar_t*, 2>;
+
+Lines save_lines(const ClipsView& c) {
+  const bool mine = c.save.clip == c.open.file.path;
+  if (c.save.running) return mine ? Lines{L"YOU CAN CLOSE THIS", L"WHILE IT IS SAVED."} : Lines{L"ANOTHER CLIP IS BEING", L"SAVED."};
+  if (mine && c.save.phase == kExportDone) return {L"SAVED AS A NEW CLIP."};
+  if (mine && c.save.phase == kExportCancelled) return {L"CANCELLED. NOTHING WAS", L"SAVED."};
+  if (mine && c.save.phase == kExportFailed) switch (c.save.failure) {
+      case ExportFailure::NoSpace: return {L"NOT SAVED: THE DRIVE IS", L"FULL."};
+      case ExportFailure::TooBig: return {L"NOT SAVED: OVER 20 MB.", L"TRIM IT SHORTER."};
+      case ExportFailure::Gone: return {L"NOT SAVED: THE CLIP IS", L"GONE."};
+      case ExportFailure::NoMedia: return {L"NOT SAVED: WINDOWS' MEDIA", L"FEATURE PACK IS MISSING."};
+      default: return {L"NOT SAVED. JAVIL.LOG", L"SAYS WHY."};
+    }
+  return {L"THE ORIGINAL CLIP", L"IS NEVER CHANGED."};
+}
+
+void lines(const PaintKit& k, const Lines& s, const std::array<RectI, 2>& d) {
+  for (size_t i = 0; i < 2; ++i)
+    if (s[i]) k.text(s[i], d[i], k.win);
+}
+
+// Some of a group of segments: those from `first` on, in one row.
+void part_of(const PaintKit& k, int ctl, const std::vector<RectI>& d, const std::vector<std::wstring>& names, int chosen, int first) {
+  if (k.under(around(d), k.win)) return;
+  State st = k.state(ctl);
+  st.focus = false;  // round all of them instead
+  st.hover_part -= first;
+  segments(k.g, placed(d, k.m), names, chosen - first, st, k.win, k.sc);
+}
+
+// Over a control that does nothing now.
+void grey(const PaintKit& k, RectI d) {
+  if (!k.plates) k.g.shade(k.m.at(d), k.pc.ground, 0.65f);
+}
+
+void paint_box(const PaintKit& k) {
+  const OpenClip& o = k.v.clips.open;
+  const RectI p = picture_rect(k.v, k.m), c = o.edits.crop;
+  if (p.w() <= 0 || c.w() <= 0) return;
+  auto x = [&](int v) { return p.l + int(std::lround(double(v) * p.w() / o.shape.size.w)); };
+  auto y = [&](int v) { return p.t + int(std::lround(double(v) * p.h() / o.shape.size.h)); };
+  const RectI b{x(c.l), y(c.t), x(c.r), y(c.b)};
+  const Rgb dark{0, 0, 0}, light{255, 255, 255};
+  for (RectI r : {RectI{p.l, p.t, p.r, b.t}, RectI{p.l, b.b, p.r, p.b}, RectI{p.l, b.t, b.l, b.b}, RectI{b.r, b.t, p.r, b.b}})
+    k.g.shade(r, dark, 0.7f);
+  const int u = design_px(1, k.sc), half = design_px(3, k.sc);
+  k.g.frame({b.l - u, b.t - u, b.r + u, b.b + u}, dark, u);
+  k.g.frame(b, light, u);
+  for (int cx : {b.l + half, b.r - half})
+    for (int cy : {b.t + half, b.b - half}) {
+      const RectI r{cx - half, cy - half, cx + half, cy + half};
+      k.g.fill(r, light);
+      k.g.frame(r, dark, u);
+    }
+  if (k.state(kCtlCropBox).focus) focus_outline(k.g, b, {dark, light}, k.sc);
+}
+
+void paint_bar(const PaintKit& k) {
+  const View& v = k.v;
+  const OpenClip& o = v.clips.open;
+  const RectI d = v.layout.seek;
+  const int u = design_px(1, k.sc);
+  const double all = double(std::max<int64_t>(o.facts.ms, 1));
+  const auto x = [&](double ms) { return d.l + int(std::lround(std::clamp(ms / all, 0.0, 1.0) * d.w())); };
+  k.g.fill(k.m.at(d), k.pc.screen);
+  k.g.frame(k.m.at(d), k.pc.screen_ink, u);
+  const RectI in{d.l + 2, d.t + 2, d.r - 2, d.b - 2};
+  k.g.dither_cover(k.m.at(in), k.pc.screen_ink, 0.125f, u);
+  if (v.shown.edits) {
+    const RectI kept{std::max(in.l, x(double(o.edits.trim.from))), in.t, std::min(in.r, x(double(o.edits.trim.to))), in.b};
+    k.g.fill(k.m.at(kept), k.pc.screen);
+    k.g.dither_cover(k.m.at(kept), k.pc.screen_ink, 0.75f, u);
+  }
+  const int at = std::clamp(x(double(o.at_ms)), d.l, d.r - 1);
+  k.g.fill(k.m.at({at - 1, d.t - 2, at + 2, d.b + 2}), k.pc.screen);
+  k.g.fill(k.m.at({at, d.t - 2, at + 1, d.b + 2}), k.pc.screen_ink);
+  if (k.state(kCtlSeek).focus) focus_outline(k.g, k.m.at(d), k.scr, k.sc);
+  if (!v.shown.edits) return;
+  for (bool end : {false, true}) {
+    const RectI h = trim_handle(v.layout, end ? v.shown.to : v.shown.from, end);
+    const State st = k.state(end ? kCtlTrimTo : kCtlTrimFrom);
+    k.g.fill(k.m.at(h), k.pc.screen_ink);
+    k.g.frame(k.m.at(h), k.pc.screen, u);
+    if (!st.hover) k.g.fill(k.m.at({h.l + 2, h.t + 5, h.l + 4, h.b - 5}), k.pc.screen);
+    if (st.focus) focus_outline(k.g, k.m.at(h), k.scr, k.sc);
+  }
+}
+
+void paint_tools(const PaintKit& k) {
+  const View& v = k.v;
+  const ClipsView& c = v.clips;
+  const OpenClip& o = c.open;
+  const ClipEdits& e = o.edits;
+  const Layout& l = v.layout;
+  if (!k.plates) {
+    heading(k.g, L"CROP", k.m.at(l.crop_head), k.win, k.sc);
+    heading(k.g, L"COMPRESS", k.m.at(l.size_head), k.win, k.sc);
+    heading(k.g, L"SAVE", k.m.at(l.save_head), k.win, k.sc);
+  }
+  if (!v.shown.edits) return;
+  const SaveTarget t = edit_target(e, o.shape);
+  const Size kept = kept_size(e, o.shape);
+  const auto pixels = [](Size s) { return std::to_wstring(s.w) + L" x " + std::to_wstring(s.h); };
+
+  const int shape = int(e.shape);
+  part_of(k, kCtlCrop, {l.crop.begin(), l.crop.begin() + 3}, {L"OFF", L"16:9", L"9:16"}, shape, 0);
+  part_of(k, kCtlCrop, {l.crop.begin() + 3, l.crop.end()}, {L"1:1", L"4:3", L"FREE"}, shape, 3);
+  if (!k.plates && k.state(kCtlCrop).focus) focus_outline(k.g, k.m.at(focus_rect(v, kCtlCrop)), k.win, k.sc);
+  k.row(L"PICTURE", pixels(kept), l.crop_size, k.win);
+  lines(k, e.shape == CropShape::Off    ? Lines{L"PICK A SHAPE TO CUT", L"THE PICTURE TO."}
+           : e.shape == CropShape::Free ? Lines{L"DRAG THE BOX, OR ITS", L"CORNERS TO RESHAPE IT."}
+                                        : Lines{L"DRAG THE BOX ON THE", L"PICTURE TO MOVE IT."},
+        l.crop_text);
+
+  const SizeRange range = edit_range(e, o.shape);
+  const bool fits = share_fits(o), choice = range.lo < range.hi;
+  part_of(k, kCtlSaveAs, {l.save_as.begin(), l.save_as.begin() + 2}, {L"ORIGINAL", L"CUSTOM"}, int(e.size), 0);
+  part_of(k, kCtlSaveAs, {l.save_as[2]}, {L"UNDER 20 MB"}, int(e.size), 2);
+  if (!fits) grey(k, l.save_as[2]);
+  if (!choice) grey(k, l.save_as[1]);
+  if (!k.plates && k.state(kCtlSaveAs).focus) focus_outline(k.g, k.m.at(focus_rect(v, kCtlSaveAs)), k.win, k.sc);
+  k.row(L"SIZE", save_size_text(t.bytes), l.size_bytes, k.win);
+  const auto unit = [](uint64_t b) { return int(b / 100'000); };
+  k.slide(kCtlSaveBytes, l.size_slider, unit(std::clamp(t.bytes, range.lo, range.hi)), unit(range.lo), unit(range.hi));
+  if (!choice) grey(k, l.size_slider);
+  k.row(L"PICTURE", pixels(t.size), l.size_picture, k.win);
+  const std::wstring longest = L"TRIM TO " + clip_length(share_longest_ms(sound_plan(e.on.size(), e.on, false).count())) + L" FOR IT.";
+  lines(k, !fits                          ? Lines{L"TOO LONG FOR 20 MB.", longest.c_str()}
+           : e.size == SaveSize::Original ? Lines{L"AS GOOD AS THE CLIP."}
+           : t.poor                       ? Lines{L"LONG CLIP: TRIM IT FOR", L"A BETTER PICTURE."}
+           : e.size == SaveSize::Share    ? Lines{L"FITS DISCORD WITHOUT", L"NITRO."}
+                                          : Lines{L"A SMALLER FILE SHOWS", L"LESS DETAIL."},
+        l.size_text);
+
+  size_t ticked = 0;
+  for (const TrackTick& tick : o.ticks) ticked += e.on[size_t(tick.track)];
+  k.row(L"LENGTH", clip_length(kept_ms(e)), l.save_length, k.win);
+  k.row(L"TRACKS", o.ticks.empty() ? L"NONE" : std::to_wstring(ticked) + L" OF " + std::to_wstring(o.ticks.size()), l.save_tracks, k.win);
+  k.row(L"SIZE", save_size_text(t.bytes), l.save_size, k.win);
+  if (c.save.running) {
+    if (!k.under(l.save_clip, k.win)) {
+      fill_bar(k.g, k.m.at(l.save_clip), float(c.save.permille) / 1000.0f, k.win, k.sc);
+      const std::wstring s = L"SAVING " + std::to_wstring(c.save.permille / 10) + L"%";
+      const int w = text_w(s.size()) + 6, x = (l.save_clip.l + l.save_clip.r - w) / 2, y = (l.save_clip.t + l.save_clip.b - kLine) / 2;
+      k.g.fill(k.m.at({x, y, x + w, y + kLine}), k.pc.ground);
+      label(k.g, s, k.m.at({x, y, x + w, y + kLine}), k.win, k.sc, TextStyle::Center);
+      if (k.state(kCtlSaveClip).focus) focus_outline(k.g, k.m.at(l.save_clip), k.win, k.sc);
+    }
+    k.push(kCtlSaveUndo, l.save_undo, L"CANCEL");
+  } else {
+    const bool can = can_save(c);
+    if (!k.under(l.save_clip, k.win)) {  // solid, as what this is all for
+      const State st = k.state(kCtlSaveClip);
+      button(k.g, k.m.at(l.save_clip), L"SAVE NEW CLIP", {can && !st.hover, st.focus, -1}, k.win, k.sc);
+    }
+    if (!can) grey(k, l.save_clip);
+    k.push(kCtlSaveUndo, l.save_undo, L"UNDO ALL CHANGES");
+    if (!anything_changed(e, o.shape)) grey(k, l.save_undo);
+  }
+  lines(k, save_lines(c), l.save_text);
+}
+
 void paint_open(const PaintKit& k) {
   const View& v = k.v;
   const ClipsView& c = v.clips;
@@ -192,28 +356,25 @@ void paint_open(const PaintKit& k) {
     line += L"   " + size_of(o.file.bytes);
     label(k.g, c.warning.empty() ? line : c.warning, k.m.at(l.clip_line), k.scr, k.sc);
     if (o.picture) picture(k, kOpenSlot, l.video, *o.picture);
+    if (v.shown.crop && o.picture) paint_box(k);
     if (!o.note.empty()) centred(k, o.note, l.video);
     k.g.frame(k.m.at(l.stage), k.pc.screen_ink, design_px(1, k.sc));
-    const int64_t all = std::max<int64_t>(o.facts.ms, 1);
-    const float share = float(double(std::clamp<int64_t>(o.at_ms, 0, all)) / double(all));
-    label(k.g, clip_length(o.at_ms) + L" / " + clip_length(o.facts.ms), k.m.at(l.clip_time), k.scr, k.sc);
-    const State st = k.state(kCtlSeek);
-    fill_bar(k.g, k.m.at(l.seek), share, k.scr, k.sc);
-    const int x = l.seek.l + int(std::lround(share * float(l.seek.w() - 2)));
-    k.g.fill(k.m.at({x - 1, l.seek.t - 1, x + 2, l.seek.b + 1}), k.pc.screen);
-    k.g.fill(k.m.at({x, l.seek.t - 1, x + 1, l.seek.b + 1}), k.pc.screen_ink);
-    if (st.focus) focus_outline(k.g, k.m.at(l.seek), k.scr, k.sc);
+    std::wstring at = clip_length(o.at_ms) + L" / " + clip_length(o.facts.ms);
+    if (text_w(at.size()) > l.clip_time.w()) at = clip_length(o.at_ms);  // an hour or more
+    label(k.g, at, k.m.at(l.clip_time), k.scr, k.sc);
+    paint_bar(k);
+    if (v.shown.edits) label(k.g, L"KEEPS " + clip_length(kept_ms(o.edits)), k.m.at(l.keeps), k.scr, k.sc);
   }
   k.push(kCtlClipFolder, l.clip_folder, L"FOLDER", k.scr);
   k.push(kCtlClipDelete, l.clip_delete, c.sure ? L"SURE?" : L"DELETE", k.scr);
-  k.push(kCtlClipClose, l.clip_close, L"CLOSE", k.scr);
+  k.push(kCtlClipClose, l.clip_close, c.leaving ? L"SURE?" : L"CLOSE", k.scr);
   k.push(kCtlPlay, l.play, o.playing ? L"PAUSE" : L"PLAY", k.scr);
 
   if (!k.plates) heading(k.g, L"SOUND TRACKS", k.m.at(l.tracks_head), k.win, k.sc);
   for (int i = 0; i < v.shown.tracks; ++i) {
     const TrackTick& t = o.ticks[size_t(i)];
     const RectI d = l.track[size_t(i)];
-    k.check(kCtlTrack0 + i, {d.l, d.t, d.l + 16 + text_w(t.label.size()), d.b}, t.label, o.on[size_t(t.track)]);
+    k.check(kCtlTrack0 + i, {d.l, d.t, d.l + 16 + text_w(t.label.size()), d.b}, t.label, o.edits.on[size_t(t.track)]);
     if (o.silent[size_t(t.track)]) k.text(L"SILENT", d, k.win, TextStyle::Right);
   }
   RectI under = l.track[size_t(std::min(v.shown.tracks, kTrackRows - 1))];
@@ -227,6 +388,7 @@ void paint_open(const PaintKit& k) {
   } else if (o.known && o.ticks.empty()) {
     k.text(L"NO SOUND", l.track[0], k.win);
   }
+  paint_tools(k);
 }
 
 }  // namespace
@@ -241,7 +403,28 @@ void show_clips(View& v) {
   s.groups = std::clamp(int(c.groups.size()) - c.at.group_top, 0, kGroupRows);
   s.cells = std::clamp(int(c.members.size()) - c.at.grid_top * kGridCols, 0, kGridCells);
   s.tracks = s.open ? std::min(int(c.open.ticks.size()), kTrackRows) : 0;
+  const OpenClip& o = c.open;
+  s.edits = s.open && o.known && o.facts.w > 0;
+  s.crop = s.edits && o.edits.shape != CropShape::Off;
+  s.from = s.edits ? float(double(o.edits.trim.from) / double(o.facts.ms)) : 0;
+  s.to = s.edits ? float(double(o.edits.trim.to) / double(o.facts.ms)) : 1;
   relayout(v);
+}
+
+bool share_fits(const OpenClip& o) {
+  ClipEdits e = o.edits;
+  e.size = SaveSize::Share;
+  return !edit_target(e, o.shape).refused;
+}
+
+bool can_save(const ClipsView& c) {
+  const OpenClip& o = c.open;
+  return o.known && o.facts.w > 0 && !c.save.running && anything_changed(o.edits, o.shape) && !edit_target(o.edits, o.shape).refused;
+}
+
+RectI picture_rect(const View& v, const Metrics& m) {
+  const OpenClip& o = v.clips.open;
+  return o.picture ? fitted(m.at(v.layout.video), o.picture->w, o.picture->h) : RectI{};
 }
 
 const ClipFile* recent_clip(const View& v, int row) {
@@ -338,9 +521,15 @@ void sample_clips(View& v, float scale) {
   c.open.known = c.open.playing = true;
   c.open.picture = std::make_shared<ClipFrame>(sample_scene(0, {px(602), px(338)}));
   c.open.ticks = track_ticks(c.open.facts.tracks);
-  c.open.on.assign(c.open.facts.tracks.size(), true);
+  c.open.shape = {{2560, 1440}, 60, 42000, 118'000'000, 6};
+  c.open.edits = no_edits(c.open.shape);
   c.open.silent.assign(c.open.facts.tracks.size(), false);
-  c.open.on[3] = false;
+  c.open.file.bytes = c.open.shape.bytes;
+  c.open.edits.on[3] = false;
+  c.open.edits.trim = {6500, 35500};
+  c.open.edits.shape = CropShape::Tall;
+  c.open.edits.crop = crop_start(CropShape::Tall, c.open.shape.size);
+  c.open.edits.size = SaveSize::Share;
   c.open.silent[5] = true;
 }
 

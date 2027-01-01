@@ -194,6 +194,7 @@ struct ClipPlayer::Shared {
   Size fit{};
   int jump = 1;         // counts up with every new place to play from
   int64_t from = 0;     // hns: that place, and where it stands while nothing plays
+  int64_t begin = 0, stop = 0;  // hns: what is played; stop 0: to the end
   bool back = false;    // it is the picture before that place that is wanted, and the place is then its own
   int next = 0;         // pictures to step on without a new place
   std::vector<bool> on;
@@ -216,13 +217,15 @@ struct ClipPlayer::Shared {
   int64_t clock() const {
     if (!runs()) return from;
     const int64_t t = place + now_hns() - tick;
-    return length > 0 ? std::clamp<int64_t>(t, 0, length) : std::max<int64_t>(t, 0);
+    return length > 0 ? std::clamp<int64_t>(t, 0, end()) : std::max<int64_t>(t, 0);
   }
   void halt() {  // where it is now
     from = clock();
     running = 0;
   }
-  void keep_inside() { from = std::min(from, std::max<int64_t>(length - frame_length, 0)); }
+  int64_t end() const { return stop > 0 ? std::min(stop, length) : length; }
+  bool past(int64_t at) const { return stop > 0 && at >= end(); }
+  void keep_inside() { from = std::max(std::min(from, end() - frame_length), std::min(begin, length)); }
   void known(int64_t clip) {
     length = std::max(length, clip);
     if (!runs()) keep_inside();
@@ -323,7 +326,7 @@ void ClipPlayer::Shared::pictures() {
     // What is due.
     const bool first = pictured != jump;
     if (first && !ahead.empty()) {
-      if (back) from = ahead.front()->at;
+      if (back) from = std::max(ahead.front()->at, begin);
       show(std::move(ahead.front()));
       ahead.pop_front();
       pictured = jump;
@@ -336,6 +339,10 @@ void ClipPlayer::Shared::pictures() {
       continue;
     }
     if (next > 0 && !ahead.empty()) {
+      if (past(ahead.front()->at)) {
+        next = 0;
+        continue;
+      }
       --next;
       from = ahead.front()->at;
       show(std::move(ahead.front()));
@@ -347,7 +354,7 @@ void ClipPlayer::Shared::pictures() {
       const int64_t t = clock();
       while (ahead.size() > 1 && frame_step(ahead[0]->at / kMs, t / kMs, frame_length / kMs) == FrameStep::Drop)
         ahead.pop_front();
-      if (!ahead.empty()) {
+      if (!ahead.empty() && !past(ahead.front()->at)) {
         wait = ahead.front()->at - t;
         if (wait <= 0) {
           show(std::move(ahead.front()));
@@ -478,7 +485,7 @@ void ClipPlayer::Shared::play_sound(ClipSource& source, Speaker& speaker, std::u
     if (so_far > 0 || joining) {
       if (so_far > 0) place = start + so_far, tick = at;
       if (!heard && so_far > 0) heard = true, running = mine, cv.notify_all();
-      if (clock() >= length) break;
+      if (clock() >= end()) break;
       if (no_picture || !latest || clock() - latest->at > kHns / 5) tell();
     }
   }
@@ -531,23 +538,23 @@ void ClipPlayer::Shared::sounds() {
         if (quit || jump != mine || (playing && !runs() && speaker.is_open())) continue;
       }
     }
-    if (playing && clock() < length) {  // no sound, or none just now: the clock alone
+    if (playing && clock() < end()) {  // no sound, or none just now: the clock alone
       if (!runs()) {
         place = from;
         tick = now_hns();
         running = mine;
         cv.notify_all();
       }
-      const int64_t left = std::min<int64_t>(length - clock(), 50 * kMs);
+      const int64_t left = std::min<int64_t>(end() - clock(), 50 * kMs);
       cv.wait_for(lock, std::chrono::microseconds(left / 10 + 1));
       if (no_picture || !latest || clock() - latest->at > kHns / 5) tell();
       if (jump != mine) continue;
     }
     if (!playing) {
       halt();
-    } else if (clock() >= length) {
+    } else if (clock() >= end()) {
       if (loop) {
-        go_to(0);
+        go_to(begin);
       } else {
         halt();
         playing = false;
@@ -599,7 +606,7 @@ void ClipPlayer::play(bool on) {
   if (!now_) return;
   std::lock_guard lock(now_->mu);
   if (now_->failed || now_->playing == on) return;
-  if (on && now_->ended) now_->go_to(0);
+  if (on && now_->ended) now_->go_to(now_->begin);
   if (!on) now_->halt();
   now_->playing = on;
   now_->cv.notify_all();
@@ -613,6 +620,18 @@ void ClipPlayer::seek(int64_t ms) {
   now_->go_to(ms * kMs);
   now_->cv.notify_all();
   now_->tell();
+}
+
+void ClipPlayer::set_range(int64_t from, int64_t to) {
+  if (!now_) return;
+  std::lock_guard lock(now_->mu);
+  Shared& s = *now_;
+  s.begin = std::max<int64_t>(from, 0) * kMs;
+  s.stop = std::max<int64_t>(to, 0) * kMs;
+  const int64_t at = s.clock();
+  if (!s.failed && s.length > 0 && (at < s.begin || at > s.end())) s.go_to(at);
+  s.cv.notify_all();
+  s.tell();
 }
 
 void ClipPlayer::step(int frames) {

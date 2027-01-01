@@ -1005,20 +1005,20 @@ void show_page(App& a, Page page) {
 
 // The user's choice of page: remembered in the ini, without the reload message, so the tray restarts nothing for it.
 void set_page(App& a, Page page) {
-  if (page == a.v.page && !a.v.shown.open) return;
+  if ((page == a.v.page && !a.v.shown.open) || !a.clips.may_leave(L"page " + std::to_wstring(int(page)))) return;
   show_page(a, page);
   save_page(a.ini, page);
 }
 
 // A click or Space/Enter on a control. x is the pointer's x for the slider, or -1 from the keyboard.
-void activate(App& a, CtlRef t, int x) {
+void activate(App& a, CtlRef t, int x, int y = -1) {
   Settings& s = a.v.s;
   if (const PopupKind kind = list_of(t.ctl); kind != PopupKind::None) {
     if (t.sub == kStepName) open_list(a, kind);
     else step_choice(a, kind, t.sub == kStepNext ? 1 : -1);
     return;
   }
-  if (t.ctl >= kCtlRecent && t.ctl <= kCtlTrackLast) return a.clips.press(t, x);
+  if (t.ctl >= kCtlRecent && t.ctl <= kCtlClipLast) return a.clips.press(t, x, y);
   if (is_slider(t.ctl)) {
     if (x < 0) return;
     a.dragging = t.ctl;
@@ -1105,7 +1105,9 @@ void activate(App& a, CtlRef t, int x) {
     case kCtlSkipIntro: s.skip_intro = !s.skip_intro; break;
     case kCtlPicker: open_list(a, PopupKind::App); return;
     case kCtlChange: pick_folder(a); return;
-    case kCtlClose: DestroyWindow(a.hwnd); return;
+    case kCtlClose:
+      if (a.clips.may_leave(L"window")) DestroyWindow(a.hwnd);
+      return;
     default: return;
   }
   commit(a);
@@ -1219,7 +1221,9 @@ void on_keydown(App& a, UINT vk, bool again) {
     case VK_ESCAPE:
       switch (esc_step(a.v.themes_open, a.v.shown.open)) {
         case EscStep::Themes: show_themes(a, false); break;
-        case EscStep::Clip: a.clips.close_clip(); break;
+        case EscStep::Clip:
+          if (a.clips.may_leave(L"esc")) a.clips.close_clip();
+          break;
         case EscStep::Window: DestroyWindow(a.hwnd); break;
       }
       break;
@@ -1252,7 +1256,7 @@ void on_lbuttondown(App& a, int x, int y) {
   a.v.focus_visible = t.ctl == kCtlReplayList || t.ctl == kCtlReplayRemove;
   redraw(a);
   if (t.ctl != kCtlTheme) show_themes(a, false);
-  if (t.ctl != kCtlClipDelete && t.ctl != kCtlCellDelete) a.clips.forget_question();
+  a.clips.mouse_on(t.ctl);
   if (t.ctl < 0) return;
   if (t.ctl != kCtlClose) {
     if (t.ctl == kCtlReplayRemove) {  // X is no focus stop: the list takes focus, on that row
@@ -1263,7 +1267,7 @@ void on_lbuttondown(App& a, int x, int y) {
     }
     redraw(a);
   }
-  activate(a, t, x);
+  activate(a, t, x, y);
 }
 
 void on_mousemove(App& a, int x, int y) {
@@ -1275,7 +1279,7 @@ void on_mousemove(App& a, int x, int y) {
     set_slider(a, a.dragging, x);
     return;
   }
-  if (a.clips.dragging()) return a.clips.drag(x);
+  if (a.clips.dragging()) return a.clips.drag(x, y);
   const Metrics m = metrics(a);
   if (a.v.popup != PopupKind::None) {
     const int row = hit_popup(a.v, m, x, y);
@@ -1388,7 +1392,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       }
       if (msg == WM_SYSKEYDOWN) {
         if (wp == VK_F4) {
-          DestroyWindow(hwnd);
+          if (a.clips.may_leave(L"window")) DestroyWindow(hwnd);
           return 0;
         }
         break;

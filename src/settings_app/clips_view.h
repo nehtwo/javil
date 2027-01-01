@@ -4,16 +4,20 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "clips/clip_pictures.h"
+#include "clips/export_watch.h"
+#include "core/clip_edit.h"
 #include "core/clip_list.h"
 #include "core/panel_ctl.h"
 
 namespace javil::panel {
 
 struct View;
+struct Metrics;
 struct PaintKit;
 
 struct OpenClip {
@@ -24,7 +28,10 @@ struct OpenClip {
   bool playing = false;
   int64_t at_ms = 0;
   std::vector<TrackTick> ticks;
-  std::vector<bool> on, silent;  // by sound track
+  std::vector<bool> silent;  // by sound track
+  ClipShape shape;           // once known
+  ClipEdits edits;
+  std::optional<ClipEdits> saved;  // as they were when they were last saved
   std::wstring note;             // in the picture's place, when there is none to show
 };
 
@@ -43,7 +50,9 @@ struct ClipsView {
   std::shared_ptr<const ClipFrame> playing;
   int64_t playing_ms = 0;
   bool sure = false;  // DELETE, or the Delete key in the grid, waits for its second press
-  std::wstring warning;  // on the top line: why a clip was not deleted
+  bool leaving = false;  // the same, when edits are not saved
+  std::wstring warning;  // on the top line: that question, or why a clip was not deleted
+  ExportNow save;        // the clip being saved, or how the last one ended until something else is edited
 };
 
 // What of `v.clips` is on screen, from the lists and `at`: sets groups, members, shown and the layout.
@@ -51,6 +60,9 @@ void show_clips(View& v);
 const ClipFile* recent_clip(const View& v, int row);  // null: no such row
 const ClipFile* grid_clip(const View& v, int cell);
 
+bool can_save(const ClipsView& c);  // SAVE NEW CLIP does something
+bool share_fits(const OpenClip& o);  // UNDER 20 MB can be chosen
+RectI picture_rect(const View& v, const Metrics& m);  // the open clip's picture, in physical px
 void paint_clips(const PaintKit& k);
 RectI clip_focus_rect(const View& v, int ctl);  // empty for the other controls
 

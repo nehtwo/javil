@@ -19,7 +19,7 @@ struct Screen {
   p::Page page;
   p::ClipsShown clips;
 };
-constexpr p::ClipsShown kGrid{false, 0, 3, p::kGridCells, 0}, kPlayer{true, 4, 0, 0, p::kTrackRows}, kBeside{false, 4, 0, 0, 0};
+constexpr p::ClipsShown kGrid{false, 0, 3, p::kGridCells, 0}, kPlayer{true, 4, 0, 0, p::kTrackRows, true, true, 0.25f, 0.75f}, kBeside{false, 4, 0, 0, 0};
 constexpr Screen kScreens[] = {
     {p::Page::Capture, kBeside}, {p::Page::ReplayKeys, kBeside}, {p::Page::Clips, kGrid}, {p::Page::Clips, kPlayer}};
 p::Layout lay(const Screen& s) {
@@ -54,8 +54,17 @@ TEST(panel_clip_stops) {
   CHECK(p::focus_stops(p::Page::Clips, false, ReplayMode::Games, {false, 0, 1, 0, 0}) ==
         (V{p::kCtlPage, p::kCtlTheme, p::kCtlClipGroup, p::kCtlOpenFolder}));  // no clips
   CHECK(p::focus_stops(p::Page::Clips, false, ReplayMode::Games, {true, 2, 0, 0, 2}) ==
-        (V{p::kCtlPage, p::kCtlTheme, p::kCtlRecent, p::kCtlAllClips, p::kCtlPlay, p::kCtlSeek, p::kCtlClipFolder,
-           p::kCtlClipDelete, p::kCtlClipClose, p::kCtlTrack0, p::kCtlTrack0 + 1}));
+        (V{p::kCtlPage, p::kCtlTheme, p::kCtlRecent, p::kCtlAllClips, p::kCtlClipFolder, p::kCtlClipDelete, p::kCtlClipClose,
+           p::kCtlPlay, p::kCtlSeek, p::kCtlTrack0, p::kCtlTrack0 + 1}));  // one that cannot be edited
+  CHECK(p::focus_stops(p::Page::Clips, false, ReplayMode::Games, {true, 2, 0, 0, 1, true, false}) ==
+        (V{p::kCtlPage, p::kCtlTheme, p::kCtlRecent, p::kCtlAllClips, p::kCtlClipFolder, p::kCtlClipDelete, p::kCtlClipClose,
+           p::kCtlPlay, p::kCtlTrimFrom, p::kCtlSeek, p::kCtlTrimTo, p::kCtlTrack0, p::kCtlCrop, p::kCtlSaveAs, p::kCtlSaveBytes,
+           p::kCtlSaveClip, p::kCtlSaveUndo}));
+  const Screen open{p::Page::Clips, {true, 0, 0, 0, 0, true, false, 0.25f, 0.75f}};
+  const auto tools = p::control_rects(lay(open), 0, ReplayMode::Games, -1, open.clips);
+  CHECK(count(tools, p::kCtlCropBox) == 0 && count(tools, p::kCtlCrop) == 6 && count(tools, p::kCtlSaveAs) == 3);
+  const RectI from = p::trim_handle(lay(open), 0.25f, false), bar = lay(open).seek;
+  CHECK(p::hit_control(tools, from.l, bar.t + 3).ctl == p::kCtlTrimFrom && p::hit_control(tools, from.r + 2, bar.t + 3).ctl == p::kCtlSeek);
   CHECK(!has(p::focus_stops(p::Page::Capture, false, ReplayMode::Games, {}), p::kCtlRecent));  // none yet
   CHECK(has(p::focus_stops(p::Page::Capture, false, ReplayMode::Games, {}), p::kCtlAllClips));
   const Screen two{p::Page::Clips, {false, 0, 2, 3, 0}};
@@ -71,7 +80,7 @@ TEST(panel_clip_stops) {
 
 TEST(panel_page_of) {
   CHECK(!p::page_of(p::kCtlRecent) && !p::page_of(p::kCtlAllClips));
-  CHECK(p::page_of(p::kCtlClipGroup) == p::Page::Clips && p::page_of(p::kCtlTrackLast) == p::Page::Clips);
+  CHECK(p::page_of(p::kCtlClipGroup) == p::Page::Clips && p::page_of(p::kCtlClipLast) == p::Page::Clips);
   CHECK(!p::page_of(p::kCtlPage) && !p::page_of(p::kCtlTheme) && !p::page_of(p::kCtlClose));
   CHECK(p::page_of(p::kCtlRes) == p::Page::Capture);
   CHECK(p::page_of(p::kCtlSoundLast) == p::Page::Capture);

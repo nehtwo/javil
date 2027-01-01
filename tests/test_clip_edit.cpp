@@ -14,14 +14,14 @@ bool even_inside(RectI r, Size c) {
 }  // namespace
 
 TEST(clip_trim_limits) {
-  const Trim t{0, 42'000};
-  CHECK(move_start(t, 5000, 42'000) == (Trim{5000, 42'000}));
-  CHECK(move_start(t, -5, 42'000) == (Trim{0, 42'000}));
-  CHECK(move_start(t, 41'999, 42'000) == (Trim{41'000, 42'000}));
-  CHECK(move_end({41'000, 42'000}, 3, 42'000) == (Trim{41'000, 42'000}));
-  CHECK(move_end({10'000, 42'000}, 3, 42'000) == (Trim{10'000, 11'000}));
-  CHECK(move_end({10'000, 20'000}, 99'000, 42'000) == (Trim{10'000, 42'000}));
-  CHECK(move_start({0, 600}, 300, 600) == (Trim{0, 600}) && move_end({0, 600}, 300, 600) == (Trim{0, 600}));
+  const ClipTrim t{0, 42'000};
+  CHECK(move_start(t, 5000, 42'000) == (ClipTrim{5000, 42'000}));
+  CHECK(move_start(t, -5, 42'000) == (ClipTrim{0, 42'000}));
+  CHECK(move_start(t, 41'999, 42'000) == (ClipTrim{41'000, 42'000}));
+  CHECK(move_end({41'000, 42'000}, 3, 42'000) == (ClipTrim{41'000, 42'000}));
+  CHECK(move_end({10'000, 42'000}, 3, 42'000) == (ClipTrim{10'000, 11'000}));
+  CHECK(move_end({10'000, 20'000}, 99'000, 42'000) == (ClipTrim{10'000, 42'000}));
+  CHECK(move_start({0, 600}, 300, 600) == (ClipTrim{0, 600}) && move_end({0, 600}, 300, 600) == (ClipTrim{0, 600}));
 }
 
 TEST(clip_crop_starts_largest_in_the_middle) {
@@ -177,6 +177,62 @@ TEST(clip_export_room_and_reasons) {
   CHECK_EQ(said.size(), 5u);
   CHECK(!said.count(L"") && export_failed_title() == L"CLIP NOT SAVED");
   CHECK(export_failed_body(ExportFailure(99)) == export_failed_body(ExportFailure::Other));
+}
+
+TEST(clip_edits_what_has_changed) {
+  const ClipShape clip{{1920, 1080}, 60, 42'000, 118'000'000, 6};
+  const ClipEdits none = no_edits(clip);
+  CHECK(none.trim == (ClipTrim{0, 42'000}) && none.on == std::vector<bool>(6, true) && none.shape == CropShape::Off);
+  CHECK(!anything_changed(none, clip) && kept_ms(none) == 42'000 && kept_size(none, clip) == clip.size);
+  ClipEdits e = none;
+  e.trim = move_start(e.trim, 1, clip.ms);
+  CHECK(anything_changed(e, clip));
+  e = none, e.on[3] = false;
+  CHECK(anything_changed(e, clip));
+  e = none, e.size = SaveSize::Share;
+  CHECK(anything_changed(e, clip));
+  e = none, e.shape = CropShape::Free, e.crop = {0, 0, 1920, 1080};
+  CHECK(!anything_changed(e, clip));  // a box round all of it
+  e.crop.l = 2;
+  CHECK(anything_changed(e, clip) && kept_size(e, clip) == (Size{1918, 1080}));
+}
+
+TEST(clip_edits_become_a_request) {
+  const ClipShape clip{{1920, 1080}, 60, 42'000, 118'000'000, 6};
+  ClipEdits e = no_edits(clip);
+  CHECK(export_request(L"c.mp4", e, clip) == (ExportRequest{L"c.mp4"}));  // whole, so nothing is asked for
+  e.trim = {6'500, 35'500};
+  e.shape = CropShape::Tall;
+  e.crop = crop_start(e.shape, clip.size);
+  e.on[3] = false;
+  e.size = SaveSize::Custom;
+  e.custom = 1;
+  const ExportRequest r = export_request(L"c.mp4", e, clip);
+  CHECK(r.trim == e.trim && r.crop == e.crop && r.on == e.on && r.size == SaveSize::Custom);
+  CHECK_EQ(r.custom_bytes, edit_range(e, clip).lo);  // never under what it can be set to
+  CHECK(edit_target(e, clip).bytes == r.custom_bytes);
+  e.trim.to = 42'000;
+  CHECK_EQ(export_request(L"c.mp4", e, clip).trim.to, 0);  // to its end, wherever that is
+  // UNDER 20 MB mixes what is ticked into one track.
+  e.size = SaveSize::Share;
+  CHECK(edit_target(e, clip).sound_bps == kShareSoundBps && edit_target(e, clip).bytes <= kShareAim);
+}
+
+TEST(clip_longest_under_20_mb) {
+  const ClipShape clip{{1920, 1080}, 60, 3'600'000, 9'000'000'000, 2};
+  for (int tracks : {0, 1}) {
+    const int64_t ms = share_longest_ms(tracks);
+    CHECK_EQ(ms % 1000, 0);
+    CHECK(!save_target(SaveSize::Share, 0, clip, clip.size, ms, tracks).refused);
+    CHECK(save_target(SaveSize::Share, 0, clip, clip.size, ms + 1001, tracks).refused);
+  }
+  CHECK(share_longest_ms(0) > share_longest_ms(1));
+}
+
+TEST(clip_save_size_text) {
+  CHECK(save_size_text(19'200'000) == L"19.2 MB" && save_size_text(99'949'999) == L"99.9 MB");
+  CHECK(save_size_text(99'950'000) == L"100 MB" && save_size_text(118'400'000) == L"118 MB");
+  CHECK(save_size_text(1'250'000'000) == L"1.3 GB" && save_size_text(0) == L"0.1 MB");
 }
 
 TEST(clip_edit_leftovers) {

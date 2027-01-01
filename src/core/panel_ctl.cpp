@@ -16,7 +16,7 @@ constexpr wchar_t kSection[] = L"settings_ui", kPageKey[] = L"page", kLineKey[] 
 std::optional<Page> page_of(int ctl) {
   if (ctl >= kCtlRes && ctl <= kCtlSoundLast) return Page::Capture;
   if (ctl >= kCtlReplay && ctl <= kCtlKeyLast) return Page::ReplayKeys;
-  if (ctl >= kCtlClipGroup && ctl <= kCtlTrackLast) return Page::Clips;
+  if (ctl >= kCtlClipGroup && ctl <= kCtlClipLast) return Page::Clips;
   return std::nullopt;
 }
 
@@ -92,11 +92,21 @@ std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode 
     one(kCtlClipGrid, l.cell[size_t(i)].all, i);
   }
   one(kCtlOpenFolder, l.open_folder);
-  one(kCtlPlay, l.play);
-  one(kCtlSeek, l.seek);
   one(kCtlClipFolder, l.clip_folder);
   one(kCtlClipDelete, l.clip_delete);
   one(kCtlClipClose, l.clip_close);
+  one(kCtlPlay, l.play);
+  if (clips.edits && l.seek.w() > 0) {
+    one(kCtlTrimFrom, trim_handle(l, clips.from, false));
+    one(kCtlTrimTo, trim_handle(l, clips.to, true));
+    if (clips.crop) one(kCtlCropBox, l.video);
+    many(kCtlCrop, l.crop);
+    many(kCtlSaveAs, l.save_as);
+    one(kCtlSaveBytes, l.size_slider);
+    one(kCtlSaveClip, l.save_clip);
+    one(kCtlSaveUndo, l.save_undo);
+  }
+  one(kCtlSeek, l.seek);
   for (int i = 0; i < std::min(clips.tracks, kTrackRows); ++i) one(kCtlTrack0 + i, l.track[size_t(i)]);
   return v;
 }
@@ -120,10 +130,12 @@ std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, c
     if (const auto on = page_of(c); on && *on != page) continue;
     if (c == kCtlReplayRemove || c == kCtlCellDelete || (c == kCtlReplayList && !(games && replay_has_rows))) continue;
     if ((grid || clips.recent == 0) && c == kCtlRecent) continue;
-    if (grid && (c == kCtlAllClips || c >= kCtlPlay)) continue;
+    if (grid && (c == kCtlAllClips || c >= kCtlClipFolder)) continue;
     if (!grid && c >= kCtlClipGroup && c <= kCtlOpenFolder) continue;
     if (c == kCtlClipGrid && clips.cells == 0) continue;
-    if (c >= kCtlTrack0 && c - kCtlTrack0 >= clips.tracks) continue;
+    if (c >= kCtlTrack0 && c <= kCtlTrackLast && c - kCtlTrack0 >= clips.tracks) continue;
+    if (!clips.edits && (c == kCtlTrimFrom || c == kCtlTrimTo || (c >= kCtlCrop && c <= kCtlClipLast))) continue;
+    if (c == kCtlCropBox && !(clips.edits && clips.crop)) continue;
     if (!games && (c == kCtlReplayRefresh || c == kCtlReplayAdd)) continue;
     v.push_back(c);
   }

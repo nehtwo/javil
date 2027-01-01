@@ -62,6 +62,7 @@ class Gfx {
   void resize(UINT w, UINT h);
 
   void fill(RectI r, Rgb c);
+  void shade(RectI r, Rgb c, float opacity);  // over what is there
   void frame(RectI r, Rgb c, int px);
   // Each dot x dot cell, counted from r's top-left, is `light` when dither_is_light(cx, cy, brightness).
   void dither_fill(RectI r, Rgb dark, Rgb light, float brightness, int dot);

@@ -11,6 +11,7 @@
 
 #include "clips/clip_pictures.h"
 #include "clips/clip_player.h"
+#include "clips/export_watch.h"
 #include "settings_app/panel_view.h"
 
 namespace javil {
@@ -19,7 +20,7 @@ class ClipsPane {
  public:
   // The window's messages and timers that are the pane's, for on_message.
   static constexpr UINT kFirstMsg = WM_APP + 30, kLastMsg = WM_APP + 34;
-  static constexpr UINT_PTR kFirstTimer = 20, kLastTimer = 23;
+  static constexpr UINT_PTR kFirstTimer = 20, kLastTimer = 24;
 
   explicit ClipsPane(panel::View& v) : v_(v) {}
   ~ClipsPane();
@@ -34,27 +35,31 @@ class ClipsPane {
   void changed();  // the lists, their place or the page: lays out and asks for the pictures now on screen
   void look();   // for new clips, unless it is still looking
   void leave();  // the page goes: nothing plays any more
-  void rest();   // the window is minimised: the clip closes
+  void rest();   // the window is minimised: the clip closes, unless there are edits to lose
+  // False when edits would be lost: it has asked, and the second time with the same `to` is the answer.
+  bool may_leave(const std::wstring& to);
 
   void on_message(UINT msg, LPARAM lp);
   void on_timer(UINT_PTR id);
 
-  // A control of the clips' was pressed, by the mouse at x (physical px) or a key (-1).
-  void press(panel::CtlRef t, int x);
+  // A control of the clips' was pressed, by the mouse at x, y (physical px) or a key (-1).
+  void press(panel::CtlRef t, int x, int y);
   // True when the key was for the clips. `by_mouse`: no keyboard focus was showing. `again`: the key is being held.
   bool on_key(UINT vk, bool by_mouse, bool again);
   void hover(panel::CtlRef t);  // the mouse moved to `t`
   bool scrolls(int x, int y, const panel::Metrics& m) const;  // the wheel belongs to a list of clips there
   void scroll(int x, int y, const panel::Metrics& m, int notches);
-  bool dragging() const { return dragging_; }
-  void drag(int x);
+  bool dragging() const { return drag_ != Drag::None; }
+  void drag(int x, int y);
   void end_drag();
   void close_clip();       // back to where it was opened
   void forget_question();  // SURE? and a warning go
+  void mouse_on(int ctl);  // pressed: a question that is not about it goes
 
  private:
   struct Scan;
   struct Quiet;
+  enum class Drag { None, Seek, From, To, Box, Corner, Bytes };
 
   void redraw() const;
   void take_pictures();
@@ -71,6 +76,17 @@ class ClipsPane {
   void pick_group(int group);
   Size px(int w, int h) const;
   void toggle();  // play or pause
+  bool follows() const { return drag_ != Drag::Seek && drag_ != Drag::From && drag_ != Drag::To; }  // at_ms is the player's
+  bool unsaved() const;
+  void edited();       // the edits changed: shows them
+  void play_range();   // the player keeps to the trim
+  void move_handle(bool end, int64_t ms);
+  void start_drag(Drag d, int x, int y);
+  void pick_shape(CropShape s);
+  void pick_size(SaveSize s);
+  void save();
+  void undo();
+  void watch();  // the clip being saved
 
   panel::View& v_;
   HWND hwnd_ = nullptr;
@@ -83,7 +99,12 @@ class ClipsPane {
   std::unique_ptr<ClipPlayer> player_, preview_;
   panel::Page from_ = panel::Page::Clips;  // where the open clip was opened
   panel::CtlRef under_;                    // the mouse
-  bool dragging_ = false, resume_ = false;
+  Drag drag_ = Drag::None;
+  bool resume_ = false;
+  int corner_ = 0, grab_x_ = 0, grab_y_ = 0;  // where the box was taken, and the box then
+  RectI grabbed_{};
+  ExportWatch export_;
+  std::wstring leave_to_;  // what the question was about
   ULONGLONG asked_ = 0;  // GetTickCount64 when SURE? came up
   bool asked_by_key_ = false;
   std::wstring previewed_;   // the file under the mouse that plays

@@ -441,6 +441,14 @@ void Gfx::video_frame(int slot, int w, int h, const std::vector<uint32_t>& px, R
                   D2D1::RectF(float(src.l), float(src.t), float(src.r), float(src.b)));
 }
 
+void Gfx::shade(RectI r, Rgb c, float opacity) {
+  if (!rt_ || r.w() <= 0 || r.h() <= 0) return;
+  set_color(c);
+  brush_->SetOpacity(opacity);
+  rt_->FillRectangle(rect_f(r), brush_.Get());
+  brush_->SetOpacity(1.0f);
+}
+
 void Gfx::dither_cover(RectI r, Rgb c, float coverage, int dot) {
   if (!rt_ || r.w() <= 0 || r.h() <= 0 || coverage <= 0.0f) return;
   if (coverage >= 1.0f) {

@@ -64,13 +64,22 @@ enum Ctl : int {
   kCtlClipGrid,   // sub = visible cell
   kCtlCellDelete,  // DELETE on a clip there (sub = visible cell); takes clicks only
   kCtlOpenFolder,
-  kCtlPlay,  // from here on: a clip is open
-  kCtlSeek,
-  kCtlClipFolder,
+  kCtlClipFolder,  // from here on: a clip is open
   kCtlClipDelete,
   kCtlClipClose,
+  kCtlCropBox,  // the picture, while there is a box on it
+  kCtlPlay,
+  kCtlTrimFrom,
+  kCtlSeek,
+  kCtlTrimTo,
   kCtlTrack0,  // + row
   kCtlTrackLast = kCtlTrack0 + kTrackRows - 1,
+  kCtlCrop,       // sub = CropShape
+  kCtlSaveAs,     // sub = SaveSize
+  kCtlSaveBytes,  // CUSTOM's slider
+  kCtlSaveClip,
+  kCtlSaveUndo,  // UNDO ALL CHANGES, or CANCEL
+  kCtlClipLast = kCtlSaveUndo,
 
   kCtlClose,  // takes clicks only
 };
@@ -98,6 +107,8 @@ std::optional<Page> page_of(int ctl);
 struct ClipsShown {
   bool open = false;
   int recent = 0, groups = 0, cells = 0, tracks = 0;
+  bool edits = false, crop = false;  // it can be edited; a box is on its picture
+  float from = 0, to = 1;            // what the trim keeps, of the whole
 };
 
 // Every click target of the layout's page; the first match wins. `replay_rows`: game rows visible (0..kReplayRows).

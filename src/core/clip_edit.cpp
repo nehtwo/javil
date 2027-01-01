@@ -61,13 +61,13 @@ int64_t original_bps(const ClipShape& c, Size part) {
 
 }  // namespace
 
-Trim move_start(Trim t, int64_t ms, int64_t length) {
+ClipTrim move_start(ClipTrim t, int64_t ms, int64_t length) {
   t.to = std::clamp<int64_t>(t.to, 0, length);
   t.from = std::clamp<int64_t>(ms, 0, std::max<int64_t>(t.to - kMinTrimMs, 0));
   return t;
 }
 
-Trim move_end(Trim t, int64_t ms, int64_t length) {
+ClipTrim move_end(ClipTrim t, int64_t ms, int64_t length) {
   t.to = std::clamp(ms, std::min(t.from + kMinTrimMs, length), length);
   return t;
 }
@@ -189,12 +189,66 @@ bool is_edit_part_name(const std::wstring& name) {
   return n.size() > kTag.size() && n.ends_with(kTag);
 }
 
+ClipEdits no_edits(const ClipShape& clip) {
+  ClipEdits e;
+  e.trim = {0, clip.ms};
+  e.on.assign(size_t(clip.tracks), true);
+  return e;
+}
+
+int64_t kept_ms(const ClipEdits& e) { return e.trim.to - e.trim.from; }
+
+Size kept_size(const ClipEdits& e, const ClipShape& clip) {
+  return e.shape == CropShape::Off ? clip.size : Size{e.crop.w(), e.crop.h()};
+}
+
+bool anything_changed(const ClipEdits& e, const ClipShape& clip) {
+  return e.trim != ClipTrim{0, clip.ms} || kept_size(e, clip) != clip.size || e.size != SaveSize::Original ||
+         std::find(e.on.begin(), e.on.end(), false) != e.on.end();
+}
+
+static int edit_tracks(const ClipEdits& e, bool separate) { return sound_plan(e.on.size(), e.on, separate).count(); }
+
+SizeRange edit_range(const ClipEdits& e, const ClipShape& clip) {
+  return custom_range(clip, kept_size(e, clip), kept_ms(e), edit_tracks(e, true));
+}
+
+SaveTarget edit_target(const ClipEdits& e, const ClipShape& clip) {
+  return save_target(e.size, e.custom, clip, kept_size(e, clip), kept_ms(e), edit_tracks(e, e.size != SaveSize::Share));
+}
+
+ExportRequest export_request(const std::wstring& path, const ClipEdits& e, const ClipShape& clip) {
+  ExportRequest r{path};
+  r.trim = {e.trim.from, e.trim.to < clip.ms ? e.trim.to : 0};
+  if (kept_size(e, clip) != clip.size) r.crop = e.crop;
+  if (std::find(e.on.begin(), e.on.end(), false) != e.on.end()) r.on = e.on;
+  r.size = e.size;
+  if (e.size == SaveSize::Custom) {
+    const SizeRange range = edit_range(e, clip);
+    r.custom_bytes = std::clamp(e.custom, range.lo, range.hi);
+  }
+  return r;
+}
+
+int64_t share_longest_ms(int tracks) {
+  const int64_t least = kLeastVideoBps + int64_t(tracks) * kShareSoundBps;
+  return int64_t(kShareAim) * 8000 / least / 1000 * 1000;
+}
+
+std::wstring save_size_text(uint64_t bytes) {
+  wchar_t s[32];
+  const double mb = std::max(double(bytes) / 1e6, 0.1);
+  if (mb >= 999.5) std::swprintf(s, 32, L"%llu.%llu GB", (bytes + 50'000'000) / 1'000'000'000, (bytes + 50'000'000) / 100'000'000 % 10);
+  else std::swprintf(s, 32, mb >= 99.95 ? L"%.0f MB" : L"%.1f MB", mb);
+  return s;
+}
+
 std::wstring export_failed_title() { return L"CLIP NOT SAVED"; }
 
 std::wstring export_failed_body(ExportFailure f) {
   switch (f) {
     case ExportFailure::NoSpace: return L"Not enough disk space for the new clip.";
-    case ExportFailure::TooBig: return L"It came out over 20 MB. Trim it shorter and save again.";
+    case ExportFailure::TooBig: return L"It came out over 20 MB. ClipTrim it shorter and save again.";
     case ExportFailure::Gone: return L"The clip is no longer there.";
     case ExportFailure::NoMedia: return L"Windows' Media Feature Pack is missing.";
     default: return L"The new clip could not be made. Click for javil.log, which says why.";

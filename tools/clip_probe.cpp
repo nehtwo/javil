@@ -10,7 +10,7 @@
 //   Prints `made frames=<n> tracks=<n> bytes=<n>`.
 // check <clip.mp4> <the arguments it was made with> [--fit <w>x<h>]: its facts and pictures. --broken: expects errors.
 // play <clip.mp4> <the same arguments> [--only <part>]: plays it at volume 0 and checks the pictures against the sound.
-//   Parts: sync, seek, step, ticks, pause, files, lost, moved, again, rounds, loop, end; with --gap only: gaps.
+//   Parts: sync, seek, step, ticks, pause, files, lost, moved, again, rounds, loop, end, range; with --gap only: gaps.
 // export <clip.mp4> <the same arguments> --to <new.mp4> [--from <ms>] [--until <ms>] [--crop <l>,<t>,<r>,<b>]
 //      [--out-size <w>x<h>] [--out-fps <n>] [--bps <n>] [--ticks 1,0,1...] [--mix] [--cpu] [--strict] [--stop <permille>]:
 //   saves part of it as a new clip and reads that back: every picture, the beeps, the tones, its length and its names.
@@ -615,6 +615,50 @@ int play(const MakeArgs& a, const wchar_t* only) {
     int starts = 0;
     for (const Heard::Shown& s : h.shown) starts += s.number == 0;
     expect(a.seconds > 4 || starts == 2, "starts over");
+  }
+  if (part(L"range") && a.seconds >= 4) {
+    expect(fresh(), "it opens");
+    p.set_range(1000, 2000);
+    pump(100);
+    const int first = a.fps - 1, behind = 2 * a.fps;  // pictures: a cut may fall just before its own
+    auto at = [&] { p.latest(); return number(p.latest()); };
+    expect(p.position_ms() >= 1000, "moved into the range");
+    expect(pump(3000, [&] { return p.state() == State::Ended; }), "it ends with the range");
+    std::printf("ended at %lld ms on picture %d\n", static_cast<long long>(p.position_ms()), at());
+    expect(p.position_ms() >= 1950 && p.position_ms() <= 2000 && at() < behind && at() >= behind - 3, "on the range's last picture");
+    h.clear();
+    p.play(true);
+    expect(pump(1500, [&] { return p.state() == State::Playing && p.position_ms() > 1100; }), "and starts at its beginning");
+    pump(3000, [&] { return p.state() == State::Ended; });
+    {
+      std::lock_guard l(h.mu);
+      bool in = !h.shown.empty();
+      for (const Heard::Shown& s : h.shown) in = in && s.number >= first && s.number < behind;
+      expect(in, "no picture from outside it");
+    }
+    p.seek(3500);
+    pump(400);
+    expect(at() < behind && at() >= behind - 2, "a place after it is its last picture");
+    for (int i = 0; i < 3; ++i) p.step(1), pump(120);
+    expect(at() < behind, "no step past it");
+    p.seek(0);
+    pump(400);
+    expect(at() == first || at() == first + 1, "a place before it is its first picture");
+    for (int i = 0; i < 3; ++i) p.step(-1), pump(150);
+    expect(at() == first || at() == first + 1, "no step before it");
+    // A handle being dragged: each place is shown.
+    int good = 0;
+    for (int ms = 1000; ms <= 1900; ms += 100) {
+      p.set_range(ms, 2000);
+      p.seek(ms);
+      pump(250);
+      good += std::abs(at() - ms * a.fps / 1000) <= 1;
+    }
+    expect(good == 10, "the picture at a handle");
+    p.set_range(0, 0);
+    p.seek(3000);
+    pump(300);
+    expect(std::abs(at() - 3 * a.fps) <= 1, "and without a range anywhere again");
   }
   if (part(L"end")) {
     expect(fresh(), "it opens");

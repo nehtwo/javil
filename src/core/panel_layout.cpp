@@ -157,10 +157,33 @@ void player_page(Layout& l) {
   l.clip_close = button(582, 63, 632);
   l.video = {32, 85, 634, 423};
   l.play = button(36, 427, 82);
-  l.clip_time = line(92, 428, 212);
-  l.seek = {222, 428, 626, 428 + kSliderH};
+  l.clip_time = line(88, 428, 185);
+  l.seek = {192, 428, 528, 428 + kSliderH};
+  l.keeps = line(536, 428, 628);
   l.tracks_head = head(22, 469, 12);
   for (int i = 0; i < kTrackRows; ++i) l.track[size_t(i)] = {22, 489 + 18 * i, 198, 504 + 18 * i};
+  for (int x : {208, 404, 600}) l.rules.push_back({x, 469, x + 1, 659});
+
+  l.crop_head = head(218, 469, 4);
+  l.crop = {button(218, 488, 277), button(277, 488, 335), button(335, 488, 394),
+            button(218, 508, 277), button(277, 508, 335), button(335, 508, 394)};
+  l.crop_size = line(218, 532, 394);
+  l.crop_text = {line(218, 553, 394), line(218, 567, 394)};
+
+  l.size_head = head(414, 469, 8);
+  l.save_as = {button(414, 488, 502), button(502, 488, 590), button(414, 508, 590)};
+  l.size_bytes = line(414, 532, 590);
+  l.size_slider = {414, 549, 590, 549 + kSliderH};
+  l.size_picture = line(414, 567, 590);
+  l.size_text = {line(414, 585, 590), line(414, 599, 590)};
+
+  l.save_head = head(610, 469, 4);
+  l.save_length = line(610, 489, 782);
+  l.save_tracks = line(610, 504, 782);
+  l.save_size = line(610, 519, 782);
+  l.save_clip = {610, 540, 782, 564};
+  l.save_undo = button(610, 571, 782);
+  l.save_text = {line(610, 594, 782), line(610, 608, 782)};
 }
 
 // Where a popup next to a button goes: under it, else over it, else on the side with more room. `fixed` is its height
@@ -182,6 +205,11 @@ Popup place(RectI button, int left, int w, int fixed, int rows) {
 int text_w(size_t chars) { return int(chars) * 7; }
 
 RectI cell_delete(const ClipRects& c) { return button(c.picture.r - 58, c.picture.t + 3, c.picture.r - 3); }
+
+RectI trim_handle(const Layout& l, float share, bool end) {
+  const int x = l.seek.l + int(float(l.seek.w()) * std::clamp(share, 0.0f, 1.0f));
+  return {end ? x : x - 6, l.seek.t - 2, end ? x + 6 : x, l.seek.b + 2};
+}
 
 void make_room_for_themes(Layout& l) {
   const int by = l.theme_button.l - l.theme[0].l;

@@ -19,7 +19,7 @@ constexpr RectI kFrame{11, 11, 793, 665};  // inside the inner frame line
 bool inside(RectI in, RectI out) { return in.l >= out.l && in.t >= out.t && in.r <= out.r && in.b <= out.b; }
 bool overlap(RectI a, RectI b) { return a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b; }
 p::Layout lay(p::Page page, bool clip_open = false) { return p::layout(page, kFps, kKeys, clip_open); }
-constexpr p::ClipsShown kGrid{false, 0, p::kGroupRows, p::kGridCells, 0}, kPlayer{true, p::kRecentClips, 0, 0, p::kTrackRows},
+constexpr p::ClipsShown kGrid{false, 0, p::kGroupRows, p::kGridCells, 0}, kPlayer{true, p::kRecentClips, 0, 0, p::kTrackRows, true, true, 0.25f, 0.75f},
     kBeside{false, p::kRecentClips, 0, 0, 0};
 
 }  // namespace
@@ -100,7 +100,14 @@ TEST(panel_layout_player) {
   CHECK(l.video == (RectI{32, 85, 634, 423}) && inside(l.video, l.stage));
   for (RectI r : {l.play, l.clip_time, l.seek}) CHECK(inside(r, l.stage) && r.t >= l.video.b);
   CHECK(l.play.r < l.clip_time.l && l.clip_time.r < l.seek.l);
-  CHECK(l.clip_time.w() >= p::text_w(17));  // 1:02:05 / 1:10:00
+  CHECK(l.clip_time.w() >= p::text_w(13));  // 12:05 / 15:00
+  CHECK(l.keeps.l >= p::trim_handle(l, 1, true).r && inside(l.keeps, l.stage) && l.keeps.w() >= p::text_w(13));  // KEEPS 1:02:05
+  for (float at : {0.0f, 0.5f, 1.0f})
+    for (bool end : {false, true}) {
+      const RectI h = p::trim_handle(l, at, end);
+      CHECK(inside(h, l.stage) && h.l >= l.clip_time.r && h.t >= l.video.b && h.w() == 6);
+      CHECK_EQ(end ? h.l : h.r, l.seek.l + int(float(l.seek.w()) * at));
+    }
   CHECK(l.play.w() >= p::text_w(5) + 6 && l.clip_folder.w() >= p::text_w(6) + 6 && l.clip_delete.w() >= p::text_w(6) + 6);
   CHECK(l.clip_line.r < l.clip_folder.l && l.clip_folder.r < l.clip_delete.l && l.clip_delete.r < l.clip_close.l);
   for (RectI r : {l.clip_line, l.clip_folder, l.clip_delete, l.clip_close}) CHECK(inside(r, l.screen) && r.b < l.stage.t);
@@ -109,6 +116,32 @@ TEST(panel_layout_player) {
     CHECK(inside(r, kFrame) && r.t > l.tracks_head.b && r.w() >= 16 + p::text_w(p::kTrackChars) + 6 + p::text_w(6));
     if (i) CHECK(!overlap(r, l.track[size_t(i - 1)]));
   }
+}
+
+TEST(panel_layout_clip_tools) {
+  const p::Layout l = lay(p::Page::Clips, true);
+  const RectI column[] = {{22, 469, 198, 660}, {218, 469, 394, 660}, {414, 469, 590, 660}, {610, 469, 782, 660}};
+  const auto in = [&](int c, RectI r) { CHECK(r.w() > 0 && inside(r, column[c])); };
+  for (RectI r : l.track) in(0, r);
+  std::vector<RectI> crop{l.crop_head, l.crop_size, l.crop_text[0], l.crop_text[1]},
+      size{l.size_head, l.size_bytes, l.size_slider, l.size_picture, l.size_text[0], l.size_text[1]},
+      save{l.save_head, l.save_length, l.save_tracks, l.save_size, l.save_clip, l.save_undo, l.save_text[0], l.save_text[1]};
+  crop.insert(crop.end(), l.crop.begin(), l.crop.end());
+  size.insert(size.end(), l.save_as.begin(), l.save_as.end());
+  int c = 1;
+  for (const auto* col : {&crop, &size, &save}) {
+    for (size_t i = 0; i < col->size(); ++i) {
+      in(c, (*col)[i]);
+      for (size_t k = i + 1; k < col->size(); ++k) CHECK(!overlap((*col)[i], (*col)[k]));
+    }
+    ++c;
+  }
+  for (RectI r : {l.crop_text[0], l.size_text[0], l.save_text[0]}) CHECK(r.w() >= p::text_w(24));
+  CHECK(l.crop[0].r == l.crop[1].l && l.crop[3].r == l.crop[4].l && l.save_as[0].r == l.save_as[1].l);
+  CHECK(l.save_as[2].w() == l.save_as[1].r - l.save_as[0].l && l.save_clip.h() > l.save_undo.h());
+  int upright = 0;
+  for (RectI r : l.rules) upright += r.w() == 1;
+  CHECK_EQ(upright, 3);
 }
 
 TEST(panel_layout_controls_inside_and_apart) {
@@ -122,8 +155,10 @@ TEST(panel_layout_controls_inside_and_apart) {
       CHECK(inside(rects[i].rect, kFrame));
       for (size_t j = i + 1; j < rects.size(); ++j) {
         const bool list = (rects[i].ref.ctl == p::kCtlReplayRemove && rects[j].ref.ctl == p::kCtlReplayList) ||
-                          (rects[i].ref.ctl == p::kCtlCellDelete && rects[j].ref.ctl == p::kCtlClipGrid);
-        if (!list) CHECK(!overlap(rects[i].rect, rects[j].rect));  // a row or a clip lies under its own X or DELETE
+                          (rects[i].ref.ctl == p::kCtlCellDelete && rects[j].ref.ctl == p::kCtlClipGrid) ||
+                          ((rects[i].ref.ctl == p::kCtlTrimFrom || rects[i].ref.ctl == p::kCtlTrimTo) &&
+                           rects[j].ref.ctl == p::kCtlSeek);
+        if (!list) CHECK(!overlap(rects[i].rect, rects[j].rect));  // a row or a clip lies under its own X or DELETE, the bar under the handles
       }
     }
   }

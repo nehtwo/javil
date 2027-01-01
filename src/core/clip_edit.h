@@ -18,12 +18,12 @@ inline constexpr int kMinCrop = 128;
 inline constexpr int kSoundBps = 192'000, kShareSoundBps = 128'000;  // of one sound track
 
 // The kept part, in ms. A clip shorter than the shortest one is kept whole.
-struct Trim {
+struct ClipTrim {
   int64_t from = 0, to = 0;
-  bool operator==(const Trim&) const = default;
+  bool operator==(const ClipTrim&) const = default;
 };
-Trim move_start(Trim t, int64_t ms, int64_t length);
-Trim move_end(Trim t, int64_t ms, int64_t length);
+ClipTrim move_start(ClipTrim t, int64_t ms, int64_t length);
+ClipTrim move_end(ClipTrim t, int64_t ms, int64_t length);
 
 enum class CropShape { Off, Wide, Tall, Square, Classic, Free };  // OFF, 16:9, 9:16, 1:1, 4:3, FREE
 // Crops have even places and sizes and stay inside the clip.
@@ -78,13 +78,34 @@ bool is_edit_part_name(const std::wstring& name);
 // What a process that saves a clip is asked to do, as its command line (--export <clip> ...).
 struct ExportRequest {
   std::wstring clip;
-  Trim trim;             // to 0: the end
+  ClipTrim trim;             // to 0: the end
   RectI crop{};          // empty: all of it
   std::vector<bool> on;  // empty: every sound track
   SaveSize size = SaveSize::Original;
   uint64_t custom_bytes = 0;
   bool operator==(const ExportRequest&) const = default;
 };
+
+// The edits made to an open clip and not saved yet.
+struct ClipEdits {
+  ClipTrim trim;
+  CropShape shape = CropShape::Off;
+  RectI crop{};          // unless OFF
+  std::vector<bool> on;  // by sound track
+  SaveSize size = SaveSize::Original;
+  uint64_t custom = 0;   // CUSTOM's bytes, kept while another is chosen
+  bool operator==(const ClipEdits&) const = default;
+};
+ClipEdits no_edits(const ClipShape& clip);
+bool anything_changed(const ClipEdits& e, const ClipShape& clip);
+int64_t kept_ms(const ClipEdits& e);
+Size kept_size(const ClipEdits& e, const ClipShape& clip);
+SaveTarget edit_target(const ClipEdits& e, const ClipShape& clip);
+SizeRange edit_range(const ClipEdits& e, const ClipShape& clip);  // custom_range
+ExportRequest export_request(const std::wstring& path, const ClipEdits& e, const ClipShape& clip);
+int64_t share_longest_ms(int tracks);      // UNDER 20 MB takes no more, in whole seconds
+std::wstring save_size_text(uint64_t bytes);  // 19.2 MB, 118 MB, 1.3 GB
+
 // Why it was not saved.
 enum class ExportFailure : uint32_t { None, NoSpace, TooBig, Gone, NoMedia, Other };
 std::wstring export_failed_title();

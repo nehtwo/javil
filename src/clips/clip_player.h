@@ -38,8 +38,10 @@ class ClipPlayer {
   // Silent at once. With `wait` the file is free when it returns, unless a thread is stuck for over half a second.
   void close(bool wait);
 
-  void play(bool on);  // at the end: from the start
+  void play(bool on);  // at the end: from the start (of the range)
   void seek(int64_t ms);
+  // Plays only this part, in ms; to 0: to the end. Every other place is moved into it.
+  void set_range(int64_t from, int64_t to);
   void step(int frames);  // pauses; one picture on (1) or back (-1)
   void set_tracks(const std::vector<bool>& on);
   void resize(Size shown);

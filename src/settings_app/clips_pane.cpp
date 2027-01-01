@@ -9,6 +9,8 @@
 #include <utility>
 
 #include "clips/clip_delete.h"
+#include "core/widgets_logic.h"
+#include "ui/panel_widgets.h"
 
 namespace javil {
 
@@ -20,10 +22,11 @@ constexpr UINT kMsgScan = ClipsPane::kFirstMsg, kMsgPicture = kMsgScan + 1, kMsg
                kMsgPreview = kMsgScan + 3, kMsgQuiet = kMsgScan + 4;
 static_assert(kMsgQuiet == ClipsPane::kLastMsg);
 constexpr UINT_PTR kLookTimer = ClipsPane::kFirstTimer, kHoverTimer = kLookTimer + 1, kSureTimer = kLookTimer + 2,
-                   kGoneTimer = kLookTimer + 3;
-static_assert(kGoneTimer == ClipsPane::kLastTimer);
-constexpr UINT kLookMs = 2000, kHoverMs = 300, kSureMs = 3000, kGoneMs = 2000;
+                   kGoneTimer = kLookTimer + 3, kSaveTimer = kLookTimer + 4;
+static_assert(kSaveTimer == ClipsPane::kLastTimer);
+constexpr UINT kLookMs = 2000, kHoverMs = 300, kSureMs = 3000, kGoneMs = 2000, kSaveMs = 200;
 constexpr ULONGLONG kDoubleClickMs = 400;
+constexpr int64_t kLastMs = 2000;
 constexpr int kCellW = 136, kCellH = 78;  // a picture in the grid; RECENT CLIPS shrinks the same one
 
 bool there(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
@@ -57,6 +60,7 @@ void ClipsPane::start(HWND hwnd, float scale, const std::wstring& dir, std::func
   preview_ = std::make_unique<ClipPlayer>(hwnd, kMsgPreview);
   GetLocalTime(&v_.clips.now);
   SetTimer(hwnd, kLookTimer, kLookMs, nullptr);
+  watch();
   look();
 }
 
@@ -178,7 +182,8 @@ void ClipsPane::know() {
   o.known = true;
   o.facts = entry->facts;
   o.ticks = track_ticks(o.facts.tracks);
-  o.on.assign(o.facts.tracks.size(), true);
+  o.shape = {{o.facts.w, o.facts.h}, o.facts.fps, o.facts.ms, o.file.bytes, int(o.facts.tracks.size())};
+  o.edits = no_edits(o.shape);
   o.silent.assign(o.facts.tracks.size(), false);
   if (o.facts.w == 0) o.note = L"NO PICTURE";
   show_clips(v_);
@@ -226,8 +231,8 @@ void ClipsPane::on_player() {
   const ClipPlayer::State st = player_->state();
   if (st == ClipPlayer::State::Closed) return;
   o.picture = std::move(f);
-  o.playing = dragging_ ? resume_ : st == ClipPlayer::State::Playing || st == ClipPlayer::State::Opening;
-  if (!dragging_) o.at_ms = player_->position_ms();
+  o.playing = !follows() ? resume_ : st == ClipPlayer::State::Playing || st == ClipPlayer::State::Opening;
+  if (follows()) o.at_ms = player_->position_ms();
   if (st == ClipPlayer::State::Failed && o.note.empty()) {
     const bool gone = !there(o.file.path);
     note(gone ? L"CLIP NOT FOUND" : L"CANNOT OPEN THIS CLIP");
@@ -245,8 +250,10 @@ void ClipsPane::on_timer(UINT_PTR id) {
   if (!hwnd_) return;
   if (id == kLookTimer) {
     if (!IsIconic(hwnd_)) look();
+    if (!v_.clips.save.running) watch();
     return;
   }
+  if (id == kSaveTimer) return watch();
   KillTimer(hwnd_, id);
   if (id == kSureTimer) {
     forget_question();
@@ -290,7 +297,7 @@ void ClipsPane::hover(CtlRef t) {
 void ClipsPane::open(const ClipFile& c, Page from) {
   const ClipFile file = c;  // `c` may be in a list that changes
   if (v_.shown.open) {
-    if (file.path == v_.clips.open.file.path) return;
+    if (file.path == v_.clips.open.file.path || !may_leave(file.path)) return;
     from = from_;
   }
   show_page_(Page::Clips, false);
@@ -313,7 +320,7 @@ void ClipsPane::leave() {
   KillTimer(hwnd_, kGoneTimer);
   if (quiet_) quiet_->stop = true;
   quiet_.reset();
-  dragging_ = false;
+  drag_ = Drag::None;
   if (!v_.shown.open) return;
   if (GetCapture() == hwnd_) ReleaseCapture();
   player_->close(false);
@@ -322,6 +329,10 @@ void ClipsPane::leave() {
 }
 
 void ClipsPane::rest() {
+  if (unsaved()) {
+    player_->play(false);
+    return;
+  }
   close_clip();
   stop_preview();
 }
@@ -344,11 +355,119 @@ void ClipsPane::ask(bool by_key) {
 bool ClipsPane::answered() { return GetTickCount64() - asked_ >= kDoubleClickMs; }
 
 void ClipsPane::forget_question() {
-  if (!v_.clips.sure && v_.clips.warning.empty()) return;
-  v_.clips.sure = false;
+  if (!v_.clips.sure && !v_.clips.leaving && v_.clips.warning.empty()) return;
+  v_.clips.sure = v_.clips.leaving = false;
+  leave_to_.clear();
   v_.clips.warning.clear();
   KillTimer(hwnd_, kSureTimer);
   redraw();
+}
+
+void ClipsPane::mouse_on(int ctl) {
+  const bool leaves = ctl == kCtlClipClose || ctl == kCtlRecent || ctl == kCtlAllClips || ctl == kCtlPage || ctl == kCtlClose;
+  if (v_.clips.leaving ? !leaves : ctl != kCtlClipDelete && ctl != kCtlCellDelete) forget_question();
+}
+
+bool ClipsPane::unsaved() const {
+  const OpenClip& o = v_.clips.open;
+  return v_.shown.edits && anything_changed(o.edits, o.shape) && o.saved != o.edits;
+}
+
+bool ClipsPane::may_leave(const std::wstring& to) {
+  if (!unsaved()) return true;
+  if (v_.clips.leaving && leave_to_ == to) return answered();
+  forget_question();
+  leave_to_ = to;
+  v_.clips.leaving = true;
+  v_.clips.warning = L"LEAVE WITHOUT SAVING?";
+  asked_ = GetTickCount64();
+  SetTimer(hwnd_, kSureTimer, kSureMs, nullptr);
+  redraw();
+  return false;
+}
+
+void ClipsPane::edited() {
+  if (!v_.clips.save.running) v_.clips.save = {};
+  show_clips(v_);
+  redraw();
+}
+
+void ClipsPane::play_range() {
+  const OpenClip& o = v_.clips.open;
+  if (v_.shown.edits) player_->set_range(o.edits.trim.from, o.edits.trim.to < o.facts.ms ? o.edits.trim.to : 0);
+}
+
+// The handle goes to `ms` and the picture there shows: the first one kept, or the last.
+void ClipsPane::move_handle(bool end, int64_t ms) {
+  OpenClip& o = v_.clips.open;
+  const ClipTrim was = o.edits.trim;
+  o.edits.trim = end ? move_end(was, ms, o.facts.ms) : move_start(was, ms, o.facts.ms);
+  if (o.edits.trim == was) return;
+  play_range();
+  o.at_ms = end ? o.edits.trim.to : o.edits.trim.from;
+  player_->seek(o.at_ms);
+  edited();
+}
+
+void ClipsPane::pick_shape(CropShape s) {
+  OpenClip& o = v_.clips.open;
+  if (o.edits.shape == s) return;
+  o.edits.shape = s;
+  o.edits.crop = s == CropShape::Off ? RectI{} : crop_start(s, o.shape.size);
+  edited();
+}
+
+void ClipsPane::pick_size(SaveSize s) {
+  OpenClip& o = v_.clips.open;
+  const SizeRange r = edit_range(o.edits, o.shape);
+  if (o.edits.size == s || (s == SaveSize::Share && !share_fits(o)) || (s == SaveSize::Custom && r.lo >= r.hi)) return;
+  if (s == SaveSize::Custom && o.edits.custom == 0) o.edits.custom = (r.lo + r.hi) / 2;
+  o.edits.size = s;
+  edited();
+}
+
+void ClipsPane::save() {
+  ClipsView& c = v_.clips;
+  if (!can_save(c)) return;
+  OpenClip& o = c.open;
+  c.save = {};
+  c.save.clip = o.file.path;
+  if (export_.start(export_request(o.file.path, o.edits, o.shape))) {
+    o.saved = o.edits;  // it goes on whatever happens here
+    c.save.running = true;
+    SetTimer(hwnd_, kSaveTimer, kSaveMs, nullptr);
+  } else {
+    c.save.phase = kExportFailed;
+    c.save.failure = ExportFailure::Other;
+  }
+  redraw();
+}
+
+void ClipsPane::watch() {
+  ClipsView& c = v_.clips;
+  const bool was = c.save.running;
+  const ExportNow now = export_.look();
+  if (!was && !now.running) return;
+  c.save = now;
+  if (now.running) {
+    if (!was) SetTimer(hwnd_, kSaveTimer, kSaveMs, nullptr);
+  } else {
+    KillTimer(hwnd_, kSaveTimer);
+    if (now.phase != kExportDone && v_.shown.open && now.clip == c.open.file.path) c.open.saved.reset();
+    look();
+  }
+  redraw();
+}
+
+void ClipsPane::undo() {
+  ClipsView& c = v_.clips;
+  if (c.save.running) return export_.cancel();
+  OpenClip& o = c.open;
+  if (!anything_changed(o.edits, o.shape) && o.edits == no_edits(o.shape)) return;
+  o.edits = no_edits(o.shape);
+  play_range();
+  player_->set_tracks(o.edits.on);
+  edited();
 }
 
 void ClipsPane::remove(const ClipFile& c) {
@@ -392,7 +511,8 @@ void ClipsPane::remove(const ClipFile& c) {
   if (was_open && v_.shown.open) {
     const RectI r = v_.layout.video;
     player_->open(file.path, px(r.w(), r.h()), true, false);
-    player_->set_tracks(v.open.on.empty() ? std::vector<bool>(64, true) : v.open.on);
+    player_->set_tracks(v.open.edits.on.empty() ? std::vector<bool>(64, true) : v.open.edits.on);
+    play_range();
     player_->seek(at);
     if (!was_playing) player_->play(false);
   }
@@ -412,16 +532,16 @@ void ClipsPane::pick_group(int group) {
 
 void ClipsPane::toggle() { player_->play(!v_.clips.open.playing); }
 
-void ClipsPane::press(CtlRef t, int x) {
+void ClipsPane::press(CtlRef t, int x, int y) {
   ClipsView& c = v_.clips;
   const bool mouse = x >= 0;
   if (t.ctl >= kCtlTrack0 && t.ctl <= kCtlTrackLast) {
     const int row = t.ctl - kCtlTrack0;
     if (row >= v_.shown.tracks) return;
     const size_t k = size_t(c.open.ticks[size_t(row)].track);
-    c.open.on[k] = !c.open.on[k];
-    player_->set_tracks(c.open.on);
-    return redraw();
+    c.open.edits.on[k] = !c.open.edits.on[k];
+    player_->set_tracks(c.open.edits.on);
+    return edited();
   }
   switch (t.ctl) {
     case kCtlRecent: {
@@ -430,6 +550,7 @@ void ClipsPane::press(CtlRef t, int x) {
       return;
     }
     case kCtlAllClips:
+      if (!may_leave(L"all")) return;
       c.at.group = c.at.group_top = c.at.grid_top = c.at.sel = 0;
       show_page_(Page::Clips, true);
       return;
@@ -459,13 +580,22 @@ void ClipsPane::press(CtlRef t, int x) {
       return;
     case kCtlPlay: toggle(); return;
     case kCtlSeek:
-      if (!mouse || c.open.facts.ms <= 0) return;
-      dragging_ = true;
-      resume_ = c.open.playing;
-      SetCapture(hwnd_);
-      player_->play(false);
-      drag(x);
+      if (mouse && c.open.facts.ms > 0) start_drag(Drag::Seek, x, y);
       return;
+    case kCtlTrimFrom:
+    case kCtlTrimTo:
+      if (mouse) start_drag(t.ctl == kCtlTrimTo ? Drag::To : Drag::From, x, y);
+      return;
+    case kCtlCropBox:
+      if (mouse) start_drag(Drag::Box, x, y);
+      return;
+    case kCtlCrop: return pick_shape(CropShape(t.sub));
+    case kCtlSaveAs: return pick_size(SaveSize(t.sub));
+    case kCtlSaveBytes:
+      if (const SizeRange r = edit_range(c.open.edits, c.open.shape); mouse && r.lo < r.hi) start_drag(Drag::Bytes, x, y);
+      return;
+    case kCtlSaveClip: return save();
+    case kCtlSaveUndo: return undo();
     case kCtlClipFolder:
       if (PIDLIST_ABSOLUTE id = ILCreateFromPathW(c.open.file.path.c_str())) {
         SHOpenFolderAndSelectItems(id, 0, nullptr, 0);
@@ -479,27 +609,89 @@ void ClipsPane::press(CtlRef t, int x) {
       if (!c.sure) ask(false);
       else if (answered()) remove(c.open.file);
       return;
-    case kCtlClipClose: close_clip(); return;
+    case kCtlClipClose:
+      if (may_leave(L"close")) close_clip();
+      return;
     default: return;
   }
 }
 
-void ClipsPane::drag(int x) {
+void ClipsPane::start_drag(Drag d, int x, int y) {
+  const OpenClip& o = v_.clips.open;
+  grab_x_ = x, grab_y_ = y;
+  const Metrics m{scale_, 0, v_.scroll};
+  if (d == Drag::Box) {
+    const RectI p = picture_rect(v_, m), c = o.edits.crop;
+    if (p.w() <= 0 || p.h() <= 0) return;
+    grabbed_ = c;
+    auto px = [](int v, int lo, int room, int all) { return lo + int(std::lround(double(v) * room / all)); };
+    const RectI b{px(c.l, p.l, p.w(), o.shape.size.w), px(c.t, p.t, p.h(), o.shape.size.h),
+                  px(c.r, p.l, p.w(), o.shape.size.w), px(c.b, p.t, p.h(), o.shape.size.h)};
+    const int reach = m.S(10);
+    const bool right = std::abs(x - b.r) < std::abs(x - b.l), bottom = std::abs(y - b.b) < std::abs(y - b.t);
+    corner_ = (right ? 1 : 0) + (bottom ? 2 : 0);
+    if (std::abs(x - (right ? b.r : b.l)) <= reach && std::abs(y - (bottom ? b.b : b.t)) <= reach) d = Drag::Corner;
+    else if (!inside(b, x, y)) return;
+  }
+  if (d == Drag::From || d == Drag::To) {  // it does not jump to the mouse
+    const RectI h = m.at(trim_handle(v_.layout, d == Drag::To ? v_.shown.to : v_.shown.from, d == Drag::To));
+    grab_x_ = x - (d == Drag::To ? h.l : h.r);
+  }
+  drag_ = d;
+  resume_ = o.playing;
+  SetCapture(hwnd_);
+  if (!follows()) player_->play(false);
+  if (d == Drag::Seek || d == Drag::Bytes) drag(x, y);
+  else if (!follows()) player_->seek(d == Drag::To ? o.edits.trim.to : o.edits.trim.from);
+}
+
+void ClipsPane::drag(int x, int y) {
   OpenClip& o = v_.clips.open;
-  const RectI r = Metrics{scale_, 0, 0}.at(v_.layout.seek);
+  const Metrics m{scale_, 0, v_.scroll};
+  if (drag_ == Drag::Bytes) {
+    const SizeRange r = edit_range(o.edits, o.shape);
+    if (r.lo >= r.hi) return;
+    constexpr uint64_t kStep = 100'000;
+    o.edits.custom = uint64_t(slider_value_at(m.at(v_.layout.size_slider), x, int(r.lo / kStep), int(r.hi / kStep), 1, scale_)) * kStep;
+    o.edits.custom = std::clamp(o.edits.custom, r.lo, r.hi);
+    o.edits.size = SaveSize::Custom;
+    return edited();
+  }
+  if (drag_ == Drag::Box || drag_ == Drag::Corner) {
+    const RectI p = picture_rect(v_, m);
+    if (p.w() <= 0 || p.h() <= 0) return;
+    const int dx = int(std::lround(double(x - grab_x_) * o.shape.size.w / p.w())),
+              dy = int(std::lround(double(y - grab_y_) * o.shape.size.h / p.h()));
+    const RectI g = grabbed_, was = o.edits.crop;
+    o.edits.crop = drag_ == Drag::Box ? crop_move(g, dx, dy, o.shape.size)
+                                      : crop_corner(g, corner_, (corner_ % 2 ? g.r : g.l) + dx, (corner_ / 2 ? g.b : g.t) + dy,
+                                                    o.edits.shape, o.shape.size);
+    if (!(was == o.edits.crop)) edited();
+    return;
+  }
+  const RectI r = m.at(v_.layout.seek);
+  if (drag_ != Drag::Seek) x -= grab_x_;
   const double share = std::clamp(double(x - r.l) / double(std::max(r.w(), 1)), 0.0, 1.0);
   const int64_t ms = std::llround(share * double(o.facts.ms));
-  if (ms == o.at_ms) return;
-  o.at_ms = ms;
-  player_->seek(ms);
+  if (drag_ != Drag::Seek) {
+    if (x != (drag_ == Drag::To ? r.l : r.r)) move_handle(drag_ == Drag::To, ms);
+    return;
+  }
+  const int64_t at = v_.shown.edits ? std::clamp(ms, o.edits.trim.from, o.edits.trim.to) : ms;
+  if (at == o.at_ms) return;
+  o.at_ms = at;
+  player_->seek(at);
   redraw();
 }
 
 void ClipsPane::end_drag() {
-  if (!dragging_) return;
-  dragging_ = false;
+  if (!dragging()) return;
+  const Drag was = std::exchange(drag_, Drag::None);
   if (GetCapture() == hwnd_) ReleaseCapture();
-  if (resume_) player_->play(true);
+  if (!resume_ || (was != Drag::Seek && was != Drag::From && was != Drag::To)) return;
+  const ClipTrim t = v_.clips.open.edits.trim;
+  if (was == Drag::To) player_->seek(std::max(t.from, t.to - kLastMs));  // how it ends now
+  player_->play(true);
 }
 
 bool ClipsPane::on_key(UINT vk, bool by_mouse, bool again) {
@@ -507,7 +699,9 @@ bool ClipsPane::on_key(UINT vk, bool by_mouse, bool again) {
   ClipsView& c = v_.clips;
   const bool pressed = vk == VK_SPACE || vk == VK_RETURN;
   const bool answer = asked_by_key_ ? vk == VK_DELETE : pressed && v_.focus == kCtlClipDelete;
-  if (!answer) forget_question();
+  if (vk == VK_ESCAPE && again && unsaved()) return true;  // held: not an answer
+  if (c.leaving ? !(vk == VK_ESCAPE || pressed || (v_.focus == kCtlPage && (vk == VK_LEFT || vk == VK_RIGHT))) : !answer)
+    forget_question();
   const int along = vk == VK_RIGHT ? 1 : vk == VK_LEFT ? -1 : 0;
   const int down = vk == VK_DOWN ? 1 : vk == VK_UP ? -1 : 0;
 
@@ -522,6 +716,54 @@ bool ClipsPane::on_key(UINT vk, bool by_mouse, bool again) {
       if (by_mouse) v_.focus = kCtlPlay;  // not what was clicked last: the next Space would press that
       if (!again) toggle();
       return true;
+    }
+    OpenClip& o = c.open;
+    if (v_.shown.edits && (vk == 'I' || vk == 'O')) {
+      if (!again) move_handle(vk == 'O', o.at_ms + (vk == 'O' ? 1000 / std::max(o.facts.fps, 1) : 0));  // with the picture shown
+      return true;
+    }
+    if (v_.shown.edits && !by_mouse) {
+      const int step = along ? along : down;
+      switch (v_.focus) {
+        case kCtlCropBox:
+          if (!step) break;
+          o.edits.crop = crop_move(o.edits.crop, along * 16, down * 16, o.shape.size);
+          edited();
+          return true;
+        case kCtlCrop:
+          if (step) pick_shape(CropShape(radio_move(int(o.edits.shape), 6, step)));
+          if (step || pressed) return true;
+          break;
+        case kCtlSaveAs:
+          for (int i = 1; step && i < 3; ++i) {  // past one that is greyed out
+            const SaveSize was = o.edits.size;
+            pick_size(SaveSize(radio_move(int(was), 3, step * i)));
+            if (o.edits.size != was) break;
+          }
+          if (step || pressed) return true;
+          break;
+        case kCtlSaveBytes:
+          if (along) {
+            const SizeRange r = edit_range(o.edits, o.shape);
+            const uint64_t by = std::max<uint64_t>((r.hi - r.lo) / 50, 100'000), now = std::clamp(edit_target(o.edits, o.shape).bytes, r.lo, r.hi);
+            if (r.lo >= r.hi) return true;
+            o.edits.size = SaveSize::Custom;
+            o.edits.custom = along > 0 ? std::min(r.hi, now + by) : now > r.lo + by ? now - by : r.lo;
+            edited();
+            return true;
+          }
+          break;
+        case kCtlTrimFrom:
+        case kCtlTrimTo:
+          if (along) {
+            const bool end = v_.focus == kCtlTrimTo;
+            player_->play(false);
+            move_handle(end, (end ? o.edits.trim.to : o.edits.trim.from) + along * 1000 / std::max(o.facts.fps, 1));
+            return true;
+          }
+          break;
+      }
+      if (pressed && (v_.focus == kCtlCropBox || v_.focus == kCtlSaveBytes || v_.focus == kCtlTrimFrom || v_.focus == kCtlTrimTo)) return true;
     }
     if (along && (by_mouse || (v_.focus != kCtlPage && v_.focus != kCtlTheme))) {
       if (by_mouse) v_.focus = kCtlPlay;
