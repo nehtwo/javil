@@ -70,7 +70,8 @@ enum Ctl : int {
   kCtlClipGrid,   // sub = visible cell
   kCtlCellDelete,  // DELETE on a clip there (sub = visible cell); takes clicks only
   kCtlOpenFolder,
-  kCtlClipCopy,  // from here on: a clip is open
+  kCtlClipLarger,  // or SMALLER; from here on: a clip is open
+  kCtlClipCopy,
   kCtlClipFolder,
   kCtlClipDelete,
   kCtlClipClose,
@@ -133,6 +134,7 @@ struct ClipsShown {
   int shots = 0;                     // cells filled on SCREENSHOTS
   bool shot = false;                 // one of them is open
   bool custom = false;               // its size is CUSTOM
+  bool large = false;                // the clip fills the window, which fills the monitor
 };
 
 // Every click target of the layout's page; the first match wins. `replay_rows`: game rows visible (0..kReplayRows).
@@ -147,8 +149,8 @@ CtlRef hit_control(const std::vector<CtlRect>& rects, int x, int y);
 // The grid's cell a target is on, or -1.
 int cell_of(CtlRef t);
 // What Esc closes, with no list open.
-enum class EscStep { Themes, Clip, Window };
-EscStep esc_step(bool themes_open, bool clip_open);  // clip_open: or a screenshot
+enum class EscStep { Themes, Smaller, Clip, Window };
+EscStep esc_step(bool themes_open, bool clip_open, bool large = false);  // clip_open: or a screenshot
 
 // The page's focus stops in Tab order; the last clip's come right after the themes. A list is one only when it has rows.
 std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, const ClipsShown& clips = {});

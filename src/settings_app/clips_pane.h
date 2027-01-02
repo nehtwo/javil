@@ -28,7 +28,9 @@ class ClipsPane {
   ClipsPane& operator=(const ClipsPane&) = delete;
 
   // `show_page`: shows a page after the pane has left the one before, remembering it when `chosen` by the user.
-  void start(HWND hwnd, float scale, const std::wstring& dir, std::function<void(panel::Page, bool chosen)> show_page);
+  // `fit_window`: gives the window the size for View::shown.large, and sets View::room.
+  void start(HWND hwnd, float scale, const std::wstring& dir, std::function<void(panel::Page, bool chosen)> show_page,
+             std::function<void()> fit_window);
   void stop();
   void set_dir(const std::wstring& dir);
   void set_scale(float scale);
@@ -54,6 +56,7 @@ class ClipsPane {
   void end_drag();
   void open_last();        // the newest clip, on the page that is shown
   void close_clip();       // back to where it was opened
+  void set_large(bool on);  // the open clip fills the monitor, or its place again
   // The last clip's tools: a row of their lists, or `delta` choices on.
   void pick_shape(CropShape s);
   void pick_size(SaveSize s);
@@ -104,6 +107,8 @@ class ClipsPane {
   float scale_ = 1.0f;
   std::wstring dir_;
   std::function<void(panel::Page, bool)> show_page_;
+  std::function<void()> fit_window_;
+  bool was_large_ = false;  // what the window was last fitted for
   std::shared_ptr<Scan> scan_;    // running; null: none
   std::shared_ptr<Quiet> quiet_;  // looks for silent tracks of the open clip
   std::unique_ptr<ClipPictures> pictures_;

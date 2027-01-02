@@ -58,7 +58,7 @@ int symbol_arg(int argc, wchar_t** argv) {
   return s ? parse_symbol(s) : -1;
 }
 
-// --render-settings <png> --theme <key> --scale <f> [--page capture|replay|clips|screenshots] [--open] [--focus <n>] [--popup <n>] [--sample] [--themes] [--ms <n>]
+// --render-settings <png> --theme <key> --scale <f> [--page capture|replay|clips|screenshots] [--open [--large <w>x<h>]] [--focus <n>] [--popup <n>] [--sample] [--themes] [--ms <n>]
 int run_render_settings(int argc, wchar_t** argv) {
   const wchar_t* png = arg_value(argc, argv, L"--render-settings");
   const wchar_t* theme_arg = arg_value(argc, argv, L"--theme");
@@ -76,11 +76,13 @@ int run_render_settings(int argc, wchar_t** argv) {
   const wchar_t* focus = arg_value(argc, argv, L"--focus");
   const wchar_t* popup = arg_value(argc, argv, L"--popup");
   const wchar_t* ms = arg_value(argc, argv, L"--ms");  // how long the picture has been moving
+  Size large{};
+  if (const wchar_t* s = arg_value(argc, argv, L"--large")) swscanf_s(s, L"%dx%d", &large.w, &large.h);
   const wchar_t* fools = arg_value(argc, argv, L"--fools");  // open, and laughing for so many ms
   const bool ok = render_settings_png(png, *theme, scale, std::max(0, symbol_arg(argc, argv)), shown, focus ? _wtoi(focus) : -1,
                                       popup ? std::clamp(_wtoi(popup), 0, 10) : 0, has_arg(argc, argv, L"--sample"),
                                       has_arg(argc, argv, L"--themes"), has_arg(argc, argv, L"--open"), ms ? _wtoi(ms) / 1000.0 : 0.0,
-                                      fools ? std::max(0, _wtoi(fools)) : -1);
+                                      fools ? std::max(0, _wtoi(fools)) : -1, large);
   CoUninitialize();
   return ok ? 0 : 3;
 }

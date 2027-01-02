@@ -112,13 +112,14 @@ struct Painter : PaintKit {
 
 void Painter::picture_and_frames() const {
   const Layout& l = v.layout;
-  g.fill(m.at({0, 0, kW, kH}), pc.ground);
-  paint_picture(g, m, kGround, pc.ground, pc.art, kGroundGrid);
-  if (l.grid.w() > 0 || l.shot.w() > 0) g.fill(m.at(l.screen), pc.screen);  // the grids have no picture behind them
+  const int w = l.size.w, h = l.size.h;
+  g.fill(m.at({0, 0, w, h}), pc.ground);
+  if (!v.shown.large) paint_picture(g, m, kGround, pc.ground, pc.art, kGroundGrid);  // it is as large as the usual window
+  if (l.grid.w() > 0 || l.shot.w() > 0 || v.shown.large) g.fill(m.at(l.screen), pc.screen);  // the grids have no picture behind them
   else paint_picture(g, m, l.screen, pc.screen, pc.screen_art, kScreenGrid, v.art_s);
   trim({l.screen.l - 3, l.screen.t - 3, l.screen.r + 3, l.screen.b + 3});
   const int u = design_px(1, sc);
-  for (int inset : {0, 7, 10}) g.frame(m.at({inset, inset, kW - inset, kH - inset}), pc.ink, u);
+  for (int inset : {0, 7, 10}) g.frame(m.at({inset, inset, w - inset, h - inset}), pc.ink, u);
   for (RectI r : l.rules) {
     RectI p = m.at(r);
     if (r.w() == 1) p.r = p.l + u;
@@ -435,7 +436,7 @@ void Painter::popup() const {
 
 void paint_fools(Gfx& g, const View& v, const Metrics& m) {
   static const std::vector<uint32_t> picture = fools_art() ? fools_picture(*fools_art()) : std::vector<uint32_t>{};
-  const FoolsPlace p = fools_place(m.S(kW), m.client_h, m.scale);
+  const FoolsPlace p = fools_place(m.S(v.layout.size.w), m.client_h, m.scale);
   const PanelColours pc = panel_colours(v.s.theme);
   const int u = design_px(1, m.scale), room = design_px(3, m.scale);
   const auto grown = [&](int by) { return RectI{p.at.l - by, p.at.t - by, p.at.r + by, p.at.b + by}; };
@@ -448,7 +449,7 @@ void paint_fools(Gfx& g, const View& v, const Metrics& m) {
 
 }  // namespace
 
-RectI fools_rect(const Metrics& m) { return fools_place(m.S(kW), m.client_h, m.scale).at; }
+RectI fools_rect(const View& v, const Metrics& m) { return fools_place(m.S(v.layout.size.w), m.client_h, m.scale).at; }
 
 int Metrics::S(int v) const { return int(std::lround(double(v) * double(scale))); }
 RectI Metrics::fixed(RectI r) const { return {S(r.l), S(r.t), S(r.r), S(r.b)}; }
@@ -460,7 +461,8 @@ RectI Metrics::at(RectI r) const {
 void relayout(View& v) {
   std::array<size_t, kHotkeyActionCount> chars{};
   for (size_t i = 0; i < chars.size(); ++i) chars[i] = key_text(v.s.hotkeys[i], kKeyChars).size();
-  v.layout = layout(v.page, v.fps_values, chars, v.page == Page::Shots ? v.shown.shot : v.shown.open);
+  v.layout = layout(v.page, v.fps_values, chars, v.page == Page::Shots ? v.shown.shot : v.shown.open,
+                    v.shown.large ? v.room : Size{});
   if (v.themes_open) make_room_for_themes(v.layout);
 }
 
@@ -548,15 +550,15 @@ void paint(Gfx& g, const View& v, const Metrics& m) {
     const Painter p{{g, v, m, plates}};
     if (m.scroll == 0) p.header();
     if ((v.page == Page::Capture || v.page == Page::ReplayKeys) && !v.shown.open) p.screen();
-    if (v.page == Page::Capture) p.capture_page();
-    if (v.page == Page::ReplayKeys) p.replay_page();
+    if (v.page == Page::Capture && !v.shown.large) p.capture_page();
+    if (v.page == Page::ReplayKeys && !v.shown.large) p.replay_page();
     paint_clips(p);
     paint_shots(p);
   }
   Painter{{g, v, m, false}}.popup();
   if (m.scroll > 0) {  // the header stays put over the scrolled rest
     const Metrics top{m.scale, m.client_h, 0};
-    g.target()->PushAxisAlignedClip(D2D1::RectF(0, 0, float(m.S(kW)), float(m.header_bottom())), D2D1_ANTIALIAS_MODE_ALIASED);
+    g.target()->PushAxisAlignedClip(D2D1::RectF(0, 0, float(m.S(v.layout.size.w)), float(m.header_bottom())), D2D1_ANTIALIAS_MODE_ALIASED);
     Painter{{g, v, top, false}}.picture_and_frames();
     for (bool plates : {true, false}) Painter{{g, v, top, plates}}.header();
     g.target()->PopAxisAlignedClip();

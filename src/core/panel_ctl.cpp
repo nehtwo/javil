@@ -113,6 +113,7 @@ std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode 
     one(kCtlClipGrid, l.cell[size_t(i)].all, i);
   }
   one(kCtlOpenFolder, l.open_folder);
+  one(kCtlClipLarger, l.clip_larger);
   one(kCtlClipCopy, l.clip_copy);
   one(kCtlClipFolder, l.clip_folder);
   one(kCtlClipDelete, l.clip_delete);
@@ -144,8 +145,8 @@ CtlRef hit_control(const std::vector<CtlRect>& rects, int x, int y) {
 
 int cell_of(CtlRef t) { return t.ctl == kCtlClipGrid || t.ctl == kCtlCellDelete ? t.sub : -1; }
 
-EscStep esc_step(bool themes_open, bool clip_open) {
-  return themes_open ? EscStep::Themes : clip_open ? EscStep::Clip : EscStep::Window;
+EscStep esc_step(bool themes_open, bool clip_open, bool large) {
+  return themes_open ? EscStep::Themes : large ? EscStep::Smaller : clip_open ? EscStep::Clip : EscStep::Window;
 }
 
 std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, const ClipsShown& clips) {
@@ -153,6 +154,15 @@ std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, c
   const bool controls = page == Page::Capture || page == Page::ReplayKeys;
   const bool last = controls && clips.open;
   std::vector<int> v;
+  if (clips.open && clips.large) {
+    v = {kCtlPage, kCtlTheme, kCtlClipLarger, kCtlClipCopy, kCtlClipFolder, kCtlClipDelete, kCtlClipClose};
+    if (clips.edits && clips.crop) v.push_back(kCtlCropBox);
+    v.push_back(kCtlPlay);
+    if (clips.edits) v.push_back(kCtlTrimFrom);
+    v.push_back(kCtlSeek);
+    if (clips.edits) v.insert(v.end(), {kCtlTrimTo, kCtlSaveClip, kCtlSaveUndo});
+    return v;
+  }
   for (int c = 0; c < kCtlClose; ++c) {
     if (const auto on = page_of(c); on && *on != page && !(last && *on == Page::Clips)) continue;
     if (c == kCtlReplayRemove || c == kCtlCellDelete || (c == kCtlReplayList && !(games && replay_has_rows))) continue;
@@ -162,7 +172,7 @@ std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, c
              : c >= kCtlLastCrop && c <= kCtlLastSound)
       continue;
     if ((grid || clips.recent == 0) && c == kCtlRecent) continue;
-    if (grid && (c == kCtlAllClips || (c >= kCtlClipCopy && c <= kCtlClipLast))) continue;
+    if (grid && (c == kCtlAllClips || (c >= kCtlClipLarger && c <= kCtlClipLast))) continue;
     if (!grid && c >= kCtlClipGroup && c <= kCtlOpenFolder) continue;
     if (c == kCtlClipGrid && clips.cells == 0) continue;
     if (c == kCtlShotCellDelete || (c == kCtlShotGrid && clips.shots == 0)) continue;
@@ -173,7 +183,7 @@ std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, c
     if (!games && (c == kCtlReplayRefresh || c == kCtlReplayAdd)) continue;
     v.push_back(c);
   }
-  if (last) std::stable_partition(v.begin(), v.end(), [](int c) { return c <= kCtlTheme || (c >= kCtlClipCopy && c <= kCtlClipLast); });
+  if (last) std::stable_partition(v.begin(), v.end(), [](int c) { return c <= kCtlTheme || (c >= kCtlClipLarger && c <= kCtlClipLast); });
   return v;
 }
 

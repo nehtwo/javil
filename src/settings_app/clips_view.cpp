@@ -348,6 +348,7 @@ void paint_last(const PaintKit& k) {
   if (k.plates) return k.g.fill(k.m.at(kLastGround), k.pc.screen);
   const int room = v.shown.custom ? l.size_slider.l - 8 - l.clip_line.l : l.clip_line.w();
   label(k.g, device_label(last_line(v), size_t(room / text_w(1))), k.m.at(l.clip_line), k.scr, k.sc);
+  k.push(kCtlClipLarger, l.clip_larger, L"LARGER", k.scr);
   k.push(kCtlClipDelete, l.clip_delete, c.sure ? L"SURE?" : L"DELETE", k.scr);
   paint_eye(k, l.clip_close);
   paint_player(k);
@@ -375,6 +376,23 @@ void paint_last(const PaintKit& k) {
   paint_save(k, k.scr, L"UNDO");
 }
 
+// The clip alone, in a window as large as the monitor.
+void paint_large(const PaintKit& k) {
+  const View& v = k.v;
+  const ClipsView& c = v.clips;
+  const Layout& l = v.layout;
+  if (k.plates) return;
+  label(k.g, device_label(last_line(v), size_t(l.clip_line.w() / text_w(1))), k.m.at(l.clip_line), k.scr, k.sc);
+  k.push(kCtlClipLarger, l.clip_larger, L"SMALLER", k.scr);
+  k.push(kCtlClipCopy, l.clip_copy, L"COPY", k.scr);
+  k.push(kCtlClipFolder, l.clip_folder, L"FOLDER", k.scr);
+  k.push(kCtlClipDelete, l.clip_delete, c.sure ? L"SURE?" : L"DELETE", k.scr);
+  k.push(kCtlClipClose, l.clip_close, c.leaving ? L"SURE?" : L"CLOSE", k.scr);
+  paint_player(k);
+  k.push(kCtlPlay, l.play, c.open.playing ? L"PAUSE" : L"PLAY", k.scr);
+  if (v.shown.edits) paint_save(k, k.scr, L"UNDO");
+}
+
 void paint_open(const PaintKit& k) {
   const View& v = k.v;
   const ClipsView& c = v.clips;
@@ -391,6 +409,7 @@ void paint_open(const PaintKit& k) {
     label(k.g, c.warning.empty() ? line : c.warning, k.m.at(l.clip_line), k.scr, k.sc);
     paint_player(k);
   }
+  k.push(kCtlClipLarger, l.clip_larger, L"LARGER", k.scr);
   k.push(kCtlClipCopy, l.clip_copy, L"COPY", k.scr);
   k.push(kCtlClipFolder, l.clip_folder, L"FOLDER", k.scr);
   k.push(kCtlClipDelete, l.clip_delete, c.sure ? L"SURE?" : L"DELETE", k.scr);
@@ -478,6 +497,7 @@ const ClipFile* grid_clip(const View& v, int cell) {
 void paint_clips(const PaintKit& k) {
   if (k.v.page == Page::Shots) return;
   if (k.v.page == Page::Clips && !k.v.shown.open) return paint_grid(k);
+  if (k.v.shown.large) return paint_large(k);
   paint_recent(k);
   if (k.v.page == Page::Clips) paint_open(k);
   else if (k.v.shown.open) paint_last(k);

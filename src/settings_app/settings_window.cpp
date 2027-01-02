@@ -120,6 +120,9 @@ struct App {
   ULONGLONG fools_start = 0;  // GetTickCount64 when they came
   bool record_down = false;  // the mouse went down on RECORD
   bool hidden_to_record = false;  // minimised by RECORD, until the recording starts
+  POINT small_at{};    // where the window was before a clip filled the monitor
+  RECT large_at{};     // and where it is meanwhile; empty: it does not
+  bool refit = false;  // its size changed while it was minimised
   ClipsPane clips{v};
   ShotsPane shots{v};
 };
@@ -148,7 +151,7 @@ int max_refresh_hz() {
 
 int max_scroll(const App& a) {
   const int visible = int(double(a.client_h) / double(a.scale));
-  return std::max(0, kH - visible);
+  return std::max(0, a.v.layout.size.h - visible);
 }
 
 void set_scroll(App& a, int s) {
@@ -1406,8 +1409,9 @@ void on_keydown(App& a, UINT vk, bool again) {
   if (!a.v.themes_open && (a.clips.on_key(vk, by_mouse, again) || a.shots.on_key(vk, by_mouse, again))) return;
   switch (vk) {
     case VK_ESCAPE:
-      switch (esc_step(a.v.themes_open, a.v.shown.open || a.v.shown.shot)) {
+      switch (esc_step(a.v.themes_open, a.v.shown.open || a.v.shown.shot, a.v.shown.large)) {
         case EscStep::Themes: show_themes(a, false); break;
+        case EscStep::Smaller: a.clips.set_large(false); break;
         case EscStep::Clip:
           if (a.v.shown.shot) a.shots.close();
           else if (a.clips.may_leave(L"esc")) a.clips.close_clip();
@@ -1433,7 +1437,7 @@ void on_keydown(App& a, UINT vk, bool again) {
 void on_lbuttondown(App& a, int x, int y) {
   const Metrics m = metrics(a);
   if (a.v.fools) {  // a click beside them closes them and does nothing else
-    const RectI r = fools_rect(m);
+    const RectI r = fools_rect(a.v, m);
     if (x < r.l || x >= r.r || y < r.t || y >= r.b) hide_fools(a);
     return;
   }
@@ -1545,7 +1549,8 @@ void on_wheel(App& a, int delta, int x, int y) {
 
 // Window size for the current scale on the work area `work`: as tall as fits (the rest scrolls).
 SIZE window_size(const App& a, const RECT& work) {
-  return {S(a, kW), std::min<LONG>(S(a, kH), work.bottom - work.top)};
+  const Size of = a.v.shown.large ? a.v.room : Size{kW, kH};
+  return {S(a, of.w), std::min<LONG>(S(a, of.h), work.bottom - work.top)};
 }
 
 RECT work_area_of(HMONITOR mon) {
@@ -1553,6 +1558,34 @@ RECT work_area_of(HMONITOR mon) {
   mi.cbSize = sizeof mi;
   GetMonitorInfoW(mon, &mi);
   return mi.rcWork;
+}
+
+// A large clip's window fills its monitor's work area; otherwise it goes back to where it was, or stays in the middle of
+// the monitor it was moved to meanwhile.
+void fit_window(App& a) {
+  a.refit = IsIconic(a.hwnd) != FALSE;  // its size is set once it is back
+  if (a.refit) return;
+  const bool was_large = !IsRectEmpty(&a.large_at);
+  RECT now{};
+  GetWindowRect(a.hwnd, &now);
+  const HMONITOR mon = MonitorFromRect(&now, MONITOR_DEFAULTTONEAREST);
+  const RECT work = work_area_of(mon);
+  a.v.room = large_room(a.scale, work.right - work.left, work.bottom - work.top);
+  const SIZE sz = window_size(a, work);
+  POINT at{work.left + (work.right - work.left - sz.cx) / 2, work.top + (work.bottom - work.top - sz.cy) / 2};
+  if (a.v.shown.large) {
+    if (!was_large) a.small_at = {now.left, now.top};
+    a.large_at = {at.x, at.y, at.x + sz.cx, at.y + sz.cy};
+  } else if (was_large) {
+    const RECT back{a.small_at.x, a.small_at.y, a.small_at.x + sz.cx, a.small_at.y + sz.cy};
+    if (MonitorFromRect(&back, MONITOR_DEFAULTTONULL) == mon) at = a.small_at;
+    a.large_at = {};
+  } else {
+    return;
+  }
+  a.v.scroll = 0;
+  SetWindowPos(a.hwnd, nullptr, at.x, at.y, sz.cx, sz.cy, SWP_NOZORDER | SWP_NOACTIVATE);
+  redraw(a);
 }
 
 LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -1722,11 +1755,20 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       a.gfx.resize(LOWORD(lp), HIWORD(lp));
       set_scroll(a, a.v.scroll);
       redraw(a);
+      if (wp != SIZE_MINIMIZED && a.refit) fit_window(a);
       return 0;
+    case WM_EXITSIZEMOVE:
+    case WM_DISPLAYCHANGE:  // a large clip's window fills the monitor it is on now
+      if (a.v.shown.large) {
+        fit_window(a);
+        a.clips.set_scale(a.scale);
+      }
+      break;
     case WM_DPICHANGED: {
       const RECT* r = reinterpret_cast<const RECT*>(lp);
       const RECT work = work_area_of(MonitorFromRect(r, MONITOR_DEFAULTTONEAREST));
       a.scale = fit_scale(float(HIWORD(wp)) / 96.0f, work.right - work.left);
+      a.v.room = large_room(a.scale, work.right - work.left, work.bottom - work.top);
       const SIZE sz = window_size(a, work);
       SetWindowPos(hwnd, nullptr, r->left, r->top, sz.cx, sz.cy, SWP_NOZORDER | SWP_NOACTIVATE);
       a.gfx.set_scale(a.scale);
@@ -1841,7 +1883,7 @@ int run_window(App& a, int line, int symbol) {
   a.clips.start(hwnd, a.scale, a.v.save_dir_shown, [&a](Page page, bool chosen) {
     show_page(a, page);
     if (chosen) save_page(a.ini, page);
-  });
+  }, [&a] { fit_window(a); });
   a.shots.start(hwnd, a.scale, a.v.save_dir_shown);
   a.shots.changed();
   ShowWindow(hwnd, SW_SHOW);
@@ -1883,7 +1925,7 @@ int run_settings(bool intro, int line, std::optional<IntroScene> scene, int symb
 }
 
 bool render_settings_png(const std::wstring& path, ThemeId theme, float scale, int symbol, int page, int focus, int popup, bool sample,
-                         bool themes, bool clip_open, double art_s, int fools_ms) {
+                         bool themes, bool clip_open, double art_s, int fools_ms, Size large) {
   View v;
   v.fools = fools_ms >= 0;
   v.fools_ms = uint64_t(std::max(0, fools_ms));
@@ -1895,6 +1937,8 @@ bool render_settings_png(const std::wstring& path, ThemeId theme, float scale, i
   v.page = Page(page);
   v.shown.open = clip_open && v.page != Page::Shots;
   v.shown.shot = clip_open && v.page == Page::Shots;
+  v.shown.large = v.shown.open && large.w > 0;
+  v.room = large_room(1.0f, large.w, large.h);
   v.shots.scanned = true;
   v.clips.scanned = true;
   v.fps_values = {24, 30, 60, 120};
@@ -1944,7 +1988,7 @@ bool render_settings_png(const std::wstring& path, ThemeId theme, float scale, i
       v.popup_note = L"TICK UP TO 8 PROGRAMS.";
   }
   relayout(v);
-  const int w = int(std::lround(kW * double(scale))), h = int(std::lround(kH * double(scale)));
+  const int w = int(std::lround(v.layout.size.w * double(scale))), h = int(std::lround(v.layout.size.h * double(scale)));
   Gfx g;
   if (!g.init_wic(UINT(w), UINT(h))) return false;
   g.set_scale(scale);

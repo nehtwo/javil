@@ -60,11 +60,13 @@ struct ClipsPane::Quiet {
 
 ClipsPane::~ClipsPane() { stop(); }
 
-void ClipsPane::start(HWND hwnd, float scale, const std::wstring& dir, std::function<void(Page, bool)> show_page) {
+void ClipsPane::start(HWND hwnd, float scale, const std::wstring& dir, std::function<void(Page, bool)> show_page,
+                      std::function<void()> fit_window) {
   hwnd_ = hwnd;
   scale_ = scale;
   dir_ = dir;
   show_page_ = std::move(show_page);
+  fit_window_ = std::move(fit_window);
   pictures_ = std::make_unique<ClipPictures>(hwnd, kMsgPicture);
   player_ = std::make_unique<ClipPlayer>(hwnd, kMsgPlayer);
   preview_ = std::make_unique<ClipPlayer>(hwnd, kMsgPreview);
@@ -99,10 +101,10 @@ void ClipsPane::set_dir(const std::wstring& dir) {
 
 void ClipsPane::set_scale(float scale) {
   scale_ = scale;
-  const RectI r = v_.layout.video;
-  if (v_.shown.open) player_->resize(px(r.w(), r.h()));
   stop_preview();
   changed();
+  const RectI r = v_.layout.video;
+  if (v_.shown.open) player_->resize(px(r.w(), r.h()));
 }
 
 void ClipsPane::look() {
@@ -149,6 +151,10 @@ Size ClipsPane::px(int w, int h) const {
 void ClipsPane::redraw() const { InvalidateRect(hwnd_, nullptr, FALSE); }
 
 void ClipsPane::changed() {
+  if (hwnd_ && v_.shown.large != was_large_) {
+    was_large_ = v_.shown.large;
+    fit_window_();
+  }
   show_clips(v_);
   if (!hwnd_) return;
   ClipsView& c = v_.clips;
@@ -350,7 +356,7 @@ void ClipsPane::leave() {
   player_->close(false);
   ClipsView& c = v_.clips;
   if (!c.save.running && c.save.clip == c.open.file.path) c.save = {};  // how its save went has been read
-  v_.shown.open = false;
+  v_.shown.open = v_.shown.large = false;
   v_.clips.open = {};
 }
 
@@ -366,7 +372,7 @@ void ClipsPane::rest() {
 void ClipsPane::hide() {
   leave();
   v_.hover = {};
-  if (v_.focus >= kCtlClipCopy && v_.focus <= kCtlClipLast) v_.focus = kCtlLastClip;
+  if (v_.focus >= kCtlClipLarger && v_.focus <= kCtlClipLast) v_.focus = kCtlLastClip;
   changed();
 }
 
@@ -376,6 +382,16 @@ void ClipsPane::close_clip() {
   show_page_(from_, false);
   v_.focus = from_ == Page::Clips ? kCtlClipGrid : kCtlRecent;
   changed();
+}
+
+void ClipsPane::set_large(bool on) {
+  if (!hwnd_ || !v_.shown.open || v_.shown.large == on) return;
+  v_.shown.large = on;
+  changed();
+  const std::vector<int> stops = stops_of(v_);
+  if (std::find(stops.begin(), stops.end(), v_.focus) == stops.end()) v_.focus = kCtlClipLarger;
+  const RectI r = v_.layout.video;
+  player_->resize(px(r.w(), r.h()));
 }
 
 void ClipsPane::ask(bool by_key) {
@@ -678,6 +694,7 @@ void ClipsPane::press(CtlRef t, int x, int y) {
       return;
     case kCtlSaveClip: return save();
     case kCtlSaveUndo: return undo();
+    case kCtlClipLarger: return set_large(!v_.shown.large);
     case kCtlClipCopy: return copy();
     case kCtlClipFolder:
       if (PIDLIST_ABSOLUTE id = ILCreateFromPathW(c.open.file.path.c_str())) {
@@ -792,6 +809,10 @@ bool ClipsPane::on_key(UINT vk, bool by_mouse, bool again) {
     if (!again) copy();
     return true;
   }
+  if (vk == 'F' && GetKeyState(VK_CONTROL) >= 0 && v_.shown.open) {
+    if (!again) set_large(!v_.shown.large);
+    return true;
+  }
   const bool pressed = vk == VK_SPACE || vk == VK_RETURN;
   const bool answer = asked_by_key_ ? vk == VK_DELETE : pressed && v_.focus == kCtlClipDelete;
   if (vk == VK_ESCAPE && again && unsaved()) return true;  // held: not an answer
@@ -805,7 +826,7 @@ bool ClipsPane::on_key(UINT vk, bool by_mouse, bool again) {
     changed();
     return true;
   }
-  if (v_.shown.open && (!on_picture() || (v_.focus >= kCtlClipCopy && v_.focus <= kCtlClipLast))) {
+  if (v_.shown.open && (!on_picture() || (v_.focus >= kCtlClipLarger && v_.focus <= kCtlClipLast))) {
     if (!by_mouse && (v_.focus == kCtlLastCrop || v_.focus == kCtlLastSize) && (along || (pressed && !again))) return false;  // the window steps them
     if (vk == VK_SPACE && (by_mouse || v_.focus == kCtlPlay || v_.focus == kCtlSeek)) {
       forget_question();

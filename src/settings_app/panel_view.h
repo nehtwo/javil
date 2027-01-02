@@ -28,6 +28,7 @@ struct View {
   std::vector<int> fps_values;  // the frame rates offered
   Page page = Page::Capture;
   Layout layout;                // see relayout
+  Size room{kW, kH};            // design px there is for a large clip: large_room
   std::wstring save_dir_shown;  // s.save_dir, or the default folder
   int scroll = 0;               // design px the content under the header is scrolled up
   double art_s = 0;             // how long the picture has been moving, in seconds; 0: still
@@ -102,7 +103,7 @@ Popup popup_of(const View& v);
 int hit_popup(const View& v, const Metrics& m, int x, int y);
 
 // Where the fools are (physical px); the window under them may be scrolled.
-RectI fools_rect(const Metrics& m);
+RectI fools_rect(const View& v, const Metrics& m);
 
 // The design rect that keyboard focus outlines for a stop (a whole group of segments).
 RectI focus_rect(const View& v, int ctl);

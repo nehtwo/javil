@@ -46,6 +46,7 @@ RectI cell_delete(const ClipRects& c);  // DELETE, over a clip's picture in the 
 
 // The rects of the pages that are not shown are empty.
 struct Layout {
+  Size size{kW, kH};  // the window's
   // Every page
   RectI header;  // drags the window
   RectI wordmark, tagline, close;
@@ -67,7 +68,7 @@ struct Layout {
   std::array<RectI, kGroupRows> group{};
   std::array<ClipRects, kGridCells> cell{};
   // CLIPS, a clip open
-  RectI clip_line, clip_copy, clip_folder, clip_delete, clip_close, video, play, clip_time, seek, keeps, tracks_head;
+  RectI clip_line, clip_larger, clip_copy, clip_folder, clip_delete, clip_close, video, play, clip_time, seek, keeps, tracks_head;
   std::array<RectI, kTrackRows> track{};
   RectI crop_head, crop_size, size_head, size_bytes, size_slider, size_picture, save_head, save_length, save_tracks,
       save_size, save_clip, save_undo;
@@ -108,8 +109,11 @@ struct Layout {
 
 // fps_values: the frame rates offered, in order. key_chars: the length of each key's text.
 // open: CLIPS shows a clip, or SCREENSHOTS a picture, not the grid; the other pages show the last clip on the picture.
+// large: the open clip fills a window of this size, and is all there is in it (see large_room); {}: it does not.
 Layout layout(Page page, const std::vector<int>& fps_values, const std::array<size_t, kHotkeyActionCount>& key_chars,
-              bool open = false);
+              bool open = false, Size large = {});
+// The window for a large clip: a work area in design px, unless that is smaller than can be laid out.
+Size large_room(float scale, int work_w, int work_h);
 // The handle on the bar where the kept part begins or ends; `share` of the whole clip.
 RectI trim_handle(const Layout& l, float share, bool end);
 // The cross on the bar of a moment that is `share` of the clip in, and which of them is at x (-1: none).

@@ -19,6 +19,7 @@ constexpr RectI kFrame{11, 11, 793, 665};  // inside the inner frame line
 bool inside(RectI in, RectI out) { return in.l >= out.l && in.t >= out.t && in.r <= out.r && in.b <= out.b; }
 bool overlap(RectI a, RectI b) { return a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b; }
 p::Layout lay(p::Page page, bool clip_open = false) { return p::layout(page, kFps, kKeys, clip_open); }
+p::Layout large(p::Page page, Size room) { return p::layout(page, kFps, kKeys, true, room); }
 constexpr p::ClipsShown kGrid{false, 0, p::kGroupRows, p::kGridCells, 0}, kPlayer{true, p::kRecentClips, 0, 0, p::kTrackRows, true, true, 0.25f, 0.75f},
     kBeside{false, p::kRecentClips, 0, 0, 0}, kShots{.shots = p::kGridCells}, kShot{.shot = true},
     kLast{.open = true, .recent = p::kRecentClips, .tracks = p::kTrackRows, .edits = true, .crop = true, .from = 0.25f, .to = 0.75f, .custom = true};
@@ -124,8 +125,9 @@ TEST(panel_layout_player) {
       CHECK_EQ(end ? h.l : h.r, l.seek.l + int(float(l.seek.w()) * at));
     }
   CHECK(l.play.w() >= p::text_w(5) + 6 && l.clip_folder.w() >= p::text_w(6) + 6 && l.clip_delete.w() >= p::text_w(6) + 6);
-  CHECK(l.clip_line.r < l.clip_copy.l && l.clip_copy.r < l.clip_folder.l && l.clip_copy.w() >= p::text_w(4) + 6 && l.clip_folder.r < l.clip_delete.l && l.clip_delete.r < l.clip_close.l);
-  for (RectI r : {l.clip_line, l.clip_copy, l.clip_folder, l.clip_delete, l.clip_close}) CHECK(inside(r, l.screen) && r.b < l.stage.t);
+  CHECK(l.clip_line.r < l.clip_larger.l && l.clip_larger.r < l.clip_copy.l && l.clip_larger.w() >= p::text_w(6) + 6 && l.clip_line.w() >= p::text_w(42));
+  CHECK(l.clip_copy.r < l.clip_folder.l && l.clip_copy.w() >= p::text_w(4) + 6 && l.clip_folder.r < l.clip_delete.l && l.clip_delete.r < l.clip_close.l);
+  for (RectI r : {l.clip_line, l.clip_larger, l.clip_copy, l.clip_folder, l.clip_delete, l.clip_close}) CHECK(inside(r, l.screen) && r.b < l.stage.t);
   for (int i = 0; i < p::kTrackRows; ++i) {
     const RectI r = l.track[size_t(i)];
     CHECK(inside(r, kFrame) && r.t > l.tracks_head.b && r.w() >= 16 + p::text_w(p::kTrackChars) + 6 + p::text_w(6));
@@ -141,11 +143,12 @@ TEST(panel_layout_last_clip) {
     CHECK(l.res.all == closed.res.all && l.key_box[3] == closed.key_box[3] && l.recent[2].all == closed.recent[2].all);  // the rest stays
     const RectI room{31, 58, 636, 452};
     CHECK(inside(l.video, l.stage) && l.video.h() >= 300);
-    for (RectI r : {l.clip_line, l.clip_delete, l.clip_close, l.size_slider}) CHECK(inside(r, room) && r.b < l.stage.t);
+    for (RectI r : {l.clip_line, l.clip_larger, l.clip_delete, l.clip_close, l.size_slider}) CHECK(inside(r, room) && r.b < l.stage.t);
     for (RectI r : {l.play, l.clip_time, l.seek, l.keeps}) CHECK(inside(r, room) && r.t > l.stage.b && r.b < l.last_crop.all.t);
     const RectI tools[] = {l.last_crop_label, l.last_crop.all, l.last_size_label, l.last_size.all, l.last_sound, l.save_undo, l.save_clip};
     for (size_t i = 0; i < std::size(tools); ++i) CHECK(inside(tools[i], room) && (!i || tools[i - 1].r < tools[i].l));
-    CHECK(l.clip_line.r < l.clip_delete.l && l.clip_delete.r < l.clip_close.l && l.size_slider.r < l.clip_delete.l);
+    CHECK(l.clip_line.r < l.clip_larger.l && l.clip_larger.r < l.clip_delete.l && l.clip_delete.r < l.clip_close.l && l.size_slider.r < l.clip_larger.l);
+    CHECK(l.clip_larger.w() >= p::text_w(6) + 6);
     CHECK(l.size_slider.l - l.clip_line.l >= p::text_w(44));  // LAST CLIP   24 DEC 2026 21:14   NEW 19.2 MB
     CHECK(l.last_crop.name.w() >= p::text_w(4) && l.last_size.name.w() >= p::text_w(11));
     CHECK(l.last_sound.w() >= p::text_w(9) + 6 && l.save_undo.w() >= p::text_w(6) + 6 && l.save_clip.w() >= p::text_w(13) + 6);
@@ -207,6 +210,52 @@ TEST(panel_layout_controls_inside_and_apart) {
       }
     }
   }
+}
+
+// The open clip as large as the monitor: nothing but the clip, its bar from edge to edge.
+TEST(panel_layout_large_player) {
+  constexpr p::ClipsShown kLarge{.open = true, .recent = p::kRecentClips, .tracks = p::kTrackRows, .edits = true, .crop = true, .from = 0.25f, .to = 0.75f, .large = true};
+  for (const Size room : {Size{p::kW, 400}, Size{1280, 690}, Size{1920, 1040}, Size{3440, 1400}})
+    for (p::Page page : {p::Page::Clips, p::Page::Capture, p::Page::ReplayKeys}) {
+      const p::Layout l = large(page, room), was = lay(page, true);
+      CHECK(l.size == room && was.size == (Size{p::kW, p::kH}));
+      const RectI frame{11, 11, room.w - 11, room.h - 11};
+      CHECK(inside(l.screen, frame) && l.screen.t == was.screen.t);
+      CHECK(inside(l.stage, l.screen) && inside(l.video, l.stage) && l.video.w() >= room.w - 64 && l.video.h() > 200);
+      CHECK(l.seek.w() >= room.w - 80 && l.seek.h() > was.seek.h());
+      for (bool end : {false, true}) CHECK(inside(p::trim_handle(l, end ? 1.0f : 0.0f, end), l.screen));
+      const RectI top[] = {l.clip_line, l.clip_larger, l.clip_copy, l.clip_folder, l.clip_delete, l.clip_close};
+      for (size_t i = 0; i < std::size(top); ++i) CHECK(inside(top[i], l.screen) && top[i].b < l.stage.t && (!i || top[i - 1].r < top[i].l));
+      CHECK(l.clip_line.w() >= p::text_w(44) && l.clip_larger.w() >= p::text_w(7) + 6);
+      const RectI under[] = {l.play, l.clip_time, l.keeps, l.save_undo, l.save_clip};
+      for (size_t i = 0; i < std::size(under); ++i)
+        CHECK(inside(under[i], l.screen) && under[i].t >= p::trim_handle(l, 0, false).b && (!i || under[i - 1].r < under[i].l));
+      CHECK(l.seek.t - 2 >= l.stage.b);
+      // The header keeps its shape, at the right edge.
+      const int by = room.w - p::kW;
+      CHECK(l.wordmark == was.wordmark && l.close.l == was.close.l + by && l.pages[0].l == was.pages[0].l + by && l.theme_button.l == was.theme_button.l + by);
+      CHECK(l.theme_shown.l == was.theme_shown.l + by && l.theme_arrow.l == was.theme_arrow.l + by && l.theme[0].l == was.theme[0].l + by);
+      for (RectI r : l.rules) CHECK(inside(r, frame) && r.b <= l.screen.t);
+      CHECK_EQ(l.rules.back().r, room.w - 22);
+      for (RectI r : {l.recent[0].all, l.all_clips, l.track[0], l.crop[0], l.last_sound, l.res.all, l.replay, l.key_box[0], l.size_slider}) CHECK(r.w() == 0);
+      const auto rects = p::control_rects(l, p::kReplayRows, ReplayMode::Games, -1, kLarge);
+      for (size_t i = 0; i < rects.size(); ++i) {
+        CHECK(inside(rects[i].rect, frame));
+        for (size_t j = i + 1; j < rects.size(); ++j)
+          CHECK(!overlap(rects[i].rect, rects[j].rect) || rects[j].ref.ctl == p::kCtlSeek);
+      }
+    }
+  // Two moments a second apart in a minute: one blot on the small bar, two crosses on the large one.
+  const auto apart = [](const p::Layout& l) { return p::moment_cross(l, 21 / 60.0f).l - p::moment_cross(l, 20 / 60.0f).r; };
+  CHECK(apart(lay(p::Page::Clips, true)) < 0 && apart(large(p::Page::Clips, {1280, 690})) > 0);
+}
+
+TEST(panel_large_room) {
+  CHECK(p::large_room(1.0f, 1920, 1032) == (Size{1920, 1032}));
+  CHECK(p::large_room(1.25f, 1920, 1032) == (Size{1536, 825}));  // never over the edge
+  CHECK(p::large_room(1.5f, 2560, 1368) == (Size{1706, 912}));
+  const Size least = p::large_room(1.0f, 640, 200);
+  CHECK(least.w == p::kW && least.h == 400);
 }
 
 TEST(panel_layout_other_page_is_empty) {

@@ -144,8 +144,9 @@ void controls(Layout& l) {
 
 void last_clip_view(Layout& l) {
   l.stage = {31, 84, 635, 394};
-  l.clip_line = line(34, 64, 540);
-  l.size_slider = {352, 65, 534, 65 + kSliderH};
+  l.clip_line = line(34, 64, 479);
+  l.size_slider = {352, 65, 479, 65 + kSliderH};
+  l.clip_larger = button(485, 63, 540);
   l.clip_delete = button(546, 63, 602);
   l.clip_close = button(609, 63, 635);
   l.video = {32, 85, 634, 393};
@@ -198,7 +199,8 @@ void shot_page(Layout& l) {
 }
 
 void player_page(Layout& l) {
-  l.clip_line = line(33, 64, 402);
+  l.clip_line = line(33, 64, 343);
+  l.clip_larger = button(349, 63, 404);
   l.clip_copy = button(410, 63, 454);
   l.clip_folder = button(460, 63, 515);
   l.clip_delete = button(521, 63, 576);
@@ -232,6 +234,31 @@ void player_page(Layout& l) {
   l.save_clip = {610, 540, 782, 564};
   l.save_undo = button(610, 571, 782);
   l.save_text = {line(610, 594, 782), line(610, 608, 782)};
+}
+
+// The header's right end and the clip, as large as `room` allows, over its bar and one row of buttons.
+void large_page(Layout& l, Size room) {
+  const int by = room.w - kW, r = room.w, b = room.h;
+  l.size = room;
+  for (RectI* x : {&l.theme_shown, &l.theme_arrow, &l.theme_button, &l.close, &l.pages[0], &l.pages[1], &l.pages[2], &l.pages[3]}) x->l += by, x->r += by;
+  for (RectI& x : l.theme) x.l += by, x.r += by;
+  l.header.r += by;
+  l.rules.back().r += by;
+  l.screen = {22, 55, r - 22, b - 20};
+  l.clip_line = line(33, 64, r - 359);
+  l.clip_larger = button(r - 353, 63, r - 291);
+  l.clip_copy = button(r - 285, 63, r - 235);
+  l.clip_folder = button(r - 229, 63, r - 168);
+  l.clip_delete = button(r - 162, 63, r - 101);
+  l.clip_close = button(r - 95, 63, r - 34);
+  l.stage = {31, 84, r - 31, b - 80};
+  l.video = {32, 85, r - 32, b - 81};
+  l.seek = {34, b - 75, r - 34, b - 53};
+  l.play = button(34, b - 45, 88);
+  l.clip_time = line(98, b - 44, 217);
+  l.keeps = line(227, b - 44, 332);
+  l.save_undo = button(r - 241, b - 45, r - 183);
+  l.save_clip = {r - 175, b - 47, r - 34, b - 27};
 }
 
 // Where a popup next to a button goes: under it, else over it, else on the side with more room. `fixed` is its height
@@ -280,7 +307,7 @@ void make_room_for_themes(Layout& l) {
 }
 
 Layout layout(Page page, const std::vector<int>& fps_values, const std::array<size_t, kHotkeyActionCount>& key_chars,
-              bool open) {
+              bool open, Size large) {
   Layout l{};
   l.header = {11, 11, 793, kHeaderBottom};
   l.wordmark = {22, 17, 100, 48};
@@ -292,6 +319,10 @@ Layout layout(Page page, const std::vector<int>& fps_values, const std::array<si
   l.theme_button = {714, l.theme_shown.t, l.theme_shown.r, l.theme_shown.b};
   l.close = {789 - kCross, 15, 789, 15 + kCross};
   for (const auto& [a, b] : {std::pair{22, 182}, {190, 464}, {472, 782}}) l.rules.push_back({a, 48, b, 49});
+  if (open && large.w > 0 && page != Page::Shots) {
+    large_page(l, large);
+    return l;
+  }
   if (page == Page::Shots) {
     if (open) shot_page(l);
     else shots_page(l);
@@ -315,6 +346,11 @@ Layout layout(Page page, const std::vector<int>& fps_values, const std::array<si
   if (page == Page::Capture) capture_page(l, fps_values);
   else replay_page(l, key_chars);
   return l;
+}
+
+Size large_room(float scale, int work_w, int work_h) {
+  constexpr int kLeastH = 400;
+  return {std::max(kW, int(float(work_w) / scale)), std::max(kLeastH, int(float(work_h) / scale))};
 }
 
 float fit_scale(float dpi_scale, int work_w) {
