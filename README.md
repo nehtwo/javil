@@ -493,8 +493,8 @@ that are links to other places are not opened.
   sound. **OPEN FOLDER** opens the save folder.
 - **Watch:** click a clip, here or under **RECENT CLIPS** on the other pages. Click or drag on the bar to go elsewhere in
   it. **CLOSE** goes back to where you were. Minimising Settings closes the clip too.
-- **Larger:** the icon with two arrows in the top right corner of the picture, or F, makes the clip and its bar as large as
-  the screen, so that marked moments close together come apart. Trimming, **COPY** and **SAVE NEW CLIP** work there too.
+- **Larger:** the icon with two arrows in the bottom right corner of the picture, or F, makes the clip and its bar as large
+  as the screen, so that marked moments close together come apart. Trimming, **COPY** and **SAVE NEW CLIP** work there too.
   The same icon, F or Esc brings the other tools back, and your changes stay.
 - **Sound tracks:** a clip with [several sound tracks](#sound-tracks) has a tick box for each. You hear the ticked ones; the
   file stays as it is, and [SAVE NEW CLIP](#save-a-copy-without-a-sound-or-shorter-or-smaller) makes a copy with only those. SILENT means there is nothing to hear on that track. A clip with one sound, or with a mix and a

@@ -114,7 +114,7 @@ Layout layout(Page page, const std::vector<int>& fps_values, const std::array<si
               bool open = false, Size large = {});
 // The window for a large clip: a work area in design px, unless that is smaller than can be laid out.
 Size large_room(float scale, int work_w, int work_h);
-// LARGER, over the top right corner of a clip of this size shown in `video`; {}: not known yet.
+// LARGER, over the bottom right corner of a clip of this size shown in `video`; {}: not known yet.
 RectI larger_icon(RectI video, Size clip);
 // The handle on the bar where the kept part begins or ends; `share` of the whole clip.
 RectI trim_handle(const Layout& l, float share, bool end);

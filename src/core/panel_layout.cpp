@@ -288,9 +288,9 @@ RectI larger_icon(RectI video, Size clip) {
     // As fitted() does: a few pixels short of an edge reach it.
     auto spare = [](int room, double want) { return want * 20 >= room * 19 ? 0 : int(std::lround((room - want) / 2)); };
     const int x = spare(video.w(), clip.w * by), y = spare(video.h(), clip.h * by);
-    if (video.w() - 2 * x >= kSide + 2 * kOff && video.h() - 2 * y >= kSide + 2 * kOff) video.r -= x, video.t += y;
+    if (video.w() - 2 * x >= kSide + 2 * kOff && video.h() - 2 * y >= kSide + 2 * kOff) video.r -= x, video.b -= y;
   }
-  return {video.r - kOff - kSide, video.t + kOff, video.r - kOff, video.t + kOff + kSide};
+  return {video.r - kOff - kSide, video.b - kOff - kSide, video.r - kOff, video.b - kOff};
 }
 
 RectI trim_handle(const Layout& l, float share, bool end) {

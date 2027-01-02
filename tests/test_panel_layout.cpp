@@ -22,17 +22,17 @@ p::Layout lay(p::Page page, bool clip_open = false) { return p::layout(page, kFp
 p::Layout large(p::Page page, Size room) { return p::layout(page, kFps, kKeys, true, room); }
 TEST(panel_layout_larger_icon_is_over_the_picture) {
   const RectI video{32, 85, 634, 393};
-  CHECK(p::larger_icon(video, {2560, 1440}) == (RectI{576, 93, 599, 116}));  // 548 wide, in the middle
-  CHECK(p::larger_icon(video, {1080, 1920}) == (RectI{389, 93, 412, 116}));
-  CHECK(p::larger_icon(video, {3440, 1440}) == (RectI{603, 121, 626, 144}));  // 252 high
+  CHECK(p::larger_icon(video, {2560, 1440}) == (RectI{576, 362, 599, 385}));  // 548 wide, in the middle
+  CHECK(p::larger_icon(video, {1080, 1920}) == (RectI{389, 362, 412, 385}));
+  CHECK(p::larger_icon(video, {3440, 1440}) == (RectI{603, 334, 626, 357}));  // 252 high
   // Not known yet, or too narrow to hold it: the place for the picture.
-  for (Size s : {Size{}, Size{100, 2000}}) CHECK(p::larger_icon(video, s) == (RectI{603, 93, 626, 116}));
+  for (Size s : {Size{}, Size{100, 2000}}) CHECK(p::larger_icon(video, s) == (RectI{603, 362, 626, 385}));
 }
 
-// Over the picture's top right corner, and clear of the crop box's own corner there.
+// Over the picture's bottom right corner, and clear of the crop box's own corner there.
 bool in_the_corner(const p::Layout& l) {
   const RectI r = l.clip_larger;
-  return r.w() == r.h() && r.w() >= 20 && inside(r, l.video) && l.video.r - r.r == 8 && r.t - l.video.t == 8;
+  return r.w() == r.h() && r.w() >= 20 && inside(r, l.video) && l.video.r - r.r == 8 && l.video.b - r.b == 8;
 }
 constexpr p::ClipsShown kGrid{false, 0, p::kGroupRows, p::kGridCells, 0}, kPlayer{true, p::kRecentClips, 0, 0, p::kTrackRows, true, true, 0.25f, 0.75f},
     kBeside{false, p::kRecentClips, 0, 0, 0}, kShots{.shots = p::kGridCells}, kShot{.shot = true},
