@@ -474,6 +474,8 @@ Games are recognised as for [instant replay](#instant-replay), and one you added
 name of its exe). Clips you already have stay where they are. If the game's folder can't be made, the clip goes in the
 save folder.
 
+[Whole sessions](#whole-sessions) go in a folder of their own, `Javil Sessions`, inside the save folder.
+
 If the output is too large for the encoder, javil steps the resolution down (never wider than 4096 pixels), then the
 frame rate, until it is accepted, and says so in the notification. Some graphics cards only take sizes that are
 multiples of 16; javil then records a few pixels smaller without a note. Protected video (streaming services) records
@@ -504,6 +506,9 @@ that are links to other places are not opened.
 - **Larger:** the icon with two arrows in the bottom right corner of the picture, or F, makes the clip and its bar as large
   as the screen, so that marked moments close together come apart. Trimming, **COPY** and **SAVE NEW CLIP** work there too.
   The same icon, F or Esc brings the other tools back, and your changes stay.
+- **Zoom on the bar:** for a clip over 10 minutes, turn the mouse wheel over the bar to see a shorter part of it, down to 30
+  seconds, around the pointer. The thin strip under the bar shows which part that is; drag it to see another. The bar follows
+  the clip while it plays.
 - **Sound tracks:** a clip with [several sound tracks](#sound-tracks) has a tick box for each. You hear the ticked ones; the
   file stays as it is, and [SAVE NEW CLIP](#save-a-copy-without-a-sound-or-shorter-or-smaller) makes a copy with only those. SILENT means there is nothing to hear on that track. A clip with one sound, or with a mix and a
   single other track, has one box.
@@ -518,6 +523,7 @@ that are links to other places are not opened.
 | Key | In the list | While a clip is open |
 |---|---|---|
 | Arrow keys | Choose a clip, or a game once you clicked one | Left and Right: one picture back or on. Up and Down: the marked moment before, or the next |
+| Shift+Left, Shift+Right | | 10 seconds back or on |
 | Ctrl+C | | Copies the clip |
 | F | | Larger, or smaller again |
 | Enter | Opens the clip | |
@@ -654,13 +660,43 @@ waits for it to close. It never injects into, hooks or reads the memory of a gam
 Recordings and GIFs pause replay while they run (replay stops and lets go of the capture and the webcam), and replay
 resumes afterwards.
 
+### Whole sessions
+
+With **RECORD WHOLE SESSION** ticked, under SESSIONS on **REPLAY + KEYS**, javil also records each game from start to end, and
+you pick the clips out of it afterwards. It is off by default, and works while instant replay is on, in GAMES or AUTO.
+**SAVE REPLAY** works as before.
+
+- **What is recorded:** only the game, with the picture, bitrate, sound tracks, microphone and webcam of your replays. With
+  **SEPARATE TRACKS** on that is every program's sound, voice chats included. The desktop is never in it: when AUTO films
+  another window, the session has a cut there and goes on once the game is back.
+- **When it ends:** when the game closes, or when replay stops, for example for a recording or a changed setting. If the game
+  still runs when replay starts again, that is a new session. A session under 1 minute is not kept.
+- **Watch it:** pick SESSIONS on the left of [CLIPS](#clips), where it is a few seconds after the game closes. It opens like a
+  clip, with your [marked moments](#mark-a-moment). Zoom in on the bar to find a place in it. Sessions are not in ALL CLIPS,
+  RECENT CLIPS or LAST CLIP.
+- **Make a clip of it:** trim it and click **SAVE NEW CLIP**. The clip goes in the game's own folder, named after the time
+  that part was recorded, and the session stays as it is.
+
+**USE UP TO** is the room all sessions together may take, 10 to 500 GB (50 by default). The line under it says about how many
+hours that is. When it is full while a session records, **the oldest sessions are deleted for good**, not moved to the Recycle
+Bin. To keep one, save a clip of it, or rename it or move it out of its folder: javil only deletes sessions it made that still
+have their own name and place. The one open in Settings is skipped. Making the room smaller deletes nothing until the next
+session records.
+
+A session also ends when it fills that room alone, when the drive has less than 5 GB left (or less than replay itself
+needs), or when it can't be written. A notification says which; replay goes on, and nothing is deleted for a full drive.
+
+The files are `Javil Sessions\<game>\javil_2027-01-02_20-15-00 session.mp4` in the save folder. While one is being recorded it
+ends in `.part`, with a small `.marks` file beside it. If javil or the PC stops in the middle, it is finished the next time
+javil starts, without its last seconds.
+
 ## Resource use
 
 Measured on one Windows 11 desktop with an NVIDIA graphics card, a 1440p monitor and the hardware H.264 encoder.
 
 | | Measured |
 |---|---|
-| Executable size | 15.1 MB (15,871,488 bytes), 11.3 MB of it the noise filters' data |
+| Executable size | 15.7 MB (16,415,232 bytes), 11.3 MB of it the noise filters' data |
 | Noise suppression, while the microphone is recorded | about 20 % of one CPU core and 50 MB of private bytes |
 | Idle: CPU time used over 60 s | none (the total does not change) |
 | Idle: private bytes | about 2 MB (1.8 to 2.3 MB) |
@@ -709,12 +745,13 @@ alongside `javil.exe` (see `docs/gpu-test-checklist.md`).
 | `javil.exe --autostart` | Starts the tray without the intro, as Windows does at sign-in when Start with Windows is on. |
 | `javil.exe --record <region\|desktop\|window\|screen>` | Runs the picker and records, as a hotkey does. |
 | `javil.exe --record <mode> --target <spec> --seconds <n> --out <file.mp4> [--fps <n>] [--res <original\|2160\|1440\|1080\|720\|480>] [--quality <standard\|high\|max>] [--bitrate <mbps>] [--software] [--mic] [--system] [--app <exe>]... [--app-pid <pid>] [--settings <ini>]` | Records without the picker or any window. `--app <exe>` can be repeated (up to 8) to record several programs; a full path is cut to its file name. `<spec>` is `monitor:<i>`, `rect:<l>,<t>,<r>,<b>` or `window:<hex hwnd>`. `--quality` sets the bitrate for this run: standard, high or max are 15, 25 or 40 Mbps. `--bitrate <mbps>` sets it directly (5 to 100, in steps of 5). `--software` uses the CPU encoder for this run, as the CPU (SOFTWARE) setting does. Prints `saved=<path> out=<W>x<H> fps=<n> warnings=<hex> audio=<0\|1> encoder=<gpu\|cpu>` (the encoder that ran), or `failed hr=<hex> warnings=<hex>` (exit code 3); exit code 5 means Media Foundation is missing. `--settings <ini>` reads the sound, SEPARATE TRACKS and other settings from that file instead of your `settings.ini` (never written); an empty file means the defaults. |
-| `javil.exe --replay-test (--pid <pid> \| --desktop [--monitor <i>] [--exclude-pid <pid>] \| --auto [--game-at <s> --pid <pid>] [--desktop-at <s>] [--exclude-pid <pid>]) --minutes <n> --buffer <dir> --save-after <s> --out <file.mp4> [--settings <ini>]` | Instant replay without the tray: buffers that process's window (or, with `--desktop`, the main monitor or monitor `<i>` with all system sound, leaving out the sounds of process `<pid>` and its children when `--exclude-pid` is given; with `--auto`, the main monitor as `--desktop`, then process `<pid>`'s window letterboxed into the same video from `--game-at` seconds on, and the main monitor again from `--desktop-at` seconds on) in `<dir>`, saves the last `<n>` minutes to the file after `<s>` seconds and stops. `--settings <ini>` is read as for `--record`. Prints `saved=<path> ms=<n> bytes=<n>`, or `failed state=<n> hr=<hex>` (exit code 3). |
+| `javil.exe --replay-test (--pid <pid> \| --desktop [--monitor <i>] [--exclude-pid <pid>] \| --auto [--game-at <s> --pid <pid>] [--desktop-at <s>] [--exclude-pid <pid>]) --minutes <n> --buffer <dir> --save-after <s> --out <file.mp4> [--settings <ini>] [--sessions-root <dir>]` | Instant replay without the tray: buffers that process's window (or, with `--desktop`, the main monitor or monitor `<i>` with all system sound, leaving out the sounds of process `<pid>` and its children when `--exclude-pid` is given; with `--auto`, the main monitor as `--desktop`, then process `<pid>`'s window letterboxed into the same video from `--game-at` seconds on, and the main monitor again from `--desktop-at` seconds on) in `<dir>`, saves the last `<n>` minutes to the file after `<s>` seconds and stops. `--sessions-root` records the whole session in that folder too. `--settings <ini>` is read as for `--record`. Prints `saved=<path> ms=<n> bytes=<n>`, or `failed state=<n> hr=<hex>` (exit code 3). |
 | `javil.exe --record-gif <file.gif> --target rect:<l>,<t>,<r>,<b> --seconds <n> [--low]` | Records a GIF of that area without the editor and writes it at HIGH (or LOW). Prints `saved=<path> frames=<n> written=<n> out=<W>x<H> fps=<n> ...`, or `failed...` (exit code 3). |
 | `javil.exe --pick <mode> [--out <file>] [--capturable]` | Runs the picker only and prints what was picked. `--capturable` lets screenshots show the overlay. |
 | `javil.exe --export <clip> [--from <ms>] [--until <ms>] [--crop <l>,<t>,<r>,<b>] [--tracks <1 or 0>,...] [--size <original\|custom:<bytes>\|share>] [--quiet]` | Saves that part of a clip beside it as `<name> edit.mp4`, as SAVE NEW CLIP does. `--crop` is in the clip's own pixels. `--tracks` has a 1 or 0 for each of its sound tracks, the mix first. `share` is UNDER 20 MB. `--quiet`, last, shows no notification. |
+| `javil.exe --finish-sessions [<folder>]` | Finishes the [sessions](#whole-sessions) that were cut off by a crash, in that `Javil Sessions` folder, or in the save folder's. The tray does this by itself when it starts. Exit code 3 means one could not be finished. |
 | `javil.exe --render-test <file.png> --theme <key> --scale <f>` | Draws the widget sampler into a PNG. |
-| `javil.exe --render-settings <file.png> --theme <key> --scale <f> [--page <capture\|replay\|clips\|screenshots> [--open]] [--sample] [--themes]` | Draws a page of the Settings window into a PNG; `--open` with a clip or a picture open, `--sample` fills in made-up games and clips, `--themes` shows every theme's arch. |
+| `javil.exe --render-settings <file.png> --theme <key> --scale <f> [--page <capture\|replay\|clips\|screenshots> [--open]] [--sample] [--sessions] [--themes]` | Draws a page of the Settings window into a PNG; `--open` with a clip or a picture open, `--sample` fills in made-up games and clips, `--sessions` with it shows made-up sessions on CLIPS, `--themes` shows every theme's arch. |
 | `javil.exe --render-shot <file.png> --theme <key> --scale <f> [--tool <draw\|marker\|text\|shape\|eraser\|fonts>]` | Draws the screenshot editor over a made-up screen, with that tool's options open, into a PNG. With `eraser`, parts of the sample drawings are erased. |
 | `javil.exe --render-gif <file.png> --theme <key> --scale <f> [--tool <draw\|marker\|text\|shape\|eraser>]` | The same for the GIF editor, over a made-up recording. |
 | `javil.exe --render-intro <file.png> --theme <key> --scale <f> --ms <n> [--hover <0..1>] [--zoom-ms <n>] [--quote <i>] [--scene <arch\|press\|light\|altarpiece\|spoken\|manuscript\|dust>] [--press <0..1>] [--work <w>x<h>]` | Draws one frame of the intro, `--ms` after it opened (3100 and later: all there), into a PNG. `--press` is for `dust`, `--work` the size of the screen it is for. |
