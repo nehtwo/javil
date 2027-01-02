@@ -147,6 +147,11 @@ std::vector<int16_t> synth_sound(Sound s, int sample_rate, float volume) {
       add_click(b, r, 0.255, 0.020, 0.9, 0.006, 0x6a09e667u);
       return finish(b, vol);
     }
+    case Sound::Moment: {
+      Buf b(at_frame(0.055, r), 0.0);
+      add_tone(b, r, {0.000, 0.055, kG6, kG6, 0.5, 1.0, 0.012});
+      return finish(b, vol);
+    }
   }
   return {};
 }

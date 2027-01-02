@@ -38,6 +38,7 @@ inline constexpr UINT WM_JAVIL_REPLAY_TARGET = WM_APP + 7;  // tray -> AUTO repl
 inline constexpr UINT WM_JAVIL_QUERY_GAME = WM_APP + 8;
 // settings -> tray (SendMessageTimeout): what it is doing, as pack_state (core/capture_state.h) makes it.
 inline constexpr UINT WM_JAVIL_QUERY_STATE = WM_APP + 9;
+inline constexpr UINT WM_JAVIL_MARK = WM_APP + 10;  // tray -> recorder or replay: mark this moment
 inline constexpr LRESULT kQueryHeldValid = LRESULT(0x80000000u);
 
 // WM_COPYDATA dwData values (child -> tray).

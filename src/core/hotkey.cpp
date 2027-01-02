@@ -128,6 +128,7 @@ std::wstring_view action_label(HotkeyAction a) {
     case HotkeyAction::SaveReplay: return L"SAVE REPLAY";
     case HotkeyAction::Stop: return L"STOP RECORDING";
     case HotkeyAction::Draw: return L"DRAW ON SCREEN";
+    case HotkeyAction::Mark: return L"MARK A MOMENT";
   }
   return L"";
 }

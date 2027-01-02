@@ -407,6 +407,20 @@ TEST(settings_save_replay_default_yields_to_user_binding) {
   DeleteFileW(tmp.c_str());
 }
 
+TEST(settings_mark_default_yields_to_user_binding) {
+  auto tmp = javil_test::tmp_path(L"mark_key.ini");
+  DeleteFileW(tmp.c_str());
+  const Hotkey M{MOD_ALT | MOD_SHIFT, 'M'};
+  CHECK(default_settings().hotkeys[(int)HotkeyAction::Mark] == M);
+  WritePrivateProfileStringW(L"keys", L"save_replay", L"ALT+SHIFT+M", tmp.c_str());
+  auto r = load_settings(tmp);
+  CHECK(r.hotkeys[(int)HotkeyAction::SaveReplay] == M);
+  CHECK(r.hotkeys[(int)HotkeyAction::Mark].empty());
+  WritePrivateProfileStringW(L"keys", L"mark", L"CTRL+M", tmp.c_str());
+  CHECK((load_settings(tmp).hotkeys[(int)HotkeyAction::Mark] == Hotkey{MOD_CONTROL, 'M'}));
+  DeleteFileW(tmp.c_str());
+}
+
 TEST(settings_sounds_migrate_the_old_chime) {
   auto tmp = javil_test::tmp_path(L"chime.ini");
   javil_test::write_file(tmp, L"[general]\nchime=1\nchime_volume=30\n");

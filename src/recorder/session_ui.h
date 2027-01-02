@@ -54,6 +54,8 @@ class SessionUi {
   // before show(), and while live drawing's colour dialog is open. The first time on, the marks layer is made
   // (SessionDrawing::enable_marks); if that fails, drawing is withdrawn instead.
   void toggle_drawing();
+  // Says MARKED in the clock's place for a moment.
+  void show_marked();
   // Commits text being typed and hands over the last snapshot (LiveDraw::finish): before the recording stops.
   void finish_drawing();
   // Live drawing's code is on the stack (LiveDraw::in_use): this object must not be deleted until it returns.

@@ -16,6 +16,7 @@
 #include "core/failure_log.h"
 #include "core/format.h"
 #include "core/ipc.h"
+#include "core/moments.h"
 #include "core/replay_logic.h"
 #include "core/selection.h"
 #include "core/session_logic.h"
@@ -61,6 +62,7 @@ struct VideoSession::Impl {
   AudioCapture audio;
   bool has_audio = false;  // the file has an audio stream
   std::vector<int> stems;  // mixer slots with a track of their own after the mix; set at begin()
+  std::vector<int64_t> moments;  // ms from qpc_start
   std::vector<std::wstring> track_names;  // of the file's sound tracks; set at begin()
   std::vector<float> mix;  // the pacing thread's scratch
   std::vector<std::vector<float>> stem_frames;
@@ -454,6 +456,8 @@ void VideoSession::stop() {
     // The clip is whole without its track names, so failing to add them is only logged.
     if (s.saved && !s.track_names.empty() && !append_track_names(s.out_path, s.track_names))
       log_failure(L"recording: the sound track names could not be added");
+    if (s.saved && !append_moments(s.out_path, moments_within(s.moments, 0, duration_ms(), kMomentGraceMs)))
+      log_failure(L"recording: the marked moments could not be added");
   }
 }
 
@@ -576,6 +580,14 @@ uint32_t VideoSession::warnings() const {
 EncodeChoice VideoSession::choice() const { return impl_->choice; }
 bool VideoSession::hardware_encoder() const { return impl_->hardware; }
 std::vector<std::wstring> VideoSession::track_names() const { return impl_->track_names; }
+
+void VideoSession::add_moment(int64_t qpc) {
+  Impl& s = *impl_;
+  if (!s.running || qpc < s.qpc_start) return;
+  if (s.moments.size() >= kMostMoments) s.moments.erase(s.moments.begin());  // a replay can run for days
+  s.moments.push_back((qpc - s.qpc_start) * 1000 / s.qpc_freq);
+}
+std::vector<int64_t> VideoSession::moments() const { return impl_->moments; }
 size_t VideoSession::audio_track_count() const { return impl_->encoder.audio_streams().size(); }
 bool VideoSession::saved() const { return impl_->saved; }
 int64_t VideoSession::duration_ms() const { return clip_duration_ms(impl_->video_end_tick, impl_->choice.fps); }

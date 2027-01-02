@@ -103,3 +103,8 @@ TEST(failure_detail_for_the_log) {
         L"hr=0x887A0004, warnings=0x1200: " + std::wstring(failed_body(GpuFailed)));
   CHECK(failure_detail(0, DiskFull | WriteFailed).find(L"; ") != std::wstring::npos);
 }
+
+TEST(control_bar_marked_keeps_its_width) {
+  CHECK(control_bar_marked(control_bar_label(42'000)) == L"MARKED   ");
+  CHECK_EQ(control_bar_marked(control_bar_label(4'000'000)).size(), control_bar_label(4'000'000).size());
+}

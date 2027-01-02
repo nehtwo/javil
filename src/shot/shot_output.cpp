@@ -294,21 +294,36 @@ std::wstring gif_temp_path() {
   return dir + L"\\" + gif_file_name();
 }
 
-bool copy_gif(HWND owner, const std::wstring& path, const ShotImage& still) {
-  const std::vector<uint8_t> bytes = file_bytes(path);
-  if (bytes.empty() || !OpenClipboard(owner)) return false;
-  EmptyClipboard();
-  bool ok = false;
-  // The file itself (chat apps, mail and Explorer take it as an animated GIF)...
+// On the open clipboard.
+static bool set_file(const std::wstring& path) {
   std::vector<uint8_t> drop(sizeof(DROPFILES) + (path.size() + 2) * sizeof(wchar_t), 0);
   auto* df = reinterpret_cast<DROPFILES*>(drop.data());
   df->pFiles = sizeof(DROPFILES);
   df->fWide = TRUE;
   std::memcpy(drop.data() + sizeof(DROPFILES), path.c_str(), path.size() * sizeof(wchar_t));
   if (HGLOBAL g = global_copy(drop.data(), drop.size())) {
-    if (SetClipboardData(CF_HDROP, g)) ok = true;
-    else GlobalFree(g);
+    if (SetClipboardData(CF_HDROP, g)) return true;
+    GlobalFree(g);
   }
+  return false;
+}
+
+bool copy_file(HWND owner, const std::wstring& path) {
+  bool open = false;
+  for (int i = 0; i < 10 && !(open = OpenClipboard(owner) != FALSE); ++i) Sleep(20);  // another program may be at it
+  if (!open) return false;
+  EmptyClipboard();
+  const bool ok = set_file(path);
+  CloseClipboard();
+  return ok;
+}
+
+bool copy_gif(HWND owner, const std::wstring& path, const ShotImage& still) {
+  const std::vector<uint8_t> bytes = file_bytes(path);
+  if (bytes.empty() || !OpenClipboard(owner)) return false;
+  EmptyClipboard();
+  // The file itself (chat apps, mail and Explorer take it as an animated GIF)...
+  bool ok = set_file(path);
   // ...its bytes for apps that read GIF data, and the current frame for apps that only take a picture.
   if (HGLOBAL g = global_copy(bytes.data(), bytes.size())) {
     if (!SetClipboardData(RegisterClipboardFormatW(L"GIF"), g)) GlobalFree(g);

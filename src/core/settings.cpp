@@ -25,7 +25,8 @@ constexpr ResEntry kRes[] = {{ResolutionCap::Original, L"original"}, {Resolution
 constexpr int kFps[] = {24, 30, 60, 120};
 constexpr const wchar_t* kKeyNames[kHotkeyActionCount] = {L"region",     L"desktop_region", L"window",
                                                           L"full_screen", L"screenshot",     L"gif",
-                                                          L"save_replay", L"stop",           L"draw"};
+                                                          L"save_replay", L"stop",           L"draw",
+                                                          L"mark"};
 constexpr const wchar_t* kSoundKeys[kSoundSliderCount] = {L"record_start", L"record_stop", L"replay_saved",
                                                   L"screenshot", L"gif"};
 constexpr const wchar_t* kTrackLayout = L"2";  // [audio] track_layout; absent in files from before the sound groups
@@ -118,6 +119,7 @@ Settings default_settings() {
   s.hotkeys[(int)HotkeyAction::SaveReplay] = Hotkey{MOD_ALT | MOD_SHIFT, VK_F10};
   s.hotkeys[(int)HotkeyAction::Stop] = Hotkey{MOD_ALT | MOD_SHIFT, 'S'};
   s.hotkeys[(int)HotkeyAction::Draw] = Hotkey{MOD_ALT | MOD_SHIFT, 'P'};
+  s.hotkeys[(int)HotkeyAction::Mark] = Hotkey{MOD_ALT | MOD_SHIFT, 'M'};
   return s;
 }
 
@@ -322,6 +324,11 @@ Settings load_settings(const std::wstring& p) {
   if (!read_raw(p, L"keys", kKeyNames[size_t(kReplayKey)]) &&
       find_conflict(s.hotkeys, kReplayKey, s.hotkeys[size_t(kReplayKey)]))
     s.hotkeys[size_t(kReplayKey)] = Hotkey{};
+
+  // And for MARK A MOMENT.
+  constexpr auto kMark = HotkeyAction::Mark;
+  if (!read_raw(p, L"keys", kKeyNames[size_t(kMark)]) && find_conflict(s.hotkeys, kMark, s.hotkeys[size_t(kMark)]))
+    s.hotkeys[size_t(kMark)] = Hotkey{};
 
   s.replay = read_bool(p, L"replay", L"replay", s.replay);
   if (auto v = read_raw(p, L"replay", L"replay_minutes")) {

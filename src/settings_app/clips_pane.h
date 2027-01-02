@@ -93,6 +93,9 @@ class ClipsPane {
   void move_handle(bool end, int64_t ms);
   void start_drag(Drag d, int x, int y);
   void save();
+  void copy();  // the clip, or what its edits make of it: that is saved first
+  void put_on_clipboard(const std::wstring& path, const wchar_t* done);
+  void say(const wchar_t* text);  // on the top line, for a moment
   void undo();
   void watch();  // the clip being saved
 
@@ -109,6 +112,8 @@ class ClipsPane {
   panel::CtlRef under_;                    // the mouse
   Drag drag_ = Drag::None;
   bool resume_ = false;
+  int64_t held_moment_ = -1;  // the one whose cross was pressed, until the mouse moves off
+  std::wstring copy_next_;    // the clip being saved whose new one goes on the clipboard
   int corner_ = 0, grab_x_ = 0, grab_y_ = 0;  // where the box was taken, and the box then
   RectI grabbed_{};
   ExportWatch export_;

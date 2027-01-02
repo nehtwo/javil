@@ -1,4 +1,5 @@
 #include "settings_app/clips_view.h"
+#include "core/moments.h"
 
 #include <algorithm>
 #include <cmath>
@@ -155,6 +156,23 @@ void paint_box(const PaintKit& k) {
   if (k.state(kCtlCropBox).focus) focus_outline(k.g, b, {dark, light}, k.sc);
 }
 
+// The marked moments: a cross each, and the one the clip is at inverted.
+void paint_moments(const PaintKit& k) {
+  constexpr const wchar_t* kSmallCross[] = {L"..##..", L"..##..", L"######", L"######", L"..##..", L"..##..", L"..##..", L"..##..", L"..##.."};
+  const OpenClip& o = k.v.clips.open;
+  const int now = moment_at(o.facts.moments, o.at_ms), u = design_px(1, k.sc);
+  for (size_t i = 0; i < o.facts.moments.size(); ++i) {
+    const bool on = int(i) == now;
+    const RectI r = moment_cross(k.v.layout, float(double(o.facts.moments[i]) / double(std::max<int64_t>(o.facts.ms, 1))));
+    k.g.fill(k.m.at(r), on ? k.pc.screen_ink : k.pc.screen);
+    k.g.frame(k.m.at(r), k.pc.screen_ink, u);
+    const int l = (r.l + r.r) / 2 - 3, t = (r.t + r.b) / 2 - 4;
+    for (int y = 0; y < int(std::size(kSmallCross)); ++y)
+      for (int x = 0; x < 6; ++x)
+        if (kSmallCross[y][x] == L'#') k.g.fill(k.m.at({l + x, t + y, l + x + 1, t + y + 1}), on ? k.pc.screen : k.pc.screen_ink);
+  }
+}
+
 void paint_bar(const PaintKit& k) {
   const View& v = k.v;
   const OpenClip& o = v.clips.open;
@@ -171,6 +189,7 @@ void paint_bar(const PaintKit& k) {
     k.g.fill(k.m.at(kept), k.pc.screen);
     k.g.dither_cover(k.m.at(kept), k.pc.screen_ink, 0.75f, u);
   }
+  paint_moments(k);
   const int at = std::clamp(x(double(o.at_ms)), d.l, d.r - 1);
   k.g.fill(k.m.at({at - 1, d.t - 2, at + 2, d.b + 2}), k.pc.screen);
   k.g.fill(k.m.at({at, d.t - 2, at + 1, d.b + 2}), k.pc.screen_ink);
@@ -372,6 +391,7 @@ void paint_open(const PaintKit& k) {
     label(k.g, c.warning.empty() ? line : c.warning, k.m.at(l.clip_line), k.scr, k.sc);
     paint_player(k);
   }
+  k.push(kCtlClipCopy, l.clip_copy, L"COPY", k.scr);
   k.push(kCtlClipFolder, l.clip_folder, L"FOLDER", k.scr);
   k.push(kCtlClipDelete, l.clip_delete, c.sure ? L"SURE?" : L"DELETE", k.scr);
   k.push(kCtlClipClose, l.clip_close, c.leaving ? L"SURE?" : L"CLOSE", k.scr);
@@ -518,7 +538,7 @@ void sample_clips(View& v, float scale) {
   }
   const auto of = [](int i, Size size) {
     auto e = std::make_shared<ClipPictures::Entry>();
-    e->facts = {(9 + i * 53 % 700) * 1000ll, 2560, 1440, 60, {L"Mix", L"Mic", L"Game", L"Discord", L"Browser", L"Other"}};
+    e->facts = {(9 + i * 53 % 700) * 1000ll, 2560, 1440, 60, {}, {L"Mix", L"Mic", L"Game", L"Discord", L"Browser", L"Other"}};
     e->picture = sample_scene(i, size);
     return e;
   };
@@ -538,6 +558,7 @@ void sample_clips(View& v, float scale) {
   c.open.file = c.clips[0];
   c.open.facts = c.cell[0]->facts;
   c.open.facts.ms = 42000;
+  c.open.facts.moments = {9500, 19400, 31800};
   c.open.at_ms = 12000;
   c.open.known = c.open.playing = true;
   c.open.picture = std::make_shared<ClipFrame>(sample_scene(0, {px(602), px(338)}));

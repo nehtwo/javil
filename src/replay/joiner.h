@@ -27,10 +27,11 @@ struct JoinResult {
 // when the buffer and save drives lack room for the cut and the clip (replay_save_space_ok). The caller creates
 // out_path's folder first. `names` are the sound tracks' names in file order: written into the clip
 // (append_track_names) when there is one for each track, else left out; failing to add them never fails the clip.
+// `moments` are marked ones (core/moments.h), ms in the stream: those in the clip are written into it, from its start.
 // Video samples are marked as keyframes only where they hold an IDR.
 // An empty snapshot (nothing buffered yet) fails with HRESULT_FROM_WIN32(ERROR_NO_DATA), a failed one with its error.
 JoinResult join(const Snapshot& snap, uint64_t want_video_units, uint64_t target_video_units,
                 const std::wstring& temp_dir, const std::wstring& out_path,
-                const std::vector<std::wstring>& names);
+                const std::vector<std::wstring>& names, const std::vector<int64_t>& moments);
 
 }  // namespace javil::replay

@@ -70,7 +70,8 @@ enum Ctl : int {
   kCtlClipGrid,   // sub = visible cell
   kCtlCellDelete,  // DELETE on a clip there (sub = visible cell); takes clicks only
   kCtlOpenFolder,
-  kCtlClipFolder,  // from here on: a clip is open
+  kCtlClipCopy,  // from here on: a clip is open
+  kCtlClipFolder,
   kCtlClipDelete,
   kCtlClipClose,
   kCtlCropBox,  // the picture, while there is a box on it

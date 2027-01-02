@@ -13,7 +13,7 @@ namespace p = javil::panel;
 namespace {
 
 const std::vector<int> kFps{24, 30, 60, 120};
-const std::array<size_t, 9> kKeys{11, 11, 11, 11, 5, 11, 13, 11, 11};
+const std::array<size_t, 10> kKeys{11, 11, 11, 11, 5, 11, 13, 11, 11, 11};
 constexpr RectI kFrame{11, 11, 793, 665};  // inside the inner frame line
 
 bool inside(RectI in, RectI out) { return in.l >= out.l && in.t >= out.t && in.r <= out.r && in.b <= out.b; }
@@ -124,8 +124,8 @@ TEST(panel_layout_player) {
       CHECK_EQ(end ? h.l : h.r, l.seek.l + int(float(l.seek.w()) * at));
     }
   CHECK(l.play.w() >= p::text_w(5) + 6 && l.clip_folder.w() >= p::text_w(6) + 6 && l.clip_delete.w() >= p::text_w(6) + 6);
-  CHECK(l.clip_line.r < l.clip_folder.l && l.clip_folder.r < l.clip_delete.l && l.clip_delete.r < l.clip_close.l);
-  for (RectI r : {l.clip_line, l.clip_folder, l.clip_delete, l.clip_close}) CHECK(inside(r, l.screen) && r.b < l.stage.t);
+  CHECK(l.clip_line.r < l.clip_copy.l && l.clip_copy.r < l.clip_folder.l && l.clip_copy.w() >= p::text_w(4) + 6 && l.clip_folder.r < l.clip_delete.l && l.clip_delete.r < l.clip_close.l);
+  for (RectI r : {l.clip_line, l.clip_copy, l.clip_folder, l.clip_delete, l.clip_close}) CHECK(inside(r, l.screen) && r.b < l.stage.t);
   for (int i = 0; i < p::kTrackRows; ++i) {
     const RectI r = l.track[size_t(i)];
     CHECK(inside(r, kFrame) && r.t > l.tracks_head.b && r.w() >= 16 + p::text_w(p::kTrackChars) + 6 + p::text_w(6));
@@ -137,7 +137,7 @@ TEST(panel_layout_last_clip) {
   for (p::Page page : {p::Page::Capture, p::Page::ReplayKeys}) {
     const p::Layout l = lay(page, true), closed = lay(page);
     CHECK(l.record.w() == 0 && l.save_replay.w() == 0 && l.last_clip.w() == 0 && l.playing.w() == 0 && l.status.w() == 0);
-    CHECK(l.clip_folder.w() == 0 && l.track[0].w() == 0 && l.crop[0].w() == 0 && l.save_as[0].w() == 0);
+    CHECK(l.clip_copy.w() == 0 && l.clip_folder.w() == 0 && l.track[0].w() == 0 && l.crop[0].w() == 0 && l.save_as[0].w() == 0);
     CHECK(l.res.all == closed.res.all && l.key_box[3] == closed.key_box[3] && l.recent[2].all == closed.recent[2].all);  // the rest stays
     const RectI room{31, 58, 636, 452};
     CHECK(inside(l.video, l.stage) && l.video.h() >= 300);
@@ -260,15 +260,15 @@ TEST(panel_layout_steppers) {
 }
 
 TEST(panel_layout_keybinds) {
-  std::array<size_t, 9> keys = kKeys;
+  std::array<size_t, 10> keys = kKeys;
   keys[1] = 18;  // CTRL+ALT+SHIFT+F12
   const p::Layout l = p::layout(p::Page::ReplayKeys, kFps, keys);
-  for (int i = 0; i < 9; ++i) {
+  for (int i = 0; i < 10; ++i) {
     CHECK_EQ(l.key_box[size_t(i)].r, 782);
     CHECK(l.key_box[size_t(i)].w() >= 89);
     CHECK(l.key_box[size_t(i)].w() >= p::text_w(keys[size_t(i)]) + 6);
     CHECK(l.key_label[size_t(i)].r + 2 <= l.key_box[size_t(i)].l);
-    if (i) CHECK_EQ(l.key_box[size_t(i)].t - l.key_box[size_t(i - 1)].t, 16);
+    if (i) CHECK_EQ(l.key_box[size_t(i)].t - l.key_box[size_t(i - 1)].t, 15);
   }
   CHECK(l.key_label[1].w() >= p::text_w(21));  // RECORD DESKTOP REGION
   // A key too long for the box does not push it over its label.
@@ -280,7 +280,7 @@ TEST(panel_layout_keybinds) {
 
 TEST(panel_layout_messages_fit_two_lines) {
   const p::Layout r = lay(p::Page::ReplayKeys);
-  CHECK(r.key_message.h() >= 28 && r.key_message.t > r.key_box[8].b);
+  CHECK(r.key_message.h() >= 28 && r.key_message.t > r.key_box[9].b);
   const size_t cols = size_t(r.key_message.w() / 7);
   for (const wchar_t* m : {L"JAVIL IS NOT RUNNING. KEY SAVED, ACTIVE ON NEXT START.", L"RECORD DESKTOP REGION: IN USE BY ANOTHER APP. PICK ANOTHER.",
                            L"JAVIL DID NOT ANSWER. KEY NOT SAVED. TRY AGAIN.", L"ANOTHER APP ALSO USES THIS KEY. BOTH MAY REACT."})
@@ -356,4 +356,18 @@ TEST(panel_camera_popups) {
     CHECK_EQ(t.w(), 242);
     CHECK_EQ(t.h(), 2 + heights[i] + 16);
   }
+}
+
+TEST(panel_layout_moments_on_the_bar) {
+  const p::Layout l = lay(p::Page::Clips, true);
+  const std::vector<int64_t> at{0, 5000, 5200, 10'000};
+  const auto mid = [&](int64_t ms) { const RectI r = p::moment_cross(l, float(ms) / 10'000.0f); return (r.l + r.r) / 2; };
+  CHECK_EQ(mid(0), l.seek.l);
+  CHECK_EQ(mid(10'000), l.seek.r);
+  CHECK_EQ(p::moment_under(l, at, 10'000, mid(5000)), 1);
+  CHECK_EQ(p::moment_under(l, at, 10'000, mid(5200)), 2);  // two that overlap: the nearer one
+  CHECK_EQ(p::moment_under(l, at, 10'000, mid(5000) - 6), 1);
+  CHECK_EQ(p::moment_under(l, at, 10'000, mid(5000) - 7), -1);
+  CHECK_EQ(p::moment_under(l, {}, 10'000, mid(5000)), -1);
+  CHECK_EQ(p::moment_under(l, at, 0, mid(5000)), -1);
 }

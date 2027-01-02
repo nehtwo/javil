@@ -24,6 +24,9 @@ struct StopHotkey {
 struct DrawHotkey {
   bool operator==(const DrawHotkey&) const = default;
 };
+struct MarkHotkey {
+  bool operator==(const MarkHotkey&) const = default;
+};
 struct TrayLeftClick {
   bool operator==(const TrayLeftClick&) const = default;
 };
@@ -113,7 +116,7 @@ struct ReplaySettingsReloaded {  // settings.ini was reloaded: the replay proces
 // sign-in (--autostart) never does.
 bool startup_shows_intro(bool autostart, bool skip_intro);
 
-using TrayEvent = std::variant<CaptureHotkey, StopHotkey, DrawHotkey, TrayLeftClick, MenuCapture, MenuStop, MenuSettings,
+using TrayEvent = std::variant<CaptureHotkey, StopHotkey, DrawHotkey, MarkHotkey, TrayLeftClick, MenuCapture, MenuStop, MenuSettings,
                                OpenSettingsRequest, StartupIntro, RecorderHello, RecordingStarted, RecorderResult,
                                RecorderExited, SettingsExited, GameFront, GameExited, GameLeftFront, SaveReplayHotkey, ReplayHello, ReplayState,
                                ReplaySaved, ReplayExited, ReplayStopTimeout, GifExited, ReplaySettingChanged,
@@ -129,6 +132,10 @@ struct SendStop {
 };
 struct SendDraw {
   bool operator==(const SendDraw&) const = default;
+};
+struct SendMark {  // MARK A MOMENT, to the recorder or the replay process
+  bool replay = false;
+  bool operator==(const SendMark&) const = default;
 };
 struct SpawnSettings {
   bool intro = false;  // play the start-up intro before Settings opens
@@ -205,7 +212,7 @@ struct NotifyReplayFailed {
   bool operator==(const NotifyReplayFailed&) const = default;
 };
 
-using TrayAction = std::variant<SpawnRecorder, SendStop, SendDraw, SpawnSettings, FocusSettings, SpawnShot, SpawnGif,
+using TrayAction = std::variant<SpawnRecorder, SendStop, SendDraw, SendMark, SpawnSettings, FocusSettings, SpawnShot, SpawnGif,
                                 RegisterStop, UnregisterStop, IconRecording, IconIdle, NotifySaved, NotifyFailed,
                                 SpawnReplay, SendReplayTarget, SendReplayStop, SendSaveReplay, StartReplaySaveTimer, KillReplay, StartReplayStopTimer,
                                 SetTooltip, NotifyReplaySaved, NotifyNoReplay, NotifyReplayFailed>;

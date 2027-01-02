@@ -21,6 +21,8 @@ set(JAVIL_CORE_SOURCES
   src/core/resolution.cpp
   src/core/camera_logic.cpp
   src/core/fmp4.cpp
+  src/core/moments.cpp
+  src/core/own_box.cpp
   src/core/track_names.cpp
   src/core/sound_groups.cpp
   src/core/replay_ring.cpp
@@ -216,6 +218,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_resolution.cpp
   tests/test_camera_logic.cpp
   tests/test_fmp4.cpp
+  tests/test_moments.cpp
   tests/test_track_names.cpp
   tests/test_sound_groups.cpp
   tests/test_replay_ring.cpp

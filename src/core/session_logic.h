@@ -14,6 +14,8 @@ namespace javil {
 // `REC 00:42` (format_duration of the elapsed time). The bar reads `● REC 00:42  [ STOP ]`; the dot is drawn. With
 // drawing while recording on it reads `● REC 00:42  [ DRAW ]  [ STOP ]`.
 std::wstring control_bar_label(int64_t elapsed_ms);
+// MARKED in the label's place, as long as it, so that nothing beside it moves.
+std::wstring control_bar_marked(const std::wstring& label);
 std::wstring control_bar_stop_label();  // `[ STOP ]`
 std::wstring control_bar_draw_label();  // `[ DRAW ]`
 // The bar's text before `[ STOP ]`, after the time: `[ DRAW ]  ` when drawing is offered, nothing when it never was,

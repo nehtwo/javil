@@ -31,6 +31,7 @@ struct ClipFrame {
 struct ClipFacts {
   int64_t ms = 0;
   int w = 0, h = 0, fps = 0;         // 0: no picture
+  std::vector<int64_t> moments;      // marked while it was recorded, ms
   std::vector<std::wstring> tracks;  // the name of each sound track; `Track <n>` where the file has none
 };
 

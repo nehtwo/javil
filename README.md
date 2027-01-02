@@ -202,10 +202,11 @@ the next recording.
 | Stop recording | Alt+Shift+S |
 | Draw on screen | Alt+Shift+P |
 | Save replay | Alt+Shift+F10 |
+| Mark a moment | Alt+Shift+M |
 
 The Stop and Draw on screen hotkeys are only held while a video recording runs (Draw on screen only while
 **DRAWING WHILE RECORDING** is on), so idle javil does not take Alt+Shift+S or Alt+Shift+P from other apps. Save replay is only registered while
-**INSTANT REPLAY** is on.
+**INSTANT REPLAY** is on, and Mark a moment only while a video recording runs or instant replay is on.
 
 Any key works as a hotkey except Alt+F4, which closes windows. That includes a single key with no modifier, such as F9
 or Insert. A single key is taken from every app for as long as javil holds it (always for the capture keys, only while
@@ -417,7 +418,8 @@ list or the themes. Esc closes those, then Settings.
   corner (bottom right by default); its list previews the camera, live, where it would sit. **SHOW ME ON SCREEN** (on
   by default) also shows the camera on screen while you record.
 - **Keybinds:** click a box, press the new combination. Esc cancels, Backspace clears. DRAW ON SCREEN (Alt+Shift+P
-  by default) is the key for drawing while recording.
+  by default) is the key for drawing while recording. MARK A MOMENT (Alt+Shift+M) is the one for
+  [finding a moment again](#mark-a-moment).
 - **Theme:** Monochrome (default), Blue Screen, Terminal, Radiation, Paper (light), Acid (bone and acid green) and Blood
   (black and red, with white text). Settings has a few more shades of each theme, for its picture, an Annunciation woodcut; the
   recording bar and the editors use the theme's three colours.
@@ -494,18 +496,34 @@ that are links to other places are not opened.
 - **Sound tracks:** a clip with [several sound tracks](#sound-tracks) has a tick box for each. You hear the ticked ones; the
   file stays as it is, and [SAVE NEW CLIP](#save-a-copy-without-a-sound-or-shorter-or-smaller) makes a copy with only those. SILENT means there is nothing to hear on that track. A clip with one sound, or with a mix and a
   single other track, has one box.
+- **COPY** puts the clip itself on the clipboard, to paste into a chat or a folder. With changes you have not saved, such as
+  a trim or **UNDER 20 MB**, it saves them as a new clip first and copies that one; keep the clip open until it says
+  COPIED THE NEW CLIP.
+- **Marked moments** are small crosses on the bar. Click one to go there. See [Mark a moment](#mark-a-moment).
 - **FOLDER** shows the file in Explorer.
 - **DELETE** moves the clip to the Recycle Bin. It asks SURE? first; click again within 3 seconds. On a drive without a
   Recycle Bin, such as a network drive, nothing is deleted. Windows asks by itself when a clip is too large for the bin.
 
 | Key | In the list | While a clip is open |
 |---|---|---|
-| Arrow keys | Choose a clip, or a game once you clicked one | Left and Right: one picture back or on |
+| Arrow keys | Choose a clip, or a game once you clicked one | Left and Right: one picture back or on. Up and Down: the marked moment before, or the next |
+| Ctrl+C | | Copies the clip |
 | Enter | Opens the clip | |
 | Space | | Play or pause |
 | I, O | | The kept part starts, or ends, at the picture on screen |
 | Delete, twice | Moves the clip to the Recycle Bin | |
 | Esc | Closes Settings | Closes the clip |
+
+### Mark a moment
+
+Press MARK A MOMENT (**Alt+Shift+M** by default) when something happens that you want to find again. It works while a video
+recording runs and while instant replay keeps the last minutes. Replay answers with a short tick, as loud as REPLAY SAVED is
+set; the REC bar says MARKED. Neither is in the video.
+
+The clip then has a cross on its bar at each of those moments. A replay has the ones from the minutes it saves, and a copy
+made with **SAVE NEW CLIP** the ones in the part it keeps. They are stored inside the `.mp4`, so they stay with it when you
+move or rename it; other players ignore them. Clips from before 1.15.0 have none, and a clip that is already saved cannot get
+more.
 
 ### Save a copy without a sound, or shorter, or smaller
 

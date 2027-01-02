@@ -121,8 +121,10 @@ TEST(hotkey_display_names) {  // the mixed-case form used in notifications
 }
 
 TEST(hotkey_save_replay_label) { CHECK(action_label(HotkeyAction::SaveReplay) == L"SAVE REPLAY"); }
-TEST(hotkey_count_is_nine) {
-  CHECK_EQ(kHotkeyActionCount, 9);
+TEST(hotkey_count_is_ten) {
+  CHECK_EQ(kHotkeyActionCount, 10);
+  CHECK(action_label(HotkeyAction::Mark) == L"MARK A MOMENT");
+  CHECK((int)HotkeyAction::Mark > (int)HotkeyAction::Stop);  // bound only while something can be marked
   CHECK((int)HotkeyAction::SaveReplay < (int)HotkeyAction::Stop);  // always bound, like the capture keys
 }
 

@@ -17,14 +17,16 @@ struct HotkeyOps {
 };
 
 // Releases every id in `held` first, then registers `wanted` (Stop and Draw only if `with_recording_keys`, SaveReplay only if
-// `with_replay_key`, i.e. while instant replay is on), so a combination that
+// `with_replay_key`, i.e. while instant replay is on, Mark for either), so a combination that
 // moves between actions, or two actions that swap keys, never collide with the old binding. Returns what is held.
 HeldHotkeys rebind_hotkeys(const HeldHotkeys& held, const HeldHotkeys& wanted, bool with_recording_keys,
                           bool with_replay_key, const HotkeyOps& ops);
 
 // A recording starts (`on`) or ends: releases what is held under Stop and Draw, then, on, registers wanted's Stop and
-// Draw. The capture keys are never released, so no other app can take one meanwhile. Returns what is held.
-HeldHotkeys bind_recording_hotkeys(const HeldHotkeys& held, const HeldHotkeys& wanted, bool on, const HotkeyOps& ops);
+// Draw. Mark comes and goes with them unless instant replay, which needs it too, is on (`with_replay_key`). The capture
+// keys are never released, so no other app can take one meanwhile. Returns what is held.
+HeldHotkeys bind_recording_hotkeys(const HeldHotkeys& held, const HeldHotkeys& wanted, bool on, bool with_replay_key,
+                                   const HotkeyOps& ops);
 
 // What the tray wants held: the settings' keys, but Draw is `draw`, the DRAW key the running recording started with
 // (empty while none runs, or when it started with drawing off). A change in Settings applies from the next recording.

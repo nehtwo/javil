@@ -18,6 +18,11 @@ void copy_path(RecordResultMsg& r, std::wstring_view path) {
 }  // namespace
 
 std::wstring control_bar_label(int64_t elapsed_ms) { return L"REC " + format_duration(elapsed_ms); }
+std::wstring control_bar_marked(const std::wstring& label) {
+  std::wstring s = L"MARKED";
+  s.resize(label.size(), L' ');
+  return s;
+}
 std::wstring control_bar_stop_label() { return L"[ STOP ]"; }
 std::wstring control_bar_draw_label() { return L"[ DRAW ]"; }
 std::wstring control_bar_draw_part(bool offered, bool withdrawn) {

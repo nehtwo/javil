@@ -113,9 +113,9 @@ void replay_page(Layout& l, const std::array<size_t, kHotkeyActionCount>& key_ch
 
   l.keys_head = head(494, 469, 8);
   for (int i = 0; i < kHotkeyActionCount; ++i) {
-    const int t = 487 + i * 16;
+    const int t = 484 + i * 15;
     const int w = std::max(89, text_w(std::min(key_chars[size_t(i)], kKeyChars)) + 12);
-    l.key_box[size_t(i)] = {782 - w, t, 782, t + 15};
+    l.key_box[size_t(i)] = {782 - w, t, 782, t + 14};
     l.key_label[size_t(i)] = line(494, t, 641);
   }
   l.key_message = {494, 634, 782, 634 + 2 * kLine};
@@ -198,7 +198,8 @@ void shot_page(Layout& l) {
 }
 
 void player_page(Layout& l) {
-  l.clip_line = line(33, 64, 440);
+  l.clip_line = line(33, 64, 402);
+  l.clip_copy = button(410, 63, 454);
   l.clip_folder = button(460, 63, 515);
   l.clip_delete = button(521, 63, 576);
   l.clip_close = button(582, 63, 632);
@@ -256,6 +257,21 @@ RectI cell_delete(const ClipRects& c) { return button(c.picture.r - 58, c.pictur
 RectI trim_handle(const Layout& l, float share, bool end) {
   const int x = l.seek.l + int(float(l.seek.w()) * std::clamp(share, 0.0f, 1.0f));
   return {end ? x : x - 6, l.seek.t - 2, end ? x + 6 : x, l.seek.b + 2};
+}
+
+RectI moment_cross(const Layout& l, float share) {
+  const int x = l.seek.l + int(float(l.seek.w()) * std::clamp(share, 0.0f, 1.0f));
+  return {x - 6, l.seek.t, x + 6, l.seek.b};
+}
+
+int moment_under(const Layout& l, const std::vector<int64_t>& moments, int64_t length, int x) {
+  int found = -1, nearest = 7;
+  for (size_t i = 0; i < moments.size() && length > 0; ++i) {
+    const RectI r = moment_cross(l, float(double(moments[i]) / double(length)));
+    const int off = std::abs(x - (r.l + r.r) / 2);
+    if (off < nearest) found = int(i), nearest = off;
+  }
+  return found;
 }
 
 void make_room_for_themes(Layout& l) {

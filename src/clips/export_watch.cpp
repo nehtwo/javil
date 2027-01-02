@@ -60,6 +60,7 @@ ExportNow ExportWatch::look() {
   n.phase = ExportPhase(std::clamp<LONG>(InterlockedCompareExchange(&state_->phase, 0, 0), kExportStarting, kExportCancelled));
   n.permille = int(std::clamp<LONG>(InterlockedCompareExchange(&state_->permille, 0, 0), 0, 1000));
   n.failure = ExportFailure(InterlockedCompareExchange(&state_->failure, 0, 0));
+  if (n.phase == kExportDone) n.made.assign(state_->made, wcsnlen(state_->made, kExportPath));
   n.clip.assign(state_->clip, wcsnlen(state_->clip, kExportPath));
   if (!n.running && n.phase <= kExportRunning) {  // it was killed
     n.phase = kExportFailed;

@@ -16,6 +16,7 @@
 #include "core/audio_mix.h"
 #include "core/clip_edit.h"
 #include "core/clip_play.h"
+#include "core/moments.h"
 #include "core/track_names.h"
 
 using Microsoft::WRL::ComPtr;
@@ -152,6 +153,8 @@ class Job {
       for (int k : plan_.after) names.push_back(names_[size_t(k)]);
       append_track_names(to_, names);
     }
+    // start_ is now where the new clip really starts.
+    append_moments(to_, moments_within(read_moments(from_), start_ / (kHns / 1000), end_ / (kHns / 1000)));
     return S_OK;
   }
 

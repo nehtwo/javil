@@ -42,6 +42,7 @@ constexpr UINT kIconId = 1;
 // Hotkey ids are the HotkeyAction index + 1; the scratch id is only held inside a kCopyTryHotkey request.
 constexpr int kStopHotkeyId = 1 + static_cast<int>(HotkeyAction::Stop);
 constexpr int kDrawHotkeyId = 1 + static_cast<int>(HotkeyAction::Draw);
+constexpr int kMarkHotkeyId = 1 + static_cast<int>(HotkeyAction::Mark);
 constexpr int kSaveReplayHotkeyId = 1 + static_cast<int>(HotkeyAction::SaveReplay);
 constexpr int kScratchHotkeyId = 0x100;
 // Timers on the message window: the game poll (only while replay is on), the replay child's stop deadline and its
@@ -325,7 +326,7 @@ HotkeyOps hotkey_ops(Tray& t) {
           }};
 }
 
-// Registers the bindings from settings: the capture keys always; Stop, and the DRAW key this recording took, only
+// Registers the bindings from settings: the capture keys always; MARK A MOMENT while a recorder exists or instant replay is on; Stop, and the DRAW key this recording took, only
 // while a recorder exists. Both drawing and its key are read when the recording starts, so a settings change applies
 // from the next one.
 void bind_hotkeys(Tray& t, bool with_recording_keys) {
@@ -343,6 +344,7 @@ void warn_taken_keys(Tray& t) {
     taken = t.caught.id_mask();
   }
   taken &= ~((1u << int(HotkeyAction::Stop)) | (1u << int(HotkeyAction::Draw)));
+  if (!t.settings.replay) taken &= ~(1u << int(HotkeyAction::Mark));  // then it is theirs as well
   if (const DWORD err = t.hook_error.exchange(0))
     log_failure(L"keys: the keyboard listener could not start, error " + std::to_wstring(err));
   const auto w = taken_keys_warning(taken, t.keys_warned, t.settings.hotkeys);
@@ -361,10 +363,10 @@ void tell_tracks_notice(Tray& t) {
     clear_tracks_notice(ini);
 }
 
-// A recording starts or ends: only Stop and Draw are registered or released; the capture keys stay held.
+// A recording starts or ends: only Stop, Draw and, without instant replay, Mark are registered or released; the capture keys stay held.
 void set_recording_hotkeys(Tray& t, bool on) {
   t.draw_key = on && t.settings.drawing ? t.settings.hotkeys[static_cast<size_t>(HotkeyAction::Draw)] : Hotkey{};
-  t.held = bind_recording_hotkeys(t.held, wanted_hotkeys(t.settings.hotkeys, t.draw_key), on, hotkey_ops(t));
+  t.held = bind_recording_hotkeys(t.held, wanted_hotkeys(t.settings.hotkeys, t.draw_key), on, t.settings.replay, hotkey_ops(t));
 }
 
 // Returns the event to feed back once the current batch of actions is done (a child that failed to start).
@@ -388,6 +390,8 @@ std::optional<TrayEvent> apply(Tray& t, const TrayAction& a) {
             if (pid) AllowSetForegroundWindow(pid);
             PostMessageW(t.recorder_wnd, WM_JAVIL_DRAW, 0, 0);
           }
+        } else if constexpr (std::is_same_v<T, SendMark>) {
+          if (const HWND to = x.replay ? t.replay_wnd : t.recorder_wnd) PostMessageW(to, WM_JAVIL_MARK, 0, 0);
         } else if constexpr (std::is_same_v<T, SpawnSettings>) {
           t.settings_proc = start_process(
               own_exe_path(), L"--settings --line " + std::to_wstring(t.header_line) + cross_arg(t) + (x.intro ? L" --intro" : L""));
@@ -790,6 +794,8 @@ LRESULT CALLBACK msg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         feed(*t, StopHotkey{});
       } else if (id == kDrawHotkeyId) {
         feed(*t, DrawHotkey{});
+      } else if (id == kMarkHotkeyId) {
+        feed(*t, MarkHotkey{});
       } else if (id == kSaveReplayHotkeyId) {
         feed(*t, SaveReplayHotkey{});
       } else if (id >= 1 && id < kStopHotkeyId) {

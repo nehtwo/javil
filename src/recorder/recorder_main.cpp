@@ -51,11 +51,13 @@ struct TrayLink {
 };
 
 // What WM_JAVIL_STOP and [ STOP ] set; the recorder's message window and the session loop read it. `ui` is the
-// session's bar and live drawing from its creation until the recording finishes (WM_JAVIL_DRAW goes to it).
+// session's bar and live drawing from its creation until the recording finishes (WM_JAVIL_DRAW and WM_JAVIL_MARK go to it),
+// `session` the recording itself for as long.
 struct StopState {
   bool picking = false;
   bool requested = false;
   SessionUi* ui = nullptr;
+  VideoSession* session = nullptr;
 };
 StopState g_stop;
 
@@ -70,6 +72,15 @@ LRESULT CALLBACK recorder_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   }
   if (msg == WM_JAVIL_DRAW) {  // the DRAW key: drawing on or off (only toggles; nothing is made or deleted here)
     if (g_stop.ui && !g_stop.requested) g_stop.ui->toggle_drawing();
+    return 0;
+  }
+  if (msg == WM_JAVIL_MARK) {
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    if (g_stop.session && g_stop.ui && !g_stop.requested) {
+      g_stop.session->add_moment(now.QuadPart);
+      g_stop.ui->show_marked();
+    }
     return 0;
   }
   return DefWindowProcW(hwnd, msg, wp, lp);
@@ -212,6 +223,7 @@ int record(CaptureMode initial, int symbol, TrayLink& link) {
     if (finished) return;
     finished = true;
     g_stop.ui = nullptr;
+    g_stop.session = nullptr;
     ui.finish_drawing();  // text being typed and the last marks go into the video before it stops
     cam_window.destroy();
     ui.destroy();
@@ -259,7 +271,8 @@ int record(CaptureMode initial, int symbol, TrayLink& link) {
     link.send_result(failed_result(warnings | session.warnings(), L""));
     return 4;
   }
-  g_stop.ui = &ui;  // WM_JAVIL_DRAW and WM_JAVIL_STOP reach the bar from now until finish()
+  g_stop.session = &session;
+  g_stop.ui = &ui;  // WM_JAVIL_DRAW, WM_JAVIL_MARK and WM_JAVIL_STOP reach the bar from now until finish()
   link.send(kCopyRecordingStarted, nullptr, 0);
   // Not when the video went without the camera (it could not be drawn there), or the window would show what the clip
   // lacks; a camera failing later hides it.

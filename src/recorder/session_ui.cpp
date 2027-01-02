@@ -34,6 +34,8 @@ namespace {
 
 constexpr wchar_t kBorderClass[] = L"javil.session.border";
 constexpr UINT_PTR kTickTimer = 1;
+constexpr UINT_PTR kMarkedTimer = 2;
+constexpr UINT kMarkedMs = 1500;
 
 int S(int v, float scale) { return int(std::lround(double(v) * double(scale))); }
 
@@ -76,6 +78,7 @@ struct SessionUi::Impl {
   RectI monitor{0, 0, 0, 0};
   RectI stop_rect{0, 0, 0, 0};  // bar-local
   std::wstring label;           // `REC 00:42`
+  ULONGLONG marked_until = 0;   // GetTickCount64: MARKED stands in the label's place
   bool hover = false, pressed = false, tracking = false;
   int64_t qpc_start = 0, qpc_freq = 1;
   bool shown = false;
@@ -256,7 +259,9 @@ void SessionUi::Impl::paint() {
       gfx.fill({cx - half, y0 + y, cx + half, y0 + y + 1}, pal.base);
     }
   }
-  gfx.text(text(), {text_x(), 0, r.r, r.b}, pal.base, bar_style(scale));
+  const bool marked = GetTickCount64() < marked_until;  // over text()'s own width: [ STOP ] never moves
+  gfx.text((marked ? control_bar_marked(label) : label) + L"  " + draw_part() + control_bar_stop_label(), {text_x(), 0, r.r, r.b}, pal.base,
+           bar_style(scale));
   if (hover || pressed) {  // `[ STOP ]` inverts
     gfx.fill(stop_rect, pal.highlight);
     gfx.text(control_bar_stop_label(), {stop_rect.l + S(4, scale), 0, stop_rect.r, r.b}, pal.base,
@@ -306,6 +311,10 @@ LRESULT SessionUi::Impl::bar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_TIMER:
       if (wp == kTickTimer) tick();
+      if (wp == kMarkedTimer) {
+        KillTimer(h, kMarkedTimer);
+        InvalidateRect(h, nullptr, FALSE);
+      }
       return 0;
     case WM_MOUSEMOVE: {
       if (!tracking) {
@@ -443,6 +452,14 @@ void SessionUi::show(int64_t qpc_start) {
 
 void SessionUi::toggle_drawing() { impl_->toggle_drawing(); }
 
+void SessionUi::show_marked() {
+  Impl& s = *impl_;
+  if (!s.bar) return;
+  s.marked_until = GetTickCount64() + kMarkedMs;
+  SetTimer(s.bar, kMarkedTimer, kMarkedMs + 20, nullptr);
+  InvalidateRect(s.bar, nullptr, FALSE);
+}
+
 void SessionUi::finish_drawing() { impl_->finish_drawing(); }
 
 bool SessionUi::in_use() const { return impl_->live.in_use(); }
@@ -452,6 +469,7 @@ void SessionUi::destroy() {
   s.live.destroy();  // windows only: safe while its code is on the stack; the keyboard goes back where it was
   if (s.bar) {
     KillTimer(s.bar, kTickTimer);
+    KillTimer(s.bar, kMarkedTimer);
     HWND bar = s.bar;
     s.bar = nullptr;  // bar_proc ignores it from here
     DestroyWindow(bar);

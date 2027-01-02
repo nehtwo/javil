@@ -12,7 +12,8 @@ namespace {
 
 constexpr int kRate = 48000;
 constexpr Sound kAll[] = {Sound::RecordStart, Sound::RecordStop, Sound::ReplaySaved,
-                          Sound::Screenshot,  Sound::GifStart,   Sound::GifStop};
+                          Sound::Screenshot,  Sound::GifStart,   Sound::GifStop,
+                          Sound::Moment};
 
 int peak_of(const std::vector<int16_t>& s) {
   int p = 0;
@@ -45,7 +46,8 @@ TEST(sounds_are_stereo_deterministic_and_nonempty) {
 TEST(sounds_have_the_designed_lengths) {
   struct Bound { Sound k; double lo, hi; };
   const Bound b[] = {{Sound::RecordStart, 150, 250}, {Sound::RecordStop, 150, 250}, {Sound::ReplaySaved, 850, 950},
-                     {Sound::Screenshot, 80, 160},   {Sound::GifStart, 250, 350},   {Sound::GifStop, 250, 350}};
+                     {Sound::Screenshot, 80, 160},   {Sound::GifStart, 250, 350},   {Sound::GifStop, 250, 350},
+                     {Sound::Moment, 40, 90}};
   for (const Bound& x : b) {
     const double ms = ms_of(synth_sound(x.k, kRate, 1.0f));
     CHECK(ms >= x.lo && ms <= x.hi);
@@ -72,7 +74,7 @@ TEST(sounds_have_a_similar_rms_and_no_dc_offset) {
     CHECK(std::abs(mean) < 0.01 * 32767.0);  // centred: no thump at note edges
     CHECK(rms < 0.2 * 32767.0);
     // About -15 dBFS for the tones and the whirrs; the shutter is mostly silence, so its peak limit comes first.
-    if (k != Sound::Screenshot) CHECK(rms > 0.15 * 32767.0);
+    if (k != Sound::Screenshot && k != Sound::Moment) CHECK(rms > 0.15 * 32767.0);
   }
 }
 
@@ -101,7 +103,7 @@ TEST(record_stop_is_the_start_sound_but_lower) {
   CHECK(crossings(down, 90, 150) < crossings(down, 5, 65) * 0.9);  // stop falls
 }
 
-TEST(the_six_sounds_are_all_different) {
+TEST(the_sounds_are_all_different) {
   for (size_t i = 0; i < std::size(kAll); ++i)
     for (size_t j = i + 1; j < std::size(kAll); ++j)
       CHECK(synth_sound(kAll[i], kRate, 1.0f) != synth_sound(kAll[j], kRate, 1.0f));

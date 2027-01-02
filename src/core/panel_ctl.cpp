@@ -113,6 +113,7 @@ std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode 
     one(kCtlClipGrid, l.cell[size_t(i)].all, i);
   }
   one(kCtlOpenFolder, l.open_folder);
+  one(kCtlClipCopy, l.clip_copy);
   one(kCtlClipFolder, l.clip_folder);
   one(kCtlClipDelete, l.clip_delete);
   one(kCtlClipClose, l.clip_close);
@@ -156,12 +157,12 @@ std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, c
     if (const auto on = page_of(c); on && *on != page && !(last && *on == Page::Clips)) continue;
     if (c == kCtlReplayRemove || c == kCtlCellDelete || (c == kCtlReplayList && !(games && replay_has_rows))) continue;
     if ((!controls || last) && c >= kCtlLastClip && c <= kCtlRecord) continue;
-    if (last ? c == kCtlClipFolder || (c >= kCtlTrack0 && c <= kCtlSaveAs) || (c == kCtlSaveBytes && !clips.custom) ||
+    if (last ? c == kCtlClipCopy || c == kCtlClipFolder || (c >= kCtlTrack0 && c <= kCtlSaveAs) || (c == kCtlSaveBytes && !clips.custom) ||
                    (c == kCtlLastSound && clips.tracks == 0)
              : c >= kCtlLastCrop && c <= kCtlLastSound)
       continue;
     if ((grid || clips.recent == 0) && c == kCtlRecent) continue;
-    if (grid && (c == kCtlAllClips || (c >= kCtlClipFolder && c <= kCtlClipLast))) continue;
+    if (grid && (c == kCtlAllClips || (c >= kCtlClipCopy && c <= kCtlClipLast))) continue;
     if (!grid && c >= kCtlClipGroup && c <= kCtlOpenFolder) continue;
     if (c == kCtlClipGrid && clips.cells == 0) continue;
     if (c == kCtlShotCellDelete || (c == kCtlShotGrid && clips.shots == 0)) continue;
@@ -172,7 +173,7 @@ std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, c
     if (!games && (c == kCtlReplayRefresh || c == kCtlReplayAdd)) continue;
     v.push_back(c);
   }
-  if (last) std::stable_partition(v.begin(), v.end(), [](int c) { return c <= kCtlTheme || (c >= kCtlClipFolder && c <= kCtlClipLast); });
+  if (last) std::stable_partition(v.begin(), v.end(), [](int c) { return c <= kCtlTheme || (c >= kCtlClipCopy && c <= kCtlClipLast); });
   return v;
 }
 

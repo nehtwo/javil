@@ -157,6 +157,7 @@ struct TrayLink {
 struct Requests {
   bool stop = false;
   bool save = false;
+  std::vector<int64_t> moments;    // MARK A MOMENT, by QueryPerformanceCounter
   std::optional<uint32_t> target;  // AUTO: the latest game the tray named (0: none), not yet acted on
 };
 Requests g_requests;
@@ -168,6 +169,12 @@ LRESULT CALLBACK replay_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   }
   if (msg == WM_JAVIL_SAVE_REPLAY) {
     g_requests.save = true;
+    return 0;
+  }
+  if (msg == WM_JAVIL_MARK) {
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    g_requests.moments.push_back(now.QuadPart);
     return 0;
   }
   if (msg == WM_JAVIL_REPLAY_TARGET) {  // only the newest counts; read by an AUTO replay alone
@@ -201,6 +208,7 @@ struct SaveJob {
   std::wstring sound_ini;
   int sound_volume = 0;
   std::vector<std::wstring> track_names;  // of the clip's sound tracks, in file order
+  std::vector<int64_t> moments;  // ms in the stream
   std::wstring game;  // the game the clip is of, for its folder; empty: none
 };
 
@@ -237,7 +245,7 @@ SaveOutcome save_clip(const SaveJob& job) {
   const uint64_t vts = snap.ring.video_timescale();
   const uint64_t target = uint64_t(job.minutes) * 60 * vts;
   const uint64_t want = target + uint64_t(kCutExtraSeconds) * vts;
-  const replay::JoinResult r = replay::join(snap, want, target, job.buffer_dir, path, job.track_names);
+  const replay::JoinResult r = replay::join(snap, want, target, job.buffer_dir, path, job.track_names, job.moments);
   job.ring->end_save();
   o.hr = r.hr;
   if (SUCCEEDED(r.hr))
@@ -305,6 +313,27 @@ class Saver {
   std::vector<std::thread> sounds_;  // joined by the destructor
   bool busy_ = false;    // the loop's thread only
   SaveOutcome outcome_;  // written by the worker before done_ is set
+};
+
+// The tick that says a moment was marked, as loud as the replay-saved sound. Like that one it is never in a clip: games are
+// recorded by their own sound, and all else without javil's.
+class Tick {
+ public:
+  Tick() = default;
+  ~Tick() { wait(); }
+  Tick(const Tick&) = delete;
+  Tick& operator=(const Tick&) = delete;
+  void play(const std::wstring& ini, int fallback) {
+    wait();  // the last one, a few hundredths of a second
+    const int v = read_sound_volume(ini, kSoundSliderReplaySaved, fallback);
+    if (v > 0) thread_ = std::thread([v] { play_sound_sync(Sound::Moment, v); });
+  }
+
+ private:
+  void wait() {
+    if (thread_.joinable()) thread_.join();
+  }
+  std::thread thread_;
 };
 
 // --- The run -----------------------------------------------------------------------------------------------------
@@ -386,6 +415,7 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
     return;
   }
   Saver saver;
+  Tick tick;
   {
     // The webcam, when asked for and started by the tray (never in a test run, which reads the user's real settings).
     // Declared before the session so it outlives it. The session opens it once the replay has started, and closes and
@@ -455,12 +485,17 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
       seen.ended_ms_ago = GetTickCount64() - seen_until;
       SaveJob job = job_base;
       job.track_names = session.track_names();
+      job.moments = session.moments();
       job.game = replay_clip_game(a.mode, seen, uint64_t(minutes) * 60'000);
       saver.start(std::move(job));
     };
     ULONGLONG lost_deadline = 0, last_search = 0;  // lost_deadline != 0: looking for the game's next window
     for (;;) {
       if (g_requests.stop) break;
+      if (!g_requests.moments.empty()) {  // before a save asked for just after
+        for (int64_t at : std::exchange(g_requests.moments, {})) session.add_moment(at);
+        if (sound) tick.play(ini, settings.sound_replay_saved);
+      }
       if (g_requests.save) {
         g_requests.save = false;
         if (!saver.busy()) start_save();  // pressed again while saving: ignored

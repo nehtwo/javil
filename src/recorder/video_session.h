@@ -114,6 +114,11 @@ class VideoSession {
   // recording (DrawingFailed) and never stops it. Before enable_marks() the marks are never drawn.
   void set_marks(std::shared_ptr<const MarksSnapshot> m);
 
+  // MARK A MOMENT: the moment at `qpc` (QueryPerformanceCounter), on the thread that started the session. stop() writes a
+  // recording's into its file; a replay's caller hands them to replay::join.
+  void add_moment(int64_t qpc);
+  std::vector<int64_t> moments() const;  // ms from qpc_start, ascending
+
   // Warning bits: StepDown, Hdr, DiskFull, WriteFailed, WindowClosed, MonitorLost, MicBlocked, MicFallback,
   // AppNotRunning, AudioFailed, CameraBlocked, CameraFailed, DrawingFailed; after a failed start(), GpuFailed or
   // WindowClosed when that was the cause.

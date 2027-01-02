@@ -55,6 +55,16 @@ TEST(tray_draw_hotkey_forwards_only_while_recording) {
   c.on(RecorderExited{});
   CHECK(c.on(DrawHotkey{}).empty());
 }
+TEST(tray_mark_goes_to_the_recording_or_the_replay) {
+  TrayController c;
+  CHECK(c.on(MarkHotkey{}).empty());  // nothing running
+  c.on(CaptureHotkey{HotkeyAction::Region}); c.on(RecorderHello{});
+  CHECK(c.on(MarkHotkey{}).empty());  // still choosing the area
+  c.on(RecordingStarted{});
+  CHECK(c.on(MarkHotkey{}) == std::vector<TrayAction>{SendMark{false}});
+  c.on(RecorderExited{});
+  CHECK(c.on(MarkHotkey{}).empty());
+}
 TEST(tray_result_then_exit_notifies_once) {
   TrayController c; c.on(CaptureHotkey{HotkeyAction::Region}); c.on(RecorderHello{}); c.on(RecordingStarted{});
   RecordResultMsg r{}; r.ok = 1; wcscpy_s(r.path, L"C:\\v\\a.mp4");
@@ -212,6 +222,7 @@ TEST(tray_game_front_starts_replay) {
   CHECK(c.on(GameFront{100, L"Game"}) == std::vector<TrayAction>{SpawnReplay{100}});
   CHECK(c.on(ReplayHello{}).empty());  // Hello only marks it connected
   auto a = c.on(ReplayState{kReplayRunning});
+  CHECK(c.on(MarkHotkey{}) == std::vector<TrayAction>{SendMark{true}});
   CHECK(a == std::vector<TrayAction>{SetTooltip{L"REPLAY ON " + kDash + L" Game"}});
 }
 TEST(tray_game_front_ignored_while_one_runs) {

@@ -67,7 +67,7 @@ struct Layout {
   std::array<RectI, kGroupRows> group{};
   std::array<ClipRects, kGridCells> cell{};
   // CLIPS, a clip open
-  RectI clip_line, clip_folder, clip_delete, clip_close, video, play, clip_time, seek, keeps, tracks_head;
+  RectI clip_line, clip_copy, clip_folder, clip_delete, clip_close, video, play, clip_time, seek, keeps, tracks_head;
   std::array<RectI, kTrackRows> track{};
   RectI crop_head, crop_size, size_head, size_bytes, size_slider, size_picture, save_head, save_length, save_tracks,
       save_size, save_clip, save_undo;
@@ -112,6 +112,9 @@ Layout layout(Page page, const std::vector<int>& fps_values, const std::array<si
               bool open = false);
 // The handle on the bar where the kept part begins or ends; `share` of the whole clip.
 RectI trim_handle(const Layout& l, float share, bool end);
+// The cross on the bar of a moment that is `share` of the clip in, and which of them is at x (-1: none).
+RectI moment_cross(const Layout& l, float share);
+int moment_under(const Layout& l, const std::vector<int64_t>& moments, int64_t length, int x);
 // With every theme's arch open, the tabs move left of them, over the quote.
 void make_room_for_themes(Layout& l);
 

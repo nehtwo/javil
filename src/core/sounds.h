@@ -6,7 +6,7 @@
 namespace javil {
 
 // What each sound announces. GifStart and GifStop share one volume setting.
-enum class Sound { RecordStart, RecordStop, ReplaySaved, Screenshot, GifStart, GifStop };
+enum class Sound { RecordStart, RecordStop, ReplaySaved, Screenshot, GifStart, GifStop, Moment };
 
 // One sound as interleaved stereo 16-bit PCM at `sample_rate`, in the style of a 90s PC: square and pulse waves,
 // 8-bit steps, short and clean (ramps of a few ms, so only the clicks that are meant to click). The peak is half of
@@ -18,6 +18,7 @@ enum class Sound { RecordStart, RecordStop, ReplaySaved, Screenshot, GifStart, G
 //  Screenshot   a camera shutter: two crunchy noise clicks 75 ms apart, a low thump under the first (100 ms).
 //  GifStart     a click, then a rising film-wind whirr (300 ms).
 //  GifStop      a falling whirr, then a click (275 ms).
+//  Moment       a short high tick, for a moment marked in the instant replay (55 ms).
 std::vector<int16_t> synth_sound(Sound s, int sample_rate, float volume);
 
 // A complete in-memory .wav file (44-byte RIFF header, PCM, 2 channels, 16-bit) holding `stereo`.

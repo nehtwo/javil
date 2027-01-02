@@ -9,7 +9,9 @@
 #include <utility>
 
 #include "clips/clip_delete.h"
+#include "core/moments.h"
 #include "core/widgets_logic.h"
+#include "shot/shot_output.h"
 #include "ui/panel_widgets.h"
 
 namespace javil {
@@ -342,6 +344,7 @@ void ClipsPane::leave() {
   if (quiet_) quiet_->stop = true;
   quiet_.reset();
   drag_ = Drag::None;
+  copy_next_.clear();
   if (!v_.shown.open) return;
   if (GetCapture() == hwnd_) ReleaseCapture();
   player_->close(false);
@@ -363,7 +366,7 @@ void ClipsPane::rest() {
 void ClipsPane::hide() {
   leave();
   v_.hover = {};
-  if (v_.focus >= kCtlClipFolder && v_.focus <= kCtlClipLast) v_.focus = kCtlLastClip;
+  if (v_.focus >= kCtlClipCopy && v_.focus <= kCtlClipLast) v_.focus = kCtlLastClip;
   changed();
 }
 
@@ -492,6 +495,34 @@ void ClipsPane::save() {
   redraw();
 }
 
+void ClipsPane::say(const wchar_t* text) {
+  forget_question();
+  v_.clips.warning = text;
+  SetTimer(hwnd_, kSureTimer, kSureMs, nullptr);
+  redraw();
+}
+
+void ClipsPane::put_on_clipboard(const std::wstring& path, const wchar_t* done) {
+  say(!there(path) ? L"CLIP NOT FOUND" : copy_file(hwnd_, path) ? done : L"COULD NOT COPY THIS CLIP");
+}
+
+void ClipsPane::copy() {
+  ClipsView& c = v_.clips;
+  OpenClip& o = c.open;
+  copy_next_.clear();
+  if (!v_.shown.edits || !anything_changed(o.edits, o.shape)) return put_on_clipboard(o.file.path, L"COPIED");
+  const bool saved = o.saved == o.edits && c.save.clip == o.file.path;
+  if (saved && !c.save.running && c.save.phase == kExportDone) return put_on_clipboard(c.save.made, L"COPIED THE NEW CLIP");
+  if (!(saved && c.save.running)) {
+    if (c.save.running) return say(L"WAIT UNTIL THE OTHER CLIP IS SAVED");
+    if (!can_save(c)) return say(L"TOO LONG FOR 20 MB. TRIM IT SHORTER.");
+    save();
+    if (!c.save.running) return say(L"NOT COPIED: COULD NOT SAVE IT");
+  }
+  copy_next_ = o.file.path;
+  say(L"COPIED ONCE IT IS SAVED");
+}
+
 void ClipsPane::watch() {
   ClipsView& c = v_.clips;
   const bool was = c.save.running;
@@ -503,7 +534,12 @@ void ClipsPane::watch() {
   } else {
     KillTimer(hwnd_, kSaveTimer);
     if (now.phase != kExportDone && v_.shown.open && now.clip == c.open.file.path) c.open.saved.reset();
+    const std::wstring of = std::exchange(copy_next_, {});  // before look(), which can put another clip in LAST CLIP
     look();
+    if (!of.empty() && of == now.clip) {
+      if (now.phase == kExportDone) put_on_clipboard(now.made, L"COPIED THE NEW CLIP");
+      else say(now.phase == kExportCancelled ? L"CANCELLED. NOTHING WAS COPIED." : L"NOT COPIED: COULD NOT SAVE IT");
+    }
   }
   redraw();
 }
@@ -642,6 +678,7 @@ void ClipsPane::press(CtlRef t, int x, int y) {
       return;
     case kCtlSaveClip: return save();
     case kCtlSaveUndo: return undo();
+    case kCtlClipCopy: return copy();
     case kCtlClipFolder:
       if (PIDLIST_ABSOLUTE id = ILCreateFromPathW(c.open.file.path.c_str())) {
         SHOpenFolderAndSelectItems(id, 0, nullptr, 0);
@@ -683,6 +720,10 @@ void ClipsPane::start_drag(Drag d, int x, int y) {
     const RectI h = m.at(trim_handle(v_.layout, d == Drag::To ? v_.shown.to : v_.shown.from, d == Drag::To));
     grab_x_ = x - (d == Drag::To ? h.l : h.r);
   }
+  if (d == Drag::Seek) {
+    const int i = moment_under(v_.layout, o.facts.moments, o.facts.ms, int(std::lround(float(x) / scale_)));
+    held_moment_ = i < 0 ? -1 : o.facts.moments[size_t(i)];
+  }
   drag_ = d;
   resume_ = o.playing;
   SetCapture(hwnd_);
@@ -718,7 +759,11 @@ void ClipsPane::drag(int x, int y) {
   const RectI r = m.at(v_.layout.seek);
   if (drag_ != Drag::Seek) x -= grab_x_;
   const double share = std::clamp(double(x - r.l) / double(std::max(r.w(), 1)), 0.0, 1.0);
-  const int64_t ms = std::llround(share * double(o.facts.ms));
+  int64_t ms = std::llround(share * double(o.facts.ms));
+  if (drag_ == Drag::Seek && held_moment_ >= 0) {
+    if (std::abs(x - grab_x_) <= m.S(3)) ms = held_moment_;
+    else held_moment_ = -1;
+  }
   if (drag_ != Drag::Seek) {
     if (x != (drag_ == Drag::To ? r.l : r.r)) move_handle(drag_ == Drag::To, ms);
     return;
@@ -743,6 +788,10 @@ void ClipsPane::end_drag() {
 bool ClipsPane::on_key(UINT vk, bool by_mouse, bool again) {
   if (!hwnd_) return false;
   ClipsView& c = v_.clips;
+  if (vk == 'C' && GetKeyState(VK_CONTROL) < 0 && v_.shown.open) {
+    if (!again) copy();
+    return true;
+  }
   const bool pressed = vk == VK_SPACE || vk == VK_RETURN;
   const bool answer = asked_by_key_ ? vk == VK_DELETE : pressed && v_.focus == kCtlClipDelete;
   if (vk == VK_ESCAPE && again && unsaved()) return true;  // held: not an answer
@@ -756,7 +805,7 @@ bool ClipsPane::on_key(UINT vk, bool by_mouse, bool again) {
     changed();
     return true;
   }
-  if (v_.shown.open && (!on_picture() || (v_.focus >= kCtlClipFolder && v_.focus <= kCtlClipLast))) {
+  if (v_.shown.open && (!on_picture() || (v_.focus >= kCtlClipCopy && v_.focus <= kCtlClipLast))) {
     if (!by_mouse && (v_.focus == kCtlLastCrop || v_.focus == kCtlLastSize) && (along || (pressed && !again))) return false;  // the window steps them
     if (vk == VK_SPACE && (by_mouse || v_.focus == kCtlPlay || v_.focus == kCtlSeek)) {
       forget_question();
@@ -811,6 +860,17 @@ bool ClipsPane::on_key(UINT vk, bool by_mouse, bool again) {
     if (along && (by_mouse || (v_.focus != kCtlPage && v_.focus != kCtlTheme))) {
       if (by_mouse) v_.focus = kCtlPlay;
       player_->step(along);
+      return true;
+    }
+    const bool steps = v_.focus == kCtlPage || v_.focus == kCtlTheme || v_.focus == kCtlLastCrop || v_.focus == kCtlLastSize;
+    if (down && !o.facts.moments.empty() && (by_mouse || !steps)) {  // the next marked moment, or the one before
+      if (by_mouse) v_.focus = kCtlPlay;
+      const ClipTrim kept = v_.shown.edits ? o.edits.trim : ClipTrim{0, o.facts.ms};
+      if (const auto to = step_moment(o.facts.moments, kept.from, kept.to, o.at_ms, down, o.playing)) {
+        o.at_ms = *to;
+        player_->seek(*to);
+        redraw();
+      }
       return true;
     }
     return pressed && again;  // a held key presses a button once

@@ -49,7 +49,8 @@ std::string recorder_mode(HotkeyAction a) {
     case HotkeyAction::Gif:
     case HotkeyAction::SaveReplay:
     case HotkeyAction::Stop:
-    case HotkeyAction::Draw: break;
+    case HotkeyAction::Draw:
+    case HotkeyAction::Mark: break;
   }
   return {};
 }
@@ -105,6 +106,10 @@ std::vector<TrayAction> TrayController::on(const TrayEvent& e) {
     return stop();
   }
   if (std::holds_alternative<DrawHotkey>(e)) return recorder_running_ ? std::vector<TrayAction>{SendDraw{}} : std::vector<TrayAction>{};
+  if (std::holds_alternative<MarkHotkey>(e)) {
+    if (recording_) return {SendMark{false}};
+    return child_running_ && !stopping_ ? std::vector<TrayAction>{SendMark{true}} : std::vector<TrayAction>{};
+  }
   if (std::holds_alternative<MenuSettings>(e) || std::holds_alternative<OpenSettingsRequest>(e)) {
     return open_settings();
   }

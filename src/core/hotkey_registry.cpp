@@ -1,6 +1,6 @@
 #include "core/hotkey_registry.h"
 
-#include <initializer_list>
+#include <vector>
 
 namespace javil {
 
@@ -14,20 +14,24 @@ HeldHotkeys rebind_hotkeys(const HeldHotkeys& held, const HeldHotkeys& wanted, b
     auto a = static_cast<HotkeyAction>(i);
     if ((a == HotkeyAction::Stop || a == HotkeyAction::Draw) && !with_recording_keys) continue;
     if (a == HotkeyAction::SaveReplay && !with_replay_key) continue;
+    if (a == HotkeyAction::Mark && !with_recording_keys && !with_replay_key) continue;
     if (!wanted[i].empty() && ops.reg(a, wanted[i])) now[i] = wanted[i];
   }
   return now;
 }
 
-HeldHotkeys bind_recording_hotkeys(const HeldHotkeys& held, const HeldHotkeys& wanted, bool on, const HotkeyOps& ops) {
+HeldHotkeys bind_recording_hotkeys(const HeldHotkeys& held, const HeldHotkeys& wanted, bool on, bool with_replay_key,
+                                   const HotkeyOps& ops) {
   HeldHotkeys now = held;
-  for (HotkeyAction a : {HotkeyAction::Stop, HotkeyAction::Draw}) {
+  std::vector<HotkeyAction> keys{HotkeyAction::Stop, HotkeyAction::Draw};
+  if (!with_replay_key) keys.push_back(HotkeyAction::Mark);
+  for (HotkeyAction a : keys) {
     Hotkey& h = now[size_t(a)];
     if (!h.empty()) ops.unreg(a);
     h = {};
   }
   if (!on) return now;
-  for (HotkeyAction a : {HotkeyAction::Stop, HotkeyAction::Draw}) {
+  for (HotkeyAction a : keys) {
     const Hotkey& w = wanted[size_t(a)];
     if (!w.empty() && ops.reg(a, w)) now[size_t(a)] = w;
   }

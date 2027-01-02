@@ -11,6 +11,7 @@
 #include <cstring>
 #include <mutex>
 
+#include "core/moments.h"
 #include "core/track_names.h"
 #include "media/mf_start.h"
 
@@ -336,6 +337,7 @@ HRESULT read_facts(const std::wstring& path, ClipFacts& out) {
     out.fps = num && den ? int(std::lround(double(num) / den)) : 0;
   }
   if (!out.w && !sounds) return MF_E_INVALIDSTREAMNUMBER;
+  out.moments = read_moments(path);
   if (known) out.tracks = read_track_names(path);
   if (out.tracks.size() > sounds) out.tracks.clear();
   for (size_t i = out.tracks.size(); i < sounds; ++i) out.tracks.push_back(L"Track " + std::to_wstring(i + 1));

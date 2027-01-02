@@ -34,8 +34,8 @@ constexpr UINT AS = MOD_ALT | MOD_SHIFT;
 const Hotkey R{AS, 'R'}, D{AS, 'D'}, W{AS, 'W'}, F{AS, 'F'}, S{AS, 'S'}, X{AS, 'X'};
 
 HeldHotkeys keys(Hotkey region, Hotkey desktop, Hotkey window, Hotkey full, Hotkey stop, Hotkey shot = {},
-                 Hotkey gif = {}, Hotkey draw = {}, Hotkey replay = {}) {
-  return {region, desktop, window, full, shot, gif, replay, stop, draw};
+                 Hotkey gif = {}, Hotkey draw = {}, Hotkey replay = {}, Hotkey mark = {}) {
+  return {region, desktop, window, full, shot, gif, replay, stop, draw, mark};
 }
 
 }  // namespace
@@ -85,7 +85,7 @@ TEST(hotkey_try_replies) {
   CHECK_EQ(try_hotkey_reply(held, msg(HotkeyAction::Stop, X), taken), kTryHotkeyInUse);
   CHECK_EQ(try_hotkey_reply(held, msg(HotkeyAction::Region, Hotkey{MOD_ALT, VK_F4}), free), kTryHotkeyNotAllowed);
   CHECK_EQ(try_hotkey_reply(held, msg(HotkeyAction::Region, Hotkey{0, VK_ESCAPE}), free), kTryHotkeyOk);
-  CHECK_EQ(try_hotkey_reply(held, TryHotkeyMsg{9, AS, 'X'}, free), kTryHotkeyNotAllowed);
+  CHECK_EQ(try_hotkey_reply(held, TryHotkeyMsg{10, AS, 'X'}, free), kTryHotkeyNotAllowed);
   CHECK_EQ(try_hotkey_reply(held, TryHotkeyMsg{0, 0x8000, 'X'}, free), kTryHotkeyNotAllowed);
 }
 static_assert(kTryHotkeyOk != 0 && kTryHotkeyInUse != 0 && kTryHotkeyNotAllowed != 0, "0 must never mean success");
@@ -131,17 +131,17 @@ TEST(hotkey_recording_start_touches_only_stop_and_draw) {
   const HeldHotkeys wanted = keys(R, D, W, F, S, {}, {}, P);
   HeldHotkeys held = rebind_hotkeys({}, wanted, false, true, reg.ops());
   reg.calls.clear();
-  held = bind_recording_hotkeys(held, wanted, true, reg.ops());
+  held = bind_recording_hotkeys(held, wanted, true, true, reg.ops());
   CHECK(held == keys(R, D, W, F, S, {}, {}, P));
   CHECK((reg.calls == std::vector<std::pair<char, HotkeyAction>>{{'r', HotkeyAction::Stop}, {'r', HotkeyAction::Draw}}));
   reg.calls.clear();
-  held = bind_recording_hotkeys(held, wanted, false, reg.ops());  // the recording ends
+  held = bind_recording_hotkeys(held, wanted, false, true, reg.ops());  // the recording ends
   CHECK(held == keys(R, D, W, F, {}));
   CHECK((reg.calls ==
          std::vector<std::pair<char, HotkeyAction>>{{'u', HotkeyAction::Stop}, {'u', HotkeyAction::Draw}}));
   CHECK_EQ(reg.owner.size(), (size_t)4);  // the capture keys stayed registered throughout
   reg.calls.clear();
-  held = bind_recording_hotkeys(held, keys(R, D, W, F, S), true, reg.ops());  // no DRAW key this time
+  held = bind_recording_hotkeys(held, keys(R, D, W, F, S), true, true, reg.ops());  // no DRAW key this time
   CHECK(held == keys(R, D, W, F, S));
   CHECK((reg.calls == std::vector<std::pair<char, HotkeyAction>>{{'r', HotkeyAction::Stop}}));
 }
@@ -173,4 +173,26 @@ TEST(hotkey_registry_save_replay_only_when_on) {
   // Turning the feature off on a reload releases the key.
   held = rebind_hotkeys(held, keys(R, D, W, F, S, {}, {}, {}, V), false, false, on.ops());
   CHECK(held[size_t(HotkeyAction::SaveReplay)].empty());
+}
+
+TEST(hotkey_mark_is_held_for_a_recording_or_replay) {
+  const Hotkey M{AS, 'M'};
+  const HeldHotkeys wanted = keys(R, D, W, F, S, {}, {}, {}, {}, M);
+  const auto marks = [](const HeldHotkeys& h) { return !h[size_t(HotkeyAction::Mark)].empty(); };
+  FakeRegistry reg;
+  HeldHotkeys held = rebind_hotkeys({}, wanted, false, false, reg.ops());
+  CHECK(!marks(held));  // neither
+  held = bind_recording_hotkeys(held, wanted, true, false, reg.ops());
+  CHECK(marks(held));
+  held = bind_recording_hotkeys(held, wanted, false, false, reg.ops());
+  CHECK(!marks(held));  // the recording was all that needed it
+  held = rebind_hotkeys(held, wanted, false, true, reg.ops());
+  CHECK(marks(held));  // instant replay is on
+  reg.calls.clear();
+  held = bind_recording_hotkeys(held, wanted, true, true, reg.ops());
+  held = bind_recording_hotkeys(held, wanted, false, true, reg.ops());
+  CHECK(marks(held));
+  for (const auto& c : reg.calls) CHECK(c.second != HotkeyAction::Mark);  // never let go meanwhile
+  held = rebind_hotkeys(held, wanted, true, false, reg.ops());  // settings read again during a recording
+  CHECK(marks(held));
 }

@@ -41,6 +41,7 @@
 #include "clips/clip_reader.h"
 #include "clips/clip_tracks.h"
 #include "core/clip_edit.h"
+#include "core/moments.h"
 #include "core/track_names.h"
 
 using Microsoft::WRL::ComPtr;
@@ -213,6 +214,9 @@ HRESULT make(const MakeArgs& a) {
   }
   HR(w->Finalize());
   w.Reset();
+  std::vector<int64_t> moments;  // one in every second
+  for (int i = 0; i < a.seconds; ++i) moments.push_back(int64_t(i) * 1000 + 250);
+  if (!javil::append_moments(a.out, moments)) return E_FAIL;
   if (a.tracks > 1) {
     const std::vector<std::wstring> all{L"Mix", L"Mic", L"Game", L"Discord", L"Browser", L"Other"};
     std::vector<std::wstring> names;
@@ -904,6 +908,13 @@ int save(const MakeArgs& a, int argc, wchar_t** argv) {
     for (int k : plan.after) names.push_back(all[size_t(k)]);
   }
   expect(javil::read_track_names(to) == names, "names");
+  std::vector<double> want_moments;
+  for (int i = 0; i < a.seconds; ++i)
+    if (const double at = i * 1000 + 250; at >= origin && at < double(to_ms)) want_moments.push_back(at - origin);
+  bool right = f.moments.size() == want_moments.size();
+  for (size_t i = 0; right && i < want_moments.size(); ++i) right = std::abs(double(f.moments[i]) - want_moments[i]) <= 2;
+  expect(right, "moments");
+  std::printf("moments %zu\n", f.moments.size());
   if (plan.any) {
     javil::ClipSource s;
     expect(SUCCEEDED(s.open_sound(to)), "sound");

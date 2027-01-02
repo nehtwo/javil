@@ -15,6 +15,7 @@ struct ExportNow {
   int permille = 0;
   ExportFailure failure = ExportFailure::None;
   std::wstring clip;  // the original
+  std::wstring made;  // the new one, once it is done
 };
 
 class ExportWatch {

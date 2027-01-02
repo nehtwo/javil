@@ -1,5 +1,7 @@
 #include <windows.h>
 
+#include <shlobj_core.h>
+
 #include <functional>
 #include <string>
 #include <thread>
@@ -54,7 +56,7 @@ bool starts(const std::vector<uint8_t>& v, const std::vector<uint8_t>& with) {
 
 TEST(copy_shot_files) {
   Com com;
-  Folder f(L"shot_copy");
+  javil_test::Folder f(L"shot_copy");
   const std::wstring still = f.dir + L"\\javil-a.png", moving = f.dir + L"\\javil-a.gif", bad = f.dir + L"\\javil-b.png";
   png(still, 30, 20);
   write(moving, kGif);
@@ -76,7 +78,7 @@ TEST(copy_shot_files) {
 }
 
 TEST(keep_copied_shot) {
-  Folder f(L"shot_keep");
+  javil_test::Folder f(L"shot_keep");
   const std::vector<uint8_t> bytes{1, 2, 3};
   const std::wstring in = shots_dir(f.dir);
   CHECK(keep_shot(f.dir, L"javil-a.png", bytes) && keep_shot(f.dir, L"javil-a.png", bytes));  // two in one second
@@ -89,10 +91,22 @@ TEST(keep_copied_shot) {
 }
 
 TEST(shots_folder_falls_back) {
-  Folder f(L"shot_folder"), g(L"shot_folder2"), away(L"shot_folder3");
+  javil_test::Folder f(L"shot_folder"), g(L"shot_folder2"), away(L"shot_folder3");
   CHECK(shots_folder(f.dir + L"\\new") == shots_dir(f.dir + L"\\new"));  // both made
   put(shots_dir(f.dir));                                                // a file has the name
   CHECK(shots_folder(f.dir) == f.dir);
   CHECK_EQ(_wsystem((L"mklink /J \"" + shots_dir(g.dir) + L"\" \"" + away.dir + L"\" >nul").c_str()), 0);
   CHECK(shots_folder(g.dir) == g.dir);
+}
+
+TEST(copy_file_puts_the_file_on_the_clipboard) {
+  const std::wstring path = L"C:\\clips\\Caf\u00e9 one.mp4";
+  CHECK(with_own_clipboard([&](HWND w) {
+    CHECK(copy_file(w, path));
+    const std::vector<uint8_t> drop = copied(CF_HDROP);
+    const DROPFILES* head = reinterpret_cast<const DROPFILES*>(drop.data());
+    CHECK(drop.size() >= sizeof(DROPFILES) + (path.size() + 2) * sizeof(wchar_t));  // ends in an empty name
+    if (drop.size() < sizeof(DROPFILES) + (path.size() + 2) * sizeof(wchar_t)) return;
+    CHECK(head->fWide && path == reinterpret_cast<const wchar_t*>(drop.data() + head->pFiles));
+  }));
 }

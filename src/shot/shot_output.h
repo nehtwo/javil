@@ -36,6 +36,8 @@ bool share_file(HWND owner, const std::wstring& path, bool gif);
 std::wstring gif_temp_path();
 // The GIF at `path` on the clipboard: as the file, as GIF data, and `still` (the current frame) as a bitmap.
 bool copy_gif(HWND owner, const std::wstring& path, const ShotImage& still);
+// The file itself on the clipboard, for chat apps, mail and Explorer.
+bool copy_file(HWND owner, const std::wstring& path);
 // A PNG or GIF file of javil's own on the clipboard, as the editor copies them.
 bool copy_shot_file(HWND owner, const std::wstring& path, bool gif);
 
