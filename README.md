@@ -548,7 +548,8 @@ The other tools work together with that:
 
 **LAST CLIP** on **CAPTURE** and **REPLAY + KEYS** shows the newest clip where the picture was, and the settings stay under
 it. **CROP** and **SIZE** step through the same choices as above, or open as a list when you click the name; **SOUND** opens
-the list of tracks to tick. Trimming, the box on the picture, **DELETE** and **SAVE NEW CLIP** work as on **CLIPS**. The eye
+the list of tracks to tick. Trimming, the marked moments, the box on the picture, **DELETE**,
+**SAVE NEW CLIP** and Ctrl+C work as on **CLIPS**. The eye
 at the top right hides the clip and shows the picture and its buttons again; so does Esc.
 
 ### While a copy is saved

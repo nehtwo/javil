@@ -520,7 +520,7 @@ void ClipsPane::copy() {
     if (!c.save.running) return say(L"NOT COPIED: COULD NOT SAVE IT");
   }
   copy_next_ = o.file.path;
-  say(L"COPIED ONCE IT IS SAVED");
+  say(L"SAVING IT FIRST, THEN COPYING");
 }
 
 void ClipsPane::watch() {
