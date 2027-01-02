@@ -12,9 +12,9 @@ C:\> JAVIL.EXE
 Idle cost: no CPU time, about 2 MB of private bytes. Recording cost: measured below. Editing: not included.
 ```
 
-Latest version: [1.13.0](https://github.com/nehtwo/javil/releases/tag/v1.13.0)
+Latest version: [1.14.0](https://github.com/nehtwo/javil/releases/tag/v1.14.0)
 
-javil is one portable `.exe` of about 14 MB. It has no installer, no runtime to install, no network access and no
+javil is one portable `.exe` of about 15 MB. It has no installer, no runtime to install, no network access and no
 telemetry. It draws its own interface in the QRush style: flat colours from your theme, dithering, square corners,
 Departure Mono in Settings and IBM Plex Mono everywhere else.
 
@@ -64,7 +64,7 @@ Windows 11's Snipping Tool also records the screen and takes screenshots. How th
 
 | | javil | Snipping Tool (Windows 11) |
 |---|---|---|
-| Size and install | One portable 14 MB `.exe` | Built into Windows (a Store app) |
+| Size and install | One portable 15 MB `.exe` | Built into Windows (a Store app) |
 | Trust and support | Unsigned (SmartScreen warns), tested only on NVIDIA graphics | Built into Windows, signed, maintained by Microsoft |
 
 Snipping Tool details as of December 2026, from Microsoft's
