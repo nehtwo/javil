@@ -109,13 +109,18 @@ TEST(plates_open_settle_and_leave) {
     CHECK(plate.draw(v) != open);  // the button answers
     v.pointed = false;
     CHECK(plate.draw(v) == open);
+    v.out_s = 0;
+    CHECK(plate.draw(v) == open);  // it goes on from what was there
     v.out_s = kPlateMelt + 0.1;
+    const uint8_t name = s != IntroScene::Light;  // the Light ends in the dark
     const auto alone = plate.draw(v);
-    const auto ink = std::count(alone.begin(), alone.end(), uint8_t(1));
+    const auto ink = std::count(alone.begin(), alone.end(), name);
     CHECK(ink > 0 && ink < std::ptrdiff_t(alone.size()) / 4);  // just the wordmark
     v.out_s = kPlateOut;
     const auto gone = plate.draw(v);
-    CHECK_EQ(std::count(gone.begin(), gone.end(), uint8_t(1)), 0);
+    CHECK_EQ(std::count(gone.begin(), gone.end(), name), 0);
+    v.out_s = -1;
+    CHECK(plate.draw(v) == open);
   }
 }
 

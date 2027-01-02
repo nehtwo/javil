@@ -115,7 +115,8 @@ then starts quietly into the tray, like it does with Windows, and Settings does 
   Mary's head and arms stir, and clouds drift behind trees in the wind. The engraving stays still.
 - Each of the six shows words of the angel Gabriel, from the Douay-Rheims Bible, with their verse. New ones appear every
   7 seconds, at random; click them for others.
-- After about 2.5 seconds, click **Onward** (or press Enter): the picture dissolves into the name, then Settings opens.
+- After about 2.5 seconds, click **Onward** (or press Enter): the name grows into the middle while the
+  picture dissolves round it, then Settings opens.
 - Esc skips straight to Settings. Alt+F4 closes the intro without opening Settings. Drag the picture to move the
   window. With Windows animation effects off, the picture is
   there at once and stays still.

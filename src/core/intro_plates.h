@@ -70,6 +70,9 @@ class IntroPlate {
   void art(int slot, float sx, float sy, float step, int x, int y, int w, int h, Shown shown);
   void art(int slot, float sx, float sy, float step, int x, int y, int w, int h);
   void word(const PixelWord& bits, int x, int y, int k, bool ink, int halo = 0, int from = 0, int to = 1 << 20);
+  // The same for Javil's name, which stays when the rest goes. Font column `from` is at x.
+  void name(int x, int y, int k, bool ink, int halo = 0, int from = 0, int to = 1 << 20);
+  void leave(double s);
   void symbol(int s, int x, int y, int k, bool ink);
   void small_symbol(int s, int x, int y, bool ink);
   void letter(wchar_t c, int x, int y, int k, bool ink);
@@ -104,10 +107,18 @@ class IntroPlate {
   std::vector<uint8_t> doors_;
   std::vector<uint8_t> still_, leaf_shape_, dove_shape_;  // the Altarpiece: all that never changes, and where its pictures show
   RectI button_{}, words_{};
+  struct NamePart {
+    int x, y, k, from, to;
+  };
+  std::vector<NamePart> name_;  // as last drawn
+  bool name_ink_ = true;
+  std::vector<float> glow_;  // the same for the Light, as brightness: a dithered room would break into squares as it grows
+  int bare_ = -1;  // 0 or 1: the Light's room is all paper or all ink, to find out what is drawn over it
+  std::vector<uint8_t> left_;   // once Onward was chosen: the picture of that moment, without the name's letters
 };
 
-// Seconds from Onward to Settings: it dissolves into the wordmark, which stands alone and then goes too.
-inline constexpr double kPlateMelt = 0.8, kPlateAlone = 0.7, kPlateGone = 0.35;
+// Seconds from Onward to Settings: the name grows into the middle while the rest dissolves, stands alone and then goes too.
+inline constexpr double kPlateMelt = kIntroZoomMs / 1000.0, kPlateAlone = kIntroHoldMs / 1000.0, kPlateGone = kIntroOutMs / 1000.0;
 inline constexpr double kPlateOut = kPlateMelt + kPlateAlone + kPlateGone;
 inline constexpr double kPlateOpen = 3.1;  // by now everything is there
 

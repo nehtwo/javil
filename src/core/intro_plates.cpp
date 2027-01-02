@@ -215,6 +215,15 @@ void IntroPlate::word(const PixelWord& bits, int x, int y, int k, bool ink, int 
       }
 }
 
+void IntroPlate::name(int x, int y, int k, bool ink, int halo, int from, int to) {
+  const PixelWord& n = javil_wordmark();
+  to = std::min(to, n.width());
+  if (to <= from) return;
+  name_.push_back({x, y, k, from, to});
+  name_ink_ = ink;
+  word(n, x, y, k, ink, halo, from, to);
+}
+
 void IntroPlate::symbol(int s, int x, int y, int k, bool ink) {
   for (int j = 0; j < kSymbol; ++j)
     for (int i = 0; i < kSymbol; ++i)
@@ -286,7 +295,7 @@ void IntroPlate::onward(const PlateView& v, float cx, float y, float w, float h,
   const int bw = r(w), bh = r(h), x = r(cx) - bw / 2, t = r(y);
   button_ = {x, t, x + bw, t + bh};
   trim(x, t, bw, bh, ink);
-  const bool on = v.pointed && v.out_s < 0;
+  const bool on = v.pointed;
   if (on) rect(x + 8, t + 8, bw - 16, bh - 16, ink);
   const PixelWord& o = onward_word();
   const int k = std::max(1, std::min((bh - 24) / o.rows, (bw - 24) / o.width()));
@@ -311,7 +320,7 @@ void IntroPlate::draw_arch(const PlateView& v) {
 
   const PixelWord& name = javil_wordmark();
   const int k = std::max(1, int(u(4))), ny = r(122), halo = std::max(3, r(5));
-  fade(v.s, 0.9, 0.9, [&] { word(name, int(cx) - name.width() * k / 2, ny, k, true, halo); });
+  fade(v.s, 0.9, 0.9, [&] { this->name(int(cx) - name.width() * k / 2, ny, k, true, halo); });
   fade(v.s, 1.7, 0.6, [&] {
     const int t = ny + name.rows * k + r(8), b = int(cy) - r(5), half = r(222);
     const FittedText f = fit_text(quote_of(v).text, 2 * half, b - t, std::max(1, int(std::lround(u(2)))), true);
@@ -344,7 +353,7 @@ void IntroPlate::draw_press(const PlateView& v) {
     const PixelWord& name = javil_wordmark();
     const int k = std::max(1, int(u(6.05f))) + (s < 1 ? 1 : 0);
     const int shake = s >= 1 && v.s < 2.4 ? int(std::lround(3 * std::sin(v.s * 90) * (1 - share(v.s, 2.26, 0.14)))) : 0;
-    word(name, w_ / 2 - name.width() * k / 2 + shake, (t - r(7) - name.rows * k) / 2 + r(3) + shake, k, true);
+    this->name(w_ / 2 - name.width() * k / 2 + shake, (t - r(7) - name.rows * k) / 2 + r(3) + shake, k, true);
   }
   fade(v.s, 2.5, 0.5, [&] {
     say(v, {l, r(698), w_ - l, r(817)}, std::max(1, int(u(2.05f))), true, Align::Left, Stand::Top, true);
@@ -362,7 +371,9 @@ void IntroPlate::draw_light(const PlateView& v) {
   const int most = std::max(1, int(u(2.05f)));
   const float words_t = float(box.b - fit_text(quote_of(v).text, box.w(), box.h(), most, true).h), soft = u(70);
   const float mine = v.light * share(v.s, 2.4, 0.5);
-  if (!map_.empty()) {
+  if (bare_ >= 0) std::fill(px_.begin(), px_.end(), uint8_t(bare_));
+  else glow_.assign(v.out_s >= 0 ? px_.size() : 0, 0.0f);
+  if (!map_.empty() && bare_ < 0) {
     const Piece& p = piece(0, 0, 0, float(kArtW) / float(w_), 0, 0, w_, h_, true);
     if (from_dove_.empty())
       for (int y = 0; y < h_; ++y)
@@ -387,11 +398,13 @@ void IntroPlate::draw_light(const PlateView& v) {
       for (int i = 0; i < 4; ++i) less[i] = (1 - bayer_threshold(i, y)) / all;
       uint8_t* out = &px_[row];
       for (int x = 0; x < w_; ++x) out[x] = light[size_t(x)] * bright[x] < less[x & 3];
+      if (v.out_s >= 0)
+        for (int x = 0; x < w_; ++x) glow_[row + size_t(x)] = std::max(light[size_t(x)], 0.0f) * bright[x] * all;
     }
   }
   const PixelWord& name = javil_wordmark();
   const int k = std::max(1, int(u(6.05f)));
-  fade(v.s, 1.6, 0.9, [&] { word(name, w_ / 2 - name.width() * k / 2, r(60), k, false, std::max(3, r(6))); });
+  fade(v.s, 1.6, 0.9, [&] { this->name(w_ / 2 - name.width() * k / 2, r(60), k, false, std::max(3, r(6))); });
   fade(v.s, 2.2, 0.6, [&] { say(v, box, most, false, Align::Centre, Stand::Low, true); });
   fade(v.s, 2.5, 0.5, [&] { onward(v, 320, 834, 250, 54, false); });
   frame(4, 4, w_ - 8, h_ - 8, false);
@@ -468,9 +481,6 @@ void IntroPlate::draw_altarpiece(const PlateView& v) {
         const float ex = float(dove_x + x) - cx, ey = float(r(70) + y) - dove_y;
         dove_shape_.push_back(std::hypot(ex / dx0, ey / dy0) < 1 - 0.12f * scatter(int(std::lround(std::atan2(ey, ex) * 40)) + 500));
       }
-    const PixelWord& name = javil_wordmark();
-    const int k = std::max(1, int(u(4.02f)));
-    word(name, int(cx) - name.width() * k / 2, r(284), k, true);
     rect(int(cx) - r(120), rule, r(240), 1, true);
     rect(int(cx) - r(120), rule + 3, r(240), 1, true);
     still_ = px_;
@@ -482,6 +492,8 @@ void IntroPlate::draw_altarpiece(const PlateView& v) {
   art(0, 292, 672, 252 / float(pw), leaves[0], top, pw, ph, in(leaf_shape_, leaves[0], top, pw));
   art(1, 553, 662, 211.7f / float(pw), leaves[1], top, pw, ph, in(leaf_shape_, leaves[1], top, pw));
   art(2, 545, 690, 0.5f / unit_, dove_x, r(70), dove_w, dove_h, in(dove_shape_, dove_x, r(70), dove_w));
+  const int k = std::max(1, int(u(4.02f)));
+  name(int(cx) - javil_wordmark().width() * k / 2, r(284), k, true);
   say(v, {int(cx) - half, rule + r(9), int(cx) + half, r(560)}, std::max(1, int(u(2.05f))), true, Align::Centre, Stand::Middle, true);
   onward(v, kWideW / 2, 568, 240, 58);
 
@@ -552,7 +564,7 @@ void IntroPlate::draw_spoken(const PlateView& v) {
     const PixelWord& name = javil_wordmark();
     const int k = std::max(1, int(u(5.03f))), w = name.width() * k + r(40), h = name.rows * k + r(20), x = r(24), y = h_ - r(24) - h;
     trim(x, y, w, h, true);
-    word(name, x + r(20), y + r(10), k, true);
+    this->name(x + r(20), y + r(10), k, true);
   });
   fade(v.s, 2.5, 0.5, [&] { onward(v, 891, 596, 250, 60); });
   edge();
@@ -581,9 +593,9 @@ void IntroPlate::draw_manuscript(const PlateView& v) {
     trim(l, top, jw, jh, true);
     art(0, 215, 150, 270.0f / float(jw - 18), l + 9, top + 9, jw - 18, jh - 18);
   });
-  fade(v.s, 0.9, 0.5, [&] { word(name, l + (jw - kJ * k) / 2, top + (jh - name.rows * k) / 2, k, true, std::max(3, r(8)), 0, kJ); });
+  fade(v.s, 0.9, 0.5, [&] { this->name(l + (jw - kJ * k) / 2, top + (jh - name.rows * k) / 2, k, true, std::max(3, r(8)), 0, kJ); });
   const int tx = l + jw + r(14), nk = std::max(1, std::min(int(u(4.02f)), (rr - tx) / (name.width() - kJ - 1)));
-  word(name, tx, r(112), nk, true, 0, kJ + 1, kJ + 1 + int(std::ceil(share(v.s, 1.0, 0.8) * float(name.width() - kJ - 1))));
+  this->name(tx, r(112), nk, true, 0, kJ + 1, kJ + 1 + int(std::ceil(share(v.s, 1.0, 0.8) * float(name.width() - kJ - 1))));
   const bool first = v.quote_s > v.s;
   const float written = first ? share(v.s, 1.2, 1.2) : share(v.quote_s, 0, 1.2);
   PlateView now = v;
@@ -607,7 +619,83 @@ void IntroPlate::draw_manuscript(const PlateView& v) {
   });
 }
 
+// `t` seconds after Onward: the name goes on from where it is, grows and comes to rest in the middle. The picture grows and
+// moves with it as if they were one, and dissolves, its borders first, so that they are never seen to come in.
+void IntroPlate::leave(double t) {
+  const PixelWord& word = javil_wordmark();
+  const uint8_t ink = name_ink_, ground = !name_ink_;
+  if (name_.empty()) name_.push_back({w_ / 2 - word.width() / 2, h_ / 2 - word.rows / 2, 1, 0, word.width()});
+  float l = 1e9f, top = 1e9f, rr = 0, b = 0;
+  for (const NamePart& p : name_) {
+    l = std::min(l, float(p.x)), rr = std::max(rr, float(p.x + (p.to - p.from) * p.k));
+    top = std::min(top, float(p.y)), b = std::max(b, float(p.y + word.rows * p.k));
+  }
+  const float wide = std::max((plate_is_wide(scene_) ? 0.62f : 0.86f) * float(w_), rr - l), unit = wide / float(word.width());
+  const ZoomState z = zoom_state(std::llround(t * 1000), wide / (rr - l));
+  const float cx = (l + rr) / 2, cy = (top + b) / 2;
+  const float mx = cx + (float(w_) / 2 - cx) * z.travel, my = cy + (float(h_) / 2 - cy) * z.travel;
+
+  // Steps of 1/64: it goes as evenly as the name moves.
+  const auto fine = [](int x, int y) {
+    constexpr int kCoarse[2][2] = {{0, 2}, {3, 1}};
+    return bayer_threshold(x, y) + (float(kCoarse[(y >> 2) & 1][(x >> 2) & 1]) - 1.5f) / 64;
+  };
+  const float soft = u(110), borders = unit1(z.travel * 25), finer = unit1(z.dissolve * 8);
+  const auto spot = [&](int v, float to, float from, int most) {  // where it comes from, and how far it is gone there
+    const int at = int(std::floor((float(v) + 0.5f - to) / z.scale + from));
+    const float gone = at < 0 || at >= most ? 1.0f : (1 - unit1(float(std::min(at, most - 1 - at)) / soft)) * borders;
+    return std::pair{std::clamp(at, 0, most - 1), std::max(gone, z.dissolve)};
+  };
+  std::vector<std::pair<int, float>> across(static_cast<size_t>(w_));
+  for (int x = 0; x < w_; ++x) across[size_t(x)] = spot(x, mx, cx, w_);
+  for (int y = 0; y < h_; ++y) {
+    uint8_t* out = &px_[size_t(y) * size_t(w_)];
+    const auto [from, gone] = spot(y, my, cy, h_);
+    if (gone >= 1) {
+      std::fill(out, out + w_, ground);
+      continue;
+    }
+    const uint8_t* was = &left_[size_t(from) * size_t(w_)];
+    float stays[8];
+    for (int i = 0; i < 8; ++i) stays[i] = bayer_threshold(i, y) + (fine(i, y) - bayer_threshold(i, y)) * finer;
+    if (!glow_.empty()) {
+      const float* glow = &glow_[size_t(from) * size_t(w_)];
+      for (int x = 0; x < w_; ++x) {
+        const auto& [at, g] = across[size_t(x)];
+        out[x] = glow[at] * (1 - std::max(g, gone)) < 1 - stays[x & 7];
+      }
+      continue;
+    }
+    for (int x = 0; x < w_; ++x) {
+      const auto& [at, g] = across[size_t(x)];
+      out[x] = std::max(g, gone) < stays[x & 7] ? was[at] : ground;
+    }
+  }
+
+  const float e = z.travel, last = share(t, kPlateMelt + kPlateAlone, kPlateGone);
+  for (const NamePart& p : name_) {
+    const float k = float(p.k) + (unit - float(p.k)) * e;
+    const float x0 = float(p.x) + ((float(w_) - wide) / 2 + float(p.from) * unit - float(p.x)) * e;
+    const float y0 = float(p.y) + ((float(h_) - float(word.rows) * unit) / 2 - float(p.y)) * e;
+    const int x1 = std::min(w_, int(std::ceil(x0 + float(p.to - p.from) * k))), y1 = std::min(h_, int(std::ceil(y0 + float(word.rows) * k)));
+    for (int y = std::max(0, int(y0)); y < y1; ++y) {
+      const int row = int(std::floor((float(y) + 0.5f - y0) / k));
+      if (row < 0 || row >= word.rows) continue;
+      for (int x = std::max(0, int(x0)); x < x1; ++x) {
+        const int col = p.from + int(std::floor((float(x) + 0.5f - x0) / k));
+        if (col >= p.from && col < p.to && word.at(col, row) && last < fine(x, y)) px_[size_t(y) * size_t(w_) + size_t(x)] = ink;
+      }
+    }
+  }
+}
+
 const std::vector<uint8_t>& IntroPlate::draw(const PlateView& v) {
+  if (v.out_s >= 0 && !left_.empty()) {
+    leave(v.out_s);
+    return px_;
+  }
+  left_.clear();
+  name_.clear();
   a_ = 1;
   button_ = words_ = {};
   std::fill(px_.begin(), px_.end(), uint8_t(0));
@@ -620,16 +708,28 @@ const std::vector<uint8_t>& IntroPlate::draw(const PlateView& v) {
     default: draw_arch(v); break;
   }
   if (v.out_s >= 0) {
-    const PixelWord& name = javil_wordmark();
-    const float gone = share(v.out_s, 0, kPlateMelt), last = share(v.out_s, kPlateMelt + kPlateAlone, kPlateGone);
-    a_ = gone;
-    rect(0, 0, w_, h_, false);
-    const int most = std::max(2, w_ * (plate_is_wide(scene_) ? 6 : 8) / 10 / name.width()), least = std::max(1, most * 2 / 3);
-    const int k = least + int(std::lround(float(most - least) * ease_in_out(gone)));
-    word(name, (w_ - name.width() * k) / 2, (h_ - name.rows * k) / 2, k, true, 4);
-    a_ = last;
-    rect(0, 0, w_, h_, false);
-    a_ = 1;
+    left_ = px_;
+    if (!glow_.empty()) {
+      std::vector<uint8_t> over[2];
+      for (bare_ = 0; bare_ < 2; ++bare_) {
+        name_.clear();
+        draw_light(v);
+        over[bare_] = px_;
+      }
+      bare_ = -1;
+      for (size_t i = 0; i < glow_.size(); ++i)
+        if (over[0][i] == over[1][i]) glow_[i] = over[0][i] ? 0.0f : 1.0f;
+    }
+    for (const NamePart& p : name_)  // without its letters, as they leave it
+      for (int y = 0; y < javil_wordmark().rows * p.k; ++y)
+        for (int x = 0; x < (p.to - p.from) * p.k; ++x) {
+          const int X = p.x + x, Y = p.y + y;
+          if (X < 0 || Y < 0 || X >= w_ || Y >= h_ || !javil_wordmark().at(p.from + x / p.k, y / p.k)) continue;
+          const size_t at = size_t(Y) * size_t(w_) + size_t(X);
+          left_[at] = !name_ink_;
+          if (!glow_.empty()) glow_[at] = 0;
+        }
+    leave(v.out_s);
   }
   return px_;
 }
