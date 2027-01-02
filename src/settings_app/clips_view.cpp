@@ -525,29 +525,24 @@ RectI clip_focus_rect(const View& v, int ctl) {
   return {};
 }
 
-// A sky, a sun and hills, different for each `n`.
+// A gradient from the top left to the bottom right, in other colours for each `n`.
 ClipFrame sample_scene(int n, Size size) {
-  struct Sky {
-    uint32_t top, bottom, hill, ground;
+  struct Blend {
+    uint32_t from, to;
   };
-  constexpr Sky kSkies[] = {{0x2A3A78, 0xB08070, 0x202A34, 0x405840}, {0x70B0E8, 0xC8E0F0, 0x5A7078, 0x489038},
-                            {0x0A0A18, 0x302048, 0x18142C, 0x282040}, {0xC87838, 0xF0C070, 0x7A4830, 0xA06838},
-                            {0x8098B8, 0xE0B8C0, 0x606060, 0x507830}};
-  const Sky& sky = kSkies[n % int(std::size(kSkies))];
+  constexpr Blend kBlends[] = {
+      {0x5B1FA8, 0xFF5C8A}, {0x00796B, 0xB8F060}, {0xB3123F, 0xFFB03A}, {0x0A3D91, 0x35E0D8}, {0x3A3F55, 0xD9C7F0}};
+  const Blend& blend = kBlends[n % int(std::size(kBlends))];
   ClipFrame f{size.w, size.h, {}, 0, uint64_t(n) + 1};
   f.px.reserve(size_t(size.w) * size_t(size.h));
   for (int y = 0; y < size.h; ++y)
     for (int x = 0; x < size.w; ++x) {
-      const float fx = float(x) / float(size.w), fy = float(y) / float(size.h);
-      const float dx = (fx - 0.7f) * float(size.w) / float(size.h), dy = fy - 0.25f;
+      const float t = (float(x) / float(size.w) + float(y) / float(size.h)) / 2;
       uint32_t c = 0;
       for (int shift : {0, 8, 16}) {
-        const float a = float(sky.top >> shift & 255), b = float(sky.bottom >> shift & 255);
-        c |= uint32_t(a + (b - a) * fy) << shift;
+        const float a = float(blend.from >> shift & 255), b = float(blend.to >> shift & 255);
+        c |= uint32_t(a + (b - a) * t) << shift;
       }
-      if (dx * dx + dy * dy < 0.006f) c = 0xFFF0C8;
-      if (fy > 0.55f + 0.12f * std::sin(fx * 7.0f + float(n))) c = sky.hill;
-      if (fy > 0.80f + 0.03f * std::sin(fx * 5.0f)) c = sky.ground;
       f.px.push_back(c);
     }
   return f;
