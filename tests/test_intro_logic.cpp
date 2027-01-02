@@ -2,7 +2,6 @@
 #include <cmath>
 
 #include "check.h"
-#include "core/art_motion.h"
 #include "core/intro_logic.h"
 #include "core/wordmark.h"
 
@@ -21,15 +20,12 @@ TEST(intro_load_progress_runs_2500_ms_and_never_goes_back) {
   }
 }
 
-TEST(intro_hover_grows_pulses_and_returns) {
+TEST(intro_hover_grows_and_returns) {
   float h = 0.0f;
   for (int i = 0; i < 40; ++i) h = approach_hover(h, true, 16);
   CHECK(h == 1.0f);
-  CHECK(scroll_scale(1.0f, 0, false) > 1.05f);
-  CHECK(scroll_scale(1.0f, kIntroPulsePeriodMs / 4, true) > scroll_scale(1.0f, 3 * kIntroPulsePeriodMs / 4, true));
   for (int i = 0; i < 40; ++i) h = approach_hover(h, false, 16);
   CHECK(h == 0.0f);
-  CHECK(scroll_scale(0.0f, 123, true) == 1.0f);  // back to its original size
 }
 
 TEST(intro_window_keeps_the_art_aspect) {
@@ -49,43 +45,9 @@ TEST(intro_zoom_moves_to_the_centre_and_dissolves) {
   CHECK(zoom_end_scale(600, 1000) == 1.0f);  // never shrinks
 }
 
-TEST(intro_scroll_unrolls_with_progress) {
-  const ScrollCells closed = scroll_cells(0.0f, 120, 24), half = scroll_cells(0.5f, 120, 24),
-                    open = scroll_cells(1.0f, 120, 24);
-  CHECK(closed.w < half.w && half.w < open.w);
-  CHECK_EQ(open.w, 120);
-  CHECK_EQ(closed.parchment_r - closed.parchment_l, 0);
-  CHECK(open.parchment_r - open.parchment_l > 100);  // 120 - 2 * 6
-  CHECK_EQ(open.h, 24);  // nothing under the curls
-  CHECK_EQ(scroll_cells(1.0f, 120, 24, true).h, 26);  // a compact one has two shadow rows
-  // The sheet: a dark outline along its edge, and mid-toned parchment (lightest and dither mixed) in the middle.
-  auto at = [&](int x, int y) { return int(open.px[size_t(y) * size_t(open.w) + size_t(x)]); };
-  int light = 0, mid = 0, total = 0;
-  const int cy = (open.parchment_t + open.parchment_b) / 2;
-  for (int y = cy - 2; y <= cy + 2; ++y)
-    for (int x = open.parchment_l + 6; x < open.parchment_r - 6; ++x) {
-      light += at(x, y) == 3 ? 1 : 0;
-      mid += at(x, y) == 2 ? 1 : 0;
-      ++total;
-    }
-  CHECK(light > total / 5 && mid > total / 10);
-  CHECK(double(light + mid) / total > 0.9);  // flecks aside, all parchment
-  int dark_edge = 0;
-  for (int x = open.parchment_l; x < open.parchment_r; ++x) dark_edge += at(x, open.parchment_t + 1) == 1 ? 1 : 0;
-  CHECK(dark_edge > (open.parchment_r - open.parchment_l) / 3);  // the wavy outline passes through this row
-  CHECK_EQ(int(open.px[size_t(12) * size_t(open.w)]), 1);  // the left curl's outline
-  CHECK_EQ(int(open.px[0]), 0);                          // its rounded corner
-}
-
 TEST(intro_logo_unit_fits_the_width) {
-  CHECK_EQ(intro_logo_unit(600, 78), 5);  // 0.66 * 600 / 78 = 5.07
-  CHECK_EQ(intro_logo_unit(50, 78), 1);
-}
-
-TEST(intro_shows_the_dust_scene_once_in_25) {
-  int dust = 0;
-  for (uint32_t r = 0; r < 2500; ++r) dust += next_intro_scene(r) == IntroScene::Dust;
-  CHECK_EQ(dust, 100);
+  CHECK_EQ(intro_logo_unit(600, 78, 0.66f), 5);  // 0.66 * 600 / 78 = 5.07
+  CHECK_EQ(intro_logo_unit(50, 78, 0.66f), 1);
 }
 
 namespace {
@@ -164,18 +126,13 @@ TEST(intro_tablet_stands_out_and_sinks_when_pressed) {
   }
 }
 
-TEST(intro_annunciation_has_a_finer_grain) {
+TEST(intro_dust_keeps_the_banners_grain) {
   CHECK_EQ(intro_dot(645), 1);
   CHECK_EQ(intro_dot(866), 2);
   CHECK_EQ(intro_dot(1290), 3);
-  for (int w : {421, 645, 866, 1290, 1935, 2700}) {
-    CHECK_EQ(intro_art_dot(w, IntroScene::Dust), intro_dot(w));
-    const int dot = intro_art_dot(w, IntroScene::Annunciation);
-    CHECK(dot >= 1 && dot <= intro_dot(w));
-    if (w >= 645) CHECK(w / dot >= 640);  // its crowded room needs the cells
-  }
-  CHECK_EQ(intro_art_dot(866, IntroScene::Annunciation), 1);
-  CHECK_EQ(intro_art_dot(1935, IntroScene::Annunciation), 2);
+  const IntroPlaces d = intro_places(915);
+  CHECK_EQ(d.logo_t, int(std::lround(kDustLogoTop * 915)));
+  CHECK_EQ(d.tablet_t, int(std::lround(kDustTabletTop * 915)));
 }
 
 TEST(intro_tablet_keeps_every_pixel_of_its_words) {
@@ -315,20 +272,3 @@ TEST(cut_word_keeps_two_and_a_half_cells_to_a_font_pixel) {
   CHECK_EQ(cut_word_dot(1, 0), 1);
 }
 
-TEST(intro_annunciation_leaves_the_figures_free) {
-  for (Size z : {Size{430, 610}, Size{645, 915}, Size{1290, 1830}}) {
-    const PixelWord& word = javil_wordmark();
-    const int lh = word.rows * intro_logo_unit(z.w, word.width(), kLogoWidth);
-    const IntroPlaces p = intro_places(z.w, z.h, lh, IntroScene::Annunciation);
-    const double map = double(z.h) / kArtH;
-    CHECK(p.logo_t > int(0.05 * z.h));                       // under the top of the arch
-    CHECK(p.logo_t + lh <= p.quote.t);                       // the wordmark, the words, the figures, the scroll
-    CHECK(p.quote.b < int(ArtMotion::kBox.t * map));
-    CHECK(p.scroll_t > int(ArtMotion::kBox.b * map));
-    CHECK(p.scroll_t + int(kScrollHeight * float(z.h)) < z.h - 10);
-    CHECK(p.quote.l + p.quote.r == z.w / 2 * 2 || p.quote.l + p.quote.r == z.w / 2 * 2 + 1);
-  }
-  const IntroPlaces d = intro_places(645, 915, 60, IntroScene::Dust);  // the stone's are its own
-  CHECK_EQ(d.logo_t, int(std::lround(kDustLogoTop * 915)));
-  CHECK_EQ(d.scroll_t, int(std::lround(kDustTabletTop * 915)));
-}

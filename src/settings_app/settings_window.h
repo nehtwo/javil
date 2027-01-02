@@ -1,5 +1,6 @@
 #pragma once
 // The settings window: javil.exe --settings, a short-lived child of the tray process.
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -12,7 +13,7 @@ namespace javil {
 // start-up intro plays `scene` first; closing the intro (rather than finishing or skipping it) ends without Settings.
 // `line`: the header_line() to show (-1: another than last time).
 // `symbol`: the close button (core/symbols.h; -1: another than last time).
-int run_settings(bool intro, int line, IntroScene scene, int symbol);
+int run_settings(bool intro, int line, std::optional<IntroScene> scene, int symbol);
 
 // --render-settings: a page of the window from default settings in `theme`, at `scale`, with fixed content (all four
 // frame rates, no live device query). `page`: a panel::Page; `clip_open`: with a clip

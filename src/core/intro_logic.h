@@ -1,17 +1,19 @@
 #pragma once
-// The start-up intro's timing, layout and scroll drawing, free of any window or graphics API so it can be tested.
-// The intro usually shows the whole Annunciation woodcut dithered in the theme's colours: the Javil wordmark in the arch,
-// Gabriel's words over the figures, and a scroll that unrolls as a (pretend) loading bar. Clicking the unrolled
-// scroll zooms to the wordmark while the rest dissolves to the base colour; then Settings opens.
-// Once in 25 it is Death with his hourglass instead, leaning on a stone; the quote cut into it is part of the picture.
+// The start-up intro's timing and the drawing of its rare picture, free of any window or graphics API so it can be tested.
+// The intro usually shows one of six pictures of the Annunciation, another one each time (core/intro_plates.h). Once in
+// 25 it is Death with his hourglass instead, leaning on a stone; the quote cut into it is part of the picture. Its button
+// is a slab carved as a (pretend) loading bar: clicked, the view zooms to the wordmark while the rest dissolves to the
+// base colour; then Settings opens.
 #include <cstdint>
+#include <optional>
+#include <string_view>
 #include <vector>
 
 #include "core/resolution.h"
 
 namespace javil {
 
-inline constexpr int kIntroLoadMs = 2500;     // the scroll unrolls over this long
+inline constexpr int kIntroLoadMs = 2500;     // by now it can be clicked
 inline constexpr int kIntroPressMs = 130;     // the Dust picture's slab sinks when clicked
 inline constexpr int kIntroOnwardMs = 450;    // "Onward" dithers in after that
 inline constexpr int kIntroQuoteMs = 7000;    // a new quote this often
@@ -19,36 +21,28 @@ inline constexpr int kIntroQuoteFadeMs = 350; // a new quote dithers in
 inline constexpr int kIntroZoomMs = 1600;     // zoom to the wordmark while the rest dissolves
 inline constexpr int kIntroHoldMs = 650;      // the wordmark alone
 inline constexpr int kIntroOutMs = 350;       // the wordmark dissolves, then Settings opens
-inline constexpr int kIntroPulsePeriodMs = 1100;
 
 // The art's aspect ratio (the source woodcut is 905 x 1280).
 inline constexpr int kArtW = 905, kArtH = 1280;
 
-// Where things sit, as shares of the art's width and height. The wordmark and the quote are in the arch over the
-// figures, which move, and the scroll is at their feet.
-inline constexpr float kLogoWidth = 0.66f;       // the wordmark's width at most
-inline constexpr float kLogoBottom = 0.238f;
-inline constexpr float kQuoteCenterY = 0.313f;
-inline constexpr float kQuoteWidth = 0.80f;
-inline constexpr float kQuoteHeight = 0.15f;     // the most the quote plate may take
-inline constexpr float kScrollTop = 0.881f;
-inline constexpr float kScrollWidth = 0.66f;     // the scroll unrolled, curls included
-inline constexpr float kScrollHeight = 0.10f;
+struct PixelWord;
 
-enum class IntroScene { Annunciation, Dust };
-// The dither cells, in px, of a window this wide: about 450 across, the banner's grain. The Annunciation is too crowded
-// for that and gets about one cell to a pixel of its map.
+// Six pictures of the Annunciation (core/intro_plates.h), and the rare one.
+enum class IntroScene { Arch, Press, Light, Altarpiece, Spoken, Manuscript, Dust };
+inline constexpr int kPlateCount = 6;
+std::wstring_view intro_scene_name(IntroScene s);
+std::optional<IntroScene> parse_intro_scene(std::wstring_view s);
+// The Dust picture's cells, in px, in a window this wide: about 450 across, the banner's grain.
 int intro_dot(int window_w);
-int intro_art_dot(int window_w, IntroScene scene);
 struct IntroPlaces {
-  int logo_t = 0, scroll_t = 0;  // the scroll's, or the slab's
-  RectI quote;                   // the plate's largest extent
+  int logo_t = 0, tablet_t = 0;
 };
-IntroPlaces intro_places(int w, int h, int logo_h, IntroScene scene);
-IntroScene next_intro_scene(uint32_t random);  // Dust for one in 25 values of `random`
+IntroPlaces intro_places(int h);
+// Dust for one in 25 values of `random`, or else one of the six other than `last` (-1: none yet).
+IntroScene next_intro_scene(int last, uint32_t random);
 
-// The same on the Dust picture, all on the face of the stone: the wordmark at its top, the picture's own quote under
-// it and, at its foot, the slab.
+// Where things sit on the Dust picture, as shares of its width and height, all on the face of the stone: the wordmark at
+// its top, the picture's own quote under it and, at its foot, the slab.
 inline constexpr float kDustLogoWidth = 0.50f;
 inline constexpr float kDustLogoTop = 0.503f;
 inline constexpr float kDustTabletTop = 0.869f;
@@ -64,16 +58,12 @@ float load_progress(int64_t ms);
 
 // The hover amount (0..1) moved toward 1 while hovered, toward 0 otherwise; settles in about a quarter second.
 float approach_hover(float hover, bool hovered, int dt_ms);
-// The scroll's scale for a hover amount: up to 8 % larger, plus a gentle pulse while hovered (none when
-// animations are off).
-float scroll_scale(float hover, int64_t pulse_ms, bool animate);
-
 // Window size for a work area: as tall as 88 % of it (and as wide as 92 %), at the art's aspect ratio, in whole
 // dither cells of `dot` px.
 Size intro_window_size(Size work, int dot);
 
 // Wordmark unit (px per font pixel) for an intro `width` px wide: as large as fits `share` of it, at least 1.
-int intro_logo_unit(int width, int word_w, float share = kLogoWidth);
+int intro_logo_unit(int width, int word_w, float share);
 
 // The zoom after the click, at time t (0..kIntroZoomMs): scale about the wordmark's centre, and how far the
 // centre has moved to the window's centre (0..1). The dissolve's coverage of the rest of the picture (0..1).
@@ -86,20 +76,7 @@ ZoomState zoom_state(int64_t t, float end_scale);
 // The end scale: the wordmark grows to 86 % of the window width (never smaller than it was).
 float zoom_end_scale(int window_w, int logo_w);
 
-// The scroll as a grid of cells: palette indices 0 transparent, 1 base (outlines), 2 dither (shading),
-// 3 highlight (parchment). `full_w` is the unrolled width in cells (rollers included), `h` the roller height.
-// At `progress` 0 the two rollers touch; at 1 the parchment spans full_w. Parchment and roller shading are
-// dithered and leave some cells transparent so the art shows through.
-struct ScrollCells {
-  int w = 0, h = 0;
-  int parchment_l = 0, parchment_r = 0;  // the visible parchment's columns [l, r)
-  int parchment_t = 0, parchment_b = 0;  // its rows [t, b)
-  std::vector<uint8_t> px;
-};
-// `compact`: for small scrolls (the screenshot toolbar's buttons and menus): narrower curls, a one-cell outline,
-// a shallower edge band and gentler waves, so a little parchment is left to put things on.
-ScrollCells scroll_cells(float progress, int full_w, int h, bool compact = false);
-// The Dust picture's button, in place of the scroll: a slab carved from the stone itself, worn at the edges, that reads
+// The Dust picture's button, a slab carved from the stone itself, worn at the edges, that reads
 // "Memento Mori". Cells: 0 the picture shows through, 1 ink, 2 bare stone.
 struct TabletLook {
   float progress = 1.0f;  // carved so far, from left to right
@@ -120,7 +97,6 @@ struct CutCells {
   int w = 0, h = 0, pad = 0;
   std::vector<uint8_t> px;
 };
-struct PixelWord;
 // The cell it is drawn in, `unit` window px to a font pixel: the art's, or finer where that is too coarse for the letters.
 int cut_word_dot(int unit, int art_dot);
 CutCells cut_word_cells(const PixelWord& word, int cols, int rows, int ox, int oy);
@@ -139,8 +115,5 @@ struct TabletPress {
   void step(bool over, int dt_ms, bool animate);
   bool go() const { return chosen && amount >= 1.0f; }
 };
-
-// The curled ends' width in cells for a scroll `h` cells tall.
-int scroll_curl_width(int h, bool compact);
 
 }  // namespace javil

@@ -11,6 +11,7 @@
 namespace javil::panel {
 namespace {
 constexpr wchar_t kSection[] = L"settings_ui", kPageKey[] = L"page", kLineKey[] = L"line", kCrossKey[] = L"cross",
+                  kIntroKey[] = L"intro",
                   kCapture[] = L"capture", kReplay[] = L"replay", kClips[] = L"clips", kShots[] = L"screenshots";
 }
 
@@ -209,5 +210,14 @@ int load_header_line(const std::wstring& ini_path) { return parse_header_line(ui
 bool save_header_line(const std::wstring& ini_path, int line) { return save_ui_value(ini_path, kLineKey, line); }
 int load_symbol(const std::wstring& ini_path) { return parse_symbol(ui_value(ini_path, kCrossKey)); }
 bool save_symbol(const std::wstring& ini_path, int symbol) { return save_ui_value(ini_path, kCrossKey, symbol); }
+
+int load_intro(const std::wstring& ini_path) {
+  const auto s = parse_intro_scene(ui_value(ini_path, kIntroKey));
+  return s && *s != IntroScene::Dust ? int(*s) : -1;
+}
+bool save_intro(const std::wstring& ini_path, IntroScene scene) {
+  return GetFileAttributesW(ini_path.c_str()) != INVALID_FILE_ATTRIBUTES &&
+         WritePrivateProfileStringW(kSection, kIntroKey, std::wstring(intro_scene_name(scene)).c_str(), ini_path.c_str());
+}
 
 }  // namespace javil::panel

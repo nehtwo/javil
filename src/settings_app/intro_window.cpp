@@ -23,13 +23,14 @@ namespace {
 
 constexpr UINT_PTR kFrameTimer = 1;  // ~60 fps, only while something moves
 constexpr UINT_PTR kQuoteTimer = 2;  // a new quote every kIntroQuoteMs
+constexpr double kWordsMs = 1600;    // new words have been written by then
 constexpr UINT_PTR kArtTimer = 3;    // ArtMotion::kFrameMs, while the picture moves
 
 struct Intro {
   HWND hwnd = nullptr;
   Gfx gfx;
   float scale = 1.0f;
-  IntroScene scene = IntroScene::Annunciation;
+  IntroScene scene = IntroScene::Arch;
   IntroView v;
   IntroGeometry g;
   ULONGLONG start = 0, last = 0, quote_start = 0, zoom_start = 0;
@@ -40,6 +41,7 @@ struct Intro {
   bool hovered = false;
   TabletPress press;  // the Dust scene's slab
   bool tracking_leave = false;
+  bool inside = false;  // the pointer, anywhere in the window: the Light follows it
   bool frames_on = false;
   uint32_t rng = 0;
   IntroResult result = IntroResult::Quit;
@@ -69,12 +71,11 @@ void tick(Intro& a) {
   a.v.ms = int64_t(now - a.start);
   a.v.quote_ms = int64_t(now - a.quote_start);
   if (a.v.zooming) a.v.zoom_ms = int64_t(now - a.zoom_start);
-  if (a.v.hover > 0.0f) a.v.pulse_ms += dt;
   const bool lit = a.press.chosen || (a.hovered && !a.v.zooming);  // a chosen slab stays dark as it opens
-  a.v.hover = approach_hover(a.v.hover, lit && intro_loaded(a.v), dt);
+  a.v.hover = approach_hover(a.v.hover, lit && intro_loaded(a.v, a.g), dt);
   a.press.step(a.hovered, dt, a.v.animate);
   a.v.press = a.press.amount;
-  if (a.v.hover == 0.0f) a.v.pulse_ms = 0;
+  a.v.light = approach_hover(a.v.light, a.inside && a.scene == IntroScene::Light, dt);
 }
 
 // The picture's next moment. It holds still while nobody can see it, and for good once the zoom begins.
@@ -93,16 +94,16 @@ void move_art(Intro& a) {
   if (!a.seen) return;
   a.art_s += double(gone) / 1000.0;
   move_intro_art(a.g, a.art_s);
+  tick(a);
   InvalidateRect(a.hwnd, nullptr, FALSE);
 }
 
 bool needs_frames(const Intro& a) {
   const IntroView& v = a.v;
-  if (v.zooming || v.ms < kIntroLoadMs + kIntroOnwardMs) return true;
-  if (v.quote_ms < kIntroQuoteFadeMs) return true;
+  if (v.zooming || v.ms < std::max<int64_t>(kIntroLoadMs + kIntroOnwardMs, std::llround(kPlateOpen * 1000))) return true;
+  if (v.quote_ms < kWordsMs) return true;
   const bool settling = v.hover != (a.hovered ? 1.0f : 0.0f) || a.press.moving(a.hovered) || a.press.chosen;
-  if (a.scene == IntroScene::Dust) return settling;  // the slab does not pulse
-  return settling || (v.hover > 0.0f && v.animate);  // the pulse runs while hovered
+  return settling || (a.scene == IntroScene::Light && v.light != (a.inside ? 1.0f : 0.0f));
 }
 
 void ensure_frames(Intro& a) {
@@ -124,19 +125,19 @@ void new_quote(Intro& a) {
 }
 
 void start_zoom(Intro& a) {
-  if (a.v.zooming || !intro_loaded(a.v)) return;
+  if (a.v.zooming || !intro_loaded(a.v, a.g)) return;
   KillTimer(a.hwnd, kQuoteTimer);
   a.v.zooming = true;
   a.zoom_start = GetTickCount64();
-  if (!a.v.animate) a.zoom_start -= kIntroZoomMs;  // no zoom: straight to the wordmark alone
+  if (!a.v.animate) a.zoom_start -= a.g.plate ? ULONGLONG(kPlateMelt * 1000) : kIntroZoomMs;  // straight to the wordmark alone
   a.v.zoom_ms = int64_t(GetTickCount64() - a.zoom_start);
   ensure_frames(a);
   redraw(a);
 }
 
-// Onward by click or key: the scroll at once, the slab once it has sunk into the stone.
+// Onward by click or key: the button at once, the slab once it has sunk into the stone.
 void choose_onward(Intro& a) {
-  if (a.v.zooming || !intro_loaded(a.v)) return;
+  if (a.v.zooming || !intro_loaded(a.v, a.g)) return;
   if (a.scene != IntroScene::Dust) return start_zoom(a);
   a.press.choose();
   ensure_frames(a);
@@ -147,16 +148,34 @@ void finish(Intro& a, IntroResult r) {
   DestroyWindow(a.hwnd);
 }
 
+// The pointer is at (x, y), or gone: the Light's own light goes with it.
+void point_light(Intro& a, bool inside, int x, int y) {
+  if (a.scene != IntroScene::Light) return;
+  if (inside && (!a.inside || x != a.v.light_x || y != a.v.light_y)) {
+    a.v.light_x = x;
+    a.v.light_y = y;
+    redraw(a);
+  }
+  a.inside = inside;
+  ensure_frames(a);
+}
+
+// Where the picture can be dragged the pointer is not in the client area, and leaving that has a message of its own.
+void watch_leave(HWND hwnd, DWORD where) {
+  TRACKMOUSEEVENT tme{sizeof tme, TME_LEAVE | where, hwnd, 0};
+  TrackMouseEvent(&tme);
+}
+
 LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   Intro* ap = g_intro;
   if (!ap || !ap->hwnd) return DefWindowProcW(hwnd, msg, wp, lp);
   Intro& a = *ap;
   switch (msg) {
     case WM_NCHITTEST: {
-      // The picture moves the window; the scroll and the quote take clicks.
+      // The picture moves the window; the button and the quote take clicks.
       POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
       ScreenToClient(hwnd, &pt);
-      if (hit_intro_scroll(a.v, a.g, pt.x, pt.y) || hit_intro_quote(a.v, a.g, pt.x, pt.y)) return HTCLIENT;
+      if (hit_intro_button(a.v, a.g, pt.x, pt.y) || hit_intro_quote(a.v, a.g, pt.x, pt.y)) return HTCLIENT;
       return a.v.zooming ? HTCLIENT : HTCAPTION;
     }
     case WM_NCLBUTTONDBLCLK:
@@ -170,26 +189,38 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         POINT pt{};
         GetCursorPos(&pt);
         ScreenToClient(hwnd, &pt);
-        const bool hand = hit_intro_scroll(a.v, a.g, pt.x, pt.y) || hit_intro_quote(a.v, a.g, pt.x, pt.y);
+        const bool hand = hit_intro_button(a.v, a.g, pt.x, pt.y) || hit_intro_quote(a.v, a.g, pt.x, pt.y);
         SetCursor(LoadCursorW(nullptr, hand ? IDC_HAND : IDC_ARROW));
         return TRUE;
       }
       break;
     case WM_MOUSEMOVE: {
       if (!a.tracking_leave) {
-        TRACKMOUSEEVENT tme{sizeof tme, TME_LEAVE, hwnd, 0};
-        a.tracking_leave = TrackMouseEvent(&tme) != FALSE;
+        watch_leave(hwnd, 0);
+        a.tracking_leave = true;
       }
-      const bool over = hit_intro_scroll(a.v, a.g, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+      point_light(a, true, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+      const bool over = hit_intro_button(a.v, a.g, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
       if (over != a.hovered) {
         a.hovered = over;
         ensure_frames(a);
       }
       return 0;
     }
+    case WM_NCMOUSELEAVE:
+      point_light(a, false, 0, 0);
+      return 0;
     case WM_MOUSELEAVE:
     case WM_NCMOUSEMOVE:
-      if (msg == WM_MOUSELEAVE) a.tracking_leave = false;
+      if (msg == WM_MOUSELEAVE) {
+        a.tracking_leave = false;
+        point_light(a, false, 0, 0);
+      } else if (a.scene == IntroScene::Light) {
+        POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        ScreenToClient(hwnd, &pt);
+        if (!a.inside) watch_leave(hwnd, TME_NONCLIENT);
+        point_light(a, true, pt.x, pt.y);
+      }
       if (a.hovered) {
         a.hovered = false;
         ensure_frames(a);
@@ -197,7 +228,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_LBUTTONDOWN: {
       const int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
-      if (hit_intro_scroll(a.v, a.g, x, y)) {
+      if (hit_intro_button(a.v, a.g, x, y)) {
         if (a.scene == IntroScene::Dust) {
           a.hovered = true;
           a.press.down();
@@ -213,7 +244,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_LBUTTONUP:
       if (a.press.held) {
-        a.press.up(hit_intro_scroll(a.v, a.g, GET_X_LPARAM(lp), GET_Y_LPARAM(lp)));
+        a.press.up(hit_intro_button(a.v, a.g, GET_X_LPARAM(lp), GET_Y_LPARAM(lp)));
         ReleaseCapture();
         ensure_frames(a);
       }
@@ -240,7 +271,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         tick(a);
         if (a.press.go()) start_zoom(a);
         redraw(a);
-        if (intro_finished(a.v)) {
+        if (intro_finished(a.v, a.g)) {
           finish(a, IntroResult::OpenSettings);
         } else if (!needs_frames(a)) {
           KillTimer(hwnd, kFrameTimer);
@@ -264,8 +295,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       MONITORINFO mi{};
       mi.cbSize = sizeof mi;
       GetMonitorInfoW(MonitorFromRect(r, MONITOR_DEFAULTTONEAREST), &mi);
-      const Size sz = intro_window_size({int(mi.rcWork.right - mi.rcWork.left), int(mi.rcWork.bottom - mi.rcWork.top)},
-                                        dot_size_px(a.scale));
+      const Size sz = intro_size({int(mi.rcWork.right - mi.rcWork.left), int(mi.rcWork.bottom - mi.rcWork.top)}, a.scale, a.scene);
       a.gfx.set_scale(a.scale);
       SetWindowPos(hwnd, nullptr, r->left, r->top, sz.w, sz.h, SWP_NOZORDER | SWP_NOACTIVATE);
       return 0;
@@ -324,8 +354,7 @@ IntroResult run_window(Intro& a) {
   if (!hwnd) return IntroResult::OpenSettings;
   a.hwnd = hwnd;
   a.scale = float(GetDpiForWindow(hwnd)) / 96.0f;
-  const Size sz =
-      intro_window_size({int(work.right - work.left), int(work.bottom - work.top)}, dot_size_px(a.scale));
+  const Size sz = intro_size({int(work.right - work.left), int(work.bottom - work.top)}, a.scale, a.scene);
   SetWindowPos(hwnd, nullptr, work.left + (work.right - work.left - sz.w) / 2,
                work.top + (work.bottom - work.top - sz.h) / 2, sz.w, sz.h, SWP_NOZORDER | SWP_NOACTIVATE);
   if (!a.gfx.init_hwnd(hwnd)) {
@@ -367,14 +396,13 @@ IntroResult run_intro(IntroScene scene) {
 }
 
 bool render_intro_png(const std::wstring& path, ThemeId theme, float scale, int64_t ms, float hover, int64_t zoom_ms,
-                      int quote, IntroScene scene, float press) {
-  const Size work{int(std::lround(1920.0 * scale)), int(std::lround(1040.0 * scale))};
-  const Size sz = intro_window_size(work, dot_size_px(scale));
+                      int quote, IntroScene scene, float press, Size work) {
+  if (work.w <= 0 || work.h <= 0) work = {int(std::lround(1920.0 * scale)), int(std::lround(1040.0 * scale))};
+  const Size sz = intro_size(work, scale, scene);
   IntroView v;
   v.theme = theme;
   v.ms = ms;
   v.hover = std::clamp(hover, 0.0f, 1.0f);
-  v.pulse_ms = 0;
   v.press = std::clamp(press, 0.0f, 1.0f);
   v.quote = std::clamp(quote, 0, int(gabriel_quotes().size()) - 1);
   v.zooming = zoom_ms >= 0;

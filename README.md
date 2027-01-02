@@ -100,20 +100,25 @@ When you start javil yourself, a short intro plays before Settings opens. It doe
 Windows, or when you open Settings from the tray. Tick **SKIP INTRO** in Settings, under GENERAL, to turn it off: javil
 then starts quietly into the tray, like it does with Windows, and Settings does not open.
 
-- The Annunciation woodcut fills the window, dithered in your theme's colours (Monochrome on a first run). Once in 25
-  starts it is a 1642 engraving instead: Death with his hourglass, leaning on a stone that reads "Remember that you are
-  dust, and to dust you shall return". There, Javil is carved above those words and "Memento Mori" is on a worn slab of
-  the same stone in place of the scroll below; it sinks into the stone when you press it.
+- It is one of six pictures made from the Annunciation woodcut in your theme's colours (Monochrome on a first run), at
+  random, and never the same one twice in a row:
+  - **The Arch**: rays open in the arch round the name.
+  - **The Press**: a roller inks the picture onto a page, then the name is stamped on.
+  - **The Light**: a dark room that the dove lights up. The pointer carries a light of its own.
+  - **The Altarpiece**: two carved doors, with a different cross in each panel, open on Gabriel and Mary.
+  - **The Spoken Word**: close on the two of them, the words unroll letter by letter.
+  - **The Manuscript**: a page writes itself, with a great J and a border of all the symbols.
+- Once in 25 starts it is a 1642 engraving instead: Death with his hourglass, leaning on a stone that reads "Remember that
+  you are dust, and to dust you shall return". Javil is carved above those words and "Memento Mori" is on a worn slab of the
+  same stone, which sinks in when you press it.
 - The Annunciation moves a little: Gabriel's wings sway and his hand points, the dove beats its wings in a slow light,
   Mary's head and arms stir, and clouds drift behind trees in the wind. The engraving stays still.
-- Words of the angel Gabriel, from the Douay-Rheims Bible, are in the arch over the figures with their verse, the Javil
-  wordmark above them. A new one appears every 7 seconds, at random; click the quote for another.
-- A parchment scroll at the figures' feet unrolls as a loading bar (about 2.5 seconds; nothing is really loading) and then reads
-  **Onward**. Point at it and it grows and pulses; click it (or press Enter) and the view zooms into the wordmark
-  while the rest dissolves, then Settings opens.
+- Each of the six shows words of the angel Gabriel, from the Douay-Rheims Bible, with their verse. New ones appear every
+  7 seconds, at random; click them for others.
+- After about 2.5 seconds, click **Onward** (or press Enter): the picture dissolves into the name, then Settings opens.
 - Esc skips straight to Settings. Alt+F4 closes the intro without opening Settings. Drag the picture to move the
-  window. With Windows animation effects off, the pulse, the zoom and the
-  picture's movement are left out.
+  window. With Windows animation effects off, the picture is
+  there at once and stays still.
 
 ## Use
 

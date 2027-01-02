@@ -1857,13 +1857,17 @@ int run_window(App& a, int line, int symbol) {
 
 }  // namespace
 
-int run_settings(bool intro, int line, IntroScene scene, int symbol) {
+int run_settings(bool intro, int line, std::optional<IntroScene> scene, int symbol) {
   if (HWND existing = FindWindowW(kSettingsClass, nullptr)) {  // only one settings window
     SetForegroundWindow(existing);
     return 0;
   }
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
-  if (intro && run_intro(scene) == IntroResult::Quit) {
+  if (intro && !scene) {  // another picture than last time; the rare one does not count
+    scene = next_intro_scene(load_intro(settings_path()), std::random_device{}());
+    if (*scene != IntroScene::Dust) save_intro(settings_path(), *scene);
+  }
+  if (intro && run_intro(*scene) == IntroResult::Quit) {
     CoUninitialize();
     return 0;
   }

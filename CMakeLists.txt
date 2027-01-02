@@ -58,6 +58,8 @@ set(JAVIL_CORE_SOURCES
   src/core/wordmark.cpp
   src/core/gabriel.cpp
   src/core/intro_logic.cpp
+  src/core/intro_plates.cpp
+  src/core/pixel_font.cpp
   src/core/shot_model.cpp
   src/core/annotator.cpp
   src/core/shot_toolbar.cpp
@@ -252,6 +254,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_wordmark.cpp
   tests/test_gabriel.cpp
   tests/test_intro_logic.cpp
+  tests/test_intro_plates.cpp
   tests/test_shot_model.cpp
   tests/test_annotator.cpp
   tests/test_shot_toolbar.cpp

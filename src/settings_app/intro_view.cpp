@@ -14,38 +14,34 @@
 namespace javil {
 namespace {
 
-enum Slot { kSlotLogo = 101, kSlotScroll = 102, kSlotOnward = 103, kSlotCarved = 104 };
+enum Slot { kSlotLogo = 101, kSlotTablet = 102, kSlotCarved = 104 };
 
 int brightness(Rgb c) { return 2126 * c.r + 7152 * c.g + 722 * c.b; }
 
 // The woodcut reads like the printed original: paper in the lighter of base and dither, ink in the darker.
 Rgb paper_colour(const Palette& p) { return brightness(p.base) >= brightness(p.dither) ? p.base : p.dither; }
 Rgb ink_colour(const Palette& p) { return brightness(p.base) >= brightness(p.dither) ? p.dither : p.base; }
-// The scroll's parchment is the lightest colour, its outlines the darkest.
-Rgb lightest(const Palette& p) { return brightness(p.highlight) >= brightness(p.base) ? p.highlight : p.base; }
-Rgb darkest(const Palette& p) { return brightness(p.highlight) >= brightness(p.base) ? p.base : p.highlight; }
+// The six pictures': the theme's ground and ink in Settings, whichever is lighter as the paper; Blood's is its red.
+Rgb plate_paper(ThemeId t) {
+  const PanelColours c = panel_colours(t);
+  if (t == ThemeId::Blood) return palette_for(t).dither;
+  return brightness(c.ground) >= brightness(c.ink) ? c.ground : c.ink;
+}
+Rgb plate_ink(ThemeId t) {
+  const PanelColours c = panel_colours(t);
+  return brightness(c.ground) >= brightness(c.ink) ? c.ink : c.ground;
+}
 
 RectI centred(int cx, int cy, int w, int h) { return {cx - w / 2, cy - h / 2, cx - w / 2 + w, cy - h / 2 + h}; }
 
-float scroll_progress(const IntroView& v) { return load_progress(v.ms); }
-
-float hover_scale_of(const IntroView& v) { return scroll_scale(v.hover, v.pulse_ms, v.animate); }
-
 // The slab's place in cells of its own.
 RectI tablet_place(const IntroGeometry& g) {
-  return centred(g.scroll_cx / g.scroll_dot, g.scroll_cy / g.scroll_dot, g.scroll_full_cells, g.scroll_h_cells);
+  return centred(g.tablet_cx / g.tablet_dot, g.tablet_cy / g.tablet_dot, g.tablet_cols, g.tablet_rows);
 }
 
-// The scroll's bounds at full width and the current hover scale, in window px; the slab keeps its size.
-RectI scroll_bounds(const IntroView& v, const IntroGeometry& g) {
-  if (g.scene == IntroScene::Dust) {
-    const RectI c = tablet_place(g);
-    return {c.l * g.scroll_dot, c.t * g.scroll_dot, c.r * g.scroll_dot, c.b * g.scroll_dot};
-  }
-  const float s = hover_scale_of(v) * float(g.scroll_dot);
-  const int w = int(std::lround(float(g.scroll_full_cells) * s));
-  const int h = int(std::lround(float(g.scroll_h_cells) * s));
-  return centred(g.scroll_cx, g.scroll_cy, w, h);
+RectI tablet_bounds(const IntroGeometry& g) {
+  const RectI c = tablet_place(g);
+  return {c.l * g.tablet_dot, c.t * g.tablet_dot, c.r * g.tablet_dot, c.b * g.tablet_dot};
 }
 
 std::vector<uint32_t> to_pixels(const std::vector<uint8_t>& idx, const Rgb (&colours)[4]) {
@@ -54,96 +50,38 @@ std::vector<uint32_t> to_pixels(const std::vector<uint8_t>& idx, const Rgb (&col
   return px;
 }
 
-// The share of "Onward" that has appeared: it follows once the loading is done.
+// The share of the slab's words that has appeared: they follow once the loading is done.
 float onward_shown(const IntroView& v) {
-  if (!intro_loaded(v)) return 0.0f;
+  if (v.ms < kIntroLoadMs) return 0.0f;
   return v.animate ? ease_out(float(v.ms - kIntroLoadMs) / float(kIntroOnwardMs)) : 1.0f;
-}
-
-// "Onward" dithers onto a panel (in cells of `s` px from (left, top)) once the loading is done.
-void paint_onward(Gfx& gfx, const IntroView& v, RectI panel, float left, float top, float s, Rgb colour) {
-  const float reveal = onward_shown(v);
-  if (reveal <= 0.0f) return;
-  const PixelWord& word = onward_word();
-  // Font pixels are drawn on the panel's own cell grid: as many cells per font pixel as fit it.
-  const float fit_h = float(panel.h()) * 0.56f / float(word.rows);
-  const float fit_w = float(panel.w()) * 0.70f / float(word.width());
-  const float cells_per_px = std::min(fit_h, fit_w);
-  WordStyle st;
-  st.fill_top = st.fill_bottom = reveal;
-  const WordLayers wl = word_layers(word, 1, st);
-  std::vector<uint32_t> px(wl.px.size());
-  for (size_t i = 0; i < wl.px.size(); ++i) px[i] = wl.px[i] == WordLayers::Fill ? bgra(colour) : 0u;
-  const float ws = s * cells_per_px;  // window px per font pixel
-  const float pcx = left + float(panel.l + panel.r) * s / 2.0f;
-  const float pcy = top + float(panel.t + panel.b) * s / 2.0f;
-  gfx.pixels(kSlotOnward, wl.w, wl.h, px, pcx - float(wl.w) * ws / 2.0f, pcy - float(wl.h) * ws / 2.0f, ws);
-}
-
-void paint_scroll(Gfx& gfx, const IntroView& v, const IntroGeometry& g, const Palette& pal) {
-  const ScrollCells sc = scroll_cells(scroll_progress(v), g.scroll_full_cells, g.scroll_h_cells);
-  const Rgb colours[4] = {pal.base, darkest(pal), pal.dither, lightest(pal)};
-  const float s = hover_scale_of(v) * float(g.scroll_dot);
-  // Anchored by the unrolled scroll's left end, so it opens to the right; scaled about the scroll's centre.
-  const float left = float(g.scroll_cx) - float(g.scroll_full_cells) * s / 2.0f;
-  const float top = float(g.scroll_cy) - float(sc.h) * s / 2.0f;
-  gfx.pixels(kSlotScroll, sc.w, sc.h, to_pixels(sc.px, colours), left, top, s);
-  paint_onward(gfx, v, {sc.parchment_l, sc.parchment_t, sc.parchment_r, sc.parchment_b}, left, top, s, darkest(pal));
 }
 
 // The Dust picture's slab, in the picture's own ink and paper.
 void paint_tablet(Gfx& gfx, const IntroView& v, const IntroGeometry& g, const Palette& pal) {
   const RectI at = tablet_place(g);
   TabletLook look;
-  look.progress = scroll_progress(v);
+  look.progress = load_progress(v.ms);
   look.word = onward_shown(v);
   look.hover = v.hover;
   look.press = v.press;
   look.ox = at.l, look.oy = at.t;
   const TabletCells tc = tablet_cells(look, at.w(), at.h());
   const Rgb colours[4] = {pal.base, ink_colour(pal), paper_colour(pal), paper_colour(pal)};
-  gfx.pixels(kSlotScroll, tc.w, tc.h, to_pixels(tc.px, colours), float(at.l * g.scroll_dot),
-             float(at.t * g.scroll_dot), float(g.scroll_dot));
+  gfx.pixels(kSlotTablet, tc.w, tc.h, to_pixels(tc.px, colours), float(at.l * g.tablet_dot),
+             float(at.t * g.tablet_dot), float(g.tablet_dot));
 }
 
-void paint_quote(Gfx& gfx, const IntroView& v, const IntroGeometry& g, const Palette& pal) {
-  const auto quotes = gabriel_quotes();
-  if (quotes.empty()) return;
-  const GabrielQuote& q = quotes[size_t(std::clamp(v.quote, 0, int(quotes.size()) - 1))];
-  const RectI area = g.quote_area;
-  const int pad = std::max(4, int(std::lround(10.0f * g.scale)));
-  const RectI inner{area.l + pad, area.t + pad, area.r - pad, area.b - pad};
-  // The largest size (down to 9 px) at which the quote and its reference fit the plate.
-  float size = std::max(12.0f * g.scale, float(g.w) * 0.029f);
-  TextStyle body{size, false, TextStyle::Center, true};
-  TextStyle ref{size * 0.85f, true, TextStyle::Center, false};
-  for (int i = 0; i < 16; ++i) {
-    const Size t = gfx.measure_wrapped(q.text, body, inner.w());
-    const Size r = gfx.measure(q.ref, ref);
-    if (t.h + r.h + pad / 2 <= inner.h() || body.size_px <= 9.0f) break;
-    body.size_px = std::max(9.0f, body.size_px * 0.92f);
-    ref.size_px = body.size_px * 0.85f;
-  }
-  const Size t = gfx.measure_wrapped(q.text, body, inner.w());
-  const Size r = gfx.measure(q.ref, ref);
-  const int block = t.h + pad / 2 + r.h;
-  const int top = inner.t + (inner.h() - block) / 2;
-  // A dithered plate just around the text: the figures still show at its ragged edge.
-  const RectI plate{area.l, std::max(area.t, top - pad), area.r, std::min(area.b, top + block + pad)};
-  gfx.dither_cover(plate, pal.base, 0.97f, g.dot);
-  gfx.dither_cover({plate.l, plate.t - 2 * g.dot, plate.r, plate.t}, pal.base, 0.5f, g.dot);
-  gfx.dither_cover({plate.l, plate.b, plate.r, plate.b + 2 * g.dot}, pal.base, 0.5f, g.dot);
-  // A light rule above and below frames it.
-  gfx.dither_cover({plate.l, plate.t, plate.r, plate.t + g.dot}, pal.highlight, 0.75f, g.dot);
-  gfx.dither_cover({plate.l, plate.b - g.dot, plate.r, plate.b}, pal.highlight, 0.75f, g.dot);
-  gfx.text(q.text, {inner.l, top, inner.r, top + t.h}, pal.highlight, body);
-  const std::wstring ref_line = L"— " + std::wstring(q.ref);
-  gfx.text(ref_line, {inner.l, top + t.h + pad / 2, inner.r, top + block}, pal.highlight, ref);
-  // A new quote dithers in.
-  if (v.quote_ms < kIntroQuoteFadeMs && v.animate) {
-    const float shown = ease_out(float(v.quote_ms) / float(kIntroQuoteFadeMs));
-    gfx.dither_cover(inner, pal.base, 1.0f - shown, g.dot);
-  }
+PlateView plate_view(const IntroView& v, const IntroGeometry& g) {
+  PlateView p;
+  p.s = v.animate ? double(v.ms) / 1000 : 1000.0;
+  p.quote_s = v.animate ? double(v.quote_ms) / 1000 : 1e6;
+  p.quote = v.quote;
+  p.pointed = v.hover > 0.5f;
+  p.light = v.light;
+  p.light_x = float(v.light_x) / float(g.cell);
+  p.light_y = float(v.light_y) / float(g.cell);
+  if (v.zooming) p.out_s = double(v.zoom_ms) / 1000;
+  return p;
 }
 
 // The wordmark cut into the stone, in the picture's own ink and cells.
@@ -174,66 +112,79 @@ void paint_logo(Gfx& gfx, const IntroGeometry& g, const Palette& pal, float cove
 
 }  // namespace
 
+Size intro_size(Size work, float scale, IntroScene scene) {
+  return scene == IntroScene::Dust ? intro_window_size(work, dot_size_px(scale)) : plate_window_size(work, scene);
+}
+
 IntroGeometry intro_geometry(int w, int h, float scale, const ToneMap* art, IntroScene scene) {
-  const bool dust = scene == IntroScene::Dust;
   IntroGeometry g;
   g.scene = scene;
   g.w = std::max(w, 1);
   g.h = std::max(h, 1);
   g.scale = scale;
+  if (scene != IntroScene::Dust) {
+    g.cell = plate_cell(g.w, scene);
+    g.plate = std::make_shared<IntroPlate>(scene, (g.w + g.cell - 1) / g.cell, (g.h + g.cell - 1) / g.cell, art);
+    return g;
+  }
   g.dot = intro_dot(g.w);
-  g.art_dot = intro_art_dot(g.w, scene);
-  g.art_cols = (g.w + g.art_dot - 1) / g.art_dot;
-  g.art_rows = (g.h + g.art_dot - 1) / g.art_dot;
+  g.art_cols = (g.w + g.dot - 1) / g.dot;
+  g.art_rows = (g.h + g.dot - 1) / g.dot;
   if (art) g.art_cells = backdrop_cells(*art, g.art_cols, g.art_rows, 1.0f);
 
   const PixelWord& word = javil_wordmark();
-  g.logo_unit = intro_logo_unit(g.w, word.width(), dust ? kDustLogoWidth : kLogoWidth);
+  g.logo_unit = intro_logo_unit(g.w, word.width(), kDustLogoWidth);
   g.logo_outline = std::max(1, int(std::lround(0.5f * float(g.logo_unit))));
   const int lw = word.width() * g.logo_unit, lh = word.rows * g.logo_unit;
-  const IntroPlaces at = intro_places(g.w, g.h, lh, scene);
-  g.quote_area = at.quote;
+  const IntroPlaces at = intro_places(g.h);
   g.logo = {g.w / 2 - lw / 2, at.logo_t, g.w / 2 - lw / 2 + lw, at.logo_t + lh};
-  if (dust) {
-    g.carved_dot = cut_word_dot(g.logo_unit, g.dot);
-    g.carved = cut_word_cells(word, lw / g.carved_dot, lh / g.carved_dot, g.logo.l / g.carved_dot, g.logo.t / g.carved_dot);
-  }
+  g.carved_dot = cut_word_dot(g.logo_unit, g.dot);
+  g.carved = cut_word_cells(word, lw / g.carved_dot, lh / g.carved_dot, g.logo.l / g.carved_dot, g.logo.t / g.carved_dot);
 
-  // The scroll, or the tablet in its place, is drawn on the art's own grain, so it carries as much detail as the picture.
-  g.scroll_dot = dust ? tablet_dot(g.w, g.dot) : g.dot;
-  g.scroll_full_cells = std::max(24, int(std::lround((dust ? kDustTabletWidth : kScrollWidth) * float(g.w) / float(g.scroll_dot))));
-  g.scroll_h_cells = std::max(14, int(std::lround((dust ? kDustTabletHeight : kScrollHeight) * float(g.h) / float(g.scroll_dot))));
-  g.scroll_cx = dust ? int(std::lround(0.507f * float(g.w))) : g.w / 2;  // the slab: on the middle of the stone
-  g.scroll_cy = at.scroll_t + g.scroll_h_cells * g.scroll_dot / 2;
+  // The slab is drawn on the art's own grain, so it carries as much detail as the picture.
+  g.tablet_dot = tablet_dot(g.w, g.dot);
+  g.tablet_cols = std::max(24, int(std::lround(kDustTabletWidth * float(g.w) / float(g.tablet_dot))));
+  g.tablet_rows = std::max(14, int(std::lround(kDustTabletHeight * float(g.h) / float(g.tablet_dot))));
+  g.tablet_cx = int(std::lround(0.507f * float(g.w)));  // on the middle of the stone
+  g.tablet_cy = at.tablet_t + g.tablet_rows * g.tablet_dot / 2;
   return g;
 }
 
 void move_intro_art(IntroGeometry& g, double seconds) {
-  ArtMotion* a = g.scene == IntroScene::Annunciation ? backdrop_motion() : nullptr;
-  if (!a || g.art_cells.empty()) return;
+  ArtMotion* a = g.plate ? backdrop_motion() : nullptr;
+  if (!a) return;
   a->at(seconds);
-  move_backdrop_cells(g.art_cells, *a, g.art_cols, g.art_rows, 1.0f);
+  g.plate->move(*a);
 }
 
-bool intro_loaded(const IntroView& v) { return v.ms >= kIntroLoadMs; }
+bool intro_loaded(const IntroView& v, const IntroGeometry& g) { return v.ms >= kIntroLoadMs || (g.plate && !v.animate); }
 
-bool hit_intro_scroll(const IntroView& v, const IntroGeometry& g, int x, int y) {
-  if (!intro_loaded(v) || v.zooming) return false;
-  const RectI r = scroll_bounds(v, g);
+bool hit_intro_button(const IntroView& v, const IntroGeometry& g, int x, int y) {
+  if (!intro_loaded(v, g) || v.zooming) return false;
+  const RectI r = g.plate ? g.plate->button() : tablet_bounds(g);
+  if (g.plate) x /= g.cell, y /= g.cell;
   return x >= r.l && x < r.r && y >= r.t && y < r.b;
 }
 
 bool hit_intro_quote(const IntroView& v, const IntroGeometry& g, int x, int y) {
-  if (v.zooming || g.scene == IntroScene::Dust) return false;
-  const RectI& r = g.quote_area;
+  if (v.zooming || !g.plate || !intro_loaded(v, g)) return false;
+  const RectI r = g.plate->words();
+  x /= g.cell, y /= g.cell;
   return x >= r.l && x < r.r && y >= r.t && y < r.b;
 }
 
-bool intro_finished(const IntroView& v) {
-  return v.zooming && v.zoom_ms >= kIntroZoomMs + kIntroHoldMs + kIntroOutMs;
+bool intro_finished(const IntroView& v, const IntroGeometry& g) {
+  const int64_t over = g.plate ? std::llround(kPlateOut * 1000) : kIntroZoomMs + kIntroHoldMs + kIntroOutMs;
+  return v.zooming && v.zoom_ms >= over;
 }
 
 void paint_intro(Gfx& gfx, const IntroView& v, const IntroGeometry& g) {
+  if (g.plate) {
+    const std::vector<uint8_t>& cells = g.plate->draw(plate_view(v, g));
+    gfx.cell_grid(0, {0, 0, g.plate->cols() * g.cell, g.plate->rows() * g.cell}, g.plate->cols(), g.plate->rows(), cells,
+                  plate_paper(v.theme), plate_ink(v.theme));
+    return;
+  }
   const Palette pal = palette_for(v.theme);
   // While zooming, the picture moves down and leaves the top uncovered: that part is already the dissolve colour.
   gfx.fill({0, 0, g.w, g.h}, v.zooming ? pal.base : paper_colour(pal));
@@ -247,16 +198,11 @@ void paint_intro(Gfx& gfx, const IntroView& v, const IntroGeometry& g) {
                       lcy + (float(g.h) / 2.0f - lcy) * z.travel);
   }
   if (!g.art_cells.empty())
-    gfx.cell_grid(0, {0, 0, g.art_cols * g.art_dot, g.art_rows * g.art_dot}, g.art_cols, g.art_rows, g.art_cells,
+    gfx.cell_grid(0, {0, 0, g.art_cols * g.dot, g.art_rows * g.dot}, g.art_cols, g.art_rows, g.art_cells,
                   paper_colour(pal), ink_colour(pal));
   if (z.dissolve < 1.0f) {
-    if (g.scene == IntroScene::Dust) {
-      paint_carved_logo(gfx, g, pal);
-      paint_tablet(gfx, v, g, pal);
-    } else {
-      paint_quote(gfx, v, g, pal);
-      paint_scroll(gfx, v, g, pal);
-    }
+    paint_carved_logo(gfx, g, pal);
+    paint_tablet(gfx, v, g, pal);
   }
   if (v.zooming) {
     gfx.reset_transform();
@@ -264,8 +210,8 @@ void paint_intro(Gfx& gfx, const IntroView& v, const IntroGeometry& g) {
     gfx.set_transform(z.scale, lcx, lcy, lcx + (float(g.w) / 2.0f - lcx) * z.travel,
                       lcy + (float(g.h) / 2.0f - lcy) * z.travel);
   }
-  // The carved one goes with the stone as the usual one takes its place.
-  const float cover = g.scene == IntroScene::Dust ? z.dissolve : 1.0f;
+  // The carved one goes with the stone as the plain one takes its place.
+  const float cover = z.dissolve;
   if (cover > 0.0f) paint_logo(gfx, g, pal, cover);
   gfx.reset_transform();
   if (v.zooming) {

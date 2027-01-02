@@ -232,6 +232,22 @@ TEST(panel_symbol_is_remembered) {
   DeleteFileW(tmp.c_str());
 }
 
+TEST(panel_intro_is_remembered) {
+  const auto tmp = javil_test::tmp_path(L"panel_intro.ini");
+  DeleteFileW(tmp.c_str());
+  CHECK_EQ(p::load_intro(tmp), -1);
+  CHECK(!p::save_intro(tmp, IntroScene::Light));
+  CHECK(GetFileAttributesW(tmp.c_str()) == INVALID_FILE_ATTRIBUTES);  // never makes the file
+  Settings s = default_settings();
+  CHECK(save_settings(tmp, s) && p::save_header_line(tmp, 3) && p::save_intro(tmp, IntroScene::Spoken));
+  CHECK(save_settings(tmp, s));  // a settings save keeps it
+  CHECK_EQ(p::load_intro(tmp), int(IntroScene::Spoken));
+  CHECK_EQ(p::load_header_line(tmp), 3);
+  WritePrivateProfileStringW(L"settings_ui", L"intro", L"dust", tmp.c_str());
+  CHECK_EQ(p::load_intro(tmp), -1);
+  DeleteFileW(tmp.c_str());
+}
+
 TEST(panel_steppers_wrap_and_start_at_an_end) {
   CHECK_EQ(p::step_to(0, 4, 1), 1);
   CHECK_EQ(p::step_to(3, 4, 1), 0);

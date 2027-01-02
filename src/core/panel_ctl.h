@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "core/intro_logic.h"
 #include "core/panel_layout.h"
 
 namespace javil::panel {
@@ -166,5 +167,8 @@ bool save_header_line(const std::wstring& ini_path, int line);
 // The same for the last symbol (core/symbols.h): [settings_ui] cross.
 int load_symbol(const std::wstring& ini_path);
 bool save_symbol(const std::wstring& ini_path, int symbol);
+// And for the last of the intro's six pictures (core/intro_logic.h): [settings_ui] intro, by its name.
+int load_intro(const std::wstring& ini_path);
+bool save_intro(const std::wstring& ini_path, IntroScene scene);
 
 }  // namespace javil::panel

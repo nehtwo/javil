@@ -8,7 +8,6 @@
 #include <cwchar>
 #include <iterator>
 #include <optional>
-#include <random>
 #include <string>
 #include <vector>
 
@@ -87,22 +86,21 @@ int run_render_settings(int argc, wchar_t** argv) {
 }
 
 // Writes one UTF-8 line to `path`; when path is null, to redirected stdout or else the parent's console.
-// --scene <dust|annunciation>: which picture the intro shows.
+// --scene <arch|press|light|altarpiece|spoken|manuscript|dust>: which picture the intro shows.
 std::optional<IntroScene> scene_arg(int argc, wchar_t** argv) {
   const wchar_t* s = arg_value(argc, argv, L"--scene");
-  if (!s) return std::nullopt;
-  return std::wcscmp(s, L"dust") == 0 ? IntroScene::Dust : IntroScene::Annunciation;
+  return s ? parse_intro_scene(s) : std::nullopt;
 }
 
 // --settings [--line <n>] [--cross <n>] [--intro [--scene <...>]]
 int run_settings_args(int argc, wchar_t** argv) {
   const wchar_t* line = arg_value(argc, argv, L"--line");
   return run_settings(has_arg(argc, argv, L"--intro"), line ? parse_header_line(line) : -1,
-                      scene_arg(argc, argv).value_or(next_intro_scene(std::random_device{}())), symbol_arg(argc, argv));
+                      scene_arg(argc, argv), symbol_arg(argc, argv));
 }
 
 // --render-intro <file.png> --theme <key> --scale <f> --ms <n> [--hover <0..1>] [--zoom-ms <n>] [--quote <i>]
-// [--scene dust [--press <0..1>]]
+// [--scene <...> [--press <0..1>]] [--work <w>x<h>]
 int run_render_intro(int argc, wchar_t** argv) {
   const wchar_t* png = arg_value(argc, argv, L"--render-intro");
   const wchar_t* theme_arg = arg_value(argc, argv, L"--theme");
@@ -116,12 +114,14 @@ int run_render_intro(int argc, wchar_t** argv) {
   const wchar_t* zoom = arg_value(argc, argv, L"--zoom-ms");
   const wchar_t* quote = arg_value(argc, argv, L"--quote");
   const wchar_t* press = arg_value(argc, argv, L"--press");
+  Size work{};
+  if (const wchar_t* s = arg_value(argc, argv, L"--work")) swscanf_s(s, L"%dx%d", &work.w, &work.h);
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
   const bool ok = render_intro_png(png, *theme, scale, std::wcstoll(ms_arg, nullptr, 10),
                                    hover ? std::wcstof(hover, nullptr) : 0.0f,
                                    zoom ? std::wcstoll(zoom, nullptr, 10) : -1, quote ? _wtoi(quote) : 0,
-                                   scene_arg(argc, argv).value_or(IntroScene::Annunciation),
-                                   press ? std::wcstof(press, nullptr) : 0.0f);
+                                   scene_arg(argc, argv).value_or(IntroScene::Arch),
+                                   press ? std::wcstof(press, nullptr) : 0.0f, work);
   CoUninitialize();
   return ok ? 0 : 3;
 }
