@@ -285,6 +285,7 @@ void ClipPlayer::Shared::pictures() {
       cv.wait(lock);
       continue;
     }
+    int64_t same = -1;  // the picture on screen, wanted once more in a new size: nothing plays that would bring another
     if (!(opened == fit)) {  // the first time, a new size, or after an error
       const Size size = fit;
       const bool first = opened.w == 0 && errors == 0;
@@ -303,6 +304,10 @@ void ClipPlayer::Shared::pictures() {
       frame_length = source.frame_length();
       known(source.length());
       at_jump = 0;
+      if (latest && pictured == jump && !runs()) {
+        same = latest->at;
+        pictured = 0;
+      }
     }
     // A newer place cancels the way to an older one, unless the screen has not changed for a while: dragging the bar
     // must show something.
@@ -313,7 +318,7 @@ void ClipPlayer::Shared::pictures() {
       held.reset();
       passed = -1;
       // Running already: the pictures are opened again, and catch up with the sound.
-      aim = runs() ? clock() : std::min(from, last);
+      aim = runs() ? clock() : std::min(same >= 0 ? same : from, last);
       const int64_t to = aim;
       if (to > 0 || latest) {
         lock.unlock();

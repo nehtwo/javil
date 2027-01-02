@@ -510,6 +510,36 @@ int play(const MakeArgs& a, const wchar_t* only) {
     pump(200);
     expect(p.position_ms() == at, "it stands while paused");
   }
+  if (part(L"size")) {
+    expect(fresh(), "it opens");
+    pump(700);
+    p.play(false);
+    pump(200);
+    const auto shows = [&](Size s, int n) {
+      const auto f = p.latest();
+      return f && number(f) == n && f->w <= s.w && f->h <= s.h && (f->w >= std::min(s.w, a.w) - 4 || f->h >= std::min(s.h, a.h) - 4);
+    };
+    for (bool ended : {false, true}) {
+      if (ended) p.seek((a.seconds * a.fps - 1) * 1000ll / a.fps + 1), pump(500);
+      const int64_t at = p.position_ms();
+      const int n = number(p.latest());
+      for (Size s : {Size{602, 338}, Size{2180, 1226}, Size{602, 338}, size}) {
+        p.resize(s);
+        expect(pump(1000, [&] { return shows(s, n); }), "paused: the same picture in the new size");
+      }
+      expect(p.position_ms() == at && p.state() != State::Playing, "it stays where it was");
+      p.step(-1);
+      expect(pump(1000, [&] { return number(p.latest()) == n - 1; }), "and steps from there");
+    }
+    p.seek(1000);
+    p.play(true);
+    pump(400);
+    p.resize({602, 338});
+    expect(pump(1000, [&] { return p.latest()->w <= 602; }) && p.state() == State::Playing, "playing: it goes on in the new size");
+    const int64_t was = p.position_ms();
+    pump(500);
+    expect(p.position_ms() - was > 350 && p.position_ms() - was < 650, "without a break");
+  }
   if (part(L"files")) {
     expect(fresh(), "it opens");
     expect(MoveFileW(path.c_str(), (path + L".b.mp4").c_str()), "rename while playing");
