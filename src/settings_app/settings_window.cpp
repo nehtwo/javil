@@ -16,6 +16,7 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <thread>
 #include <utility>
 
 #include "core/art_motion.h"
@@ -35,6 +36,7 @@
 #include "core/settings.h"
 #include "core/symbols.h"
 #include "core/settings_model.h"
+#include "core/session_files.h"
 #include "core/widgets_logic.h"
 #include "media/audio_devices.h"
 #include "media/camera.h"
@@ -68,7 +70,8 @@ constexpr UINT_PTR kSightTimer = 7;  // once a second: what the tray does, and m
 constexpr UINT_PTR kArtTimer = 8;    // ArtMotion::kFrameMs, while it does
 constexpr UINT_PTR kFoolsTimer = 9;  // one-shot: brings the fools
 constexpr UINT_PTR kLaughTimer = 10;  // 15 ms while they are open (animations on only)
-constexpr UINT kGameLookMs = 3000;
+constexpr UINT_PTR kSessionsTimer = 11;  // looks at how much space the sessions use, while their page shows
+constexpr UINT kGameLookMs = 3000, kSessionsLookMs = 5000;
 constexpr int kScrollStep = 20;      // design px per wheel line
 // Posted by the listening hook: wParam the virtual key, lParam the MOD_* bits held with it.
 constexpr UINT kMsgListenKey = WM_APP + 20;
@@ -76,6 +79,8 @@ constexpr UINT kMsgListenKey = WM_APP + 20;
 constexpr UINT kMsgMicTest = WM_APP + 21;
 // From the camera: wParam the HRESULT of opening (or of a later failure), lParam the start's number.
 constexpr UINT kMsgCamera = WM_APP + 22;
+// From look_at_sessions' thread: wParam the bytes all sessions use.
+constexpr UINT kMsgSessions = WM_APP + 23;
 
 struct ListenSounds {  // two .wav files; empty without a filter
   std::vector<uint8_t> before, after;
@@ -112,6 +117,7 @@ struct App {
   std::optional<std::vector<CameraInfo>> cams;
   std::optional<std::vector<Size>> sizes;
   ULONGLONG games_scanned = 0;  // GetTickCount64 at the last game scan, for the activation throttle
+  bool sessions_looking = false;       // look_at_sessions' thread is at it
   bool games_refresh_pending = false;  // an activation by a click: scan once the button is up
   bool art_seen = false;  // Windows' animations are on and the picture is not hidden behind other windows
   bool art_moving = false;
@@ -888,7 +894,7 @@ void remove_game(App& a, int visible_row) {
 }
 
 bool is_sound_slider(int ctl) { return ctl >= kCtlSound0 && ctl <= kCtlSoundLast; }
-bool is_slider(int ctl) { return ctl == kCtlBitrate || ctl == kCtlReplaySlider || is_sound_slider(ctl); }
+bool is_slider(int ctl) { return ctl == kCtlBitrate || ctl == kCtlReplaySlider || ctl == kCtlSessionsGb || is_sound_slider(ctl); }
 
 // A slider's place (physical px) and range.
 struct SliderRange {
@@ -900,12 +906,14 @@ SliderRange slider_range(const App& a, int ctl) {
   const Metrics m = metrics(a);
   if (ctl == kCtlBitrate) return {m.at(l.bitrate), kBitrateMinMbps, kBitrateMaxMbps, kBitrateStepMbps};
   if (ctl == kCtlReplaySlider) return {m.at(l.replay_slider), kReplayMinMinutes, kReplayMaxMinutes, 1};
+  if (ctl == kCtlSessionsGb) return {m.at(l.sessions_slider), kSessionsMinGb, kSessionsMaxGb, kSessionsStepGb};
   return {m.at(l.sound[size_t(ctl - kCtlSound0)])};
 }
 
 int slider_value(const App& a, int ctl) {
   if (ctl == kCtlBitrate) return a.v.s.bitrate_mbps;
   if (ctl == kCtlReplaySlider) return clamp_replay_minutes(a.v.s.replay_minutes);
+  if (ctl == kCtlSessionsGb) return a.v.s.sessions_gb;
   return sound_volume_for(a.v.s, sound_slider_sound(ctl - kCtlSound0));
 }
 
@@ -915,6 +923,8 @@ void set_slider_value(App& a, int ctl, int value) {
   } else if (ctl == kCtlReplaySlider) {
     a.v.s.replay_minutes = value;
     a.v.replay_custom = true;  // stays chosen while the slider passes 5, 10 and 20
+  } else if (ctl == kCtlSessionsGb) {
+    a.v.s.sessions_gb = value;
   } else {
     sound_slider_volume(a.v.s, ctl - kCtlSound0) = value;
   }
@@ -1123,6 +1133,13 @@ void meter_tick(App& a) {
 }
 
 // Shows a page: what the other one had open or running stops, and focus goes to the page tabs.
+// How much space the sessions use, asked on a thread of its own: a folder on a sleeping drive takes its time.
+void look_at_sessions(App& a) {
+  if (a.v.page != Page::ReplayKeys || IsIconic(a.hwnd) || a.sessions_looking) return;
+  a.sessions_looking = true;
+  std::thread([hwnd = a.hwnd, root = sessions_root(a.v.save_dir_shown)] { PostMessageW(hwnd, kMsgSessions, WPARAM(sessions_bytes(root)), 0); }).detach();
+}
+
 void show_page(App& a, Page page) {
   show_themes(a, false);
   close_popup(a);
@@ -1139,6 +1156,7 @@ void show_page(App& a, Page page) {
   a.clips.changed();
   a.shots.changed();
   a.shots.look();
+  look_at_sessions(a);
 }
 
 // The user's choice of page: remembered in the ini, without the reload message, so the tray restarts nothing for it.
@@ -1212,6 +1230,7 @@ void activate(App& a, CtlRef t, int x, int y = -1) {
       break;
     case kCtlReplayMic: s.replay_mic = !s.replay_mic; break;
     case kCtlReplayCamera: s.replay_camera = !s.replay_camera; break;
+    case kCtlSessions: s.sessions = !s.sessions; break;
     case kCtlReplayMode:
       if (t.sub < 0 || t.sub > 2 || int(s.replay_mode) == t.sub) return;
       s.replay_mode = ReplayMode(t.sub);
@@ -1667,6 +1686,13 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case kMsgCamera:  // the state itself is read from the camera
       on_camera_message(a, lp);
       return 0;
+    case kMsgSessions:
+      a.sessions_looking = false;
+      if (a.v.sessions_used != uint64_t(wp)) {
+        a.v.sessions_used = uint64_t(wp);
+        redraw(a);
+      }
+      return 0;
     case WM_LBUTTONDOWN:
       on_lbuttondown(a, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
       return 0;
@@ -1728,6 +1754,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (a.save_pending) commit(a);
       } else if (wp == kGameTimer) {
         if (!IsIconic(hwnd)) look_for_game(a);
+      } else if (wp == kSessionsTimer) {
+        look_at_sessions(a);
       } else if (wp == kSightTimer) {
         look_at_tray(a);
         look_at_picture(a);
@@ -1880,6 +1908,8 @@ int run_window(App& a, int line, int symbol) {
   SetTimer(hwnd, kGameTimer, kGameLookMs, nullptr);
   a.art_seen = animations_on();
   SetTimer(hwnd, kSightTimer, 1000, nullptr);
+  look_at_sessions(a);
+  SetTimer(hwnd, kSessionsTimer, kSessionsLookMs, nullptr);
   a.clips.start(hwnd, a.scale, a.v.save_dir_shown, [&a](Page page, bool chosen) {
     show_page(a, page);
     if (chosen) save_page(a.ini, page);
@@ -1948,7 +1978,8 @@ bool render_settings_png(const std::wstring& path, ThemeId theme, float scale, i
   if (sample) {
     v.game = L"Example Game One";
     v.capture = {.known = true, .replay_on = true, .replay_running = true};
-    v.s.mic = v.s.noise_suppression = v.s.camera = v.s.replay = v.s.app_sound = true;
+    v.s.mic = v.s.noise_suppression = v.s.camera = v.s.replay = v.s.app_sound = v.s.sessions = true;
+    v.sessions_used = 31'200'000'000;
     v.replay_rows = {{L"C:\\one.exe", L"EXAMPLE GAME ONE", GameSource::Steam, false, true},
                      {L"C:\\three.exe", L"EXAMPLE GAME THREE AND MORE", GameSource::Added, true, false},
                      {L"C:\\two.exe", L"EXAMPLE GAME TWO", GameSource::BattleNet, false, true}};

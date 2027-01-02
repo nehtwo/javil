@@ -157,6 +157,22 @@ TEST(panel_desktop_mode_drops_the_games_list) {
   CHECK(!has(p::focus_stops(p::Page::ReplayKeys, false, ReplayMode::Games), p::kCtlReplayList));  // an empty list
 }
 
+TEST(panel_sessions_follow_the_games) {
+  const p::Layout l = lay(p::Page::ReplayKeys);
+  const auto stops = p::focus_stops(p::Page::ReplayKeys, true, ReplayMode::Games);
+  const auto add = std::find(stops.begin(), stops.end(), p::kCtlReplayAdd);
+  CHECK(stops.end() - add > 3 && add[1] == p::kCtlSessions && add[2] == p::kCtlSessionsGb && add[3] == p::kCtlKey0);
+  for (const auto& [mode, on] : {std::pair{ReplayMode::Desktop, true}, {ReplayMode::Games, false}, {ReplayMode::Auto, false}, {ReplayMode::Auto, true}}) {
+    const bool usable = on && mode == ReplayMode::Auto;
+    const auto rects = p::control_rects(l, 3, mode, -1, {}, on);
+    const auto s = p::focus_stops(p::Page::ReplayKeys, true, mode, {}, on);
+    for (int c : {int(p::kCtlSessions), int(p::kCtlSessionsGb)}) {
+      CHECK_EQ(count(rects, c), int(usable));
+      CHECK_EQ(has(s, c), usable);
+    }
+  }
+}
+
 TEST(panel_hits_say_which_part) {
   const p::Layout l = lay(p::Page::Capture);
   const auto rects = p::control_rects(l, 0, ReplayMode::Games);
@@ -186,10 +202,10 @@ TEST(panel_hits_say_which_part) {
   CHECK_EQ(at(l.stage).ctl, -1);
   const p::Layout r = lay(p::Page::ReplayKeys);
   const auto rr = p::control_rects(r, 3, ReplayMode::Games);
-  const RectI x = r.replay_rows[2].remove, n = r.replay_rows[2].name, gone = r.replay_rows[3].name;
+  const RectI x = r.replay_rows[2].remove, n = r.replay_rows[2].name, gone = r.replay_rows[1].name;
   CHECK(p::hit_control(rr, x.l + 1, x.t + 1) == (p::CtlRef{p::kCtlReplayRemove, 2}));
   CHECK(p::hit_control(rr, n.l + 1, n.t + 1) == (p::CtlRef{p::kCtlReplayList, 2}));
-  CHECK_EQ(p::hit_control(rr, gone.l + 1, gone.t + 1).ctl, -1);
+  CHECK_EQ(p::hit_control(p::control_rects(r, 1, ReplayMode::Games), gone.l + 1, gone.t + 1).ctl, -1);
 }
 
 TEST(panel_page_is_remembered) {

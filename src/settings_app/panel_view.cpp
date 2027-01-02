@@ -10,6 +10,7 @@
 #include "core/format.h"
 #include "core/gabriel.h"
 #include "core/replay_logic.h"
+#include "core/session_files.h"
 #include "core/wordmark.h"
 #include "settings_app/backdrop_art.h"
 #include "settings_app/clips_view.h"
@@ -342,9 +343,17 @@ void Painter::replay_page() const {
     if (n > kReplayRows) {
       const std::wstring where = std::to_wstring(v.replay_top + 1) + L"-" + std::to_wstring(v.replay_top + kReplayRows) +
                                  L" OF " + std::to_wstring(n);
-      label(g, where, m.at(l.replay_note), win, sc, TextStyle::Right);
+      text(where, l.replay_note, win, TextStyle::Right);
     }
   }
+
+  heading(g, L"SESSIONS", m.at(l.sessions_head), win, sc);
+  check(kCtlSessions, l.sessions, L"RECORD WHOLE SESSION", s.sessions);
+  row(L"USE UP TO", std::to_wstring(s.sessions_gb) + L" GB", l.sessions_label, win);
+  slide(kCtlSessionsGb, l.sessions_slider, s.sessions_gb, kSessionsMinGb, kSessionsMaxGb);
+  row(session_hours_text(uint64_t(s.sessions_gb) * 1'000'000'000, replay_estimate_bytes(s.bitrate_mbps, 60, sound_track_count(s, true))),
+      v.sessions_used ? session_used_text(*v.sessions_used) : L"", l.sessions_text, win);
+  if (!s.replay || !games_shown(v)) grey({l.sessions.l, l.sessions.t, l.sessions_text.r, l.sessions_text.b});
 
   heading(g, L"KEYBINDS", m.at(l.keys_head), win, sc);
   for (int a = 0; a < kHotkeyActionCount; ++a) {
@@ -469,7 +478,7 @@ void relayout(View& v) {
 
 bool mic_running(const View& v) { return v.mic_test == MicTestState::Running; }
 
-std::vector<int> stops_of(const View& v) { return focus_stops(v.page, !v.replay_rows.empty(), v.s.replay_mode, v.shown); }
+std::vector<int> stops_of(const View& v) { return focus_stops(v.page, !v.replay_rows.empty(), v.s.replay_mode, v.shown, v.s.replay); }
 
 int replay_minutes_selected(const View& v) {
   if (v.replay_custom || !is_replay_preset(v.s.replay_minutes)) return 3;
@@ -522,7 +531,7 @@ CtlRef hit(const View& v, const Metrics& m, int x, int y) {
   const bool in_header = y < m.header_bottom();
   const int rows = std::clamp(int(v.replay_rows.size()) - v.replay_top, 0, kReplayRows);
   std::vector<CtlRect> on_screen;
-  for (const CtlRect& c : control_rects(v.layout, rows, v.s.replay_mode, chosen_theme(v), v.shown))
+  for (const CtlRect& c : control_rects(v.layout, rows, v.s.replay_mode, chosen_theme(v), v.shown, v.s.replay))
     if ((c.rect.t < kHeaderBottom) == in_header)
       on_screen.push_back({c.ref, in_header ? m.fixed(c.rect) : m.at(c.rect)});
   return hit_control(on_screen, x, y);
@@ -537,7 +546,7 @@ RectI focus_rect(const View& v, int ctl) {
   }
   if (ctl == kCtlTheme && !v.themes_open) return v.layout.theme_shown;
   RectI all{};
-  for (const CtlRect& c : control_rects(v.layout, 0, v.s.replay_mode, chosen_theme(v), v.shown)) {
+  for (const CtlRect& c : control_rects(v.layout, 0, v.s.replay_mode, chosen_theme(v), v.shown, v.s.replay)) {
     if (c.ref.ctl != ctl) continue;
     if (all.w() == 0) all = c.rect;
     all = {std::min(all.l, c.rect.l), std::min(all.t, c.rect.t), std::max(all.r, c.rect.r), std::max(all.b, c.rect.b)};

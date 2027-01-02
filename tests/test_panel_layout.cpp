@@ -384,6 +384,22 @@ TEST(panel_layout_game_rows) {
     if (i) CHECK_EQ(r.row.t, l.replay_rows[size_t(i - 1)].row.b);
   }
   CHECK(l.replay_list.b < l.replay_refresh.t);
+  static_assert(p::kReplayRows == 3);
+  CHECK(l.replay_list == (RectI{242, 487, 474, 551}));
+  CHECK(l.replay_note.t == l.games_head.t && l.replay_note.r == 474);  // 1-3 OF 12
+  CHECK(l.replay_note.l > l.games_head.r && l.replay_note.w() >= p::text_w(14));
+  CHECK(l.replay_refresh.t == 556 && l.replay_add.t == 556);
+}
+
+TEST(panel_layout_sessions) {
+  const p::Layout l = lay(p::Page::ReplayKeys);
+  CHECK(l.sessions_head.t == 580 && l.sessions.t == 596 && l.sessions_label.t == 612 && l.sessions_slider.t == 626 && l.sessions_text.t == 640);
+  const RectI all[] = {l.replay_refresh, l.sessions_head, l.sessions, l.sessions_label, l.sessions_slider, l.sessions_text};
+  for (size_t i = 0; i < std::size(all); ++i) CHECK(inside(all[i], {242, 487, 474, 659}) && (!i || all[i - 1].b <= all[i].t));
+  CHECK(l.sessions.w() >= p::text_w(20) + 16);                                                  // RECORD WHOLE SESSION
+  CHECK(l.sessions_slider.w() == 232 && l.sessions_label.w() == 232);
+  CHECK(l.sessions_text.w() >= p::text_w(12 + 2 + 16));  // UNDER 1 HOUR, UNDER 1 GB USED
+  CHECK(lay(p::Page::Capture).sessions.w() == 0 && lay(p::Page::Clips).sessions_slider.w() == 0);
 }
 
 TEST(panel_popups_stay_inside) {

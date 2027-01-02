@@ -246,6 +246,26 @@ std::vector<SessionFile> find_sessions(const std::wstring& root) {
   return out;
 }
 
+uint64_t sessions_bytes(const std::wstring& root) {
+  uint64_t sum = 0;
+  for (const SessionFile& s : find_sessions(root)) sum += s.bytes;
+  each_in_games(root, [&](const std::wstring& game, const wchar_t* name) {
+    WIN32_FILE_ATTRIBUTE_DATA d{};  // asked by name: a folder's listing is behind for a file that is being written
+    if (is_session_part(name) && GetFileAttributesExW(join_path(join_path(root, game), name).c_str(), GetFileExInfoStandard, &d))
+      sum += uint64_t(d.nFileSizeHigh) << 32 | d.nFileSizeLow;
+  });
+  return sum;
+}
+
+std::wstring session_hours_text(uint64_t limit, uint64_t bytes_per_hour) {
+  const uint64_t hours = bytes_per_hour ? limit / bytes_per_hour : 0;
+  return hours == 0 ? L"UNDER 1 HOUR" : L"ABOUT " + std::to_wstring(hours) + (hours == 1 ? L" HOUR" : L" HOURS");
+}
+
+std::wstring session_used_text(uint64_t bytes) {
+  return (bytes > 0 && bytes < kGB ? std::wstring(L"UNDER 1") : std::to_wstring(bytes / kGB)) + L" GB USED";
+}
+
 SpaceStep space_step(const std::vector<SessionFile>& sessions, uint64_t running, uint64_t limit,
                      const std::function<bool(const std::wstring&)>& held) {
   if (running >= limit) return {SpaceStep::End, 0};  // alone too much, whatever is deleted
@@ -275,7 +295,7 @@ bool delete_session(const std::wstring& path, const std::wstring& root) {
 
 uint64_t session_drive_floor(uint64_t replay_estimate) { return std::max(5 * kGB, 2 * replay_estimate + kGB); }
 
-int clamp_sessions_gb(int gb) { return (std::clamp(gb, 10, 500) + 5) / 10 * 10; }
+int clamp_sessions_gb(int gb) { return (std::clamp(gb, kSessionsMinGb, kSessionsMaxGb) + kSessionsStepGb / 2) / kSessionsStepGb * kSessionsStepGb; }
 
 SessionHold::SessionHold(const std::wstring& path) : h_(CreateEventW(nullptr, TRUE, FALSE, hold_name(path).c_str())) {}
 SessionHold::~SessionHold() {

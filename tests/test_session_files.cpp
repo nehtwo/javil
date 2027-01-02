@@ -6,6 +6,7 @@
 
 #include "check.h"
 #include "core/own_box.h"
+#include "core/replay_logic.h"
 #include "core/session_files.h"
 #include "made_files.h"
 #include "made_fragments.h"
@@ -174,4 +175,26 @@ TEST(session_holds) {
   CHECK(session_held(a));
   two.reset();
   CHECK(!session_held(a) && !session_held(lower));
+}
+TEST(session_space_texts) {
+  constexpr uint64_t GB = 1'000'000'000;
+  CHECK_EQ(session_hours_text(50 * GB, replay_estimate_bytes(15, 60, 1)), std::wstring(L"ABOUT 7 HOURS"));
+  CHECK_EQ(session_hours_text(10 * GB, 10 * GB), std::wstring(L"ABOUT 1 HOUR"));
+  CHECK_EQ(session_hours_text(10 * GB, 11 * GB), std::wstring(L"UNDER 1 HOUR"));
+  CHECK_EQ(session_used_text(31 * GB + GB / 3), std::wstring(L"31 GB USED"));
+  CHECK_EQ(session_used_text(GB - 1), std::wstring(L"UNDER 1 GB USED"));
+  CHECK_EQ(session_used_text(0), std::wstring(L"0 GB USED"));
+}
+TEST(session_bytes_count_the_running_one) {
+  Folder f(L"sessionbytes");
+  const std::wstring root = sessions_root(f.dir), game = root + L"\\Game";
+  CHECK_EQ(sessions_bytes(root), uint64_t(0));
+  CreateDirectoryW(root.c_str(), nullptr);
+  CreateDirectoryW(game.c_str(), nullptr);
+  put_session(game + L"\\" + kName);
+  const uint64_t one = sessions_bytes(root);
+  CHECK(one > 0);
+  put_session(game + L"\\javil_2027-01-02_19-00-00 session.mp4.part");
+  put_session(game + L"\\holiday.mp4");
+  CHECK_EQ(sessions_bytes(root), 2 * one);
 }

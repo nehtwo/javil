@@ -16,7 +16,7 @@ namespace javil::panel {
 inline constexpr int kW = 804, kH = 676;
 inline constexpr int kHeaderBottom = 48;  // the strip above the first rule drags the window
 inline constexpr int kFocusMargin = 2;    // the focus outline paints up to 2 px outside a rect
-inline constexpr int kReplayRows = 5;     // game list rows shown; more scroll
+inline constexpr int kReplayRows = 3;     // game list rows shown; more scroll
 inline constexpr int kLine = 14;  // a line of text
 inline constexpr int kPopupRow = 16;
 inline constexpr int kRecentClips = kClipRecentRows, kGridCols = kClipCols, kGridRows = kClipGridRows;
@@ -103,6 +103,7 @@ struct Layout {
   std::array<RectI, 3> replay_mode{};
   RectI games_head, replay_list, replay_note, replay_refresh, replay_add;
   std::array<GameRowRects, kReplayRows> replay_rows{};
+  RectI sessions_head, sessions, sessions_label, sessions_slider, sessions_text;
   RectI keys_head, key_message;
   std::array<RectI, kHotkeyActionCount> key_label{}, key_box{};
 };

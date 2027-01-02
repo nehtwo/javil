@@ -59,6 +59,8 @@ enum Ctl : int {
   kCtlReplayRemove,  // a row's X (sub = visible row); takes clicks only
   kCtlReplayRefresh,
   kCtlReplayAdd,
+  kCtlSessions,    // RECORD WHOLE SESSION
+  kCtlSessionsGb,  // 10 to 500 GB
   kCtlKey0,  // + HotkeyAction index
   kCtlKeyLast = kCtlKey0 + kHotkeyActionCount - 1,
 
@@ -138,10 +140,10 @@ struct ClipsShown {
 };
 
 // Every click target of the layout's page; the first match wins. `replay_rows`: game rows visible (0..kReplayRows).
-// DESKTOP leaves the game list and its buttons without targets. `chosen_theme`: its place in
+// DESKTOP leaves the game list, its buttons and SESSIONS without targets, and without `replay_on` SESSIONS has none. `chosen_theme`: its place in
 // theme_in_order while the theme picker is open, or -1: closed, only its button is a target.
 std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode mode, int chosen_theme = -1,
-                                   const ClipsShown& clips = {});
+                                   const ClipsShown& clips = {}, bool replay_on = true);
 // Which of Layout::theme holds the theme at `place` while `chosen` (another one) has the button.
 int theme_slot(int place, int chosen);
 // The target under a design point, or {}.
@@ -153,7 +155,7 @@ enum class EscStep { Themes, Smaller, Clip, Window };
 EscStep esc_step(bool themes_open, bool clip_open, bool large = false);  // clip_open: or a screenshot
 
 // The page's focus stops in Tab order; the last clip's come right after the themes. A list is one only when it has rows.
-std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, const ClipsShown& clips = {});
+std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, const ClipsShown& clips = {}, bool replay_on = true);
 
 // The row a stepper's arrow moves to (delta 1 or -1), wrapping. `current` -1, a choice that is no longer in the list:
 // the first or the last.

@@ -54,6 +54,9 @@ struct SessionFile {
   SYSTEMTIME start{};
 };
 std::vector<SessionFile> find_sessions(const std::wstring& root);  // the finished ones, which delete_session would take
+uint64_t sessions_bytes(const std::wstring& root);   // of those, and of the ones not finished yet
+std::wstring session_hours_text(uint64_t limit, uint64_t bytes_per_hour);  // ABOUT 7 HOURS, UNDER 1 HOUR
+std::wstring session_used_text(uint64_t bytes);                            // 31 GB USED
 struct SpaceStep {
   enum What { Fine, Delete, End } what;
   size_t which;  // to delete
@@ -66,7 +69,8 @@ SpaceStep space_step(const std::vector<SessionFile>& sessions, uint64_t running,
 // For good, not to the Recycle Bin. False, with the file still there, unless it is a finished session in its place.
 bool delete_session(const std::wstring& path, const std::wstring& root);
 uint64_t session_drive_floor(uint64_t replay_estimate);  // free space below which a session ends: 5 GB, or what a replay needs to start
-int clamp_sessions_gb(int gb);                           // 10 to 500, to the nearest 10
+inline constexpr int kSessionsMinGb = 10, kSessionsMaxGb = 500, kSessionsStepGb = 10;
+int clamp_sessions_gb(int gb);                           // to the nearest of them
 
 // While one of these is there, in any process, the session is open in the clips window or is being saved from.
 class SessionHold {

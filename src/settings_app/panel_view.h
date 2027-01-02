@@ -1,6 +1,7 @@
 #pragma once
 // What the Settings window shows, painted the same way into its HWND and into --render-settings' WIC bitmap.
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -68,6 +69,7 @@ struct View {
   std::vector<ReplayGameRow> replay_rows;  // the list, sorted; see rebuild_replay_rows
   int replay_sel = 0;                      // the list's selected row (keyboard focus)
   int replay_top = 0;                      // first visible row
+  std::optional<uint64_t> sessions_used;   // bytes of all sessions; nothing until they were looked at
   MicTestState mic_test = MicTestState::Off;
   float mic_level = 0;  // the meter, 0..1
   ListenState listen = ListenState::Off;

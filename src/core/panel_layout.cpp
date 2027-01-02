@@ -98,7 +98,7 @@ void replay_page(Layout& l, const std::array<size_t, kHotkeyActionCount>& key_ch
   l.replay_estimate = line(22, 619, 222);
 
   l.games_head = head(242, 469, 5);
-  l.replay_list = {242, 487, 474, 611};
+  l.replay_list = {242, 487, 474, 551};
   for (int i = 0; i < kReplayRows; ++i) {
     const int t = 488 + i * 21;
     GameRowRects& r = l.replay_rows[size_t(i)];
@@ -107,9 +107,15 @@ void replay_page(Layout& l, const std::array<size_t, kHotkeyActionCount>& key_ch
     r.source = line(380, t + 3, 450);
     r.remove = {452, t + 2, 469, t + 18};
   }
-  l.replay_note = line(247, 595, 469);
-  l.replay_refresh = button(242, 617, 355);
-  l.replay_add = button(361, 617, 474);
+  l.replay_note = line(l.games_head.r + 10, 469, 474);
+  l.replay_refresh = button(242, 556, 355);
+  l.replay_add = button(361, 556, 474);
+
+  l.sessions_head = head(242, 580, 8);
+  l.sessions = tick(242, 596, 20);
+  l.sessions_label = line(242, 612, 474);
+  l.sessions_slider = {242, 626, 474, 626 + kSliderH};
+  l.sessions_text = line(242, 640, 474);
 
   l.keys_head = head(494, 469, 8);
   for (int i = 0; i < kHotkeyActionCount; ++i) {

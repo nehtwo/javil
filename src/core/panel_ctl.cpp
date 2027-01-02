@@ -26,7 +26,7 @@ std::optional<Page> page_of(int ctl) {
 int theme_slot(int place, int chosen) { return place < chosen ? place : place - 1; }
 
 std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode mode, int chosen_theme,
-                                   const ClipsShown& clips) {
+                                   const ClipsShown& clips, bool replay_on) {
   std::vector<CtlRect> v;
   auto one = [&](int ctl, RectI r, int sub = 0) {
     if (r.w() > 0 && r.h() > 0) v.push_back({{ctl, sub}, r});  // the other page's rects are empty
@@ -88,6 +88,10 @@ std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode 
     for (int i = 0; i < rows; ++i) one(kCtlReplayList, l.replay_rows[size_t(i)].row, i);
     one(kCtlReplayRefresh, l.replay_refresh);
     one(kCtlReplayAdd, l.replay_add);
+    if (replay_on) {
+      one(kCtlSessions, l.sessions);
+      one(kCtlSessionsGb, l.sessions_slider);
+    }
   }
   for (int i = 0; i < kHotkeyActionCount; ++i) one(kCtlKey0 + i, l.key_box[size_t(i)]);
 
@@ -149,7 +153,7 @@ EscStep esc_step(bool themes_open, bool clip_open, bool large) {
   return themes_open ? EscStep::Themes : large ? EscStep::Smaller : clip_open ? EscStep::Clip : EscStep::Window;
 }
 
-std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, const ClipsShown& clips) {
+std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, const ClipsShown& clips, bool replay_on) {
   const bool games = replay_follows_games(mode), grid = page == Page::Shots || (page == Page::Clips && !clips.open);
   const bool controls = page == Page::Capture || page == Page::ReplayKeys;
   const bool last = controls && clips.open;
@@ -181,6 +185,7 @@ std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, c
     if (!clips.edits && (c == kCtlTrimFrom || c == kCtlTrimTo || (c >= kCtlCrop && c <= kCtlClipLast))) continue;
     if (c == kCtlCropBox && !(clips.edits && clips.crop)) continue;
     if (!games && (c == kCtlReplayRefresh || c == kCtlReplayAdd)) continue;
+    if (!(games && replay_on) && (c == kCtlSessions || c == kCtlSessionsGb)) continue;
     v.push_back(c);
   }
   if (last) std::stable_partition(v.begin(), v.end(), [](int c) { return c <= kCtlTheme || (c >= kCtlClipCopy && c <= kCtlClipLast); });
