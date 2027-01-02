@@ -30,7 +30,8 @@ RebindVerdict decide_rebind(const std::array<Hotkey, kHotkeyActionCount>& keys, 
                             const std::function<std::optional<LRESULT>()>& ask_tray);
 
 // Capture actions (bit = HotkeyAction index) bound in `keys` that the tray does not hold, from its
-// WM_JAVIL_QUERY_HELD reply: another app had the key when the tray registered it. 0 without kQueryHeldValid. SAVE REPLAY is only counted when `replay_on`: the tray does not hold it otherwise.
+// WM_JAVIL_QUERY_HELD reply: another app had the key when the tray registered it. 0 without kQueryHeldValid. SAVE REPLAY and MARK A MOMENT are
+// only counted when `replay_on`: the tray does not hold them otherwise (or only while a recording runs).
 uint32_t keys_not_held(const std::array<Hotkey, kHotkeyActionCount>& keys, LRESULT reply, bool replay_on);
 // The message for those keys (fits kKeyMessageChars); empty for 0.
 std::wstring keys_in_use_message(uint32_t not_held);

@@ -224,22 +224,22 @@ TEST(resolution_radio_order) {
 
 TEST(keys_not_held_from_the_tray_reply) {
   auto k = default_keys();
-  CHECK_EQ(keys_not_held(k, LRESULT(0x8000007F), true), 0u);                     // all held (screenshot, GIF and SAVE REPLAY included)
-  CHECK_EQ(keys_not_held(k, LRESULT(0x8000007B), true), 1u << int(HotkeyAction::Window));  // Window taken elsewhere
-  CHECK_EQ(keys_not_held(k, LRESULT(0x8000006F), true), 1u << int(HotkeyAction::Screenshot));  // Print Screen taken
-  CHECK_EQ(keys_not_held(k, LRESULT(0x8000005F), true), 1u << int(HotkeyAction::Gif));  // Alt+Shift+G taken
-  CHECK_EQ(keys_not_held(k, LRESULT(0x8000003F), true), 1u << int(HotkeyAction::SaveReplay));  // Alt+Shift+F10 taken
+  CHECK_EQ(keys_not_held(k, LRESULT(0x8000027F), true), 0u);                     // all held (screenshot, GIF and SAVE REPLAY included)
+  CHECK_EQ(keys_not_held(k, LRESULT(0x8000027B), true), 1u << int(HotkeyAction::Window));  // Window taken elsewhere
+  CHECK_EQ(keys_not_held(k, LRESULT(0x8000026F), true), 1u << int(HotkeyAction::Screenshot));  // Print Screen taken
+  CHECK_EQ(keys_not_held(k, LRESULT(0x8000025F), true), 1u << int(HotkeyAction::Gif));  // Alt+Shift+G taken
+  CHECK_EQ(keys_not_held(k, LRESULT(0x8000023F), true), 1u << int(HotkeyAction::SaveReplay));  // Alt+Shift+F10 taken
   CHECK_EQ(keys_not_held(k, LRESULT(0x0000000B), true), 0u);  // no valid bit: no answer (failed send), say nothing
   CHECK_EQ(keys_not_held(k, 0, true), 0u);
   k[int(HotkeyAction::Window)] = Hotkey{};                               // unbound: nothing to hold
-  CHECK_EQ(keys_not_held(k, LRESULT(0x80000000), true), 0x7Fu & ~(1u << int(HotkeyAction::Window)));
+  CHECK_EQ(keys_not_held(k, LRESULT(0x80000000), true), 0x27Fu & ~(1u << int(HotkeyAction::Window)));
 }
 
 TEST(keys_not_held_ignores_save_replay_when_off) {
   auto k = default_keys();
-  CHECK_EQ(keys_not_held(k, LRESULT(0x8000003F), false), 0u);  // SAVE REPLAY not held, but replay is off
-  CHECK_EQ(keys_not_held(k, LRESULT(0x8000003F), true), 1u << int(HotkeyAction::SaveReplay));
-  CHECK_EQ(keys_not_held(k, LRESULT(0x8000007B), false), 1u << int(HotkeyAction::Window));  // others still count
+  CHECK_EQ(keys_not_held(k, LRESULT(0x8000023F), false), 0u);  // SAVE REPLAY not held, but replay is off
+  CHECK_EQ(keys_not_held(k, LRESULT(0x8000023F), true), 1u << int(HotkeyAction::SaveReplay));
+  CHECK_EQ(keys_not_held(k, LRESULT(0x8000027B), false), 1u << int(HotkeyAction::Window));  // others still count
 }
 
 TEST(keys_in_use_message) {
@@ -459,4 +459,10 @@ TEST(key_text_shortens_only_when_it_must) {
   CHECK(key_text({MOD_CONTROL | MOD_ALT | MOD_SHIFT, VK_F12}, 18) == L"CTRL+ALT+SHIFT+F12");
   CHECK(key_text(all, 18) == L"C+A+S+W+SCROLLLOCK");
   CHECK(key_text(all, 12).size() <= 12);
+}
+
+TEST(keys_not_held_counts_mark_as_save_replay) {
+  const auto k = default_keys();
+  CHECK_EQ(keys_not_held(k, LRESULT(0x8000007F), true), 1u << int(HotkeyAction::Mark));  // Alt+Shift+M taken
+  CHECK_EQ(keys_not_held(k, LRESULT(0x8000007F), false), 0u);  // held only while a recording runs: no telling
 }

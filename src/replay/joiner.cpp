@@ -367,7 +367,8 @@ JoinResult join(const Snapshot& snap, uint64_t want_video_units, uint64_t target
   // The clip is whole without its track names, so failing to add them is only logged.
   if (SUCCEEDED(hr) && sound_tracks > 0 && names.size() == sound_tracks && !append_track_names(part_path, names))
     log_failure(L"replay: the sound track names could not be added");
-  if (SUCCEEDED(hr) && !append_moments(part_path, moments_within(moments, base / 10'000, (base + video_end) / 10'000, kMomentGraceMs)))
+  const int64_t from_ms = base / 10'000, to_ms = from_ms + video_end / 10'000;
+  if (SUCCEEDED(hr) && !append_moments(part_path, moments_within(moments, from_ms, to_ms, kMomentGraceMs)))
     log_failure(L"replay: the marked moments could not be added");
   uint64_t bytes = 0;
   if (SUCCEEDED(hr)) {

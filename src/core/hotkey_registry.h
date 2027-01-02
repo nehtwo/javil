@@ -32,7 +32,7 @@ HeldHotkeys bind_recording_hotkeys(const HeldHotkeys& held, const HeldHotkeys& w
 // (empty while none runs, or when it started with drawing off). A change in Settings applies from the next recording.
 HeldHotkeys wanted_hotkeys(const HeldHotkeys& settings, Hotkey draw);
 
-// Answer to WM_JAVIL_QUERY_HELD: kQueryHeldValid plus bit i for each capture action i held (Stop is never listed).
+// Answer to WM_JAVIL_QUERY_HELD: kQueryHeldValid plus bit i for each action i held, but never for Stop and Draw.
 LRESULT held_reply(const HeldHotkeys& held);
 
 // Answer to a kCopyTryHotkey request. A combination the tray already holds is OK (it is javil's own);

@@ -436,7 +436,7 @@ list or the themes. Esc closes those, then Settings.
   sound finishes before the recording begins and the stop sound plays after the file is saved, so neither is in the
   video, even with ALL SYSTEM SOUNDS. While a video recording runs, the screenshot and GIF sounds stay silent, and
   the REPLAY SAVED jingle is skipped when replay was stopped to make way for a recording, so none of them can get
-  into it. REPLAY SAVED changes apply at once, without restarting replay. If you had turned on the old save chime,
+  into it. REPLAY SAVED also sets how loud the tick of [MARK A MOMENT](#mark-a-moment) is, and OFF turns that off too. Its changes apply at once, without restarting replay. If you had turned on the old save chime,
   its volume becomes RECORD STOP and REPLAY SAVED.
 - **Encoder:** GPU (default) or CPU. GPU uses the graphics card's H.264 encoder (NVENC on
   NVIDIA, AMF on AMD, Quick Sync on Intel) and switches to the software encoder by itself if the card refuses. CPU

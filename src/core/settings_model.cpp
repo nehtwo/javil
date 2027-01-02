@@ -28,8 +28,10 @@ RebindVerdict decide_rebind(const std::array<Hotkey, kHotkeyActionCount>& keys, 
 uint32_t keys_not_held(const std::array<Hotkey, kHotkeyActionCount>& keys, LRESULT reply, bool replay_on) {
   if (!(reply & kQueryHeldValid)) return 0;
   uint32_t out = 0;
-  for (int i = 0; i < static_cast<int>(HotkeyAction::Stop); ++i) {
-    if (i == static_cast<int>(HotkeyAction::SaveReplay) && !replay_on) continue;
+  for (int i = 0; i < kHotkeyActionCount; ++i) {
+    const auto a = static_cast<HotkeyAction>(i);
+    if (a == HotkeyAction::Stop || a == HotkeyAction::Draw) continue;
+    if ((a == HotkeyAction::SaveReplay || a == HotkeyAction::Mark) && !replay_on) continue;
     if (!keys[size_t(i)].empty() && !(reply & (LRESULT(1) << i))) out |= 1u << i;
   }
   return out;

@@ -175,6 +175,10 @@ TEST(hotkey_registry_save_replay_only_when_on) {
   CHECK(held[size_t(HotkeyAction::SaveReplay)].empty());
 }
 
+TEST(hotkey_held_reply_has_mark) {  // bit 9, held or not as Settings asks
+  CHECK_EQ(held_reply(keys(R, D, W, F, S, {}, {}, {}, {}, {AS, 'M'})), LRESULT(0x8000020F));
+}
+
 TEST(hotkey_mark_is_held_for_a_recording_or_replay) {
   const Hotkey M{AS, 'M'};
   const HeldHotkeys wanted = keys(R, D, W, F, S, {}, {}, {}, {}, M);

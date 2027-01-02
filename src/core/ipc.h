@@ -28,7 +28,7 @@ inline constexpr wchar_t kExportStateName[] = L"Local\\javil.export-state";
 inline constexpr UINT WM_JAVIL_STOP = WM_APP + 1;           // tray -> recorder; a second --gif -> the GIF window
 inline constexpr UINT WM_JAVIL_RELOAD = WM_APP + 2;         // settings -> tray
 inline constexpr UINT WM_JAVIL_OPEN_SETTINGS = WM_APP + 3;  // second instance -> tray
-// settings -> tray (SendMessageTimeout): the reply has bit i set for each capture action and the SAVE REPLAY key (HotkeyAction index 0-6)
+// settings -> tray (SendMessageTimeout): the reply has bit i set for each HotkeyAction i but Stop and Draw
 // whose hotkey the tray holds, and kQueryHeldValid always, so a failed send (0) never reads as "holds nothing".
 inline constexpr UINT WM_JAVIL_QUERY_HELD = WM_APP + 4;
 inline constexpr UINT WM_JAVIL_DRAW = WM_APP + 5;  // tray -> recorder: toggle drawing on the screen

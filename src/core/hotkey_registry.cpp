@@ -46,8 +46,9 @@ HeldHotkeys wanted_hotkeys(const HeldHotkeys& settings, Hotkey draw) {
 
 LRESULT held_reply(const HeldHotkeys& held) {
   LRESULT r = kQueryHeldValid;
-  for (int i = 0; i < static_cast<int>(HotkeyAction::Stop); ++i)
-    if (!held[size_t(i)].empty()) r |= LRESULT(1) << i;
+  for (int i = 0; i < kHotkeyActionCount; ++i)
+    if (i != static_cast<int>(HotkeyAction::Stop) && i != static_cast<int>(HotkeyAction::Draw) && !held[size_t(i)].empty())
+      r |= LRESULT(1) << i;
   return r;
 }
 
