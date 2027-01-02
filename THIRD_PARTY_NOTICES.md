@@ -44,6 +44,17 @@ The fonts are registered in memory for javil's own windows only. They are not in
 - **Source:** Rijksmuseum, Amsterdam, object RP-P-1996-324, http://hdl.handle.net/10934/RM0001.COLLECT.353829
 - **Licence:** public domain; the museum offers its scan under CC0 1.0. Attribution not required.
 
+## Two Fools print
+
+- **Used for:** a picture hidden in the Settings window.
+- **File:** `res/fools.bin`, 708 x 555 pixels in six colours, redrawn by `scripts/make-fools.py` from the 992 x 800 picture:
+  flat colours measured on the print, its lines dithered, its caption and number left out and its border drawn again. The
+  H and A in `src/core/fools.cpp` follow the caption's own letters.
+- **Original:** "Two Fools", from D. A. Rovinskii's collection of Russian lubki, 1881.
+- **Source:** New York Public Library, by way of the Public Domain Image Archive,
+  https://pdimagearchive.org/images/d9bd6b44-9fab-47a0-9ca6-a4f43262be13
+- **Licence:** public domain.
+
 ## Jacquard 24 (lettering only)
 
 - **Used for:** the Javil wordmark (Settings header, intro and the README banner) and the intro's "Onward" and "Memento Mori".

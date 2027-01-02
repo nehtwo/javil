@@ -9,5 +9,6 @@ namespace javil {
 const ToneMap* backdrop_art();
 ArtMotion* backdrop_motion();  // the same picture moving; made when first asked for
 const ToneMap* dust_art();  // the intro's rare one
+const ToneMap* fools_art();  // colours, not tones: core/fools.h
 
 }  // namespace javil

@@ -7,3 +7,4 @@
 #define IDR_DPDFNET 105
 #define IDR_FONT_PIXEL 106
 #define IDR_DUST 107
+#define IDR_FOOLS 108

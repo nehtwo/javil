@@ -6,6 +6,7 @@
 
 #include "core/backdrop.h"
 #include "core/dither.h"
+#include "core/fools.h"
 #include "core/format.h"
 #include "core/gabriel.h"
 #include "core/replay_logic.h"
@@ -21,7 +22,7 @@ namespace {
 constexpr int kPreviewW = 240, kPreviewH = 135;  // the corner popup's screen (design px)
 constexpr int kTestLineH = 16;                    // the TEST popup's status line
 constexpr int kCameraSlot = 0;                    // Gfx::video_frame slot (one popup at a time)
-constexpr int kWordSlot = 1, kTrimSlot = 2, kSwatchSlot = 10, kCrossSlot = 20;  // Gfx::pixels slots
+constexpr int kWordSlot = 1, kTrimSlot = 2, kFoolsSlot = 6, kSwatchSlot = 10, kCrossSlot = 20;  // Gfx::pixels slots
 constexpr int kGroundGrid = 0, kScreenGrid = 1;  // Gfx::cell_grid slots
 constexpr RectI kGround{1, 1, kW - 1, kH - 1};
 
@@ -432,7 +433,22 @@ void Painter::popup() const {
        win, sc);
 }
 
+void paint_fools(Gfx& g, const View& v, const Metrics& m) {
+  static const std::vector<uint32_t> picture = fools_art() ? fools_picture(*fools_art()) : std::vector<uint32_t>{};
+  const FoolsPlace p = fools_place(m.S(kW), m.client_h, m.scale);
+  const PanelColours pc = panel_colours(v.s.theme);
+  const int u = design_px(1, m.scale), room = design_px(3, m.scale);
+  const auto grown = [&](int by) { return RectI{p.at.l - by, p.at.t - by, p.at.r + by, p.at.b + by}; };
+  g.fill(grown(room + 2 * u), pc.ground);
+  g.frame(grown(room + u), pc.ink, u);
+  g.pixels(kFoolsSlot, kFoolsW, kFoolsH, picture, float(p.at.l), float(p.at.t), p.scale);
+  g.pixels(kFoolsSlot + 1, kFoolsStrip.w(), kFoolsStrip.h(), fools_strip(v.fools_ms), float(p.at.l) + float(kFoolsStrip.l) * p.scale,
+           float(p.at.t) + float(kFoolsStrip.t) * p.scale, p.scale);
+}
+
 }  // namespace
+
+RectI fools_rect(const Metrics& m) { return fools_place(m.S(kW), m.client_h, m.scale).at; }
 
 int Metrics::S(int v) const { return int(std::lround(double(v) * double(scale))); }
 RectI Metrics::fixed(RectI r) const { return {S(r.l), S(r.t), S(r.r), S(r.b)}; }
@@ -545,6 +561,7 @@ void paint(Gfx& g, const View& v, const Metrics& m) {
     for (bool plates : {true, false}) Painter{{g, v, top, plates}}.header();
     g.target()->PopAxisAlignedClip();
   }
+  if (v.fools) paint_fools(g, v, m);
 }
 
 }  // namespace javil::panel

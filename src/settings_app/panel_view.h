@@ -74,6 +74,8 @@ struct View {
   ClipsView clips;
   ShotsView shots;
   ClipsShown shown;     // of both, on this page; see show_clips and show_shots
+  bool fools = false;   // core/fools.h: over everything, and it takes every click
+  uint64_t fools_ms = 0;  // since it opened
 };
 
 // Design px to physical px for one paint. The header strip never scrolls.
@@ -98,6 +100,9 @@ CtlRef hit(const View& v, const Metrics& m, int x, int y);
 // The open popup's geometry and its row under a point: -1 for none, -2 when the point is outside the popup.
 Popup popup_of(const View& v);
 int hit_popup(const View& v, const Metrics& m, int x, int y);
+
+// Where the fools are (physical px); the window under them may be scrolled.
+RectI fools_rect(const Metrics& m);
 
 // The design rect that keyboard focus outlines for a stop (a whole group of segments).
 RectI focus_rect(const View& v, int ctl);

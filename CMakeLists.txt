@@ -36,6 +36,7 @@ set(JAVIL_CORE_SOURCES
   src/core/clip_edit.cpp
   src/core/pixelart.cpp
   src/core/symbols.cpp
+  src/core/fools.cpp
   src/core/tray_logic.cpp
   src/core/hotkey_registry.cpp
   src/core/widgets_logic.cpp
@@ -200,7 +201,7 @@ endif()
 # folder the portable exe sits in. main.cpp's SetDefaultDllDirectories covers delay-loads and LoadLibrary.
 target_link_options(javil PRIVATE /DEPENDENTLOADFLAG:0x800)
 target_include_directories(javil PRIVATE ${CMAKE_BINARY_DIR})  # lets rc.exe find javil.ico
-set_source_files_properties(res/javil.rc PROPERTIES OBJECT_DEPENDS "${JAVIL_ICO};${CMAKE_SOURCE_DIR}/res/backdrop.bin;${CMAKE_SOURCE_DIR}/res/dust.bin;${CMAKE_SOURCE_DIR}/res/fonts/DepartureMono-Regular.otf;${JAVIL_RNNOISE_BIN};${JAVIL_DPDFNET_ONNX}")
+set_source_files_properties(res/javil.rc PROPERTIES OBJECT_DEPENDS "${JAVIL_ICO};${CMAKE_SOURCE_DIR}/res/backdrop.bin;${CMAKE_SOURCE_DIR}/res/dust.bin;${CMAKE_SOURCE_DIR}/res/fools.bin;${CMAKE_SOURCE_DIR}/res/fonts/DepartureMono-Regular.otf;${JAVIL_RNNOISE_BIN};${JAVIL_DPDFNET_ONNX}")
 add_dependencies(javil javil_ico)
 
 set(JAVIL_TEST_SOURCES
@@ -230,6 +231,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_clip_edit.cpp
   tests/test_pixelart.cpp
   tests/test_symbols.cpp
+  tests/test_fools.cpp
   tests/test_toolbar_art.cpp
   tests/test_tray_logic.cpp
   tests/test_hotkey_registry.cpp

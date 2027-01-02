@@ -31,4 +31,9 @@ const ToneMap* dust_art() {
   return art ? &*art : nullptr;
 }
 
+const ToneMap* fools_art() {
+  static const std::optional<ToneMap> art = load_art(IDR_FOOLS);
+  return art ? &*art : nullptr;
+}
+
 }  // namespace javil

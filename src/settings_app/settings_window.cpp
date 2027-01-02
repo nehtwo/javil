@@ -22,6 +22,7 @@
 #include "core/audio_mix.h"
 #include "core/camera_logic.h"
 #include "core/capture_state.h"
+#include "core/fools.h"
 #include "core/format.h"
 #include "core/gabriel.h"
 #include "core/ipc.h"
@@ -65,6 +66,8 @@ constexpr UINT_PTR kStepTimer = 5;   // one-shot: saves the replay length 500 ms
 constexpr UINT_PTR kGameTimer = 6;   // looks for a running game every kGameLookMs
 constexpr UINT_PTR kSightTimer = 7;  // once a second: what the tray does, and may the picture move?
 constexpr UINT_PTR kArtTimer = 8;    // ArtMotion::kFrameMs, while it does
+constexpr UINT_PTR kFoolsTimer = 9;  // one-shot: brings the fools
+constexpr UINT_PTR kLaughTimer = 10;  // 15 ms while they are open (animations on only)
 constexpr UINT kGameLookMs = 3000;
 constexpr int kScrollStep = 20;      // design px per wheel line
 // Posted by the listening hook: wParam the virtual key, lParam the MOD_* bits held with it.
@@ -113,6 +116,8 @@ struct App {
   bool art_seen = false;  // Windows' animations are on and the picture is not hidden behind other windows
   bool art_moving = false;
   ULONGLONG art_tick = 0;  // GetTickCount64 at the last frame
+  FoolsClicks logo;
+  ULONGLONG fools_start = 0;  // GetTickCount64 when they came
   bool record_down = false;  // the mouse went down on RECORD
   bool hidden_to_record = false;  // minimised by RECORD, until the recording starts
   ClipsPane clips{v};
@@ -256,7 +261,8 @@ void look_at_tray(App& a) {
 
 // The picture moves while it can be seen: on the pages that show it, and not behind an open clip.
 bool art_wanted(const App& a) {
-  return a.art_seen && !IsIconic(a.hwnd) && (a.v.page == Page::Capture || a.v.page == Page::ReplayKeys) && !a.v.shown.open;
+  return a.art_seen && !IsIconic(a.hwnd) && (a.v.page == Page::Capture || a.v.page == Page::ReplayKeys) && !a.v.shown.open &&
+         !a.v.fools;
 }
 
 void look_at_picture(App& a) {
@@ -1327,8 +1333,50 @@ bool takes_enter(int ctl) {
   }
 }
 
+// A title bar message's point: on the wordmark?
+bool on_logo(const App& a, LPARAM lp) {
+  POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+  ScreenToClient(a.hwnd, &pt);
+  const RectI r = metrics(a).fixed(a.v.layout.wordmark);
+  return pt.x >= r.l && pt.x < r.r && pt.y >= r.t && pt.y < r.b;
+}
+
+void click_logo(App& a) {
+  if (a.logo.click(GetTickCount64())) SetTimer(a.hwnd, kFoolsTimer, kFoolsDelayMs, nullptr);
+}
+
+// Not in the middle of a drag, behind a dialog or while the window is minimised: then a little later.
+void show_fools(App& a) {
+  if (GetCapture() == a.hwnd || !IsWindowEnabled(a.hwnd) || IsIconic(a.hwnd)) {
+    SetTimer(a.hwnd, kFoolsTimer, 500, nullptr);
+    return;
+  }
+  KillTimer(a.hwnd, kFoolsTimer);
+  stop_listening(a);
+  close_popup(a);
+  show_themes(a, false);
+  a.v.hover = {};
+  a.clips.hover({});
+  a.shots.hover({});
+  a.v.fools = true;
+  a.v.fools_ms = 0;
+  a.fools_start = GetTickCount64();
+  if (animations_on()) SetTimer(a.hwnd, kLaughTimer, 15, nullptr);  // otherwise the strip stays still
+  redraw(a);
+}
+
+void hide_fools(App& a) {
+  KillTimer(a.hwnd, kLaughTimer);
+  a.v.fools = false;
+  redraw(a);
+}
+
 void on_keydown(App& a, UINT vk, bool again) {
   if (is_modifier_vk(vk)) return;
+  if (a.v.fools) {
+    if (vk == VK_ESCAPE) hide_fools(a);
+    return;
+  }
   const bool by_mouse = !a.v.focus_visible;
   if (by_mouse) {
     a.v.focus_visible = true;
@@ -1384,6 +1432,11 @@ void on_keydown(App& a, UINT vk, bool again) {
 
 void on_lbuttondown(App& a, int x, int y) {
   const Metrics m = metrics(a);
+  if (a.v.fools) {  // a click beside them closes them and does nothing else
+    const RectI r = fools_rect(m);
+    if (x < r.l || x >= r.r || y < r.t || y >= r.b) hide_fools(a);
+    return;
+  }
   if (a.v.popup != PopupKind::None) {
     const int row = hit_popup(a.v, m, x, y);
     if (row >= 0) pick_row(a, row);
@@ -1416,6 +1469,7 @@ void on_mousemove(App& a, int x, int y) {
     TRACKMOUSEEVENT tme{sizeof tme, TME_LEAVE, a.hwnd, 0};
     a.tracking_leave = TrackMouseEvent(&tme) != FALSE;
   }
+  if (a.v.fools) return;
   if (a.dragging >= 0) {
     set_slider(a, a.dragging, x);
     return;
@@ -1446,6 +1500,7 @@ bool over(const App& a, RectI design, int x, int y) {
 }
 
 void on_wheel(App& a, int delta, int x, int y) {
+  if (a.v.fools) return;
   const Layout& l = a.v.layout;
   if (a.v.popup != PopupKind::None) {  // an open list takes the wheel: it scrolls its rows, or nothing
     a.wheel_rest += delta;
@@ -1515,7 +1570,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   switch (msg) {
     case WM_NCHITTEST: {
       const LRESULT area = DefWindowProcW(hwnd, msg, wp, lp);
-      if (area != HTCLIENT) return area;
+      if (area != HTCLIENT || a.v.fools) return area;
       POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
       ScreenToClient(hwnd, &pt);
       if (pt.y < metrics(a).header_bottom() && hit(a.v, metrics(a), pt.x, pt.y).ctl < 0) return HTCAPTION;
@@ -1523,13 +1578,23 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_NCLBUTTONDOWN:  // the header, to drag the window
       show_themes(a, false);
+      if (wp == HTCAPTION && on_logo(a, lp)) {  // a click, unless the window was dragged by it
+        RECT was{}, now{};
+        GetWindowRect(hwnd, &was);
+        const LRESULT done = DefWindowProcW(hwnd, msg, wp, lp);  // until the button is up
+        if (GetWindowRect(hwnd, &now) && EqualRect(&was, &now)) click_logo(a);
+        return done;
+      }
       break;
     case WM_CLOSE:  // from the taskbar: the question has to be seen
       if (a.clips.may_leave(L"window")) DestroyWindow(hwnd);
       else if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
       return 0;
     case WM_NCLBUTTONDBLCLK:
-      if (wp == HTCAPTION) return 0;  // fixed size: no maximise
+      if (wp == HTCAPTION) {  // fixed size: no maximise. Every second fast click comes as this
+        if (on_logo(a, lp)) click_logo(a);
+        return 0;
+      }
       break;
     case WM_SYSCOMMAND:
       if ((wp & 0xFFF0) == SC_KEYMENU || (wp & 0xFFF0) == SC_MAXIMIZE) return 0;  // no menu, fixed size
@@ -1634,6 +1699,11 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         look_at_picture(a);
       } else if (wp == kArtTimer) {
         art_tick(a);
+      } else if (wp == kFoolsTimer) {
+        show_fools(a);
+      } else if (wp == kLaughTimer) {
+        a.v.fools_ms = GetTickCount64() - a.fools_start;
+        if (!IsIconic(hwnd)) redraw(a);
       } else if (wp == kSavedTimer) {
         KillTimer(hwnd, kSavedTimer);
         a.v.saved_visible = false;
@@ -1698,6 +1768,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       KillTimer(hwnd, kGameTimer);
       KillTimer(hwnd, kSightTimer);
       KillTimer(hwnd, kArtTimer);
+      KillTimer(hwnd, kFoolsTimer);
+      KillTimer(hwnd, kLaughTimer);
       PostQuitMessage(0);
       return 0;
   }
@@ -1806,8 +1878,10 @@ int run_settings(bool intro, int line, IntroScene scene, int symbol) {
 }
 
 bool render_settings_png(const std::wstring& path, ThemeId theme, float scale, int symbol, int page, int focus, int popup, bool sample,
-                         bool themes, bool clip_open, double art_s) {
+                         bool themes, bool clip_open, double art_s, int fools_ms) {
   View v;
+  v.fools = fools_ms >= 0;
+  v.fools_ms = uint64_t(std::max(0, fools_ms));
   v.art_s = art_s;
   v.symbol = symbol;
   v.themes_open = themes;
