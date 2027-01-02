@@ -148,6 +148,8 @@ TEST(replay_watch_settings_the_replay_reads) {
   CHECK(replay_settings_differ(with_mic, filtered));
   CHECK(!changed([](Settings& s) { s.sound_replay_saved = 20; }));  // read when it plays: no restart
   CHECK(!changed([](Settings& s) { s.sound_record_stop = 20; }));  // read by recordings only
+  CHECK(changed([](Settings& s) { s.sessions = true; }));
+  CHECK(!changed([](Settings& s) { s.sessions_gb = 200; }));  // read again at every check
   // Read by recordings only, or by the tray: no restart.
   CHECK(!changed([](Settings& s) { s.replay = !s.replay; }));
   CHECK(!changed([](Settings& s) { s.mic = !s.mic; }));

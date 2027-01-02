@@ -11,17 +11,8 @@ constexpr uint32_t kUuid = 0x75756964;
 
 uint32_t rd32(const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; }
 
-struct File {
+struct View {
   HANDLE h;
-  File(const std::wstring& path, DWORD access)
-      : h(CreateFileW(path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)) {}
-  File(const File&) = delete;
-  File& operator=(const File&) = delete;
-  ~File() {
-    if (ok()) CloseHandle(h);
-  }
-  bool ok() const { return h != INVALID_HANDLE_VALUE; }
   bool seek(uint64_t at) const {
     LARGE_INTEGER pos;
     pos.QuadPart = LONGLONG(at);
@@ -32,11 +23,22 @@ struct File {
     return seek(at) && ReadFile(h, p, DWORD(n), &got, nullptr) && got == n;
   }
 };
+struct File : View {
+  File(const std::wstring& path, DWORD access)
+      : View{CreateFileW(path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)} {}
+  File(const File&) = delete;
+  File& operator=(const File&) = delete;
+  ~File() {
+    if (ok()) CloseHandle(h);
+  }
+  bool ok() const { return h != INVALID_HANDLE_VALUE; }
+};
 
 // Steps over the top-level boxes by their headers and calls on_box(offset, size, type) for each. True when they end
 // exactly at the end of the file, which has at least one.
 template <class OnBox>
-bool walk_boxes(const File& f, uint64_t length, const OnBox& on_box) {
+bool walk_boxes(const View& f, uint64_t length, const OnBox& on_box) {
   uint64_t at = 0;
   while (at < length) {
     uint8_t head[16];
@@ -54,7 +56,7 @@ bool walk_boxes(const File& f, uint64_t length, const OnBox& on_box) {
   return length > 0;
 }
 
-uint64_t length_of(const File& f) {
+uint64_t length_of(const View& f) {
   LARGE_INTEGER n{};
   return GetFileSizeEx(f.h, &n) ? uint64_t(n.QuadPart) : 0;
 }
@@ -88,7 +90,11 @@ bool append_own_box(const std::wstring& path, const std::vector<uint8_t>& box) {
 
 bool read_own_boxes(const std::wstring& path, uint64_t most, const std::function<void(const std::vector<uint8_t>&)>& on_box) {
   const File f(path, GENERIC_READ);
-  if (!f.ok()) return false;
+  return f.ok() && read_own_boxes(f.h, most, on_box);
+}
+
+bool read_own_boxes(void* file, uint64_t most, const std::function<void(const std::vector<uint8_t>&)>& on_box) {
+  const View f{file};
   return walk_boxes(f, length_of(f), [&](uint64_t at, uint64_t size, uint32_t type) {
     if (type != kUuid || size > most) return;
     std::vector<uint8_t> b(static_cast<size_t>(size));

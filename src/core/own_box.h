@@ -24,5 +24,7 @@ bool append_own_box(const std::wstring& path, const std::vector<uint8_t>& box);
 // Calls `on_box` with every `uuid` box of at most `most` bytes, in file order. False when the boxes do not end exactly at
 // the end of the file.
 bool read_own_boxes(const std::wstring& path, uint64_t most, const std::function<void(const std::vector<uint8_t>&)>& on_box);
+// The same with a file (a HANDLE) that is open for reading.
+bool read_own_boxes(void* file, uint64_t most, const std::function<void(const std::vector<uint8_t>&)>& on_box);
 
 }  // namespace javil

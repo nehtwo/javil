@@ -67,6 +67,8 @@ struct Settings {
   int replay_minutes = 10;       // 1-60
   bool replay_mic = false;
   ReplayMode replay_mode = ReplayMode::Games;  // a recognised game, the main monitor, or both by turns
+  bool sessions = false;  // RECORD WHOLE SESSION: each game's whole session as a file too
+  int sessions_gb = 50;   // the space all of them may use, 10-500 in steps of 10
   bool replay_camera = false;  // the webcam in replays too: the camera_* settings, never the on-screen preview
   std::vector<std::wstring> replay_games, replay_excluded;  // full exe paths added by hand; full exe paths never recorded
 };
@@ -81,6 +83,8 @@ int& sound_slider_volume(Settings& s, int slider);
 // One slider's volume as it is in the ini now (a process that is already running asks again when it plays, so a change
 // needs no restart); `fallback` when the key is missing or unreadable.
 int read_sound_volume(const std::wstring& ini_path, int slider, int fallback);
+// USE UP TO as it is in the ini now: a replay asks again at every check.
+int read_sessions_gb(const std::wstring& ini_path, int fallback);
 Sound sound_slider_sound(int slider);  // the sound a slider previews (GIF: the start sound)
 // The volume (0-100) set for a sound.
 int sound_volume_for(const Settings& s, Sound sound);

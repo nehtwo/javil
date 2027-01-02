@@ -24,6 +24,7 @@ set(JAVIL_CORE_SOURCES
   src/core/picture_times.cpp
   src/core/session_index.cpp
   src/core/session_spans.cpp
+  src/core/session_files.cpp
   src/core/moments.cpp
   src/core/own_box.cpp
   src/core/track_names.cpp
@@ -224,6 +225,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_picture_times.cpp
   tests/test_session_index.cpp
   tests/test_session_spans.cpp
+  tests/test_session_files.cpp
   tests/test_moments.cpp
   tests/test_track_names.cpp
   tests/test_sound_groups.cpp

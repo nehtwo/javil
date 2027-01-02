@@ -354,6 +354,28 @@ TEST(settings_replay_round_trip) {
   DeleteFileW(tmp.c_str());
 }
 
+TEST(settings_sessions) {
+  const Settings d = default_settings();
+  CHECK(!d.sessions);
+  CHECK_EQ(d.sessions_gb, 50);
+  auto tmp = javil_test::tmp_path(L"sessions.ini");
+  DeleteFileW(tmp.c_str());
+  WritePrivateProfileStringW(L"replay", L"replay", L"1", tmp.c_str());
+  CHECK(!load_settings(tmp).sessions);
+  CHECK_EQ(load_settings(tmp).sessions_gb, 50);
+  for (const auto& [text, gb] : std::vector<std::pair<const wchar_t*, int>>{{L"7", 10}, {L"504", 500}, {L"55", 60}, {L"x", 50}}) {
+    WritePrivateProfileStringW(L"replay", L"sessions_gb", text, tmp.c_str());
+    CHECK_EQ(load_settings(tmp).sessions_gb, gb);
+  }
+  Settings s = d;
+  s.sessions = true;
+  s.sessions_gb = 120;
+  CHECK(save_settings(tmp, s));
+  CHECK(load_settings(tmp).sessions);
+  CHECK_EQ(load_settings(tmp).sessions_gb, 120);
+  DeleteFileW(tmp.c_str());
+}
+
 TEST(settings_replay_list_parsing) {
   auto tmp = javil_test::tmp_path(L"replay_list.ini");
   DeleteFileW(tmp.c_str());

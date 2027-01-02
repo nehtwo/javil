@@ -2,6 +2,7 @@
 
 #include "core/replay_logic.h"
 #include "core/resolution.h"
+#include "core/session_files.h"  // clamp_sessions_gb
 
 #include <windows.h>
 #include <shlobj.h>
@@ -167,6 +168,12 @@ int read_sound_volume(const std::wstring& p, int slider, int fallback) {
   if (slider < 0 || slider >= kSoundSliderCount) return fallback;
   if (auto v = read_raw(p, L"sounds", kSoundKeys[slider]))
     if (auto n = parse_int(*v)) return clamp_sound_volume(*n);
+  return fallback;
+}
+
+int read_sessions_gb(const std::wstring& p, int fallback) {
+  if (auto v = read_raw(p, L"replay", L"sessions_gb"))
+    if (auto n = parse_int(*v)) return clamp_sessions_gb(*n);
   return fallback;
 }
 
@@ -341,6 +348,8 @@ Settings load_settings(const std::wstring& p) {
     s.replay_mode = *v == L"auto" ? ReplayMode::Auto : *v == L"desktop" ? ReplayMode::Desktop : ReplayMode::Games;
   }
   s.replay_camera = read_bool(p, L"replay", L"camera", s.replay_camera);
+  s.sessions = read_bool(p, L"replay", L"sessions", s.sessions);
+  s.sessions_gb = read_sessions_gb(p, s.sessions_gb);
   if (auto v = read_raw(p, L"replay", L"replay_games")) s.replay_games = split_paths(*v);
   if (auto v = read_raw(p, L"replay", L"replay_excluded")) s.replay_excluded = split_paths(*v);
 
@@ -456,6 +465,8 @@ bool save_settings(const std::wstring& p, const Settings& s) {
   w(L"replay", L"replay", b(s.replay));
   w(L"replay", L"replay_minutes", std::to_wstring(clamp_replay_minutes(s.replay_minutes)));
   w(L"replay", L"replay_mic", b(s.replay_mic));
+  w(L"replay", L"sessions", b(s.sessions));
+  w(L"replay", L"sessions_gb", std::to_wstring(clamp_sessions_gb(s.sessions_gb)));
   w(L"replay", L"mode", s.replay_mode == ReplayMode::Auto ? L"auto" : s.replay_mode == ReplayMode::Desktop ? L"desktop" : L"games");
   w(L"replay", L"desktop", b(replay_films_screen(s.replay_mode)));  // what a 1.9.0 build reads
   w(L"replay", L"camera", b(s.replay_camera));
