@@ -221,7 +221,7 @@ and writes the keys to `javil.log`. An Alt+Shift combination is rarely taken.
 ## Screenshots
 
 <p align="center">
-  <img src="docs/screenshot-editor.png" alt="javil's screenshot editor on a made-up desktop: a selected area marked up with four brush types, a highlighter stroke, a dashed rounded rectangle, a star, an arrow and the words Look here, with the scroll-shaped toolbar and the Draw options below it" width="800">
+  <img src="docs/screenshot-editor.png" alt="javil's screenshot editor on a made-up desktop: a selected area marked up with four brush types, a highlighter stroke, a dashed rounded rectangle, a star, an arrow and the words Look here, with the engraved toolbar between Gabriel and Mary, the Draw options below it, and the rest of the screen dimmed by a grid of crosses" width="800">
 </p>
 
 Press **Print Screen** (or pick **Take screenshot** in the tray menu). The screen freezes and dims, and you mark up
@@ -260,11 +260,11 @@ What it can do:
 | Share | Windows' share panel (Mail, Nearby Share, and apps such as X, WhatsApp or Instagram if installed). |
 | Close (Esc) | Closes the editor. |
 
-Choosing a tool unrolls its options under the buttons. Here are the Marker, Shapes and Text options, in the
+Choosing a tool opens its options under the buttons. Here are the Marker, Shapes and Text options, in the
 Monochrome, Paper and Terminal themes:
 
 <p align="center">
-  <img src="docs/screenshot-menus.png" alt="Three toolbars with their option scrolls open: Marker options in Monochrome, Shape options in Paper, Text options in Terminal" width="820">
+  <img src="docs/screenshot-menus.png" alt="Three toolbars with their options open, each over another of the crosses: Marker options in Monochrome, Shape options in Paper, Text options in Terminal" width="820">
 </p>
 
 
@@ -290,7 +290,7 @@ app holds Print Screen, javil's Settings says so; pick another key for TAKE SCRE
 ## GIFs
 
 <p align="center">
-  <img src="docs/gif-editor.png" alt="javil's GIF editor on a made-up desktop: the recorded area playing with the same drawings as the screenshot example, the timeline scroll above it with pause, the frame strip, trim handles, the time and LOW and HIGH, and the toolbar with the Draw options below it" width="800">
+  <img src="docs/gif-editor.png" alt="javil's GIF editor on a made-up desktop: the recorded area playing with the same drawings as the screenshot example, the timeline above it with pause, the frame strip, trim handles, the time and LOW and HIGH, and the toolbar with the Draw options below it" width="800">
 </p>
 
 Press **Alt+Shift+G** (or pick **Record GIF** in the tray menu) and pick the area the same way as for a screenshot:
@@ -306,7 +306,7 @@ options. What you draw shows on every frame of the GIF.
 A second bar, the timeline, sits on the other side of the area:
 
 <p align="center">
-  <img src="docs/gif-timeline.png" alt="The GIF timeline: a pause button, the frame strip with the trimmed ends greyed and a dark handle at each end, 0:00.9 / 0:02.4, and LOW and HIGH with HIGH chosen" width="760">
+  <img src="docs/gif-timeline.png" alt="The GIF timeline: a pause button, the frame strip with the trimmed ends greyed and a bracket at each end, 0:00.9 / 0:02.4, and LOW and HIGH with HIGH chosen" width="760">
 </p>
 
 | Part | What it does |
@@ -686,7 +686,7 @@ alongside `javil.exe` (see `docs/gpu-test-checklist.md`).
 | `javil.exe --render-settings <file.png> --theme <key> --scale <f> [--page <capture\|replay\|clips\|screenshots> [--open]] [--sample] [--themes]` | Draws a page of the Settings window into a PNG; `--open` with a clip or a picture open, `--sample` fills in made-up games and clips, `--themes` shows every theme's arch. |
 | `javil.exe --render-shot <file.png> --theme <key> --scale <f> [--tool <draw\|marker\|text\|shape\|eraser\|fonts>]` | Draws the screenshot editor over a made-up screen, with that tool's options open, into a PNG. With `eraser`, parts of the sample drawings are erased. |
 | `javil.exe --render-gif <file.png> --theme <key> --scale <f> [--tool <draw\|marker\|text\|shape\|eraser>]` | The same for the GIF editor, over a made-up recording. |
-| `javil.exe --render-intro <file.png> --theme <key> --scale <f> --ms <n> [--hover <0..1>] [--zoom-ms <n>] [--quote <i>] [--scene dust [--press <0..1>]]` | Draws one frame of the intro, `--ms` after it opened (2500 and later: unrolled), into a PNG. |
+| `javil.exe --render-intro <file.png> --theme <key> --scale <f> --ms <n> [--hover <0..1>] [--zoom-ms <n>] [--quote <i>] [--scene <arch\|press\|light\|altarpiece\|spoken\|manuscript\|dust>] [--press <0..1>] [--work <w>x<h>]` | Draws one frame of the intro, `--ms` after it opened (3100 and later: all there), into a PNG. `--press` is for `dust`, `--work` the size of the screen it is for. |
 
 Theme keys: `mono`, `bluescreen`, `terminal`, `radiation`, `paper`, `acid`, `blood`. The `warnings` value is the sum of the
 notification bits in `src/core/format.h`.
