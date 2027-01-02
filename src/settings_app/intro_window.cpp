@@ -2,6 +2,7 @@
 
 #include <windows.h>
 #include <windowsx.h>
+#include <dwmapi.h>
 
 #include <algorithm>
 #include <cmath>
@@ -21,10 +22,12 @@
 namespace javil {
 namespace {
 
-constexpr UINT_PTR kFrameTimer = 1;  // ~60 fps, only while something moves
+constexpr UINT_PTR kFrameTimer = 1;  // stands in for the message loop's frames while Windows moves the window
 constexpr UINT_PTR kQuoteTimer = 2;  // a new quote every kIntroQuoteMs
 constexpr double kWordsMs = 1600;    // new words have been written by then
-constexpr UINT_PTR kArtTimer = 3;    // ArtMotion::kFrameMs, while the picture moves
+constexpr UINT_PTR kSeenTimer = 3;   // once a second: can anybody see the picture move?
+constexpr double kQuickMs = 7;       // from one frame to the next, at least: while it opens, changes or closes
+constexpr double kSlowMs = 15;       // and while only the picture moves
 
 struct Intro {
   HWND hwnd = nullptr;
@@ -33,21 +36,35 @@ struct Intro {
   IntroScene scene = IntroScene::Arch;
   IntroView v;
   IntroGeometry g;
-  ULONGLONG start = 0, last = 0, quote_start = 0, zoom_start = 0;
+  double start = 0, last = 0, quote_start = 0, zoom_start = 0;  // now_ms()
   double art_s = 0;        // how long the picture has been moving, in seconds
-  ULONGLONG art_tick = 0;  // GetTickCount64 at its last frame
-  ULONGLONG looked = 0;    // and when it was last made sure that the window can be seen
+  double art_tick = 0;     // now_ms() at its last frame
+  double framed = 0;       // and when the last frame of any kind began
+  double hz = 0;           // of the screen it is on
+  double cost = 0, most_cost = 0;  // ms to draw a frame: of late, and at its highest
   bool seen = true;
+  bool dragged = false;  // Windows runs a message loop of its own meanwhile
   bool hovered = false;
   TabletPress press;  // the Dust scene's slab
   bool tracking_leave = false;
   bool inside = false;  // the pointer, anywhere in the window: the Light follows it
-  bool frames_on = false;
   uint32_t rng = 0;
   IntroResult result = IntroResult::Quit;
 };
 
 Intro* g_intro = nullptr;
+
+// GetTickCount64 moves in steps of 16 ms, which shows in a movement.
+double now_ms() {
+  static const double per_ms = [] {
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    return double(f.QuadPart) / 1000;
+  }();
+  LARGE_INTEGER t;
+  QueryPerformanceCounter(&t);
+  return double(t.QuadPart) / per_ms;
+}
 
 uint32_t next_random(uint32_t& s) {  // xorshift32
   s ^= s << 13;
@@ -65,9 +82,9 @@ void relayout(Intro& a) {
 }
 
 void tick(Intro& a) {
-  const ULONGLONG now = GetTickCount64();
-  const int dt = int(std::min<ULONGLONG>(now - a.last, 250));
-  a.last = now;
+  const double now = now_ms();
+  const int dt = int(std::min(now - a.last, 250.0));
+  a.last += now - a.last > 250 ? now - a.last : double(dt);  // what is left of a millisecond counts next time
   a.v.ms = int64_t(now - a.start);
   a.v.quote_ms = int64_t(now - a.quote_start);
   if (a.v.zooming) a.v.zoom_ms = int64_t(now - a.zoom_start);
@@ -78,24 +95,16 @@ void tick(Intro& a) {
   a.v.light = approach_hover(a.v.light, a.inside && a.scene == IntroScene::Light, dt);
 }
 
-// The picture's next moment. It holds still while nobody can see it, and for good once the zoom begins.
+// The picture moves: not while nobody can see it, and no more once the zoom begins.
+bool art_moves(const Intro& a) { return a.v.animate && a.g.plate && !a.v.zooming && a.seen; }
+
 void move_art(Intro& a) {
-  if (a.v.zooming) {
-    KillTimer(a.hwnd, kArtTimer);
-    return;
+  const double now = now_ms();
+  if (art_moves(a)) {
+    a.art_s += std::min(now - a.art_tick, 2.0 * ArtMotion::kFrameMs) / 1000.0;
+    move_intro_art(a.g, a.art_s);
   }
-  const ULONGLONG now = GetTickCount64();
-  if (now - a.looked >= 1000) {
-    a.looked = now;
-    a.seen = !IsIconic(a.hwnd) && !behind_windows(a.hwnd, {0, 0, a.g.w, a.g.h});
-  }
-  const ULONGLONG gone = std::min<ULONGLONG>(now - a.art_tick, 2 * ArtMotion::kFrameMs);
   a.art_tick = now;
-  if (!a.seen) return;
-  a.art_s += double(gone) / 1000.0;
-  move_intro_art(a.g, a.art_s);
-  tick(a);
-  InvalidateRect(a.hwnd, nullptr, FALSE);
 }
 
 bool needs_frames(const Intro& a) {
@@ -106,21 +115,24 @@ bool needs_frames(const Intro& a) {
   return settling || (a.scene == IntroScene::Light && v.light != (a.inside ? 1.0f : 0.0f));
 }
 
-void ensure_frames(Intro& a) {
-  if (a.frames_on || !needs_frames(a)) return;
-  a.last = GetTickCount64();
-  SetTimer(a.hwnd, kFrameTimer, 15, nullptr);
-  a.frames_on = true;
-}
-
 void redraw(Intro& a) { InvalidateRect(a.hwnd, nullptr, FALSE); }
+
+void find_rate(Intro& a) {
+  MONITORINFOEXW mi{};
+  mi.cbSize = sizeof mi;
+  DEVMODEW dm{};
+  dm.dmSize = sizeof dm;
+  a.hz = GetMonitorInfoW(MonitorFromWindow(a.hwnd, MONITOR_DEFAULTTONEAREST), &mi) &&
+                 EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm)
+             ? double(dm.dmDisplayFrequency)
+             : 0;
+}
 
 void new_quote(Intro& a) {
   a.v.quote = next_quote(a.v.quote, int(gabriel_quotes().size()), next_random(a.rng));
-  a.quote_start = GetTickCount64();
+  a.quote_start = now_ms();
   a.v.quote_ms = 0;
   SetTimer(a.hwnd, kQuoteTimer, kIntroQuoteMs, nullptr);  // restarts the 7 s count
-  ensure_frames(a);
   redraw(a);
 }
 
@@ -128,10 +140,9 @@ void start_zoom(Intro& a) {
   if (a.v.zooming || !intro_loaded(a.v, a.g)) return;
   KillTimer(a.hwnd, kQuoteTimer);
   a.v.zooming = true;
-  a.zoom_start = GetTickCount64();
-  if (!a.v.animate) a.zoom_start -= a.g.plate ? ULONGLONG(kPlateMelt * 1000) : kIntroZoomMs;  // straight to the wordmark alone
-  a.v.zoom_ms = int64_t(GetTickCount64() - a.zoom_start);
-  ensure_frames(a);
+  a.zoom_start = now_ms();
+  if (!a.v.animate) a.zoom_start -= a.g.plate ? kPlateMelt * 1000 : double(kIntroZoomMs);  // straight to the wordmark alone
+  a.v.zoom_ms = int64_t(now_ms() - a.zoom_start);
   redraw(a);
 }
 
@@ -140,12 +151,35 @@ void choose_onward(Intro& a) {
   if (a.v.zooming || !intro_loaded(a.v, a.g)) return;
   if (a.scene != IntroScene::Dust) return start_zoom(a);
   a.press.choose();
-  ensure_frames(a);
 }
 
 void finish(Intro& a, IntroResult r) {
   a.result = r;
   DestroyWindow(a.hwnd);
+}
+
+// Everything one moment further, and on the screen.
+void step_frame(Intro& a) {
+  a.framed = now_ms();
+  move_art(a);
+  tick(a);
+  if (a.press.go()) start_zoom(a);
+  redraw(a);
+  UpdateWindow(a.hwnd);
+  a.cost += (now_ms() - a.framed - a.cost) * 0.1;
+  a.most_cost = std::max(a.most_cost, a.cost);
+  if (intro_finished(a.v, a.g)) finish(a, IntroResult::OpenSettings);
+}
+
+// Until the screen's refresh that the next frame is for. Where drawing takes long they are further apart: fewer that come
+// evenly look smoother than more that do not.
+void wait_for_frame(const Intro& a) {
+  const double until = a.framed + frame_wait_ms(a.hz, std::max(needs_frames(a) ? kQuickMs : kSlowMs, a.most_cost * 1.4));
+  do {
+    const double before = now_ms();
+    // Without a desktop to compose it comes back at once.
+    if (FAILED(DwmFlush()) || now_ms() - before < 0.05) Sleep(1);
+  } while (now_ms() < until);
 }
 
 // The pointer is at (x, y), or gone: the Light's own light goes with it.
@@ -154,10 +188,9 @@ void point_light(Intro& a, bool inside, int x, int y) {
   if (inside && (!a.inside || x != a.v.light_x || y != a.v.light_y)) {
     a.v.light_x = x;
     a.v.light_y = y;
-    redraw(a);
+    if (!needs_frames(a) && !art_moves(a)) redraw(a);  // the next frame shows it anyway
   }
   a.inside = inside;
-  ensure_frames(a);
 }
 
 // Where the picture can be dragged the pointer is not in the client area, and leaving that has a message of its own.
@@ -203,7 +236,6 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       const bool over = hit_intro_button(a.v, a.g, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
       if (over != a.hovered) {
         a.hovered = over;
-        ensure_frames(a);
       }
       return 0;
     }
@@ -223,7 +255,6 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       }
       if (a.hovered) {
         a.hovered = false;
-        ensure_frames(a);
       }
       return 0;
     case WM_LBUTTONDOWN: {
@@ -233,7 +264,6 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           a.hovered = true;
           a.press.down();
           SetCapture(hwnd);
-          ensure_frames(a);
         } else {
           start_zoom(a);
         }
@@ -246,12 +276,10 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (a.press.held) {
         a.press.up(hit_intro_button(a.v, a.g, GET_X_LPARAM(lp), GET_Y_LPARAM(lp)));
         ReleaseCapture();
-        ensure_frames(a);
       }
       return 0;
     case WM_CAPTURECHANGED:
       a.press.up(false);  // nothing left to do after a release; lost to another window, it springs back
-      ensure_frames(a);
       return 0;
     case WM_KEYDOWN:
       if (wp == VK_ESCAPE) finish(a, IntroResult::OpenSettings);
@@ -268,20 +296,11 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_TIMER:
       if (wp == kFrameTimer) {
-        tick(a);
-        if (a.press.go()) start_zoom(a);
-        redraw(a);
-        if (intro_finished(a.v, a.g)) {
-          finish(a, IntroResult::OpenSettings);
-        } else if (!needs_frames(a)) {
-          KillTimer(hwnd, kFrameTimer);
-          a.frames_on = false;
-        }
+        if (now_ms() - a.framed > (a.dragged ? 8 : 40) && (needs_frames(a) || art_moves(a))) step_frame(a);
       } else if (wp == kQuoteTimer) {
-        tick(a);
         if (!a.v.zooming) new_quote(a);
-      } else if (wp == kArtTimer) {
-        move_art(a);
+      } else if (wp == kSeenTimer) {
+        a.seen = !IsIconic(hwnd) && !behind_windows(hwnd, {0, 0, a.g.w, a.g.h});
       }
       return 0;
     case WM_SIZE:
@@ -297,9 +316,16 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       GetMonitorInfoW(MonitorFromRect(r, MONITOR_DEFAULTTONEAREST), &mi);
       const Size sz = intro_size({int(mi.rcWork.right - mi.rcWork.left), int(mi.rcWork.bottom - mi.rcWork.top)}, a.scale, a.scene);
       a.gfx.set_scale(a.scale);
+      find_rate(a);
       SetWindowPos(hwnd, nullptr, r->left, r->top, sz.w, sz.h, SWP_NOZORDER | SWP_NOACTIVATE);
       return 0;
     }
+    case WM_ENTERSIZEMOVE:
+    case WM_EXITSIZEMOVE:  // perhaps on another screen now
+    case WM_DISPLAYCHANGE:
+      a.dragged = msg == WM_ENTERSIZEMOVE;
+      find_rate(a);
+      break;
     case WM_ERASEBKGND:
       return 1;
     case WM_PAINT: {
@@ -315,7 +341,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DESTROY:
       KillTimer(hwnd, kFrameTimer);
       KillTimer(hwnd, kQuoteTimer);
-      KillTimer(hwnd, kArtTimer);
+      KillTimer(hwnd, kSeenTimer);
       PostQuitMessage(0);
       return 0;
   }
@@ -363,22 +389,30 @@ IntroResult run_window(Intro& a) {
   }
   a.gfx.set_scale(a.scale);
   relayout(a);
-  a.start = a.last = a.quote_start = GetTickCount64();
+  a.start = a.last = a.art_tick = a.quote_start = now_ms();
+  find_rate(a);
   a.v.quote_ms = IntroView::kQuoteSettled;  // the first quote is simply there
-  a.quote_start -= ULONGLONG(kIntroQuoteFadeMs);
+  a.quote_start -= kIntroQuoteFadeMs;
   ShowWindow(hwnd, SW_SHOW);
   SetForegroundWindow(hwnd);
   if (a.scene != IntroScene::Dust) SetTimer(hwnd, kQuoteTimer, kIntroQuoteMs, nullptr);  // that one keeps its quote
-  if (a.scene != IntroScene::Dust && a.v.animate) {
-    a.art_tick = a.looked = GetTickCount64();
-    SetTimer(hwnd, kArtTimer, ArtMotion::kFrameMs, nullptr);
-  }
-  ensure_frames(a);
+  if (a.g.plate && a.v.animate) SetTimer(hwnd, kSeenTimer, 1000, nullptr);
+  SetTimer(hwnd, kFrameTimer, 15, nullptr);
 
-  MSG msg;
-  while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-    TranslateMessage(&msg);
-    DispatchMessageW(&msg);
+  for (MSG msg{};;) {
+    while (msg.message != WM_QUIT && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+      if (msg.message == WM_QUIT) break;
+      TranslateMessage(&msg);
+      DispatchMessageW(&msg);
+    }
+    if (msg.message == WM_QUIT) break;
+    if (needs_frames(a) || art_moves(a)) {
+      wait_for_frame(a);
+      step_frame(a);
+    } else {
+      WaitMessage();
+      a.last = a.art_tick = now_ms();
+    }
   }
   UnregisterClassW(kIntroClass, inst);
   return a.result;

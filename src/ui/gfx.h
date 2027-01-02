@@ -148,6 +148,7 @@ class Gfx {
     Rgb off{}, on{};
   };
   std::map<int, CellGrid> grids_;
+  std::vector<uint32_t> grid_px_;  // kept: a big one is slow to come by for every frame
 };
 
 }  // namespace javil

@@ -272,3 +272,16 @@ TEST(cut_word_keeps_two_and_a_half_cells_to_a_font_pixel) {
   CHECK_EQ(cut_word_dot(1, 0), 1);
 }
 
+TEST(intro_frames_keep_to_whole_refreshes) {
+  const auto refreshes = [](double hz, double least) { return frame_wait_ms(hz, least) * hz / 1000 + 0.5; };
+  const auto is = [](double a, double b) { return std::abs(a - b) < 1e-6; };
+  CHECK(is(refreshes(60, 7), 1));
+  CHECK(is(refreshes(144, 7), 1));  // 6.94 ms is near enough
+  CHECK(is(refreshes(165, 7), 2));
+  CHECK(is(refreshes(240, 7), 2));
+  CHECK(is(refreshes(270, 7), 2));
+  CHECK(is(refreshes(270, 15), 4));
+  CHECK(is(refreshes(30, 15), 1));
+  CHECK(is(frame_wait_ms(0, 7), frame_wait_ms(60, 7)));  // the screen does not say
+  CHECK(is(frame_wait_ms(1, 7), frame_wait_ms(60, 7)));
+}

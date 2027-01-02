@@ -388,7 +388,8 @@ void Gfx::cell_grid(int slot, RectI dst, int cols, int rows, const std::vector<u
   if (!gr.bitmap || gr.cols != cols || gr.rows != rows || !(gr.off == off) || !(gr.on == on) || gr.cells != cells) {
     const bool same_size = gr.bitmap && gr.cols == cols && gr.rows == rows;
     // One pixel a cell; DrawBitmap scales it up with nearest-neighbour sampling.
-    std::vector<uint32_t> px(cells.size());
+    std::vector<uint32_t>& px = grid_px_;
+    px.resize(cells.size());
     const uint32_t c_off = bgra(off), c_on = bgra(on);
     for (size_t i = 0; i < cells.size(); ++i) px[i] = cells[i] ? c_on : c_off;
     if (!same_size || FAILED(gr.bitmap->CopyFromMemory(nullptr, px.data(), UINT(cols * 4)))) {

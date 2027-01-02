@@ -45,8 +45,11 @@ class IntroPlate {
   struct Piece {  // the tones of one part of the picture at one size
     float sx = 0, sy = 0, step = 0;
     int w = 0, h = 0;
+    int x = 0, y = 0;  // where it is in the window: that sets its dither
+    bool lit = false;  // light falls on it: `bright`, 0..1, is kept instead of `ink`
     uint32_t moved = 0;
-    std::vector<float> tone;
+    std::vector<uint8_t> ink;
+    std::vector<float> bright;
   };
   struct Ray {
     int at;
@@ -60,11 +63,11 @@ class IntroPlate {
   void frame(int x, int y, int w, int h, bool ink, int thick = 1);
   void trim(int x, int y, int w, int h, bool ink);
   void edge(bool ink = true);
-  const Piece& tones(int slot, float sx, float sy, float step, int w, int h);
+  const Piece& piece(int slot, float sx, float sy, float step, int x, int y, int w, int h, bool lit);
   void fill_tones(Piece& p, int l, int t, int r, int b) const;
-  // The picture from map point (sx, sy), `step` map pixels to a cell, where `shown(x, y)` says so; `lit` (0..1) darkens it.
-  template <class Shown, class Lit>
-  void art(int slot, float sx, float sy, float step, int x, int y, int w, int h, Shown shown, Lit lit);
+  // The picture from map point (sx, sy), `step` map pixels to a cell, where `shown(x, y)` says so.
+  template <class Shown>
+  void art(int slot, float sx, float sy, float step, int x, int y, int w, int h, Shown shown);
   void art(int slot, float sx, float sy, float step, int x, int y, int w, int h);
   void word(const PixelWord& bits, int x, int y, int k, bool ink, int halo = 0, int from = 0, int to = 1 << 20);
   void symbol(int s, int x, int y, int k, bool ink);
@@ -97,7 +100,9 @@ class IntroPlate {
   uint32_t moved_ = 1;
   std::array<Piece, 4> pieces_;
   std::vector<Ray> rays_;
+  std::vector<float> from_dove_;  // the Light: how far each cell is from it
   std::vector<uint8_t> doors_;
+  std::vector<uint8_t> still_, leaf_shape_, dove_shape_;  // the Altarpiece: all that never changes, and where its pictures show
   RectI button_{}, words_{};
 };
 

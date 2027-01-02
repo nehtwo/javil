@@ -30,7 +30,6 @@ float scatter(int i) {
 }
 
 constexpr auto kAll = [](int, int) { return true; };
-constexpr auto kLit = [](int, int) { return 1.0f; };
 
 }  // namespace
 
@@ -84,8 +83,17 @@ void IntroPlate::set(int x, int y, bool ink) {
 
 void IntroPlate::rect(int x, int y, int w, int h, bool ink) {
   const int l = std::max(x, 0), t = std::max(y, 0), rr = std::min(x + w, w_), b = std::min(y + h, h_);
-  for (int j = t; j < b; ++j)
-    for (int i = l; i < rr; ++i) set(i, j, ink);
+  if (l >= rr) return;
+  for (int j = t; j < b; ++j) {
+    uint8_t* row = &px_[size_t(j) * size_t(w_)];
+    if (a_ >= 1) {
+      std::fill(row + l, row + rr, uint8_t(ink));
+      continue;
+    }
+    for (int k = 0; k < 4; ++k)
+      if (a_ > bayer_threshold(l + k, j))
+        for (int i = l + k; i < rr; i += 4) row[i] = ink;
+  }
 }
 
 void IntroPlate::frame(int x, int y, int w, int h, bool ink, int n) {
@@ -111,53 +119,88 @@ void IntroPlate::edge(bool ink) {
   frame(4, 4, w_ - 8, h_ - 8, ink);
 }
 
+// Reads the picture for the cells [l, rr) x [t, b) of a piece, a blended map row at a time.
 void IntroPlate::fill_tones(Piece& p, int l, int t, int rr, int b) const {
+  if (l >= rr || t >= b) return;
   // A cell of more than a map pixel takes the middle of four, or thin lines would come and go.
-  const bool four = p.step > 0.8f;
-  const float q = four ? p.step * 0.27f : 0.0f;
-  const auto at = [&](float x, float y) {
-    const int ix = int(std::floor(x)), iy = int(std::floor(y));
-    if (ix < 0 || iy < 0 || ix >= kArtW - 1 || iy >= kArtH - 1) return 0.0f;
-    const float fx = x - float(ix), fy = y - float(iy);
-    const float* m = &map_[size_t(iy * kArtW + ix)];
-    return (m[0] * (1 - fx) + m[1] * fx) * (1 - fy) + (m[kArtW] * (1 - fx) + m[kArtW + 1] * fx) * fy;
+  const float q = p.step > 0.8f ? p.step * 0.27f : 0.0f;
+  struct Spot {
+    int i;
+    float f, on;
   };
-  for (int y = t; y < b; ++y)
-    for (int x = l; x < rr; ++x) {
-      const float mx = p.sx + float(x) * p.step, my = p.sy + float(y) * p.step;
-      p.tone[size_t(y) * size_t(p.w) + size_t(x)] =
-          four ? (at(mx - q, my - q) + at(mx + q, my - q) + at(mx - q, my + q) + at(mx + q, my + q)) / 4 : at(mx, my);
+  const auto spot = [](float v, int most) {
+    const int i = int(std::floor(v));
+    return i < 0 || i >= most - 1 ? Spot{0, 0, 0} : Spot{i, v - float(i), 1};
+  };
+  std::vector<Spot> left(size_t(rr - l)), right(size_t(rr - l));
+  for (int x = l; x < rr; ++x) {
+    const float mx = p.sx + float(x) * p.step;
+    left[size_t(x - l)] = spot(mx - q, kArtW);
+    right[size_t(x - l)] = spot(mx + q, kArtW);
+  }
+  std::vector<float> row(size_t(kArtW) + 1), line(size_t(rr - l));
+  const int c0 = std::clamp(int(std::floor(p.sx + float(l) * p.step - q)) - 1, 0, kArtW),
+            c1 = std::clamp(int(std::ceil(p.sx + float(rr) * p.step + q)) + 2, 0, kArtW);
+  for (int y = t; y < b; ++y) {
+    const float my = p.sy + float(y) * p.step;
+    const Spot up = spot(my - q, kArtH), low = spot(my + q, kArtH);
+    const float *u0 = &map_[size_t(up.i * kArtW)], *u1 = u0 + kArtW, *l0 = &map_[size_t(low.i * kArtW)], *l1 = l0 + kArtW;
+    const float ua = (1 - up.f) * up.on / 2, ub = up.f * up.on / 2, la = (1 - low.f) * low.on / 2, lb = low.f * low.on / 2;
+    for (int i = c0; i < c1; ++i) row[size_t(i)] = u0[i] * ua + u1[i] * ub + l0[i] * la + l1[i] * lb;
+    for (int i = 0; i < rr - l; ++i) {
+      const Spot &m = left[size_t(i)], &n = right[size_t(i)];
+      const float one = (row[size_t(m.i)] * (1 - m.f) + row[size_t(m.i) + 1] * m.f) * m.on;
+      const float two = (row[size_t(n.i)] * (1 - n.f) + row[size_t(n.i) + 1] * n.f) * n.on;
+      line[size_t(i)] = (one + two) / 2;
     }
+    const size_t at = size_t(y) * size_t(p.w) + size_t(l);
+    if (p.lit) {
+      for (int i = 0; i < rr - l; ++i) p.bright[at + size_t(i)] = 1 - unit1((line[size_t(i)] - 0.28f) / 0.44f);
+      continue;
+    }
+    float over[4];  // ink where the tone is more than this
+    for (int i = 0; i < 4; ++i) over[i] = 0.28f + 0.44f * bayer_threshold(p.x + l + i, p.y + y);
+    uint8_t* out = &p.ink[at];
+    for (int i = 0; i < rr - l; ++i) out[i] = line[size_t(i)] > over[i & 3];
+  }
 }
 
-const IntroPlate::Piece& IntroPlate::tones(int slot, float sx, float sy, float step, int w, int h) {
+const IntroPlate::Piece& IntroPlate::piece(int slot, float sx, float sy, float step, int x, int y, int w, int h, bool lit) {
   Piece& p = pieces_[size_t(slot)];
-  if (p.sx != sx || p.sy != sy || p.step != step || p.w != w || p.h != h) {
-    p = {sx, sy, step, w, h, moved_, std::vector<float>(size_t(w) * size_t(h))};
+  if (p.sx != sx || p.sy != sy || p.step != step || p.x != x || p.y != y || p.w != w || p.h != h) {
+    p.sx = sx, p.sy = sy, p.step = step, p.x = x, p.y = y, p.w = w, p.h = h, p.lit = lit;
+    const size_t n = size_t(w) * size_t(h);
+    lit ? p.bright.resize(n) : p.ink.resize(n);
     fill_tones(p, 0, 0, w, h);
   } else if (p.moved != moved_) {  // only the part that moves is read again
     constexpr RectI b = ArtMotion::kBox;
     const auto cell = [&](int v, float o, int most, int more) { return std::clamp(int((float(v) - o) / step) + more, 0, most); };
     fill_tones(p, cell(b.l, sx, w, -2), cell(b.t, sy, h, -2), cell(b.r, sx, w, 3), cell(b.b, sy, h, 3));
-    p.moved = moved_;
   }
+  p.moved = moved_;
   return p;
 }
 
-template <class Shown, class Lit>
-void IntroPlate::art(int slot, float sx, float sy, float step, int x, int y, int w, int h, Shown shown, Lit lit) {
+template <class Shown>
+void IntroPlate::art(int slot, float sx, float sy, float step, int x, int y, int w, int h, Shown shown) {
   if (map_.empty() || w <= 0 || h <= 0) return;
-  const Piece& p = tones(slot, sx, sy, step, w, h);
-  for (int j = std::max(0, -y); j < std::min(h, h_ - y); ++j)
-    for (int i = std::max(0, -x); i < std::min(w, w_ - x); ++i) {
-      if (!shown(x + i, y + j)) continue;
-      const float ink = unit1((p.tone[size_t(j) * size_t(w) + size_t(i)] - 0.28f) / 0.44f);
-      set(x + i, y + j, 1 - lit(x + i, y + j) * (1 - ink) > bayer_threshold(x + i, y + j));
+  const Piece& p = piece(slot, sx, sy, step, x, y, w, h, false);
+  const int i0 = std::max(0, -x), i1 = std::min(w, w_ - x);
+  for (int j = std::max(0, -y); j < std::min(h, h_ - y); ++j) {
+    const uint8_t* from = &p.ink[size_t(j) * size_t(w)];
+    if (a_ < 1) {
+      for (int i = i0; i < i1; ++i)
+        if (shown(x + i, y + j)) set(x + i, y + j, from[i]);
+      continue;
     }
+    uint8_t* to = &px_[size_t(y + j) * size_t(w_)] + x;
+    for (int i = i0; i < i1; ++i)
+      if (shown(x + i, y + j)) to[i] = from[i];
+  }
 }
 
 void IntroPlate::art(int slot, float sx, float sy, float step, int x, int y, int w, int h) {
-  art(slot, sx, sy, step, x, y, w, h, kAll, kLit);
+  art(slot, sx, sy, step, x, y, w, h, kAll);
 }
 
 // Font columns [from, to) of a word, with a margin of the other colour round them.
@@ -285,7 +328,7 @@ void IntroPlate::draw_press(const PlateView& v) {
   const float p = ease_in_out(share(v.s, 0.15, 2));
   const int roll = t - r(20) + int(p * float(h + r(40))), wet = r(10);
   art(0, 90, 648, 708.0f / float(w), l, t, w, h,
-      [&](int x, int y) { return y < roll - wet || (y < roll + wet && scatter(x * 7919 + y) < 0.5f); }, kLit);
+      [&](int x, int y) { return y < roll - wet || (y < roll + wet && scatter(x * 7919 + y) < 0.5f); });
   frame(l - 4, t - 4, w + 8, h + 8, true);
   frame(l - 7, t - 7, w + 14, h + 14, true);
   if (p > 0 && p < 1) {
@@ -319,15 +362,33 @@ void IntroPlate::draw_light(const PlateView& v) {
   const int most = std::max(1, int(u(2.05f)));
   const float words_t = float(box.b - fit_text(quote_of(v).text, box.w(), box.h(), most, true).h), soft = u(70);
   const float mine = v.light * share(v.s, 2.4, 0.5);
-  art(0, 0, 0, float(kArtW) / float(w_), 0, 0, w_, h_, kAll, [&](int x, int y) {
-    const float dx = float(x) - cx, dy = (float(y) - cy) * 0.95f;
-    float l = unit1(1.25f - std::sqrt(dx * dx + dy * dy) / reach * 1.15f);
-    if (mine > 0) {
-      const float ex = float(x) - v.light_x, ey = float(y) - v.light_y;
-      l = std::max(l, mine * unit1(1.2f - std::sqrt(ex * ex + ey * ey) / own * 1.2f));
+  if (!map_.empty()) {
+    const Piece& p = piece(0, 0, 0, float(kArtW) / float(w_), 0, 0, w_, h_, true);
+    if (from_dove_.empty())
+      for (int y = 0; y < h_; ++y)
+        for (int x = 0; x < w_; ++x) from_dove_.push_back(1.15f * std::hypot(float(x) - cx, (float(y) - cy) * 0.95f));
+    std::vector<float> light(static_cast<size_t>(w_));
+    for (int y = 0; y < h_; ++y) {
+      const float all = unit1(lit * 3) * unit1((words_t - float(y)) / soft);
+      if (all <= 0) continue;
+      const size_t row = size_t(y) * size_t(w_);
+      const float *far_off = &from_dove_[row], *bright = &p.bright[row];
+      const float near_in = 1 / reach;
+      for (int x = 0; x < w_; ++x) light[size_t(x)] = std::min(1.25f - far_off[x] * near_in, 1.0f);
+      const float ey = float(y) - v.light_y;
+      if (mine > 0 && std::abs(ey) < own) {
+        const int most_x = std::min(w_, int(v.light_x + own) + 1);
+        for (int x = std::max(0, int(v.light_x - own)); x < most_x; ++x) {
+          const float ex = float(x) - v.light_x;
+          light[size_t(x)] = std::max(light[size_t(x)], mine * unit1(1.2f - std::sqrt(ex * ex + ey * ey) / own * 1.2f));
+        }
+      }
+      float less[4];  // ink where less light than this comes back from the paper
+      for (int i = 0; i < 4; ++i) less[i] = (1 - bayer_threshold(i, y)) / all;
+      uint8_t* out = &px_[row];
+      for (int x = 0; x < w_; ++x) out[x] = light[size_t(x)] * bright[x] < less[x & 3];
     }
-    return l * unit1(lit * 3) * unit1((words_t - float(y)) / soft);
-  });
+  }
   const PixelWord& name = javil_wordmark();
   const int k = std::max(1, int(u(6.05f)));
   fade(v.s, 1.6, 0.9, [&] { word(name, w_ / 2 - name.width() * k / 2, r(60), k, false, std::max(3, r(6))); });
@@ -379,51 +440,65 @@ void IntroPlate::make_doors() {
 
 // Two doors open on Gabriel and Mary, the name between them.
 void IntroPlate::draw_altarpiece(const PlateView& v) {
-  const auto arched = [](int x, int w, int top) {
-    return [=](int X, int Y) {
-      const float half = float(w) / 2, dx = float(X) + 0.5f - float(x) - half, dy = float(Y) - float(top) - half;
-      return X >= x && X < x + w && (dy > 0 || dx * dx + dy * dy < half * half);
-    };
-  };
   const int top = r(40), bottom = std::min(r(640), h_ - 8), pw = r(300), ph = bottom - top;
-  const auto panel = [&](int slot, int x, float sx, float sy, float wide) {
-    const auto a = arched(x, pw, top), b = arched(x - 2, pw + 4, top - 2), c = arched(x - 5, pw + 10, top - 5),
-               d = arched(x - 8, pw + 16, top - 8);
-    for (int y = top - 9; y < bottom; ++y)
-      for (int X = x - 9; X < x + pw + 9; ++X)
-        if (d(X, y)) set(X, y, !c(X, y) || b(X, y));
-    rect(x - 9, bottom, pw + 18, 1, true);
-    rect(x - 9, bottom + 3, pw + 18, 1, true);
-    art(slot, sx, sy, wide / float(pw), x, top, pw, ph, a, kLit);
+  const int leaves[] = {r(36), w_ - r(36) - pw}, dove_x = w_ / 2 - r(135), dove_w = r(270), dove_h = r(190);
+  const float cx = float(w_) / 2;
+  const int rule = r(421), half = w_ / 2 - r(36) - pw - r(14);
+  if (still_.empty()) {
+    const auto arched = [](int x, int w, int y) {
+      return [=](int X, int Y) {
+        const float round = float(w) / 2, dx = float(X) + 0.5f - float(x) - round, dy = float(Y) - float(y) - round;
+        return X >= x && X < x + w && (dy > 0 || dx * dx + dy * dy < round * round);
+      };
+    };
+    for (int x : leaves) {
+      const auto b = arched(x - 2, pw + 4, top - 2), c = arched(x - 5, pw + 10, top - 5), d = arched(x - 8, pw + 16, top - 8);
+      for (int y = top - 9; y < bottom; ++y)
+        for (int X = x - 9; X < x + pw + 9; ++X)
+          if (d(X, y)) set(X, y, !c(X, y) || b(X, y));
+      rect(x - 9, bottom, pw + 18, 1, true);
+      rect(x - 9, bottom + 3, pw + 18, 1, true);
+    }
+    const auto leaf = arched(0, pw, 0);
+    for (int y = 0; y < ph; ++y)
+      for (int x = 0; x < pw; ++x) leaf_shape_.push_back(leaf(x, y));
+    const float dove_y = u(165), dx0 = u(128), dy0 = u(82);
+    for (int y = 0; y < dove_h; ++y)
+      for (int x = 0; x < dove_w; ++x) {
+        const float ex = float(dove_x + x) - cx, ey = float(r(70) + y) - dove_y;
+        dove_shape_.push_back(std::hypot(ex / dx0, ey / dy0) < 1 - 0.12f * scatter(int(std::lround(std::atan2(ey, ex) * 40)) + 500));
+      }
+    const PixelWord& name = javil_wordmark();
+    const int k = std::max(1, int(u(4.02f)));
+    word(name, int(cx) - name.width() * k / 2, r(284), k, true);
+    rect(int(cx) - r(120), rule, r(240), 1, true);
+    rect(int(cx) - r(120), rule + 3, r(240), 1, true);
+    still_ = px_;
+  }
+  px_ = still_;
+  const auto in = [](const std::vector<uint8_t>& shape, int x, int y, int w) {
+    return [&shape, x, y, w](int X, int Y) { return shape[size_t(Y - y) * size_t(w) + size_t(X - x)] != 0; };
   };
-  panel(0, r(36), 292, 672, 252);
-  panel(1, w_ - r(36) - pw, 553, 662, 211.7f);
-  const float cx = float(w_) / 2, dove_y = u(165), dx0 = u(128), dy0 = u(82);
-  art(2, 545, 690, 0.5f / unit_, int(cx) - r(135), r(70), r(270), r(190),
-      [&](int x, int y) {
-        const float ex = float(x) - cx, ey = float(y) - dove_y;
-        return std::hypot(ex / dx0, ey / dy0) < 1 - 0.12f * scatter(int(std::lround(std::atan2(ey, ex) * 40)) + 500);
-      }, kLit);
-  const PixelWord& name = javil_wordmark();
-  const int k = std::max(1, int(u(4.02f)));
-  word(name, int(cx) - name.width() * k / 2, r(284), k, true);
-  const int rule = r(421);
-  rect(int(cx) - r(120), rule, r(240), 1, true);
-  rect(int(cx) - r(120), rule + 3, r(240), 1, true);
-  const int half = w_ / 2 - r(36) - pw - r(14);
+  art(0, 292, 672, 252 / float(pw), leaves[0], top, pw, ph, in(leaf_shape_, leaves[0], top, pw));
+  art(1, 553, 662, 211.7f / float(pw), leaves[1], top, pw, ph, in(leaf_shape_, leaves[1], top, pw));
+  art(2, 545, 690, 0.5f / unit_, dove_x, r(70), dove_w, dove_h, in(dove_shape_, dove_x, r(70), dove_w));
   say(v, {int(cx) - half, rule + r(9), int(cx) + half, r(560)}, std::max(1, int(u(2.05f))), true, Align::Centre, Stand::Middle, true);
   onward(v, kWideW / 2, 568, 240, 58);
 
   const float open = ease_in_out(share(v.s, 0.5, 1.9));
   if (open < 1) {
     const int leaf = w_ / 2, now = int(std::lround(float(leaf) * (1 - open)));
-    for (int y = 0; y < h_; ++y)
+    std::vector<int> from(size_t(std::max(now, 0)));
+    for (int i = 0; i < now; ++i) from[size_t(i)] = std::min(i * leaf / now, leaf - 1);
+    for (int y = 0; y < h_; ++y) {
+      const size_t row = size_t(y) * size_t(w_);
+      const uint8_t *door = &doors_[row], *last = door + w_ - 1;
+      uint8_t *l = &px_[row], *right = l + w_ - 1;
       for (int i = 0; i < now; ++i) {
-        const int from = std::min(i * leaf / now, leaf - 1);
-        const size_t row = size_t(y) * size_t(w_);
-        px_[row + size_t(i)] = i < now - 2 && doors_[row + size_t(from)];
-        px_[row + size_t(w_ - 1 - i)] = i < now - 2 && doors_[row + size_t(w_ - 1 - from)];
+        l[i] = i < now - 2 && door[from[size_t(i)]];
+        right[-i] = i < now - 2 && last[-from[size_t(i)]];
       }
+    }
   }
   frame(0, 0, w_, h_, true, 2);
 }
@@ -518,7 +593,7 @@ void IntroPlate::draw_manuscript(const PlateView& v) {
 
   const int pt = r(412), pb = r(716), shown = int(float(rr - l) * ease_in_out(share(v.s, 1.5, 1)));
   if (shown > 0) {
-    art(1, 238, 690, 550.0f / float(rr - l), l, pt, rr - l, pb - pt, [&](int x, int) { return x < l + shown; }, kLit);
+    art(1, 238, 690, 550.0f / float(rr - l), l, pt, rr - l, pb - pt, [&](int x, int) { return x < l + shown; });
     frame(l, pt, rr - l, pb - pt, true);
     frame(l - 3, pt - 3, rr - l + 6, pb - pt + 6, true);
   }

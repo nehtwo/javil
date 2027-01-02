@@ -342,4 +342,9 @@ void TabletPress::step(bool over, int dt_ms, bool animate) {
   amount = to > amount ? std::min(to, amount + by) : std::max(to, amount - by);
 }
 
+double frame_wait_ms(double hz, double least_ms) {
+  const double one = 1000.0 / (hz >= 20 && hz <= 1000 ? hz : 60.0);  // 0 and 1 stand for "the default"
+  return (std::max(1.0, std::ceil(least_ms / one - 0.05)) - 0.5) * one;
+}
+
 }  // namespace javil

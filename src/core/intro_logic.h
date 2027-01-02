@@ -53,6 +53,10 @@ inline constexpr int kTabletMinCells = 237;  // fewer across would leave less th
 float ease_in_out(float t);  // smoothstep-like, 0..1 -> 0..1
 float ease_out(float t);     // cubic
 
+// A screen of `hz` shows a new picture every so many of its refreshes, `least_ms` or more apart, so that each is up equally
+// long. Returns how long after a picture's refresh the wait for the next one's may end: half a refresh short of it.
+double frame_wait_ms(double hz, double least_ms);
+
 // Pretend loading: 0 at 0 ms, 1 at kIntroLoadMs, eased, with two short pauses so it reads as work being done.
 float load_progress(int64_t ms);
 
