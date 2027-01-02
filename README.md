@@ -14,7 +14,7 @@ Idle cost: no CPU time, about 2 MB of private bytes. Recording cost: measured be
 
 Latest version: [1.15.0](https://github.com/nehtwo/javil/releases/tag/v1.15.0)
 
-javil is one portable `.exe` of about 15 MB. It has no installer, no runtime to install, no network access and no
+javil is one portable `.exe` of about 16 MB. It has no installer, no runtime to install, no network access and no
 telemetry. It draws its own interface in the QRush style: flat colours from your theme, dithering, square corners,
 Departure Mono in Settings and IBM Plex Mono everywhere else.
 
@@ -68,7 +68,7 @@ Windows 11's Snipping Tool also records the screen and takes screenshots. How th
 
 | | javil | Snipping Tool (Windows 11) |
 |---|---|---|
-| Size and install | One portable 15 MB `.exe` | Built into Windows (a Store app) |
+| Size and install | One portable 16 MB `.exe` | Built into Windows (a Store app) |
 | Trust and support | Unsigned (SmartScreen warns), tested only on NVIDIA graphics | Built into Windows, signed, maintained by Microsoft |
 
 Snipping Tool details as of December 2026, from Microsoft's
@@ -421,6 +421,9 @@ list or the themes. Esc closes those, then Settings.
   is 16:9 (default), 4:3 or 1:1, **SIZE** is SMALL, MEDIUM (default) or LARGE, and the setting under it picks a
   corner (bottom right by default); its list previews the camera, live, where it would sit. **SHOW ME ON SCREEN** (on
   by default) also shows the camera on screen while you record.
+- **Sessions:** **RECORD WHOLE SESSION** (off by default) records every game from start to end while instant replay is on, and
+  **USE UP TO** (10 to 500 GB, default 50) is the room for them. When it is full, the oldest are deleted for good. See
+  [Whole sessions](#whole-sessions).
 - **Keybinds:** click a box, press the new combination. Esc cancels, Backspace clears. DRAW ON SCREEN (Alt+Shift+P
   by default) is the key for drawing while recording. MARK A MOMENT (Alt+Shift+M) is the one for
   [finding a moment again](#mark-a-moment).
