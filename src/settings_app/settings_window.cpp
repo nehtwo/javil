@@ -1578,11 +1578,12 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_NCLBUTTONDOWN:  // the header, to drag the window
       show_themes(a, false);
-      if (wp == HTCAPTION && on_logo(a, lp)) {  // a click, unless the window was dragged by it
+      if (wp == HTCAPTION && on_logo(a, lp)) {  // a click, unless the window was dragged further than a hand slips
         RECT was{}, now{};
         GetWindowRect(hwnd, &was);
         const LRESULT done = DefWindowProcW(hwnd, msg, wp, lp);  // until the button is up
-        if (GetWindowRect(hwnd, &now) && EqualRect(&was, &now)) click_logo(a);
+        const int slip = S(a, 8);
+        if (GetWindowRect(hwnd, &now) && std::abs(now.left - was.left) <= slip && std::abs(now.top - was.top) <= slip) click_logo(a);
         return done;
       }
       break;
