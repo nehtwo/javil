@@ -1480,7 +1480,7 @@ void on_lbuttondown(App& a, int x, int y) {
       a.v.replay_sel = a.v.replay_top + t.sub;
       set_focus(a, kCtlReplayList);
     } else {
-      set_focus(a, t.ctl == kCtlCellDelete ? int(kCtlClipGrid) : t.ctl == kCtlShotCellDelete ? int(kCtlShotGrid) : t.ctl);
+      set_focus(a, t.ctl == kCtlCellDelete ? int(kCtlClipGrid) : t.ctl == kCtlShotCellDelete ? int(kCtlShotGrid) : t.ctl == kCtlBarStrip ? int(kCtlSeek) : t.ctl);
     }
     redraw(a);
   }

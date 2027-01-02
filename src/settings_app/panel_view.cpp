@@ -473,6 +473,7 @@ void relayout(View& v) {
   v.layout = layout(v.page, v.fps_values, chars, v.page == Page::Shots ? v.shown.shot : v.shown.open,
                     v.shown.large ? v.room : Size{});
   if (v.shown.edits) v.layout.clip_larger = larger_icon(v.layout.video, v.clips.open.shape.size);
+  if (v.shown.open) make_room_for_long(v.layout, v.clips.open.facts.ms);
   if (const int last = int(v.clips.groups.size()) - 1 - v.clips.at.group_top;
       v.page == Page::Clips && !v.shown.open && last >= 0 && last < kGroupRows && v.clips.groups.back().kind == ClipKind::Session)
     make_room_for_sessions(v.layout, last);

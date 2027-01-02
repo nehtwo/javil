@@ -300,23 +300,44 @@ RectI larger_icon(RectI video, Size clip) {
 }
 
 RectI trim_handle(const Layout& l, float share, bool end) {
-  const int x = l.seek.l + int(float(l.seek.w()) * std::clamp(share, 0.0f, 1.0f));
+  if (share < 0 || share > 1) return {};
+  const int x = l.seek.l + int(float(l.seek.w()) * share);
   return {end ? x : x - 6, l.seek.t - 2, end ? x + 6 : x, l.seek.b + 2};
 }
 
 RectI moment_cross(const Layout& l, float share) {
-  const int x = l.seek.l + int(float(l.seek.w()) * std::clamp(share, 0.0f, 1.0f));
+  if (share < 0 || share > 1) return {};
+  const int x = l.seek.l + int(float(l.seek.w()) * share);
   return {x - 6, l.seek.t, x + 6, l.seek.b};
 }
 
-int moment_under(const Layout& l, const std::vector<int64_t>& moments, int64_t length, int x) {
+int moment_under(const Layout& l, const std::vector<int64_t>& moments, BarRange shown, int x) {
   int found = -1, nearest = 7;
-  for (size_t i = 0; i < moments.size() && length > 0; ++i) {
-    const RectI r = moment_cross(l, float(double(moments[i]) / double(length)));
+  for (size_t i = 0; i < moments.size() && shown.to > shown.from; ++i) {
+    const RectI r = moment_cross(l, bar_share(shown, moments[i]));
+    if (r.w() == 0) continue;
     const int off = std::abs(x - (r.l + r.r) / 2);
     if (off < nearest) found = int(i), nearest = off;
   }
   return found;
+}
+
+RectI bar_strip(const Layout& l) { return {l.seek.l, l.seek.b + 3, l.seek.r, l.seek.b + 5}; }
+
+RectI bar_strip_part(const Layout& l, BarRange r, int64_t length) {
+  const RectI s = bar_strip(l);
+  const int64_t span = r.to - r.from, rest = length - span;
+  const int w = length > 0 ? std::max(8, int(std::lround(double(s.w()) * double(span) / double(length)))) : s.w();
+  const int x = s.l + (rest > 0 ? int(std::lround(double(s.w() - w) * double(r.from) / double(rest))) : 0);
+  return {x, s.t - 1, x + w, s.b + 1};
+}
+
+void make_room_for_long(Layout& l, int64_t length) {
+  if (bar_zooms(length) && l.stage.b > l.seek.b) l.seek.t -= 2, l.seek.b -= 2;  // the strip fits in the stage too
+  if (const int w = text_w(17); length >= 3'600'000 && l.clip_time.w() < w) {
+    l.clip_time.r = l.clip_time.l + w;
+    l.seek.l = l.clip_time.r + 9;
+  }
 }
 
 void make_room_for_sessions(Layout& l, int row) {

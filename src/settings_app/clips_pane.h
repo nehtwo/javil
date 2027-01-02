@@ -70,7 +70,7 @@ class ClipsPane {
  private:
   struct Scan;
   struct Quiet;
-  enum class Drag { None, Seek, From, To, Box, Corner, Bytes };
+  enum class Drag { None, Seek, From, To, Box, Corner, Bytes, Strip };
 
   void redraw() const;
   void take_pictures();
@@ -95,6 +95,10 @@ class ClipsPane {
   void edited();       // the edits changed: shows them
   void play_range();   // the player keeps to the trim
   void move_handle(bool end, int64_t ms);
+  bool on_bar(int x, int y, const panel::Metrics& m) const;  // the wheel zooms there
+  void show_bar(BarRange r);
+  void follow();  // the bar shows where the clip is, from now on
+  void jump(int64_t ms);
   void start_drag(Drag d, int x, int y);
   void save();
   void copy();  // the clip, or what its edits make of it: that is saved first
@@ -119,6 +123,7 @@ class ClipsPane {
   panel::CtlRef under_;                    // the mouse
   Drag drag_ = Drag::None;
   bool resume_ = false;
+  bool follow_ = true;  // the bar goes along with what plays
   int64_t held_moment_ = -1;  // the one whose cross was pressed, until the mouse moves off
   std::wstring copy_next_;    // the clip being saved whose new one goes on the clipboard
   int corner_ = 0, grab_x_ = 0, grab_y_ = 0;  // where the box was taken, and the box then

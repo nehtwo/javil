@@ -23,7 +23,9 @@ constexpr p::ClipsShown kGrid{false, 0, 3, p::kGridCells, 0}, kPlayer{true, 4, 0
                          kShots{.shots = p::kGridCells}, kShot{.shot = true},
                          kLast{.open = true, .recent = 4, .tracks = p::kTrackRows, .edits = true, .crop = true, .from = 0.25f, .to = 0.75f, .custom = true};
 constexpr p::ClipsShown kLarge{.open = true, .recent = 4, .tracks = p::kTrackRows, .edits = true, .crop = true, .from = 0.25f, .to = 0.75f, .custom = true, .large = true};
+constexpr p::ClipsShown kZoomed{.open = true, .recent = 4, .tracks = p::kTrackRows, .edits = true, .crop = true, .strip = true};
 constexpr Screen kScreens[] = {
+    {p::Page::Clips, kZoomed},
     {p::Page::Capture, kBeside}, {p::Page::ReplayKeys, kBeside}, {p::Page::Clips, kGrid}, {p::Page::Clips, kPlayer},
     {p::Page::Shots, kShots}, {p::Page::Shots, kShot}, {p::Page::Capture, kLast}, {p::Page::ReplayKeys, kLast}, {p::Page::Clips, kLarge}, {p::Page::Capture, kLarge}, {p::Page::ReplayKeys, kLarge}};
 p::Layout lay(const Screen& s) {
@@ -41,7 +43,7 @@ TEST(panel_stops_and_targets_match) {
     for (const p::CtlRect& c : rects) {
       seen.insert(c.ref.ctl);
       const bool click_only = c.ref.ctl == p::kCtlReplayRemove || c.ref.ctl == p::kCtlCellDelete ||
-                              c.ref.ctl == p::kCtlShotCellDelete || c.ref.ctl == p::kCtlClose;
+                              c.ref.ctl == p::kCtlShotCellDelete || c.ref.ctl == p::kCtlBarStrip || c.ref.ctl == p::kCtlClose;
       CHECK_EQ(has(stops, c.ref.ctl), !click_only);
       const auto on = p::page_of(c.ref.ctl);
       CHECK(!on || *on == sc.page || (sc.clips.open && *on == p::Page::Clips));

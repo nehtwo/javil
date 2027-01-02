@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <vector>
 
+#include "core/bar_zoom.h"
 #include "core/clip_list.h"
 #include "core/hotkey.h"
 #include "core/resolution.h"
@@ -117,13 +118,17 @@ Layout layout(Page page, const std::vector<int>& fps_values, const std::array<si
 Size large_room(float scale, int work_w, int work_h);
 // LARGER, over the bottom right corner of a clip of this size shown in `video`; {}: not known yet.
 RectI larger_icon(RectI video, Size clip);
-// The handle on the bar where the kept part begins or ends; `share` of the whole clip.
+// The handle on the bar where the kept part begins or ends; `share` of the stretch the bar shows, {} outside it.
 RectI trim_handle(const Layout& l, float share, bool end);
-// The cross on the bar of a moment that is `share` of the clip in, and which of them is at x (-1: none).
+// The cross on the bar of a moment that is `share` of that stretch in, {} outside it, and which of them is at x (-1: none).
 RectI moment_cross(const Layout& l, float share);
-int moment_under(const Layout& l, const std::vector<int64_t>& moments, int64_t length, int x);
+int moment_under(const Layout& l, const std::vector<int64_t>& moments, BarRange shown, int x);
+// Under the bar of a clip that zooms: the whole clip, and which part of it the bar shows.
+RectI bar_strip(const Layout& l);
+RectI bar_strip_part(const Layout& l, BarRange r, int64_t length_ms);
 // With every theme's arch open, the tabs move left of them, over the quote.
 void make_room_for_themes(Layout& l);
+void make_room_for_long(Layout& l, int64_t length_ms);  // the strip under an open clip's bar, and times with hours
 void make_room_for_sessions(Layout& l, int row);  // SESSIONS is the groups' visible row `row`: it goes lower, under a line
 
 // The window's scale: the monitor's, or less where the window would be wider than the work area. It scrolls when it is

@@ -36,6 +36,7 @@ set(JAVIL_CORE_SOURCES
   src/core/failure_log.cpp
   src/core/replay_watch.cpp
   src/core/format.cpp
+  src/core/bar_zoom.cpp
   src/core/clip_list.cpp
   src/core/shot_list.cpp
   src/core/clip_play.cpp
@@ -233,6 +234,7 @@ set(JAVIL_TEST_SOURCES
   tests/test_session_index.cpp
   tests/test_session_spans.cpp
   tests/test_session_files.cpp
+  tests/test_bar_zoom.cpp
   tests/test_moments.cpp
   tests/test_track_names.cpp
   tests/test_sound_groups.cpp

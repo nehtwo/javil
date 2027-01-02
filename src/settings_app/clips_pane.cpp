@@ -30,6 +30,7 @@ static_assert(kSaveTimer == ClipsPane::kLastTimer);
 constexpr UINT kLookMs = 2000, kHoverMs = 300, kSureMs = 3000, kGoneMs = 2000, kSaveMs = 200;
 constexpr ULONGLONG kDoubleClickMs = 400;
 constexpr int64_t kLastMs = 2000;
+constexpr int64_t kJumpMs = 10'000;  // Shift+Left and Shift+Right
 constexpr int64_t kQuietMs = 10 * 60 * 1000;  // a longer session's sound is not read through for silent tracks
 constexpr int kCellW = 136, kCellH = 78;  // a picture in the grid; RECENT CLIPS shrinks the same one
 
@@ -204,6 +205,7 @@ void ClipsPane::know() {
   if (!entry || entry->facts.ms <= 0) return;  // not read yet, or it cannot be: the player says so
   o.known = true;
   o.facts = entry->facts;
+  o.bar = {0, o.facts.ms};
   o.ticks = track_ticks(o.facts.tracks);
   o.shape = {{o.facts.w, o.facts.h}, o.facts.fps, o.facts.ms, o.file.bytes, int(o.facts.tracks.size())};
   o.edits = no_edits(o.shape);
@@ -255,7 +257,10 @@ void ClipsPane::on_player() {
   if (st == ClipPlayer::State::Closed) return;
   o.picture = std::move(f);
   o.playing = !follows() ? resume_ : st == ClipPlayer::State::Playing || st == ClipPlayer::State::Opening;
-  if (follows()) o.at_ms = player_->position_ms();
+  if (follows()) {
+    o.at_ms = player_->position_ms();
+    if (follow_) show_bar(follow_bar(o.bar, o.facts.ms, o.at_ms));
+  }
   if (st == ClipPlayer::State::Failed && o.note.empty()) {
     const bool gone = !there(o.file.path);
     note(gone ? L"CLIP NOT FOUND" : L"CANNOT OPEN THIS CLIP");
@@ -340,6 +345,7 @@ void ClipsPane::begin(const ClipFile& file) {
   v_.clips.open.file = file;
   hold_ = file.session ? std::make_unique<SessionHold>(file.path) : nullptr;
   v_.clips.open.playing = true;
+  follow_ = true;
   v_.focus = kCtlPlay;
   changed();
   const RectI r = v_.layout.video;
@@ -462,7 +468,28 @@ void ClipsPane::move_handle(bool end, int64_t ms) {
   play_range();
   o.at_ms = end ? o.edits.trim.to : o.edits.trim.from;
   player_->seek(o.at_ms);
+  if (!dragging() && (o.at_ms < o.bar.from || o.at_ms > o.bar.to)) show_bar(follow_bar(o.bar, o.facts.ms, o.at_ms));
   edited();
+}
+
+void ClipsPane::show_bar(BarRange r) {
+  if (r == v_.clips.open.bar) return;
+  v_.clips.open.bar = r;
+  show_clips(v_);
+  redraw();
+}
+
+void ClipsPane::follow() {
+  const OpenClip& o = v_.clips.open;
+  follow_ = true;
+  show_bar(follow_bar(o.bar, o.facts.ms, o.at_ms));
+}
+
+void ClipsPane::jump(int64_t ms) {
+  v_.clips.open.at_ms = ms;
+  player_->seek(ms);
+  follow();
+  redraw();
 }
 
 void ClipsPane::pick_shape(CropShape s) {
@@ -640,7 +667,11 @@ void ClipsPane::pick_group(int group) {
   changed();
 }
 
-void ClipsPane::toggle() { player_->play(!v_.clips.open.playing); }
+void ClipsPane::toggle() {
+  const bool on = !v_.clips.open.playing;
+  if (on) follow_ = true;
+  player_->play(on);
+}
 
 void ClipsPane::press(CtlRef t, int x, int y) {
   ClipsView& c = v_.clips;
@@ -686,6 +717,9 @@ void ClipsPane::press(CtlRef t, int x, int y) {
     case kCtlPlay: toggle(); return;
     case kCtlSeek:
       if (mouse && c.open.facts.ms > 0) start_drag(Drag::Seek, x, y);
+      return;
+    case kCtlBarStrip:
+      if (mouse) start_drag(Drag::Strip, x, y);
       return;
     case kCtlTrimFrom:
     case kCtlTrimTo:
@@ -745,15 +779,21 @@ void ClipsPane::start_drag(Drag d, int x, int y) {
     grab_x_ = x - (d == Drag::To ? h.l : h.r);
   }
   if (d == Drag::Seek) {
-    const int i = moment_under(v_.layout, o.facts.moments, o.facts.ms, int(std::lround(float(x) / scale_)));
+    const int i = moment_under(v_.layout, o.facts.moments, o.bar, int(std::lround(float(x) / scale_)));
     held_moment_ = i < 0 ? -1 : o.facts.moments[size_t(i)];
+  }
+  if (d == Drag::Strip) {  // taken by its part, that does not jump to the mouse; beside it, its middle does
+    const RectI s = m.at(bar_strip(v_.layout)), part = m.at(bar_strip_part(v_.layout, o.bar, o.facts.ms));
+    const double middle = double(o.bar.from + o.bar.to) / 2 / double(std::max<int64_t>(o.facts.ms, 1));
+    grab_x_ = x >= part.l && x < part.r ? x - s.l - int(std::lround(middle * s.w())) : 0;
+    follow_ = false;
   }
   drag_ = d;
   resume_ = o.playing;
   SetCapture(hwnd_);
   if (!follows()) player_->play(false);
-  if (d == Drag::Seek || d == Drag::Bytes) drag(x, y);
-  else if (!follows()) player_->seek(d == Drag::To ? o.edits.trim.to : o.edits.trim.from);
+  if (d == Drag::Seek || d == Drag::Bytes || (d == Drag::Strip && grab_x_ == 0)) drag(x, y);
+  else if (d == Drag::From || d == Drag::To) player_->seek(d == Drag::To ? o.edits.trim.to : o.edits.trim.from);
 }
 
 void ClipsPane::drag(int x, int y) {
@@ -782,8 +822,9 @@ void ClipsPane::drag(int x, int y) {
   }
   const RectI r = m.at(v_.layout.seek);
   if (drag_ != Drag::Seek) x -= grab_x_;
+  if (drag_ == Drag::Strip) return show_bar(slide_bar(o.bar, o.facts.ms, double(x - r.l) / double(std::max(r.w(), 1))));
   const double share = std::clamp(double(x - r.l) / double(std::max(r.w(), 1)), 0.0, 1.0);
-  int64_t ms = std::llround(share * double(o.facts.ms));
+  int64_t ms = bar_ms(o.bar, share);
   if (drag_ == Drag::Seek && held_moment_ >= 0) {
     if (std::abs(x - grab_x_) <= m.S(3)) ms = held_moment_;
     else held_moment_ = -1;
@@ -803,6 +844,8 @@ void ClipsPane::end_drag() {
   if (!dragging()) return;
   const Drag was = std::exchange(drag_, Drag::None);
   if (GetCapture() == hwnd_) ReleaseCapture();
+  if (was == Drag::Seek || was == Drag::From) follow();
+  if (was == Drag::To) follow_ = false;  // it may play from before the stretch where the handle was put
   if (!resume_ || (was != Drag::Seek && was != Drag::From && was != Drag::To)) return;
   const ClipTrim t = v_.clips.open.edits.trim;
   if (was == Drag::To) player_->seek(std::max(t.from, t.to - kLastMs));  // how it ends now
@@ -842,6 +885,12 @@ bool ClipsPane::on_key(UINT vk, bool by_mouse, bool again) {
       return true;
     }
     OpenClip& o = c.open;
+    const ClipTrim kept = v_.shown.edits ? o.edits.trim : ClipTrim{0, o.facts.ms};
+    if (along && GetKeyState(VK_SHIFT) < 0 && (by_mouse || (v_.focus != kCtlPage && v_.focus != kCtlTheme))) {
+      if (by_mouse) v_.focus = kCtlPlay;
+      if (o.known) jump(std::clamp(o.at_ms + along * kJumpMs, kept.from, kept.to));
+      return true;
+    }
     if (v_.shown.edits && (vk == 'I' || vk == 'O')) {
       if (!again) move_handle(vk == 'O', o.at_ms + (vk == 'O' ? 1000 / std::max(o.facts.fps, 1) : 0));  // with the picture shown
       return true;
@@ -887,18 +936,14 @@ bool ClipsPane::on_key(UINT vk, bool by_mouse, bool again) {
     }
     if (along && (by_mouse || (v_.focus != kCtlPage && v_.focus != kCtlTheme))) {
       if (by_mouse) v_.focus = kCtlPlay;
+      follow_ = true;
       player_->step(along);
       return true;
     }
     const bool steps = v_.focus == kCtlPage || v_.focus == kCtlTheme || v_.focus == kCtlLastCrop || v_.focus == kCtlLastSize;
     if (down && !o.facts.moments.empty() && (by_mouse || !steps)) {  // the next marked moment, or the one before
       if (by_mouse) v_.focus = kCtlPlay;
-      const ClipTrim kept = v_.shown.edits ? o.edits.trim : ClipTrim{0, o.facts.ms};
-      if (const auto to = step_moment(o.facts.moments, kept.from, kept.to, o.at_ms, down, o.playing)) {
-        o.at_ms = *to;
-        player_->seek(*to);
-        redraw();
-      }
+      if (const auto to = step_moment(o.facts.moments, kept.from, kept.to, o.at_ms, down, o.playing)) jump(*to);
       return true;
     }
     return pressed && again;  // a held key presses a button once
@@ -934,7 +979,14 @@ bool ClipsPane::on_key(UINT vk, bool by_mouse, bool again) {
   return false;
 }
 
+bool ClipsPane::on_bar(int x, int y, const Metrics& m) const {
+  const OpenClip& o = v_.clips.open;
+  const RectI s = v_.layout.seek;
+  return v_.shown.open && o.known && bar_zooms(o.facts.ms) && inside(m.at({s.l - 6, s.t - 2, s.r + 6, s.b + 6}), x, y);
+}
+
 bool ClipsPane::scrolls(int x, int y, const Metrics& m) const {
+  if (on_bar(x, y, m)) return true;
   const Layout& l = v_.layout;
   const int clips = int(clip_count(v_.clips.clips));
   return (inside(m.at(l.recent_all), x, y) && clips > kRecentClips) ||
@@ -943,6 +995,14 @@ bool ClipsPane::scrolls(int x, int y, const Metrics& m) const {
 }
 
 void ClipsPane::scroll(int x, int y, const Metrics& m, int notches) {
+  if (on_bar(x, y, m)) {
+    const OpenClip& o = v_.clips.open;
+    const RectI r = m.at(v_.layout.seek);
+    const BarRange b = zoom_bar(o.bar, o.facts.ms, std::clamp(double(x - r.l) / double(std::max(r.w(), 1)), 0.0, 1.0), notches);
+    if (b == BarRange{0, o.facts.ms}) follow_ = true;
+    else if (o.at_ms < b.from || o.at_ms > b.to) follow_ = false;  // looking elsewhere
+    return show_bar(b);
+  }
   const Layout& l = v_.layout;
   ClipPlace& at = v_.clips.at;
   const ClipPlace was = at;

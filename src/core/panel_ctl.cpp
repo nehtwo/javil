@@ -136,6 +136,7 @@ std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode 
     one(kCtlSaveClip, l.save_clip);
     one(kCtlSaveUndo, l.save_undo);
   }
+  if (clips.strip) one(kCtlBarStrip, {l.seek.l, l.seek.b - 2, l.seek.r, l.seek.b + 6});
   one(kCtlSeek, l.seek);
   for (int i = 0; i < std::min(clips.tracks, kTrackRows); ++i) one(kCtlTrack0 + i, l.track[size_t(i)]);
   return v;
@@ -169,7 +170,7 @@ std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, c
   }
   for (int c = 0; c < kCtlClose; ++c) {
     if (const auto on = page_of(c); on && *on != page && !(last && *on == Page::Clips)) continue;
-    if (c == kCtlReplayRemove || c == kCtlCellDelete || (c == kCtlReplayList && !(games && replay_has_rows))) continue;
+    if (c == kCtlReplayRemove || c == kCtlCellDelete || c == kCtlBarStrip || (c == kCtlReplayList && !(games && replay_has_rows))) continue;
     if ((!controls || last) && c >= kCtlLastClip && c <= kCtlRecord) continue;
     if (last ? c == kCtlClipCopy || c == kCtlClipFolder || (c >= kCtlTrack0 && c <= kCtlSaveAs) || (c == kCtlSaveBytes && !clips.custom) ||
                    (c == kCtlLastSound && clips.tracks == 0)

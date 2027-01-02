@@ -27,6 +27,7 @@ struct OpenClip {
   std::shared_ptr<const ClipFrame> picture;
   bool playing = false;
   int64_t at_ms = 0;
+  BarRange bar;  // what the bar shows of it
   std::vector<TrackTick> ticks;
   std::vector<bool> silent;  // by sound track
   ClipShape shape;           // once known

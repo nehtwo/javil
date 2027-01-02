@@ -81,6 +81,7 @@ enum Ctl : int {
   kCtlPlay,
   kCtlTrimFrom,
   kCtlSeek,
+  kCtlBarStrip,  // under it, while it shows a part of a long clip; takes clicks only
   kCtlTrimTo,
   kCtlTrack0,  // + row
   kCtlTrackLast = kCtlTrack0 + kTrackRows - 1,
@@ -132,11 +133,12 @@ struct ClipsShown {
   bool open = false;
   int recent = 0, groups = 0, cells = 0, tracks = 0;
   bool edits = false, crop = false;  // it can be edited; a box is on its picture
-  float from = 0, to = 1;            // what the trim keeps, of the whole
+  float from = 0, to = 1;            // what the trim keeps, of what the bar shows
   int shots = 0;                     // cells filled on SCREENSHOTS
   bool shot = false;                 // one of them is open
   bool custom = false;               // its size is CUSTOM
   bool large = false;                // the clip fills the window, which fills the monitor
+  bool strip = false;                // the bar shows a part of it
 };
 
 // Every click target of the layout's page; the first match wins. `replay_rows`: game rows visible (0..kReplayRows).

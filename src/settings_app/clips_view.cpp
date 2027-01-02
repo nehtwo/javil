@@ -171,7 +171,8 @@ void paint_moments(const PaintKit& k) {
   const int now = moment_at(o.facts.moments, o.at_ms), u = design_px(1, k.sc);
   for (size_t i = 0; i < o.facts.moments.size(); ++i) {
     const bool on = int(i) == now;
-    const RectI r = moment_cross(k.v.layout, float(double(o.facts.moments[i]) / double(std::max<int64_t>(o.facts.ms, 1))));
+    const RectI r = moment_cross(k.v.layout, bar_share(o.bar, o.facts.moments[i]));
+    if (r.w() == 0) continue;
     k.g.fill(k.m.at(r), on ? k.pc.screen_ink : k.pc.screen);
     k.g.frame(k.m.at(r), k.pc.screen_ink, u);
     const int l = (r.l + r.r) / 2 - 3, t = (r.t + r.b) / 2 - 4;
@@ -186,25 +187,33 @@ void paint_bar(const PaintKit& k) {
   const OpenClip& o = v.clips.open;
   const RectI d = v.layout.seek;
   const int u = design_px(1, k.sc);
-  const double all = double(std::max<int64_t>(o.facts.ms, 1));
-  const auto x = [&](double ms) { return d.l + int(std::lround(std::clamp(ms / all, 0.0, 1.0) * d.w())); };
+  const auto x = [&](int64_t ms) { return d.l + int(std::lround(std::clamp(bar_share(o.bar, ms), 0.0f, 1.0f) * float(d.w()))); };
   k.g.fill(k.m.at(d), k.pc.screen);
   k.g.frame(k.m.at(d), k.pc.screen_ink, u);
   const RectI in{d.l + 2, d.t + 2, d.r - 2, d.b - 2};
   k.g.dither_cover(k.m.at(in), k.pc.screen_ink, 0.125f, u);
   if (v.shown.edits) {
-    const RectI kept{std::max(in.l, x(double(o.edits.trim.from))), in.t, std::min(in.r, x(double(o.edits.trim.to))), in.b};
-    k.g.fill(k.m.at(kept), k.pc.screen);
-    k.g.dither_cover(k.m.at(kept), k.pc.screen_ink, 0.75f, u);
+    const RectI kept{std::max(in.l, x(o.edits.trim.from)), in.t, std::min(in.r, x(o.edits.trim.to)), in.b};
+    if (kept.w() > 0) {
+      k.g.fill(k.m.at(kept), k.pc.screen);
+      k.g.dither_cover(k.m.at(kept), k.pc.screen_ink, 0.75f, u);
+    }
   }
   paint_moments(k);
-  const int at = std::clamp(x(double(o.at_ms)), d.l, d.r - 1);
-  k.g.fill(k.m.at({at - 1, d.t - 2, at + 2, d.b + 2}), k.pc.screen);
-  k.g.fill(k.m.at({at, d.t - 2, at + 1, d.b + 2}), k.pc.screen_ink);
+  if (const float share = bar_share(o.bar, o.at_ms); share >= 0 && share <= 1) {
+    const int at = std::clamp(x(o.at_ms), d.l, d.r - 1);
+    k.g.fill(k.m.at({at - 1, d.t - 2, at + 2, d.b + 2}), k.pc.screen);
+    k.g.fill(k.m.at({at, d.t - 2, at + 1, d.b + 2}), k.pc.screen_ink);
+  }
+  if (bar_zooms(o.facts.ms)) {
+    k.g.dither_cover(k.m.at(bar_strip(v.layout)), k.pc.screen_ink, 0.5f, u);
+    k.g.fill(k.m.at(bar_strip_part(v.layout, o.bar, o.facts.ms)), k.pc.screen_ink);
+  }
   if (k.state(kCtlSeek).focus) focus_outline(k.g, k.m.at(d), k.scr, k.sc);
   if (!v.shown.edits) return;
   for (bool end : {false, true}) {
     const RectI h = trim_handle(v.layout, end ? v.shown.to : v.shown.from, end);
+    if (h.w() == 0) continue;
     const State st = k.state(end ? kCtlTrimTo : kCtlTrimFrom);
     k.g.fill(k.m.at(h), k.pc.screen_ink);
     k.g.frame(k.m.at(h), k.pc.screen, u);
@@ -425,7 +434,9 @@ void paint_open(const PaintKit& k) {
     k.g.fill(k.m.at(l.stage), k.pc.screen);
   } else {
     std::wstring line = when_of(o.file, c.now);
-    if (o.known && o.facts.w)
+    if (o.file.session)
+      line += L"   " + device_label(clip_group_label({ClipKind::Game, o.file.folder}), 24);
+    else if (o.known && o.facts.w)
       line += L"   " + std::to_wstring(std::min(o.facts.w, o.facts.h)) + L"P " + std::to_wstring(o.facts.fps);
     line += L"   " + size_of(o.file.bytes);
     label(k.g, c.warning.empty() ? line : c.warning, k.m.at(l.clip_line), k.scr, k.sc);
@@ -473,9 +484,10 @@ void show_clips(View& v) {
   const OpenClip& o = c.open;
   s.edits = s.open && o.known && o.facts.w > 0;
   s.crop = s.edits && o.edits.shape != CropShape::Off;
-  s.from = s.edits ? float(double(o.edits.trim.from) / double(o.facts.ms)) : 0;
+  s.strip = s.open && o.bar.to - o.bar.from < o.facts.ms;
+  s.from = s.edits ? bar_share(o.bar, o.edits.trim.from) : 0;
   s.custom = s.edits && o.edits.size == SaveSize::Custom;
-  s.to = s.edits ? float(double(o.edits.trim.to) / double(o.facts.ms)) : 1;
+  s.to = s.edits ? bar_share(o.bar, o.edits.trim.to) : 1;
   relayout(v);
 }
 
@@ -594,6 +606,7 @@ void sample_clips(View& v, float scale) {
   c.open.file = c.clips[0];
   c.open.facts = c.cell[0]->facts;
   c.open.facts.ms = 42000;
+  c.open.bar = {0, 42000};
   c.open.facts.moments = {9500, 19400, 31800};
   c.open.at_ms = 12000;
   c.open.known = c.open.playing = true;
@@ -636,9 +649,14 @@ void sample_sessions(View& v) {
   o.facts.ms = o.shape.ms = 9667'000;
   o.shape.bytes = o.file.bytes;
   o.facts.moments.clear();
-  for (const int at : {610, 1480, 1495, 3900, 5230, 5236, 7800, 9000}) o.facts.moments.push_back(at * 1000ll);
-  o.at_ms = 5'212'000;
+  for (const int at : {610, 1480, 1495, 4358, 4369, 4381, 7800, 9000}) o.facts.moments.push_back(at * 1000ll);
+  o.at_ms = 4'360'000;
   o.edits = no_edits(o.shape);
+  o.edits.trim = {4'356'000, 4'385'000};
+  o.edits.shape = CropShape::Tall;
+  o.edits.crop = crop_start(CropShape::Tall, o.shape.size);
+  o.edits.size = SaveSize::Share;
+  o.bar = {4'350'500, 4'391'000};
   o.silent.assign(o.silent.size(), false);
 }
 

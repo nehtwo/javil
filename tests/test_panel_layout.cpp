@@ -445,12 +445,56 @@ TEST(panel_layout_moments_on_the_bar) {
   const auto mid = [&](int64_t ms) { const RectI r = p::moment_cross(l, float(ms) / 10'000.0f); return (r.l + r.r) / 2; };
   CHECK_EQ(mid(0), l.seek.l);
   CHECK_EQ(mid(10'000), l.seek.r);
-  CHECK_EQ(p::moment_under(l, at, 10'000, mid(5000)), 1);
-  CHECK_EQ(p::moment_under(l, at, 10'000, mid(5200)), 2);  // two that overlap: the nearer one
-  CHECK_EQ(p::moment_under(l, at, 10'000, mid(5000) - 6), 1);
-  CHECK_EQ(p::moment_under(l, at, 10'000, mid(5000) - 7), -1);
-  CHECK_EQ(p::moment_under(l, {}, 10'000, mid(5000)), -1);
-  CHECK_EQ(p::moment_under(l, at, 0, mid(5000)), -1);
+  constexpr BarRange all{0, 10'000};
+  CHECK_EQ(p::moment_under(l, at, all, mid(5000)), 1);
+  CHECK_EQ(p::moment_under(l, at, all, mid(5200)), 2);  // two that overlap: the nearer one
+  CHECK_EQ(p::moment_under(l, at, all, mid(5000) - 6), 1);
+  CHECK_EQ(p::moment_under(l, at, all, mid(5000) - 7), -1);
+  CHECK_EQ(p::moment_under(l, {}, all, mid(5000)), -1);
+  CHECK_EQ(p::moment_under(l, at, {}, mid(5000)), -1);
+}
+
+TEST(panel_layout_zoomed_bar) {
+  constexpr int64_t kLong = 4 * 3'600'000;
+  for (const Size room : {Size{}, Size{1280, 690}})
+    for (const p::Page page : {p::Page::Clips, p::Page::Capture}) {
+      const p::Layout was = room.w ? large(page, room) : lay(page, true);
+      p::Layout l = was;
+      p::make_room_for_long(l, 600'000);
+      CHECK(l.seek == was.seek && l.clip_time == was.clip_time);
+      p::make_room_for_long(l, 601'000);
+      CHECK(l.seek.l == was.seek.l && l.clip_time == was.clip_time);
+      p::make_room_for_long(l = was, kLong);
+      CHECK(l.clip_time.w() >= p::text_w(17) && l.clip_time.l > l.play.r);  // 1:12:40 / 2:41:07
+      if (!room.w) CHECK(l.seek.l > l.clip_time.r && l.seek.r == was.seek.r && l.seek.h() == was.seek.h());
+      CHECK(30'000.0 / l.seek.w() < 100);  // ms a pixel, zoomed in all the way
+      // Outside the stretch that shows: no handle and no cross, and none to hit.
+      for (const bool end : {false, true}) CHECK(p::trim_handle(l, -0.001f, end).w() == 0 && p::trim_handle(l, 1.001f, end).w() == 0);
+      CHECK(p::moment_cross(l, -0.001f).w() == 0 && p::moment_cross(l, 1.001f).w() == 0);
+      CHECK_EQ(p::moment_under(l, {59'000, 91'000}, {60'000, 90'000}, l.seek.l), -1);
+      CHECK_EQ(p::moment_under(l, {59'000, 90'000}, {60'000, 90'000}, l.seek.r), 1);
+
+      const RectI strip = p::bar_strip(l), part = p::bar_strip_part(l, {0, 30'000}, kLong);
+      CHECK(strip.h() == 2 && strip.l == l.seek.l && strip.r == l.seek.r && strip.t > p::trim_handle(l, 0, false).b);
+      if (l.stage.b > l.seek.b) CHECK(part.b < l.stage.b);
+      CHECK(part.w() == 8 && part.l == strip.l);
+      CHECK_EQ(p::bar_strip_part(l, {kLong - 30'000, kLong}, kLong).r, strip.r);
+      const RectI half = p::bar_strip_part(l, {kLong / 4, kLong * 3 / 4}, kLong);
+      CHECK(std::abs(half.w() - strip.w() / 2) <= 1 && std::abs(half.l + half.r - strip.l - strip.r) <= 2);
+      CHECK(p::bar_strip_part(l, {0, kLong}, kLong).w() == strip.w());
+
+      const p::ClipsShown shown{.open = true, .edits = true, .from = 0, .to = 1, .large = room.w > 0, .strip = true};
+      const auto rects = p::control_rects(l, 0, ReplayMode::Games, -1, shown);
+      const auto on = [&](int x, int y) { return p::hit_control(rects, x, y).ctl; };
+      int high = 0;
+      for (int y = l.seek.t; y < strip.b + 20; ++y) high += on((strip.l + strip.r) / 2, y) == p::kCtlBarStrip;
+      CHECK_EQ(high, 8);
+      CHECK(on(strip.l + 9, strip.t) == p::kCtlBarStrip && on(strip.l + 9, strip.b - 1) == p::kCtlBarStrip);
+      CHECK(on(strip.l + 9, l.seek.t + 3) == p::kCtlSeek && on(strip.l - 1, l.seek.b) == p::kCtlTrimFrom);
+      for (const p::CtlRect& c : rects)
+        CHECK(!overlap(c.rect, {strip.l, l.seek.b - 2, strip.r, l.seek.b + 6}) || c.ref.ctl == p::kCtlBarStrip || c.ref.ctl == p::kCtlSeek ||
+              c.ref.ctl == p::kCtlTrimFrom || c.ref.ctl == p::kCtlTrimTo);
+    }
 }
 
 TEST(panel_layout_sessions_group) {
