@@ -292,3 +292,10 @@ TEST(no_replay_body_auto_uses_desktop_texts) {
   CHECK(no_replay_body(true, false, screen, true) == no_replay_body(true, false, true, true));
   CHECK(no_replay_body(true, false, screen, false, true) == L"Instant replay is paused while recording.");
 }
+
+TEST(session_stopped_texts) {
+  CHECK(session_stopped_title() == L"SESSION STOPPED");
+  CHECK(session_stopped_body(1) == L"It reached the space for sessions. Instant replay carries on.");
+  CHECK(session_stopped_body(2) == L"The drive is nearly full. Instant replay carries on.");
+  CHECK(session_stopped_body(3) == L"Its file can't be written. Instant replay carries on.");
+}

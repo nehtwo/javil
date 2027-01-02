@@ -1,6 +1,8 @@
 #include "core/tray_logic.h"
 
+#include <algorithm>
 #include <cwchar>
+#include <utility>
 
 #include "core/replay_logic.h"
 
@@ -14,6 +16,12 @@ bool NotifySaved::operator==(const NotifySaved& o) const {
 
 bool NotifyReplaySaved::operator==(const NotifyReplaySaved& o) const {
   return NotifySaved{info} == NotifySaved{o.info};
+}
+
+// Once, whatever else asks for it.
+static void finish_sessions_first(std::vector<TrayAction>& out) {
+  if (std::none_of(out.begin(), out.end(), [](const TrayAction& a) { return std::holds_alternative<FinishSessions>(a); }))
+    out.insert(out.begin(), FinishSessions{});
 }
 
 std::wstring idle_tooltip() { return L"javil"; }
@@ -151,25 +159,21 @@ std::vector<TrayAction> TrayController::on(const TrayEvent& e) {
   if (std::holds_alternative<ReplayHello>(e)) return {};  // the tray stores the window; the tooltip waits for Running
   if (auto* p = std::get_if<ReplayState>(&e)) return replay_state(p->state);
   if (auto* p = std::get_if<ReplaySaved>(&e)) return replay_saved(p->msg);
-  if (std::holds_alternative<ReplayExited>(e)) return replay_exited();
+  if (std::holds_alternative<ReplayExited>(e)) return replay_exited(false);
+  if (auto* p = std::get_if<SessionStopped>(&e)) {
+    if (!child_) return {};
+    no_session_pid_ = p->pid;
+    return {NotifySessionStopped{p->reason}};
+  }
   if (std::holds_alternative<ReplayStopTimeout>(e)) return replay_timeout();
   if (std::holds_alternative<GifExited>(e)) {
     gif_running_ = false;
     return try_start();
   }
   if (auto* p = std::get_if<ReplaySettingChanged>(&e)) {
-    replay_on_ = p->on;
-    set_mode(p->mode);
-    std::vector<TrayAction> out;
-    if (!p->on) {
-      out = stop_child();
-      if (!child_ && !tooltip_.empty()) set_tooltip(out, {});
-      return out;
-    }
-    nogpu_blocked_ = false;
-    if (replay_films_screen(mode_)) cant_blocked_ = disk_blocked_ = false, failed_count_ = 0;  // a new try
-    if (child_ && child_mode_ != mode_) return stop_child();  // ReplayExited starts it in the new mode
-    return try_start();  // with a child still on its way out, ReplayExited starts again
+    std::vector<TrayAction> out = setting_changed(*p);
+    if (!std::exchange(started_, true)) finish_sessions_first(out);
+    return out;
   }
   if (std::holds_alternative<ReplaySaveTimeout>(e)) return save_timeout();
   if (std::holds_alternative<DesktopRetry>(e)) {  // only the cant-capture block, only in DESKTOP and AUTO mode
@@ -186,6 +190,26 @@ std::vector<TrayAction> TrayController::on(const TrayEvent& e) {
     return stop_child();  // ReplayExited starts it again
   }
   return {};
+}
+
+std::vector<TrayAction> TrayController::setting_changed(const ReplaySettingChanged& e) {
+  replay_on_ = e.on;
+  set_mode(e.mode);
+  if (!e.on) {
+    std::vector<TrayAction> out = stop_child();
+    if (!child_ && !tooltip_.empty()) set_tooltip(out, {});
+    return out;
+  }
+  nogpu_blocked_ = false;
+  if (replay_films_screen(mode_)) cant_blocked_ = disk_blocked_ = false, failed_count_ = 0;  // a new try
+  if (child_ && child_mode_ != mode_) return stop_child();  // its end starts it in the new mode
+  return try_start();  // with a child still on its way out, its end starts again
+}
+
+void TrayController::show_running(std::vector<TrayAction>& out) {
+  set_tooltip(out, child_mode_ == ReplayMode::Auto      ? replay_tooltip_auto(auto_game_, session_on_)
+                   : replay_films_screen(child_mode_) ? replay_tooltip_desktop()
+                                                      : replay_tooltip_on(child_name_, session_on_));
 }
 
 void TrayController::set_tooltip(std::vector<TrayAction>& out, std::wstring text) {
@@ -251,8 +275,9 @@ std::vector<TrayAction> TrayController::try_start() {
   child_name_ = screen ? std::wstring() : game_name_;
   sent_target_ = 0;  // an AUTO child starts on the desktop; Running brings the front game again
   child_running_ = stopping_ = released_ = timer_started_ = save_in_flight_ = save_timed_out_ = false;
+  auto_game_ = session_on_ = false;
   last_state_ = 0;
-  return {SpawnReplay{pid, mode_}};
+  return {FinishSessions{}, SpawnReplay{pid, mode_, no_session_pid_}};
 }
 
 std::vector<TrayAction> TrayController::send_target(uint32_t pid) {
@@ -293,6 +318,7 @@ std::vector<TrayAction> TrayController::game_front(const GameFront& g) {
 
 std::vector<TrayAction> TrayController::game_exited() {
   game_known_ = focus_lost_ = false;
+  no_session_pid_ = 0;
   if (mode_ == ReplayMode::Auto) return send_target(0);
   if (mode_ == ReplayMode::Desktop) return {};
   cant_blocked_ = disk_blocked_ = false;
@@ -309,9 +335,7 @@ std::vector<TrayAction> TrayController::replay_state(uint32_t state) {
     case kReplayRunning:
       if (stopping_ || released_) return {};
       child_running_ = true;
-      set_tooltip(out, child_mode_ == ReplayMode::Auto      ? replay_tooltip_auto(false)
-                       : replay_films_screen(child_mode_) ? replay_tooltip_desktop()
-                                                          : replay_tooltip_on(child_name_));
+      show_running(out);
       if (child_mode_ == ReplayMode::Auto && game_known_ && !focus_lost_) {  // paused or restarted with a game in front
         for (auto& a : send_target(game_pid_)) out.push_back(std::move(a));
       }
@@ -319,8 +343,15 @@ std::vector<TrayAction> TrayController::replay_state(uint32_t state) {
     case kReplayAutoGame:  // informational: which phase the AUTO child films
     case kReplayAutoDesktop:
       if (child_mode_ != ReplayMode::Auto || stopping_ || released_) return {};
-      set_tooltip(out, replay_tooltip_auto(state == kReplayAutoGame));
+      auto_game_ = state == kReplayAutoGame;
+      show_running(out);
       break;
+    case kReplaySessionOn:  // informational too
+    case kReplaySessionOff:
+      session_on_ = state == kReplaySessionOn;
+      if (child_running_) show_running(out);
+      break;
+    case kReplayFinishing: return replay_exited(true);
     case kReplayNoGpu:
     case kReplayDiskFull:
     case kReplayCantCapture:
@@ -389,7 +420,7 @@ std::vector<TrayAction> TrayController::save_timeout() {
   return out;
 }
 
-std::vector<TrayAction> TrayController::replay_exited() {
+std::vector<TrayAction> TrayController::replay_exited(bool finishing) {
   if (!child_) return {};
   std::vector<TrayAction> out;
   if (save_in_flight_) out.push_back(NotifyReplayFailed{RecorderFailed});  // it ended without a word on the save
@@ -416,6 +447,7 @@ std::vector<TrayAction> TrayController::replay_exited() {
   child_ = child_running_ = stopping_ = released_ = timer_started_ = save_in_flight_ = save_timed_out_ = false;
   last_state_ = 0;
   for (auto& a : pending_ != Pending::None ? take_pending() : try_start()) out.push_back(std::move(a));
+  if (!finishing) finish_sessions_first(out);
   return out;
 }
 

@@ -219,7 +219,7 @@ RecordResultMsg saved_ok() {
 
 TEST(tray_game_front_starts_replay) {
   TrayController c; c.on(ReplaySettingChanged{true});
-  CHECK(c.on(GameFront{100, L"Game"}) == std::vector<TrayAction>{SpawnReplay{100}});
+  CHECK(c.on(GameFront{100, L"Game"}) == std::vector<TrayAction>{FinishSessions{}, SpawnReplay{100}});
   CHECK(c.on(ReplayHello{}).empty());  // Hello only marks it connected
   auto a = c.on(ReplayState{kReplayRunning});
   CHECK(c.on(MarkHotkey{}) == std::vector<TrayAction>{SendMark{true}});
@@ -262,7 +262,7 @@ TEST(tray_replay_spawns_recorder_once_on_released) {
   auto c = replay_running();
   c.on(CaptureHotkey{HotkeyAction::Region});
   CHECK(has(c.on(ReplayState{kReplayReleased}), SpawnRecorder{"region"}));
-  CHECK(c.on(ReplayExited{}).empty());
+  CHECK(c.on(ReplayExited{}) == std::vector<TrayAction>{FinishSessions{}});
   CHECK(c.on(ReplayStopTimeout{}).empty());
 }
 TEST(tray_gif_pauses_replay) {
@@ -283,7 +283,7 @@ TEST(tray_replay_resumes_after_recording) {
 TEST(tray_replay_resumes_after_gif) {
   auto c = replay_running();
   c.on(CaptureHotkey{HotkeyAction::Gif}); c.on(ReplayExited{});
-  CHECK(c.on(GifExited{}) == std::vector<TrayAction>{SpawnReplay{100}});
+  CHECK(c.on(GifExited{}) == std::vector<TrayAction>{FinishSessions{}, SpawnReplay{100}});
 }
 TEST(tray_no_resume_when_game_gone) {
   auto c = replay_running();
@@ -330,7 +330,7 @@ TEST(tray_replay_stop_waits_for_save) {
   auto n = c.on(ReplaySaved{saved_ok()});
   CHECK(count_of<NotifyReplaySaved>(n) == 1 && count_of<SpawnRecorder>(n) == 0);
   CHECK(has(n, StartReplayStopTimer{}));  // the child still has to exit
-  CHECK(c.on(ReplayExited{}).empty());
+  CHECK(c.on(ReplayExited{}) == std::vector<TrayAction>{FinishSessions{}});
 }
 TEST(tray_replay_stop_timer_starts_at_saved) {
   auto c = replay_running();
@@ -426,7 +426,7 @@ TEST(tray_game_exited_clears_tooltip) {
   auto c = replay_running();
   auto a = c.on(GameExited{});
   CHECK(has(a, SetTooltip{idle_tooltip()}) && has(a, SendReplayStop{}));
-  CHECK(c.on(ReplayExited{}).empty());
+  CHECK(c.on(ReplayExited{}) == std::vector<TrayAction>{FinishSessions{}});
   CHECK(c.on(SaveReplayHotkey{}) == std::vector<TrayAction>{NotifyNoReplay{}});
   TrayController d;  // no child: only the tooltip
   CHECK(d.on(GameExited{}) == std::vector<TrayAction>{SetTooltip{idle_tooltip()}});
@@ -568,7 +568,7 @@ static TrayController desktop_running() {
 }
 TEST(desktop_replay_starts_without_a_game) {
   TrayController c;
-  CHECK(c.on(ReplaySettingChanged{true, ReplayMode::Desktop}) == std::vector<TrayAction>{SpawnReplay{0, ReplayMode::Desktop}});
+  CHECK(c.on(ReplaySettingChanged{true, ReplayMode::Desktop}) == std::vector<TrayAction>{FinishSessions{}, SpawnReplay{0, ReplayMode::Desktop}});
   CHECK(has(c.on(ReplayState{kReplayRunning}), SetTooltip{L"INSTANT REPLAY: DESKTOP"}));
 }
 TEST(desktop_replay_comes_back_after_a_recording) {
@@ -651,7 +651,7 @@ TEST(desktop_cant_capture_block_clears_on_a_retry) {
   c.on(ReplayExited{});
   CHECK(c.replay_blocked());
   CHECK(c.desktop_cant_blocked());
-  CHECK(c.on(DesktopRetry{}) == std::vector<TrayAction>{SpawnReplay{0, ReplayMode::Desktop}});
+  CHECK(c.on(DesktopRetry{}) == std::vector<TrayAction>{FinishSessions{}, SpawnReplay{0, ReplayMode::Desktop}});
   CHECK(!c.replay_blocked());
   CHECK(!c.desktop_cant_blocked());
 }
@@ -700,7 +700,7 @@ static TrayController auto_running() {
 }
 TEST(tray_auto_starts_without_a_game) {
   TrayController c;
-  CHECK(c.on(ReplaySettingChanged{true, ReplayMode::Auto}) == std::vector<TrayAction>{SpawnReplay{0, ReplayMode::Auto}});
+  CHECK(c.on(ReplaySettingChanged{true, ReplayMode::Auto}) == std::vector<TrayAction>{FinishSessions{}, SpawnReplay{0, ReplayMode::Auto}});
   CHECK(has(c.on(ReplayState{kReplayRunning}), SetTooltip{L"INSTANT REPLAY: AUTO (DESKTOP)"}));
 }
 TEST(tray_auto_game_front_targets_the_child) {
@@ -776,7 +776,7 @@ TEST(tray_auto_cant_block_retries) {
   c.on(ReplayExited{});
   CHECK(c.replay_blocked());
   CHECK(c.desktop_cant_blocked());
-  CHECK(c.on(DesktopRetry{}) == std::vector<TrayAction>{SpawnReplay{0, ReplayMode::Auto}});
+  CHECK(c.on(DesktopRetry{}) == std::vector<TrayAction>{FinishSessions{}, SpawnReplay{0, ReplayMode::Auto}});
   CHECK(!c.desktop_cant_blocked());
 }
 TEST(tray_auto_monitor_change_and_failure_respawn_like_desktop) {
@@ -785,4 +785,76 @@ TEST(tray_auto_monitor_change_and_failure_respawn_like_desktop) {
   CHECK(has(c.on(ReplayExited{}), SpawnReplay{0, ReplayMode::Auto}));
   c.on(ReplayState{kReplayFailed}); CHECK(has(c.on(ReplayExited{}), SpawnReplay{0, ReplayMode::Auto}));
   c.on(ReplayState{kReplayFailed}); CHECK(!has(c.on(ReplayExited{}), SpawnReplay{0, ReplayMode::Auto}));
+}
+
+// --- Whole sessions ---
+
+TEST(tray_finishing_replay_is_out_of_the_way) {
+  auto c = replay_running();
+  c.on(ReplaySettingsReloaded{});
+  c.on(ReplayState{kReplayReleased});
+  auto a = c.on(ReplayState{kReplayFinishing});
+  CHECK(count_of<SpawnReplay>(a) == 1 && count_of<FinishSessions>(a) == 1);  // the next one starts at once
+  CHECK(!has(c.on(ReplayStopTimeout{}), KillReplay{}));                     // and nothing of the old one's hits it
+  auto d = replay_running();
+  d.on(ReplaySettingChanged{false});
+  CHECK(!has(d.on(ReplayState{kReplayFinishing}), FinishSessions{}));  // it is at it itself
+  CHECK(!d.replay_child());  // so Quit does not wait for it, or end it
+  CHECK(d.on(ReplayStopTimeout{}).empty() && d.on(ReplayExited{}).empty());
+  auto e = replay_running();
+  e.on(CaptureHotkey{HotkeyAction::Region});
+  CHECK(has(e.on(ReplayState{kReplayFinishing}), SpawnRecorder{"region"}));  // also without kReplayReleased
+}
+TEST(tray_failure_then_finishing_counts_once) {
+  auto c = replay_ready();
+  c.on(ReplayState{kReplayFailed});
+  CHECK(has(c.on(ReplayState{kReplayFinishing}), SpawnReplay{100}));
+  c.on(ReplayState{kReplayFailed});
+  CHECK(count_of<SpawnReplay>(c.on(ReplayState{kReplayFinishing})) == 0);
+  auto d = replay_ready();
+  d.on(ReplayState{kReplayNoGpu});
+  CHECK(d.on(ReplayState{kReplayFinishing}).empty());
+  CHECK(d.replay_nogpu_blocked());
+}
+TEST(tray_finishes_sessions_after_a_crash_and_at_every_start) {
+  TrayController off;
+  CHECK(off.on(ReplaySettingChanged{false}) == std::vector<TrayAction>{FinishSessions{}});  // the tray's start
+  CHECK(off.on(ReplaySettingChanged{false}).empty());
+  auto c = replay_running();
+  CHECK(count_of<FinishSessions>(c.on(ReplayExited{})) == 1);  // with a respawn: once
+  CHECK(count_of<FinishSessions>(c.on(ReplayExited{})) == 1);  // without one
+}
+TEST(tray_session_stopped_tells_once_and_blocks_the_game) {
+  for (const uint32_t reason : {1u, 2u, 3u}) {
+    TrayController c;
+    c.on(ReplaySettingChanged{true});
+    c.on(GameFront{42, L"Game"});
+    c.on(ReplayState{kReplayRunning});
+    CHECK((c.on(SessionStopped{reason, 42}) == std::vector<TrayAction>{NotifySessionStopped{reason}}));
+    c.on(ReplaySettingsReloaded{});
+    CHECK(has(c.on(ReplayState{kReplayFinishing}), SpawnReplay{42, ReplayMode::Games, 42}));
+    c.on(GameExited{});
+    c.on(ReplayState{kReplayFinishing});
+    CHECK(has(c.on(GameFront{42, L"Game"}), SpawnReplay{42, ReplayMode::Games, 0}));
+  }
+  auto a = auto_running();
+  a.on(GameFront{7, L"Game"});
+  a.on(SessionStopped{1, 7});
+  a.on(ReplaySettingsReloaded{ReplayMode::Auto});
+  CHECK(has(a.on(ReplayState{kReplayFinishing}), SpawnReplay{0, ReplayMode::Auto, 7}));
+  TrayController none;
+  CHECK(none.on(SessionStopped{1, 42}).empty());
+}
+TEST(tray_session_tooltip) {
+  auto c = replay_running();
+  CHECK((c.on(ReplayState{kReplaySessionOn}) == std::vector<TrayAction>{SetTooltip{L"REPLAY ON " + kDash + L" Game + whole session"}}));
+  CHECK((c.on(ReplayState{kReplaySessionOff}) == std::vector<TrayAction>{SetTooltip{L"REPLAY ON " + kDash + L" Game"}}));
+  c.on(ReplaySettingChanged{false});
+  CHECK(c.on(ReplayState{kReplaySessionOff}).empty());  // it is stopping: nothing to say any more
+  auto a = auto_running();
+  CHECK((a.on(ReplayState{kReplayAutoGame}) == std::vector<TrayAction>{SetTooltip{L"INSTANT REPLAY: AUTO (GAME)"}}));
+  CHECK((a.on(ReplayState{kReplaySessionOn}) == std::vector<TrayAction>{SetTooltip{L"INSTANT REPLAY: AUTO (GAME) + whole session"}}));
+  // The desktop is not in the session, which goes on with the game.
+  CHECK((a.on(ReplayState{kReplayAutoDesktop}) == std::vector<TrayAction>{SetTooltip{L"INSTANT REPLAY: AUTO (DESKTOP)"}}));
+  CHECK((a.on(ReplayState{kReplayAutoGame}) == std::vector<TrayAction>{SetTooltip{L"INSTANT REPLAY: AUTO (GAME) + whole session"}}));
 }

@@ -120,6 +120,9 @@ TEST(delete_session_look_alikes) {
   CHECK(!delete_session(real, root));
   CHECK(find_sessions(root).empty());
   CHECK(find_sessions(root + L"\\nothing").empty());
+  CHECK(has_session_part(root));
+  DeleteFileW((game + L"\\" + kName + L".part").c_str());
+  CHECK(!has_session_part(root) && !has_session_part(root + L"\\nothing"));
 }
 TEST(session_space) {
   constexpr uint64_t GB = 1'000'000'000;

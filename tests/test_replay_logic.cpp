@@ -204,6 +204,13 @@ TEST(parse_replay_arg_auto) {
   CHECK(!parse_replay_arg(L"autox"));
 }
 
+TEST(replay_tooltip_whole_session) {
+  CHECK(replay_tooltip_on(L"Game", true) == L"REPLAY ON \u2014 Game + whole session");
+  const std::wstring t = replay_tooltip_on(std::wstring(300, L'x'), true);
+  CHECK(t.size() == 127 && t.ends_with(L"x... + whole session"));
+  CHECK(replay_tooltip_auto(true, true) == L"INSTANT REPLAY: AUTO (GAME) + whole session");
+  CHECK(replay_tooltip_auto(false, true) == L"INSTANT REPLAY: AUTO (DESKTOP)");
+}
 TEST(replay_tooltip_auto_texts) {
   CHECK(replay_tooltip_auto(true) == L"INSTANT REPLAY: AUTO (GAME)");
   CHECK(replay_tooltip_auto(false) == L"INSTANT REPLAY: AUTO (DESKTOP)");

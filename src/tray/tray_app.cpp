@@ -28,6 +28,7 @@
 #include "core/replay_buffer.h"
 #include "core/replay_logic.h"
 #include "core/replay_watch.h"
+#include "core/session_files.h"
 #include "core/settings.h"
 #include "core/symbols.h"
 #include "core/tray_logic.h"
@@ -413,10 +414,11 @@ std::optional<TrayEvent> apply(Tray& t, const TrayAction& a) {
           t.replay_stop_pending = false;
           t.replay_killed = false;
           t.spawn_settings = t.settings;  // what the child reads at its start
-          t.replay = start_background_process(
-              own_exe_path(), x.mode == ReplayMode::Auto      ? std::wstring(L"--replay auto")
+          std::wstring args = x.mode == ReplayMode::Auto      ? std::wstring(L"--replay auto")
                               : x.mode == ReplayMode::Desktop ? std::wstring(L"--replay desktop")
-                                                              : L"--replay " + std::to_wstring(x.pid));
+                                                              : L"--replay " + std::to_wstring(x.pid);
+          if (x.no_session_pid) args += L" --no-session " + std::to_wstring(x.no_session_pid);
+          t.replay = start_background_process(own_exe_path(), args);
           if (!t.replay) return ReplayExited{};
         } else if constexpr (std::is_same_v<T, SendReplayTarget>) {
           if (t.replay_wnd) PostMessageW(t.replay_wnd, WM_JAVIL_REPLAY_TARGET, x.pid, 0);  // never SendMessage
@@ -442,6 +444,13 @@ std::optional<TrayEvent> apply(Tray& t, const TrayAction& a) {
           set_tooltip(t, x.text);
         } else if constexpr (std::is_same_v<T, NotifyReplaySaved>) {
           show_balloon(t, replay_saved_title(), saved_body(x.info), x.info.path);  // the child played the sound
+        } else if constexpr (std::is_same_v<T, FinishSessions>) {
+          const std::wstring& dir = t.settings.save_dir;
+          if (has_session_part(sessions_root(default_save_dir())) || (!dir.empty() && has_session_part(sessions_root(dir))))
+            if (const HANDLE h = start_background_process(own_exe_path(), L"--finish-sessions")) CloseHandle(h);  // it ends on its own
+        } else if constexpr (std::is_same_v<T, NotifySessionStopped>) {
+          log_failure(L"session: stopped, reason " + std::to_wstring(x.reason));
+          show_balloon(t, session_stopped_title(), session_stopped_body(x.reason), L"");
         } else if constexpr (std::is_same_v<T, NotifyNoReplay>) {
           show_balloon(t, no_replay_title(), no_replay_body(t.settings.replay, x.nothing_buffered, replay_films_screen(t.settings.replay_mode),
                                                           t.ctl.replay_blocked(),
@@ -691,6 +700,16 @@ bool from_own_program(HWND w) {
   return ok;
 }
 
+// The replay process has ended, or only finishes its session's file by now: nothing of it is waited for or ended any more.
+void let_go_of_replay(Tray& t) {
+  if (t.replay) CloseHandle(t.replay);
+  t.replay = nullptr;
+  t.replay_wnd = nullptr;
+  t.replay_stop_pending = false;
+  KillTimer(t.msg_wnd, kReplayStopTimerId);
+  KillTimer(t.msg_wnd, kReplaySaveTimerId);
+}
+
 bool from_our_recorder(const Tray& t, HWND sender) { return from_child(t.recorder, sender); }
 bool from_our_replay(const Tray& t, HWND sender) { return from_child(t.replay, sender); }
 
@@ -741,7 +760,20 @@ LRESULT on_copydata(Tray& t, HWND sender, const COPYDATASTRUCT& cd) {
       if (cd.cbData != sizeof(ReplayStateMsg) || !cd.lpData || !from_our_replay(t, sender)) return FALSE;
       ReplayStateMsg m;
       std::memcpy(&m, cd.lpData, sizeof m);
+      if (m.state == kReplayFinishing) {
+        if (t.replay_killed) return TRUE;  // its end is on the way, and cleaned up after
+        // A game that ended comes first here too: else the replay that ended with it reads as a failure.
+        if (t.game && WaitForSingleObject(t.game, 0) == WAIT_OBJECT_0) drop_game(t);
+        let_go_of_replay(t);
+      }
       feed(t, ReplayState{m.state});
+      return TRUE;
+    }
+    case kCopySessionStopped: {
+      if (cd.cbData != sizeof(SessionStoppedMsg) || !cd.lpData || !from_our_replay(t, sender)) return FALSE;
+      SessionStoppedMsg m;
+      std::memcpy(&m, cd.lpData, sizeof m);
+      feed(t, SessionStopped{m.reason, m.pid});
       return TRUE;
     }
     case kCopyReplaySaved: {
@@ -939,11 +971,8 @@ int message_loop(Tray& t) {
           drop_game(t);
           break;
         case Waited::Replay:
-          t.replay = nullptr;
-          t.replay_wnd = nullptr;
-          t.replay_stop_pending = false;
-          KillTimer(t.msg_wnd, kReplayStopTimerId);
-          KillTimer(t.msg_wnd, kReplaySaveTimerId);
+          t.replay = nullptr;  // closed above
+          let_go_of_replay(t);
           if (t.replay_killed) delete_killed_parts(t);
           empty_buffer(default_buffer_dir());  // ring files only; the child no longer holds them
           feed(t, ReplayExited{});

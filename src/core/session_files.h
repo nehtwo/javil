@@ -20,6 +20,7 @@ std::wstring session_name(const SYSTEMTIME& start);        // "javil_<date>_<tim
 // The time in such a name. Nothing unless it is exactly that, or that with _2, _3 and so on before its ending.
 std::optional<SYSTEMTIME> session_start(std::wstring_view file_name);
 bool is_session_part(std::wstring_view file_name);  // the same with .part after it: still being recorded, or cut short
+bool has_session_part(const std::wstring& root);     // one is in a game's folder there
 
 // What makes a finished file a session, and not a clip that was named like one.
 std::vector<uint8_t> session_box(int64_t ms, int parts);

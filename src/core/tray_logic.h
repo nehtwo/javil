@@ -79,7 +79,7 @@ struct SaveReplayHotkey {
 struct ReplayHello {
   bool operator==(const ReplayHello&) const = default;
 };
-struct ReplayState {  // kReplayRunning .. kReplayMonitorChanged (core/ipc.h)
+struct ReplayState {  // kReplay* (core/ipc.h). kReplayFinishing: the tray has let go of the process, which ends on its own
   uint32_t state = 0;
   bool operator==(const ReplayState&) const = default;
 };
@@ -87,7 +87,11 @@ struct ReplaySaved {
   RecordResultMsg msg;
   bool operator==(const ReplaySaved&) const = default;
 };
-struct ReplayExited {
+struct SessionStopped {  // SessionStoppedMsg
+  uint32_t reason = 0, pid = 0;
+  bool operator==(const SessionStopped&) const = default;
+};
+struct ReplayExited {  // without kReplayFinishing: killed, or it crashed
   bool operator==(const ReplayExited&) const = default;
 };
 struct ReplayStopTimeout {
@@ -120,7 +124,7 @@ using TrayEvent = std::variant<CaptureHotkey, StopHotkey, DrawHotkey, MarkHotkey
                                OpenSettingsRequest, StartupIntro, RecorderHello, RecordingStarted, RecorderResult,
                                RecorderExited, SettingsExited, GameFront, GameExited, GameLeftFront, SaveReplayHotkey, ReplayHello, ReplayState,
                                ReplaySaved, ReplayExited, ReplayStopTimeout, GifExited, ReplaySettingChanged,
-                               ReplaySettingsReloaded, ReplaySaveTimeout, DesktopRetry>;
+                               ReplaySettingsReloaded, ReplaySaveTimeout, DesktopRetry, SessionStopped>;
 
 // Actions the tray process carries out.
 struct SpawnRecorder {
@@ -173,7 +177,15 @@ struct NotifyFailed {
 struct SpawnReplay {  // javil.exe --replay <pid>, or --replay desktop / auto (pid 0)
   uint32_t pid = 0;
   ReplayMode mode = ReplayMode::Games;
+  uint32_t no_session_pid = 0;  // --no-session: a game whose session was stopped
   bool operator==(const SpawnReplay&) const = default;
+};
+struct FinishSessions {  // javil.exe --finish-sessions, when a crash or a kill left one
+  bool operator==(const FinishSessions&) const = default;
+};
+struct NotifySessionStopped {
+  uint32_t reason = 0;
+  bool operator==(const NotifySessionStopped&) const = default;
 };
 struct SendReplayTarget {  // tell the AUTO child the front game's pid, or 0 for none
   uint32_t pid = 0;
@@ -215,7 +227,7 @@ struct NotifyReplayFailed {
 using TrayAction = std::variant<SpawnRecorder, SendStop, SendDraw, SendMark, SpawnSettings, FocusSettings, SpawnShot, SpawnGif,
                                 RegisterStop, UnregisterStop, IconRecording, IconIdle, NotifySaved, NotifyFailed,
                                 SpawnReplay, SendReplayTarget, SendReplayStop, SendSaveReplay, StartReplaySaveTimer, KillReplay, StartReplayStopTimer,
-                                SetTooltip, NotifyReplaySaved, NotifyNoReplay, NotifyReplayFailed>;
+                                SetTooltip, NotifyReplaySaved, NotifyNoReplay, NotifyReplayFailed, FinishSessions, NotifySessionStopped>;
 
 // What a kCommand* from Settings does; nothing for an unknown one.
 std::optional<TrayEvent> command_event(uint32_t command);
@@ -277,7 +289,9 @@ class TrayController {
   std::vector<TrayAction> send_target(uint32_t pid);  // AUTO: SendReplayTarget when the child is up and pid is news
   std::vector<TrayAction> replay_state(uint32_t state);
   std::vector<TrayAction> replay_saved(const RecordResultMsg& m);
-  std::vector<TrayAction> replay_exited();
+  std::vector<TrayAction> replay_exited(bool finishing);  // finishing: it sees to its session itself
+  std::vector<TrayAction> setting_changed(const ReplaySettingChanged& e);
+  void show_running(std::vector<TrayAction>& out);  // the tooltip while the child runs
   std::vector<TrayAction> replay_timeout();
   std::vector<TrayAction> save_timeout();
   std::vector<TrayAction> save_replay();
@@ -305,6 +319,10 @@ class TrayController {
   bool save_timed_out_ = false;  // the save passed its time limit but is still running
   bool focus_lost_ = false;     // the game left the front; its next GameFront is a new focus
   uint32_t last_state_ = 0;
+  bool auto_game_ = false;   // the AUTO child films the game
+  bool session_on_ = false;  // and the game's whole session is being recorded
+  uint32_t no_session_pid_ = 0;  // the game whose session was stopped, until it ends
+  bool started_ = false;     // the first ReplaySettingChanged, the tray's start, has come
   Pending pending_ = Pending::None;
   std::string pending_mode_;
   bool gif_running_ = false;

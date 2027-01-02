@@ -49,15 +49,18 @@ bool replay_save_space_ok(uint64_t buffer_free, uint64_t save_free, bool same_vo
 }
 
 namespace {
-// prefix + game, cut with "..." to fit the tray tooltip without splitting a surrogate pair.
-std::wstring fit_tip(const std::wstring& prefix, std::wstring_view game) {
+constexpr std::wstring_view kWithSession = L" + whole session";
+
+// prefix + game + suffix, the game cut with "..." to fit the tray tooltip without splitting a surrogate pair.
+std::wstring fit_tip(const std::wstring& prefix, std::wstring_view game, std::wstring_view suffix = {}) {
   std::wstring s = prefix;
   s += game;
-  if (s.size() <= kTipChars) return s;
-  size_t n = kTipChars - 3;
+  const size_t room = kTipChars - suffix.size();
+  if (s.size() <= room) return s.append(suffix);
+  size_t n = room - 3;
   if (n > 0 && s[n - 1] >= 0xD800 && s[n - 1] <= 0xDBFF) --n;  // a lead surrogate with its trail cut off
   s.resize(n);
-  return s + L"...";
+  return (s + L"...").append(suffix);
 }
 }  // namespace
 
@@ -124,11 +127,16 @@ std::optional<double> parse_replay_seconds(std::wstring_view s) {
   return v;
 }
 
-std::wstring replay_tooltip_on(std::wstring_view game) { return fit_tip(L"REPLAY ON \u2014 ", game); }
+std::wstring replay_tooltip_on(std::wstring_view game, bool session) {
+  return fit_tip(L"REPLAY ON \u2014 ", game, session ? kWithSession : std::wstring_view());
+}
 
 std::wstring replay_tooltip_desktop() { return L"INSTANT REPLAY: DESKTOP"; }
 
-std::wstring replay_tooltip_auto(bool game) { return game ? L"INSTANT REPLAY: AUTO (GAME)" : L"INSTANT REPLAY: AUTO (DESKTOP)"; }
+std::wstring replay_tooltip_auto(bool game, bool session) {
+  if (!game) return L"INSTANT REPLAY: AUTO (DESKTOP)";
+  return std::wstring(L"INSTANT REPLAY: AUTO (GAME)").append(session ? kWithSession : std::wstring_view());
+}
 
 AutoStep auto_step(AutoTarget& t, std::optional<uint32_t> requested, bool alive, uint64_t window, uint64_t now,
                    bool lost, bool framed) {

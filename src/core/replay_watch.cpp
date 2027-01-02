@@ -229,4 +229,12 @@ std::wstring replay_failed_body(uint32_t warnings) {
   return L"The replay could not be saved. Try again.";
 }
 
+std::wstring session_stopped_title() { return L"SESSION STOPPED"; }
+
+std::wstring session_stopped_body(uint32_t reason) {
+  if (reason == 1) return L"It reached the space for sessions. Instant replay carries on.";
+  if (reason == 2) return L"The drive is nearly full. Instant replay carries on.";
+  return L"Its file can't be written. Instant replay carries on.";
+}
+
 }  // namespace javil

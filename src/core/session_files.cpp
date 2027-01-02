@@ -212,23 +212,36 @@ bool is_session_place(HANDLE file, const std::wstring& root, bool part) {
   return part ? is_session_part(name) : session_start(name).has_value();
 }
 
-std::vector<SessionFile> find_sessions(const std::wstring& root) {
-  std::vector<SessionFile> out;
+namespace {
+// Each thing in a game's folder in `root`.
+template <class F>
+void each_in_games(const std::wstring& root, const F& f) {
   each_entry(root, [&](const WIN32_FIND_DATAW& d) {
     const std::wstring game = d.cFileName;
     if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (d.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
         game == L"." || game == L"..")
       return;
-    const std::wstring dir = join_path(root, game);
-    each_entry(dir, [&](const WIN32_FIND_DATAW& fd) {
-      const auto start = session_start(fd.cFileName);
-      if (!start) return;
-      const std::wstring path = join_path(dir, fd.cFileName);
-      const Handle f = open_session(path, GENERIC_READ);
-      LARGE_INTEGER size{};
-      if (f.ok() && is_session_place(f.h, root, false) && GetFileSizeEx(f.h, &size) && has_session_box(f.h))
-        out.push_back({path, game, uint64_t(size.QuadPart), *start});
-    });
+    each_entry(join_path(root, game), [&](const WIN32_FIND_DATAW& fd) { f(game, fd.cFileName); });
+  });
+}
+}  // namespace
+
+bool has_session_part(const std::wstring& root) {
+  bool found = false;
+  each_in_games(root, [&](const std::wstring&, const wchar_t* name) { found = found || is_session_part(name); });
+  return found;
+}
+
+std::vector<SessionFile> find_sessions(const std::wstring& root) {
+  std::vector<SessionFile> out;
+  each_in_games(root, [&](const std::wstring& game, const wchar_t* name) {
+    const auto start = session_start(name);
+    if (!start) return;
+    const std::wstring path = join_path(join_path(root, game), name);
+    const Handle f = open_session(path, GENERIC_READ);
+    LARGE_INTEGER size{};
+    if (f.ok() && is_session_place(f.h, root, false) && GetFileSizeEx(f.h, &size) && has_session_box(f.h))
+      out.push_back({path, game, uint64_t(size.QuadPart), *start});
   });
   return out;
 }

@@ -92,5 +92,8 @@ std::wstring no_replay_body(bool replay_on, bool nothing_buffered = false, bool 
 // A failed save: DiskFull -> NOT ENOUGH DISK SPACE, else REPLAY NOT SAVED.
 std::wstring replay_failed_title(uint32_t warnings);
 std::wstring replay_failed_body(uint32_t warnings);
+// A whole session that ended before its game (SessionStoppedMsg's reason).
+std::wstring session_stopped_title();
+std::wstring session_stopped_body(uint32_t reason);
 
 }  // namespace javil

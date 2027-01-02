@@ -72,12 +72,12 @@ bool replay_test_flags_ok(const ReplayTestFlags& f);
 // A --replay-test time in seconds: a decimal number from 0 to 4 hours, nothing after it.
 std::optional<double> parse_replay_seconds(std::wstring_view s);
 
-// "REPLAY ON — <game>", cut with "..." so it fits the tray tooltip (127 characters).
-std::wstring replay_tooltip_on(std::wstring_view game);
+// "REPLAY ON — <game>", cut with "..." so it fits the tray tooltip (127 characters). `session`: " + whole session" after it.
+std::wstring replay_tooltip_on(std::wstring_view game, bool session = false);
 // "REPLAY CAN'T CAPTURE <game>", cut the same way (never in the middle of a surrogate pair).
 std::wstring replay_tooltip_cant_capture(std::wstring_view game);
 std::wstring replay_tooltip_desktop();  // INSTANT REPLAY: DESKTOP
-std::wstring replay_tooltip_auto(bool game);  // INSTANT REPLAY: AUTO (GAME) / AUTO (DESKTOP)
+std::wstring replay_tooltip_auto(bool game, bool session = false);  // INSTANT REPLAY: AUTO (GAME) / AUTO (DESKTOP), which no session holds
 
 // The AUTO child's switching rule, kept pure. Feed it every new request from the tray (a game pid, 0 for none) and,
 // on a timer, nothing (nullopt): it says whether to start filming the game's window or the desktop. `alive` is whether
