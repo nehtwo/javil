@@ -39,6 +39,7 @@ javil-*.png
 *.avi
 *.webm
 *.gif
+!docs/themes.gif
 *.wav
 *.mp3
 *.aac

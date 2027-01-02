@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.png" alt="Javil, set in blackletter over a dithered Annunciation woodcut" width="420">
+  <img src="docs/banner.png" alt="Javil in blackletter letters, in a burst of rays under the arch of an Annunciation woodcut, with the words of Luke 1:13 below it" width="431">
 </p>
 
 # javil
@@ -17,6 +17,10 @@ Latest version: [1.14.0](https://github.com/nehtwo/javil/releases/tag/v1.14.0)
 javil is one portable `.exe` of about 15 MB. It has no installer, no runtime to install, no network access and no
 telemetry. It draws its own interface in the QRush style: flat colours from your theme, dithering, square corners,
 Departure Mono in Settings and IBM Plex Mono everywhere else.
+
+<p align="center">
+  <img src="docs/themes.gif" alt="Settings changing through its seven themes: the arch in the top right corner opens, another colour is picked, and the whole window follows, from Monochrome to Blue Screen, Terminal, Radiation, Paper, Acid and Blood" width="804">
+</p>
 
 ## javil and Snipping Tool
 
@@ -488,6 +492,10 @@ include it; install it from Settings > Apps > Optional features.
 The **CLIPS** page of Settings shows every `.mp4` in the save folder and one folder down, newest first, by game. A clip
 that is still being written is left out until it is finished, and the list follows the folder within 3 seconds. Folders
 that are links to other places are not opened.
+
+<p align="center">
+  <img src="docs/clips.png" alt="An open clip, with a plain gradient for its picture: COPY, FOLDER, DELETE and CLOSE above it, a 9:16 crop box on it, the icon for the larger view in its bottom right corner, three marked moments and the trim handles on the bar, and the sound tracks, crop, compress and save tools below" width="804">
+</p>
 
 - **Find:** pick a game on the left, and scroll with the mouse wheel. Rest the mouse on a clip and it plays there, without
   sound. **OPEN FOLDER** opens the save folder.
