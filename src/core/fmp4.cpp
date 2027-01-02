@@ -9,6 +9,9 @@ constexpr uint32_t fcc(const char (&s)[5]) {
 
 uint32_t rd32(const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; }
 uint64_t rd64(const uint8_t* p) { return uint64_t(rd32(p)) << 32 | rd32(p + 4); }
+void wr32(uint8_t* p, uint32_t v) {
+  for (int i = 3; i >= 0; --i) *p++ = uint8_t(v >> (8 * i));
+}
 void wr64(uint8_t* p, uint64_t v) {
   for (int i = 7; i >= 0; --i) *p++ = uint8_t(v >> (8 * i));
 }
@@ -184,6 +187,40 @@ bool shift_offsets(uint8_t* moof, size_t n, int64_t delta) {
   });
   if (!walked || !good) return false;
   for (const auto& p : patches) wr64(moof + p.at, p.value);
+  return true;
+}
+
+bool set_durations(uint8_t* moof, size_t n, uint32_t track_id, const std::vector<uint32_t>& durations) {
+  Box m;
+  if (!read_box(moof, n, 0, m) || m.type != fcc("moof")) return false;
+  std::vector<uint64_t> places;  // of each sample's duration
+  bool good = true, found = false;
+  const bool walked = each_child(moof, m.header, m.size, [&](const Box& b) {
+    if (b.type != fcc("traf")) return true;
+    Tfhd th;
+    bool have_tfhd = false;
+    const bool inner = each_child(moof, b.offset + b.header, b.offset + b.size, [&](const Box& c) {
+      if (c.type == fcc("tfhd")) {
+        if (!parse_tfhd(moof, c, th)) return good = false, false;
+        have_tfhd = true;
+        found = found || th.track_id == track_id;
+      } else if (c.type == fcc("trun") && th.track_id == track_id) {
+        TrackRun run{};
+        if (!have_tfhd || !parse_trun(moof, c, th, run)) return good = false, false;
+        uint64_t p = c.offset + c.header;
+        const uint32_t flags = rd32(moof + p) & 0xffffff;
+        if (!(flags & 0x100) && !run.sample_durations.empty()) return good = false, false;
+        p += 8 + 4 * (((flags & 0x1) != 0) + ((flags & 0x4) != 0));
+        const uint32_t per = 4 * (1 + ((flags & 0x200) != 0) + ((flags & 0x400) != 0) + ((flags & 0x800) != 0));
+        for (size_t i = 0; i < run.sample_durations.size(); ++i) places.push_back(p + i * per);
+      }
+      return true;
+    });
+    if (!inner) good = false;
+    return good;
+  });
+  if (!walked || !good || !found || places.size() != durations.size()) return false;
+  for (size_t i = 0; i < places.size(); ++i) wr32(moof + places[i], durations[i]);
   return true;
 }
 

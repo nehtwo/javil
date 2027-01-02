@@ -295,7 +295,7 @@ HRESULT VideoSession::start(const CaptureTarget& target, const Settings& setting
 
 HRESULT VideoSession::start_replay(const CaptureTarget& window, const Settings& settings, IMFByteStream* ring,
                                    int64_t qpc_start, const std::wstring& buffer_dir, Camera* camera, ReplayMode mode,
-                                   uint32_t exclude_pid) {
+                                   uint32_t exclude_pid, std::shared_ptr<PictureTimes> times) {
   Impl& s = *impl_;
   const bool desktop = replay_films_screen(mode);  // AUTO starts on the main monitor, as DESKTOP
   s.replay_auto = mode == ReplayMode::Auto;
@@ -313,6 +313,7 @@ HRESULT VideoSession::start_replay(const CaptureTarget& window, const Settings& 
   target.fragmented = ring;
   video::EncoderOptions opt;
   opt.allow_software = false;
+  opt.times = std::move(times);
   opt.gop_seconds = 1;  // one keyframe a second at the rate that opened
   return s.begin(window, sound, target, opt, qpc_start, camera);
 }

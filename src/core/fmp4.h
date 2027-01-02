@@ -39,6 +39,10 @@ std::optional<Fragment> parse_moof(const uint8_t* data, size_t n, uint64_t moof_
 // base would go below 0 or past UINT64_MAX (the moof is then left untouched).
 bool shift_offsets(uint8_t* moof, size_t n, int64_t delta);
 
+// Gives the samples of `track_id` in the moof these durations, in place: one for each of them. False, and nothing
+// changed, when the count is another one, the moof has no such track, or its samples carry no durations of their own.
+bool set_durations(uint8_t* moof, size_t n, uint32_t track_id, const std::vector<uint32_t>& durations);
+
 // Timescale per track id from the header's moov (mdhd). Empty if not found.
 std::map<uint32_t, uint32_t> track_timescales(const uint8_t* header, size_t n);
 

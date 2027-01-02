@@ -10,6 +10,8 @@
 // `failed_save_clean ok`.
 // With --big: a stream past 4.3 GB joined whole (see big_run, about 13 GB of disk for a while, all deleted); prints
 // `big: ... ok`.
+// With --gaps: pictures left out, as when the PC is too busy (see gaps_run): the saved replay must keep their time, and a
+// recording too. Prints `gaps: ... ok` and `recording: ... ok`; `--gaps --off` shows the replay without the correction.
 #include <windows.h>
 
 #include <d3d11_4.h>
@@ -25,7 +27,9 @@
 #include <cstring>
 #include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core/fmp4.h"
@@ -304,6 +308,12 @@ HRESULT run(Source& e, RingStream* ring, uint32_t seconds, uint32_t hold_at, int
     HR(write_tracks(enc, f, audio_tracks, late_samples));
   }
   if (holding) ring->end_save();
+  // The frames come faster than in real time: let a busy card finish them, or an unknown part of the end is missing.
+  for (int waited = 0; waited < 10'000; waited += 5) {
+    MF_SINK_WRITER_STATISTICS st{sizeof st};
+    if (FAILED(enc.writer()->GetStatistics(0, &st)) || st.qwNumSamplesEncoded >= st.qwNumSamplesReceived) break;
+    Sleep(5);
+  }
   // No finalize: replay never finalizes (it would seek back). Release the writer and the sink.
   enc.abandon();
   return ring->failed() ? ring->error() : S_OK;
@@ -1181,6 +1191,170 @@ HRESULT big_run(Source& e, const std::wstring& dir) {
   return S_OK;
 }
 
+// 20 s at 30 fps in which these pictures are never written.
+constexpr std::pair<int, int> kLeftOut[] = {{45, 1}, {75, 2}, {105, 3}, {150, 7}, {200, 1},
+                                            {250, 1}, {300, 1}, {333, 3}, {410, 10}, {500, 30}};
+constexpr int kGapFrames = 20 * int(kFps), kFlash = 560;  // one white picture, with a tone that starts with it
+
+// Writes them, with all of the sound. `written`: the numbers of the pictures that were.
+HRESULT write_with_gaps(Source& e, javil::video::Encoder& enc, javil::PictureTimes* times, std::vector<int>& written) {
+  constexpr uint32_t per = kRate / kFps;
+  std::vector<float> sound(size_t(per) * 2);
+  for (int f = 0; f < kGapFrames; ++f) {
+    bool out = false;
+    for (const auto& [from, count] : kLeftOut) out = out || (f >= from && f < from + count);
+    if (!out) {
+      ID3D11Texture2D* tex = e.pool[written.size() % e.pool.size()].Get();
+      std::fill(e.nv12.begin(), e.nv12.begin() + ptrdiff_t(kW) * kH, uint8_t(f == kFlash ? 235 : 30 + f % 20));
+      std::fill(e.nv12.begin() + ptrdiff_t(kW) * kH, e.nv12.end(), uint8_t(128));
+      e.gpu.context->UpdateSubresource(tex, 0, nullptr, e.nv12.data(), kW, 0);
+      ComPtr<IMFMediaBuffer> buf;
+      HR(MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D), tex, 0, FALSE, &buf));
+      ComPtr<IMF2DBuffer> b2;
+      DWORD len = 0;
+      if (SUCCEEDED(buf.As(&b2))) b2->GetContiguousLength(&len);
+      buf->SetCurrentLength(len);
+      ComPtr<IMFSample> s;
+      HR(MFCreateSample(&s));
+      s->AddBuffer(buf.Get());
+      s->SetSampleTime(LONGLONG(f) * 10'000'000 / kFps);
+      s->SetSampleDuration(10'000'000 / kFps);
+      if (times) times->wrote(f);
+      HR(enc.writer()->WriteSample(0, s.Get()));
+      written.push_back(f);
+    }
+    for (uint32_t i = 0; i < per; ++i)
+      sound[size_t(i) * 2] = sound[size_t(i) * 2 + 1] =
+          f >= kFlash && f < kFlash + 10 ? float(0.5 * std::sin(6.283185307179586 * 1000 * double(i) / kRate)) : 0.0f;
+    HR(enc.write_audio(0, int64_t(f) * per, sound));
+    Sleep(1);
+  }
+  return S_OK;
+}
+
+// When the white picture and the tone start in `path`, and where its video ends, ms; -1: not there.
+HRESULT flash_and_tone(const std::wstring& path, double& flash, double& tone, double& end) {
+  flash = tone = end = -1;
+  for (const bool video : {true, false}) {
+    const DWORD stream = DWORD(video ? MF_SOURCE_READER_FIRST_VIDEO_STREAM : MF_SOURCE_READER_FIRST_AUDIO_STREAM);
+    ComPtr<IMFSourceReader> r;
+    HR(MFCreateSourceReaderFromURL(path.c_str(), nullptr, &r));
+    r->SetStreamSelection(DWORD(MF_SOURCE_READER_ALL_STREAMS), FALSE);
+    r->SetStreamSelection(stream, TRUE);
+    ComPtr<IMFMediaType> want;
+    HR(MFCreateMediaType(&want));
+    want->SetGUID(MF_MT_MAJOR_TYPE, video ? MFMediaType_Video : MFMediaType_Audio);
+    want->SetGUID(MF_MT_SUBTYPE, video ? MFVideoFormat_NV12 : MFAudioFormat_Float);
+    HR(r->SetCurrentMediaType(stream, nullptr, want.Get()));
+    for (;;) {
+      DWORD flags = 0;
+      LONGLONG at = 0, length = 0;
+      ComPtr<IMFSample> s;
+      HR(r->ReadSample(stream, 0, nullptr, &flags, &at, &s));
+      if (flags & (MF_SOURCE_READERF_ENDOFSTREAM | MF_SOURCE_READERF_ERROR)) break;
+      if (!s) continue;
+      s->GetSampleDuration(&length);
+      ComPtr<IMFMediaBuffer> buf;
+      HR(s->ConvertToContiguousBuffer(&buf));
+      BYTE* p = nullptr;
+      DWORD n = 0;
+      HR(buf->Lock(&p, nullptr, &n));
+      if (video) {
+        if (flash < 0 && p[size_t(kW) * kH / 2] > 150) flash = double(at) / 1e4;
+        end = double(at + length) / 1e4;
+      } else if (tone < 0) {
+        const float* f = reinterpret_cast<const float*>(p);
+        for (size_t i = 0; i < n / sizeof(float) && tone < 0; ++i)
+          if (std::fabs(f[i]) > 0.1f) tone = double(at) / 1e4 + double(i / 2) * 1000 / kRate;
+      }
+      buf->Unlock();
+    }
+  }
+  return S_OK;
+}
+
+HRESULT gaps_run(Source& e, const std::wstring& dir, bool correct) {
+  constexpr double frame = 1000.0 / kFps;
+  const javil::EncodeChoice want{{int(kW), int(kH)}, int(kFps), 15};
+  javil::video::EncoderOptions opt;
+  opt.allow_software = false;
+  opt.gop_seconds = 1;
+  bool stepped = false;
+  {
+    ComPtr<RingStream> ring;
+    HR(javil::replay::create_ring_stream(dir, 30.0, 10.0, ~uint64_t(0), ring));
+    if (correct) opt.times = std::make_shared<javil::PictureTimes>();
+    ring->set_picture_times(opt.times);
+    std::vector<int> written;
+    {
+      javil::video::Encoder enc;
+      javil::video::EncoderTarget target;
+      target.fragmented = ring.Get();
+      HR(enc.open(e.gpu, target, want.out, want, 1, opt, stepped));
+      HR(write_with_gaps(e, enc, opt.times.get(), written));
+      enc.abandon();
+    }
+    const Snapshot s = ring->begin_save();
+    size_t pictures = 0;
+    for (const auto& path : s.piece_paths) {
+      const auto data = read_file(path);
+      for (size_t pos = 0; pos + 8 <= data.size();) {
+        const auto frag = javil::fmp4::parse_moof(data.data() + pos, data.size() - pos, pos);
+        if (!frag) break;
+        for (const auto& t : frag->tracks)
+          if (t.track_id == s.video_track_id) pictures += t.sample_sizes.size();
+        pos += size_t(frag->moof_size + frag->mdat_size);
+      }
+    }
+    const double length = kept_seconds(s, true) * 1000;
+    const double due = pictures && pictures <= written.size() ? (written[pictures - 1] + 1) * frame : -1;
+    const std::wstring out = dir + L"\\gaps.mp4";
+    const auto res = javil::replay::join(s, 25ull * s.ring.video_timescale(), 20ull * s.ring.video_timescale(), dir, out, {}, {});
+    ring->end_save();
+    double flash = -1, tone = -1, end = -1;
+    if (SUCCEEDED(res.hr)) HR(flash_and_tone(out, flash, tone, end));
+    const bool ok = SUCCEEDED(res.hr) && std::fabs(length - due) <= frame && flash >= 0 && tone >= 0 &&
+                    std::fabs(flash - tone) <= frame;
+    std::printf("gaps: %zu pictures last %.0f ms, by their numbers %.0f; in the saved replay the white picture is at %.1f ms "
+                "and its tone at %.1f %s\n", pictures, length, due, flash, tone, ok ? "ok" : "FAIL");
+    if (!ok) g_ok = false;
+    DeleteFileW(out.c_str());
+    ring->delete_all();
+  }
+  {  // a recording: another writer, which is given no times
+    const std::wstring path = dir + L"\\recording.mp4";
+    std::vector<int> written;
+    javil::video::EncoderTarget target;
+    target.path = path;
+    opt.times = nullptr;
+    opt.gop_seconds = 0;
+    javil::video::Encoder enc;
+    HR(enc.open(e.gpu, target, want.out, want, 1, opt, stepped));
+    HR(write_with_gaps(e, enc, nullptr, written));
+    HR(enc.finalize());
+    double flash = -1, tone = -1, end = -1;
+    HR(flash_and_tone(path, flash, tone, end));
+    const bool ok = std::fabs(end - kGapFrames * frame) <= frame && std::fabs(flash - tone) <= frame && tone >= 0;
+    std::printf("recording: %.0f ms, by the numbers %.0f; white at %.1f ms, its tone at %.1f %s\n", end, kGapFrames * frame,
+                flash, tone, ok ? "ok" : "FAIL");
+    if (!ok) g_ok = false;
+    DeleteFileW(path.c_str());
+  }
+  return S_OK;
+}
+
+HRESULT gaps_probe(bool correct) {
+  const std::wstring dir = probe_dir();
+  CreateDirectoryW(dir.c_str(), nullptr);
+  empty_dir(dir);
+  Source e;
+  HR(make_source(e));
+  for (int i = 0; i < (correct ? 3 : 1); ++i) HR(gaps_run(e, dir, correct));
+  RemoveDirectoryW(dir.c_str());
+  check(!exists(dir), "probe directory removed");
+  return S_OK;
+}
+
 // Every file directly in `dir` (the --big folder is the probe's own).
 void delete_files(const std::wstring& dir) {
   WIN32_FIND_DATAW fd;
@@ -1214,9 +1388,10 @@ HRESULT big_probe() {
 int wmain(int argc, wchar_t** argv) {
   const bool save = argc > 1 && std::wstring(argv[1]) == L"--save";
   const bool big = argc > 1 && std::wstring(argv[1]) == L"--big";
+  const bool gaps = argc > 1 && std::wstring(argv[1]) == L"--gaps";
   if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 1;
   if (FAILED(MFStartup(MF_VERSION))) return 1;
-  const HRESULT hr = big ? big_probe() : save ? save_probe() : probe();
+  const HRESULT hr = gaps ? gaps_probe(argc < 3 || std::wstring(argv[2]) != L"--off") : big ? big_probe() : save ? save_probe() : probe();
   MFShutdown();
   CoUninitialize();
   if (FAILED(hr)) return 1;

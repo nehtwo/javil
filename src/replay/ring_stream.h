@@ -9,11 +9,13 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "core/picture_times.h"
 #include "core/replay_ring.h"
 
 namespace javil::replay {
@@ -50,6 +52,10 @@ class RingStream
   HRESULT RuntimeClassInitialize(const std::wstring& dir, double keep_seconds, double piece_seconds,
                                  uint64_t max_bytes);
 
+  // When the pictures were taken, for their lengths in the stream (picture_times.h). Before the first write; without it
+  // they stay as the sink wrote them.
+  void set_picture_times(std::shared_ptr<PictureTimes> times) { times_ = std::move(times); }
+
   // IMFByteStream
   STDMETHODIMP GetCapabilities(DWORD* caps) override;
   STDMETHODIMP GetLength(QWORD* length) override;
@@ -79,7 +85,8 @@ class RingStream
   HRESULT append(const BYTE* data, ULONG size);
   HRESULT consume();
   HRESULT finish_header();
-  HRESULT add_fragment(const uint8_t* moof, uint64_t moof_size, uint64_t mdat_size, uint64_t offset);
+  HRESULT add_fragment(uint8_t* moof, uint64_t moof_size, uint64_t mdat_size, uint64_t offset);
+  void put_lengths_right(uint8_t* moof, size_t n);
   void evict_now();
   void delete_files();
   void close_piece();
@@ -105,6 +112,8 @@ class RingStream
   uint32_t video_id_ = 0;
   std::vector<uint32_t> audio_ids_;  // every soun track, ascending id
   std::map<uint32_t, uint32_t> timescales_;
+  std::shared_ptr<PictureTimes> times_;
+  bool times_off_ = false;  // they did not agree with the sink once
   HRESULT error_ = S_OK;
   bool closed_ = false;
 };

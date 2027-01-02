@@ -6,6 +6,7 @@
 #include <cmath>
 #include <utility>
 
+#include "core/failure_log.h"
 #include "core/fmp4.h"
 
 namespace javil::replay {
@@ -165,8 +166,27 @@ HRESULT RingStream::finish_header() {
   return S_OK;
 }
 
-HRESULT RingStream::add_fragment(const uint8_t* moof, uint64_t moof_size, uint64_t mdat_size, uint64_t offset) {
+// The sink gives the last picture of a fragment one frame's length, even when the next ones were left out. Done before
+// anything else looks at the fragment, so the buffer and everything made from it have the right times.
+void RingStream::put_lengths_right(uint8_t* moof, size_t n) {
+  if (!times_ || times_off_) return;
+  const auto frag = fmp4::parse_moof(moof, n, 0);
+  if (!frag) return;  // add_fragment says so
+  std::vector<uint32_t> sink;
+  for (const fmp4::TrackRun& t : frag->tracks)
+    if (t.track_id == video_id_) sink.insert(sink.end(), t.sample_durations.begin(), t.sample_durations.end());
+  if (sink.empty()) return;
+  const uint32_t timescale = timescales_[video_id_];
+  if (times_->agrees(sink, timescale) &&
+      fmp4::set_durations(moof, n, video_id_, times_->durations(sink.size(), timescale)))
+    return;
+  times_off_ = true;
+  log_failure(L"replay: the encoder's pictures do not match the ones it was given, so their times stay as they are");
+}
+
+HRESULT RingStream::add_fragment(uint8_t* moof, uint64_t moof_size, uint64_t mdat_size, uint64_t offset) {
   const uint64_t bytes = moof_size + mdat_size;
+  put_lengths_right(moof, size_t(bytes));
   const auto frag = fmp4::parse_moof(moof, size_t(bytes), offset);
   if (!frag) return E_UNEXPECTED;
   uint64_t video = 0;

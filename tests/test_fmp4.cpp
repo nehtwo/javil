@@ -247,6 +247,25 @@ TEST(fmp4_shift_offsets_rejects_wrap) {
   CHECK(!shift_offsets(d.data(), d.size(), INT64_MIN));
   CHECK(d == before);
 }
+TEST(fmp4_set_durations) {
+  Bytes d = two_track_moof();
+  const size_t size = d.size();
+  CHECK(set_durations(d.data(), d.size(), 1, {1000, 9000, 1000}));
+  CHECK_EQ(d.size(), size);
+  auto f = parse_moof(d.data(), d.size(), 0);
+  CHECK(f.has_value());
+  if (!f) return;
+  CHECK(f->tracks[0].sample_durations == (std::vector<uint32_t>{1000, 9000, 1000}));
+  CHECK_EQ(f->tracks[0].duration, uint64_t(11000));
+  CHECK(f->tracks[0].sample_sizes == (std::vector<uint32_t>{10, 20, 30}));
+  CHECK(f->tracks[1].sample_durations == (std::vector<uint32_t>{1024, 1024}));
+  CHECK(f->tracks[1].sample_sizes == (std::vector<uint32_t>{7, 8}));
+  const Bytes before = d;
+  CHECK(!set_durations(d.data(), d.size(), 1, {1000}));  // not one for each
+  CHECK(!set_durations(d.data(), d.size(), 9, {}));      // no such track
+  CHECK(!set_durations(d.data(), d.size() - 5, 1, {1, 2, 3}));
+  CHECK(d == before);
+}
 TEST(fmp4_timescales) {
   Bytes mv;
   cat(mv, trak(1, false, 60000));

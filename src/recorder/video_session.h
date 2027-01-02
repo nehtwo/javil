@@ -20,6 +20,7 @@ struct IMFByteStream;
 namespace javil {
 
 class Camera;
+class PictureTimes;
 struct MarksSnapshot;
 
 class VideoSession {
@@ -62,9 +63,10 @@ class VideoSession {
   // switches its sound the same way.
   // With settings.separate_tracks every mode records all system sound without `exclude_pid`'s, and the sound groups
   // (core/sound_groups.h) get a track each after the mix and the microphone.
+  // `times` (the ring's too, RingStream::set_picture_times) is told when each picture was taken.
   HRESULT start_replay(const CaptureTarget& window, const Settings& settings, IMFByteStream* ring, int64_t qpc_start,
                        const std::wstring& buffer_dir, Camera* camera = nullptr, ReplayMode mode = ReplayMode::Games,
-                       uint32_t exclude_pid = 0);
+                       uint32_t exclude_pid = 0, std::shared_ptr<PictureTimes> times = nullptr);
   // Before start_replay: AudioCapture::watch_game_lists.
   void watch_game_lists(const std::wstring& ini);
   // Replay only, on the thread that called start_replay: stops the window capture and starts a new one on `hwnd` into

@@ -306,6 +306,8 @@ HRESULT Encoder::open(const Gpu& gpu, const EncoderTarget& target, Size src, Enc
         // An aligned size alone is not a step down: it is the requested choice, a few pixels smaller.
         stepped = !(c->out == want.out && c->fps == want.fps);
         hardware_ = hardware;
+        times_ = opt.times;
+        if (times_) times_->start(choice_.fps);
         return S_OK;
       }
       if (hardware && !is_encoder_capability_error(hr)) break;
@@ -385,6 +387,7 @@ HRESULT Encoder::write(Compositor& compositor, int64_t tick, DWORD wait_ms) {
   }
   // From here the slot gets the sample back through Invoke once the last reference goes, even if the write fails.
   tracked.Reset();
+  if (times_) times_->wrote(tick);
   return writer_->WriteSample(stream_, sample.Get());
 }
 

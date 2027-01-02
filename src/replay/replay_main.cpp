@@ -414,6 +414,8 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
     res.state = kReplayFailed;
     return;
   }
+  const auto times = std::make_shared<PictureTimes>();
+  ring->set_picture_times(times);
   Saver saver;
   Tick tick;
   {
@@ -430,7 +432,7 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
     LARGE_INTEGER qpc{};
     QueryPerformanceCounter(&qpc);
     res.hr = session.start_replay(target, settings, ring.Get(), qpc.QuadPart, a.buffer,
-                                  want_camera ? &camera : nullptr, a.mode, a.tray_pid);
+                                  want_camera ? &camera : nullptr, a.mode, a.tray_pid, times);
     if (FAILED(res.hr)) {
       res.state = start_failure_state(res.hr, session.warnings());
       session.abandon();

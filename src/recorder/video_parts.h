@@ -19,6 +19,7 @@
 
 #include "core/annotator.h"  // MarksSnapshot
 #include "core/picker_logic.h"
+#include "core/picture_times.h"
 #include "core/resolution.h"
 #include "core/settings.h"
 
@@ -189,6 +190,7 @@ struct EncoderOptions {
   bool allow_hardware = true;  // false (Settings' CPU encoder): only the software encoder is tried
   bool allow_software = true;  // false (replay): hardware only; MF_E_TOPO_CODEC_NOT_FOUND when none opens
   int gop_seconds = 0;
+  std::shared_ptr<PictureTimes> times;  // is told when each picture was taken; may be null
 };
 
 // The MP4 sink writer with its H.264 stream and a pool of NV12 frames.
@@ -249,6 +251,7 @@ class Encoder {
   bool hardware_ = false;
   std::vector<int16_t> pcm_;  // write_audio's scratch
   EncodeChoice choice_{{0, 0}, 0};
+  std::shared_ptr<PictureTimes> times_;
   std::mutex mu_;
   std::vector<ComPtr<Slot>> slots_;  // guarded by mu_
 };
