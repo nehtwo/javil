@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -17,6 +18,7 @@
 
 #include "core/picture_times.h"
 #include "core/replay_ring.h"
+#include "core/session_index.h"  // TrackStart
 
 namespace javil::replay {
 
@@ -34,6 +36,15 @@ struct Snapshot {
   uint32_t video_track_id = 0;
   std::vector<uint32_t> audio_track_ids;             // every sound track, ascending; empty when there is no sound
   std::map<uint32_t, uint32_t> timescales;           // track id -> timescale
+};
+
+// A fragment as it came out of the encoder, with its times put right.
+struct RingFragment {
+  const uint8_t* data;  // moof and mdat; only during the call
+  size_t size;
+  uint64_t offset;                  // in the stream
+  std::vector<TrackStart> starts;   // every track, where it is as the fragment begins
+  std::vector<uint64_t> lengths;    // and how much of it is in here
 };
 
 // Write-only, append-only. Seek/SetCurrentPosition to the current position succeed, anything else returns E_NOTIMPL
@@ -55,6 +66,10 @@ class RingStream
   // When the pictures were taken, for their lengths in the stream (picture_times.h). Before the first write; without it
   // they stay as the sink wrote them.
   void set_picture_times(std::shared_ptr<PictureTimes> times) { times_ = std::move(times); }
+
+  // Gets everything before the first fragment, and each fragment once it is in its piece. Called under the stream's lock:
+  // it must not wait, or call the stream. Before the first write.
+  void set_tap(std::function<void(const std::vector<uint8_t>& header, const RingFragment&)> tap) { tap_ = std::move(tap); }
 
   // IMFByteStream
   STDMETHODIMP GetCapabilities(DWORD* caps) override;
@@ -99,7 +114,7 @@ class RingStream
   uint64_t position_ = 0;   // virtual position == length (append-only)
   std::vector<uint8_t> pending_;  // bytes not yet in a complete box
   uint64_t pending_start_ = 0;    // virtual offset of pending_[0]
-  std::vector<uint8_t> header_;
+  std::vector<uint8_t> header_;  // kept only for the tap once it is written
   bool header_done_ = false;
   uint64_t header_bytes_ = 0;
   std::optional<ReplayRing> ring_;
@@ -112,6 +127,8 @@ class RingStream
   uint32_t video_id_ = 0;
   std::vector<uint32_t> audio_ids_;  // every soun track, ascending id
   std::map<uint32_t, uint32_t> timescales_;
+  std::function<void(const std::vector<uint8_t>&, const RingFragment&)> tap_;
+  std::vector<TrackStart> starts_;  // for the tap: how much of each track there was so far
   std::shared_ptr<PictureTimes> times_;
   bool times_off_ = false;  // they did not agree with the sink once
   HRESULT error_ = S_OK;

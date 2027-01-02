@@ -12,6 +12,8 @@
 
 #include <cwchar>
 #include <iterator>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <thread>
 #include <utility>
@@ -25,7 +27,9 @@
 #include "core/replay_logic.h"
 #include "core/resolution.h"
 #include "core/selection.h"
+#include "core/session_files.h"
 #include "core/session_logic.h"
+#include "core/session_spans.h"
 #include "core/settings.h"
 #include "media/camera.h"
 #include "recorder/recorder_main.h"  // media_foundation_present
@@ -33,6 +37,7 @@
 #include "recorder/window_rect.h"
 #include "replay/joiner.h"
 #include "replay/ring_stream.h"
+#include "replay/session_recorder.h"
 #include "tray/game_watch.h"
 #include "ui/sound_player.h"
 
@@ -352,6 +357,8 @@ struct RunArgs {
   std::wstring settings;    // test: the settings file to read; empty: settings.ini
   double save_after = -1;   // test: save after this many seconds, then stop (< 0: only on WM_JAVIL_SAVE_REPLAY)
   TrayLink* link = nullptr;  // null in test mode
+  std::wstring sessions_root;  // test: record whole sessions in here; empty: as Settings says, never in a test
+  uint32_t no_session_pid = 0;  // a game whose session was stopped before: none until it has closed
   uint32_t tray_pid = 0;     // the tray's process: with system sound, its sounds (and its children's) are left out
 };
 
@@ -360,6 +367,36 @@ struct RunResult {
   HRESULT hr = S_OK;
   bool saved = false;  // test: a save finished (`save` holds it)
   SaveOutcome save;
+  std::unique_ptr<replay::SessionRecorder> sessions;  // stopped; its finish() is still to come
+};
+
+// What the recorder's threads have to tell the tray, sent by the loop: a send can wait for a busy tray.
+class SessionNews {
+ public:
+  void recording(bool on) {
+    std::lock_guard lock(mu_);
+    on_ = on;
+  }
+  void stopped(SessionStoppedMsg m) {
+    std::lock_guard lock(mu_);
+    stopped_.push_back(m);
+  }
+  void send(TrayLink& link) {
+    std::vector<SessionStoppedMsg> stopped;
+    bool on = false;
+    {
+      std::lock_guard lock(mu_);
+      stopped.swap(stopped_);
+      on = on_;
+    }
+    if (on != std::exchange(told_, on)) link.state(on ? kReplaySessionOn : kReplaySessionOff);
+    for (const SessionStoppedMsg& m : stopped) link.send(kCopySessionStopped, &m, sizeof m);
+  }
+
+ private:
+  std::mutex mu_;
+  bool on_ = false, told_ = false;  // told_: the loop's
+  std::vector<SessionStoppedMsg> stopped_;
 };
 
 // Names games by the library folders, which are read at the start and again (at most once a minute, as the tray does)
@@ -403,6 +440,38 @@ uint32_t start_failure_state(HRESULT hr, uint32_t warnings) {
   return kReplayFailed;
 }
 
+// Whole sessions, when they are asked for and there can be a game. Its news go to `news`, which outlives it.
+std::unique_ptr<replay::SessionRecorder> make_sessions(const RunArgs& a, const Settings& settings, const std::wstring& ini,
+                                                       uint64_t estimate, const std::shared_ptr<SessionNews>& news) {
+  if (a.mode == ReplayMode::Desktop || (a.link ? !settings.sessions : a.sessions_root.empty())) return nullptr;
+  replay::SessionRecorder::Setup s;
+  s.root = a.sessions_root;
+  if (s.root.empty()) {
+    const SaveDirChoice dir = choose_save_dir(settings.save_dir, default_save_dir(), ensure_dir);
+    if (!dir.usable) {
+      log_failure(L"session: no folder to record in");
+      return nullptr;
+    }
+    s.root = sessions_root(dir.dir);
+  }
+  s.limit = [ini, fallback = settings.sessions_gb] { return uint64_t(read_sessions_gb(ini, fallback)) * 1'000'000'000; };
+  s.drive_floor = session_drive_floor(estimate);
+  s.blocked_pid = a.no_session_pid;
+  s.on_recording = [news](bool on) { news->recording(on); };
+  s.on_stopped = [news](uint32_t pid, replay::SessionEnd why) { news->stopped({uint32_t(why), pid}); };
+  return std::make_unique<replay::SessionRecorder>(std::move(s));
+}
+
+// Its folder in Javil Sessions: as its clips' folder, or its program's name when it is not known as a game.
+std::wstring session_folder(const std::wstring& game, uint32_t pid) {
+  std::wstring folder = game_folder_name(game);
+  if (!folder.empty()) return folder;
+  const std::wstring exe = exe_path_of(pid);
+  const std::wstring name = exe.substr(exe.find_last_of(L'\\') + 1);
+  folder = game_folder_name(name.substr(0, name.find_last_of(L'.')));
+  return folder.empty() ? L"Other" : folder;
+}
+
 // Capture, encode and keep the ring until a stop; the buffer folder exists and is empty. Saves on request. Returns
 // with the session stopped, the save joined and reported, the writer abandoned and the ring's files deleted.
 void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const CaptureTarget& target, int minutes,
@@ -416,6 +485,12 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
   }
   const auto times = std::make_shared<PictureTimes>();
   ring->set_picture_times(times);
+  const std::wstring ini = a.settings.empty() ? settings_path() : a.settings;
+  const auto news = std::make_shared<SessionNews>();
+  res.sessions = make_sessions(a, settings, ini, estimate, news);
+  replay::SessionRecorder* const sessions = res.sessions.get();
+  if (sessions)
+    ring->set_tap([sessions](const std::vector<uint8_t>& header, const replay::RingFragment& f) { sessions->fragment(header, f); });
   Saver saver;
   Tick tick;
   {
@@ -426,7 +501,6 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
     Camera camera;
     const bool want_camera = settings.replay_camera && a.link;
     VideoSession session;
-    const std::wstring ini = a.settings.empty() ? settings_path() : a.settings;
     session.watch_game_lists(ini);
     const ULONGLONG started = GetTickCount64();  // the 5 s for a first frame count from here
     LARGE_INTEGER qpc{};
@@ -436,6 +510,7 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
     if (FAILED(res.hr)) {
       res.state = start_failure_state(res.hr, session.warnings());
       session.abandon();
+      res.sessions.reset();
       ring->delete_all();
       return;
     }
@@ -475,6 +550,22 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
     GameNames names(settings, ini);
     ReplayGame seen;
     if (a.mode == ReplayMode::Games) seen.tracked = names.of_process(a.pid);
+    // The game whose session runs, or could: its process, held so that its end is seen whatever is filmed by then.
+    HeldGame session_game;
+    bool session_open = false;  // it is what is filmed
+    const auto session_enter = [&](uint32_t pid, const std::wstring& game, int64_t at) {
+      if (!sessions) return;
+      session_game.request(pid);
+      sessions->game(pid, session_folder(game, pid), at);
+      session_open = true;
+    };
+    const auto session_leave = [&] {  // before anything else can be in a picture
+      if (std::exchange(session_open, false)) sessions->left(session.stream_ms() - kSpanMarginMs);
+    };
+    if (sessions) {
+      sessions->tracks(session.track_names());
+      if (a.mode == ReplayMode::Games) session_enter(a.pid, seen.tracked, 0);
+    }
     uint32_t seen_pid = 0;      // AUTO: the game `seen` names while it is filmed
     ULONGLONG seen_until = 0;   // AUTO: when it was last filmed
     const auto start_save = [&] {
@@ -495,8 +586,22 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
     for (;;) {
       if (g_requests.stop) break;
       if (!g_requests.moments.empty()) {  // before a save asked for just after
+        const size_t before = session.moments().size();
         for (int64_t at : std::exchange(g_requests.moments, {})) session.add_moment(at);
+        if (sessions) {
+          const std::vector<int64_t> all = session.moments();
+          for (size_t i = std::min(before, all.size()); i < all.size(); ++i) sessions->mark(all[i]);
+        }
         if (sound) tick.play(ini, settings.sound_replay_saved);
+      }
+      if (sessions) {
+        if (session_game.handle() && WaitForSingleObject(session_game.handle(), 0) == WAIT_OBJECT_0) {
+          session_leave();
+          sessions->closed(session_game.pid());
+          session_game.exited();
+        }
+        sessions->known_until(session.stream_ms() - kSpanMarginMs);
+        if (a.link) news->send(*a.link);
       }
       if (g_requests.save) {
         g_requests.save = false;
@@ -579,6 +684,7 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
       if (lost_deadline && now - last_search >= kPollMs) {
         last_search = now;
         if (screen) {  // the main monitor changed or went away: take the main monitor again
+          session_leave();
           const HRESULT rh = autom ? session.film_screen() : session.retarget_primary();
           if (SUCCEEDED(rh)) {
             lost_deadline = 0;
@@ -632,6 +738,7 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
         AutoStep step = auto_step(aim, req, alive, uint64_t(reinterpret_cast<uintptr_t>(hwnd)), now, lost,
                                   on_game && session.got_frame());
         if (step == AutoStep::FilmGame) {
+          session_leave();  // also when it fails: the monitor may be filmed then
           if (SUCCEEDED(session.film_window(reinterpret_cast<HWND>(uintptr_t(aim.window))))) {
             on_game = true;
             session.set_program(held.pid());  // the game's sound alone while its window is filmed
@@ -648,6 +755,7 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
           if (seen.filming) seen_until = now;
           seen.filming = false;
           seen_pid = 0;
+          session_leave();
           const HRESULT rh = session.film_screen();
           if (SUCCEEDED(rh)) {
             main_monitor_taken();
@@ -669,6 +777,7 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
             seen.tracked = names.of_process(seen_pid);
             seen.filming = true;
           }
+          if (!session_open) session_enter(seen_pid, seen.tracked, session.stream_ms() + kSpanMarginMs);
         }
       }
       // Another monitor became the main one: no lost event for that, so look now and then.
@@ -695,6 +804,7 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
       TranslateMessage(&msg);
       DispatchMessageW(&msg);
     }
+    if (a.mode == ReplayMode::Auto) session_leave();
     // Stop capture and encoding. On a Stop the tray hears at once that it may record; a running save finishes (and is
     // reported) before the writer and the ring go.
     session.stop();
@@ -707,6 +817,10 @@ void keep_replay(const RunArgs& a, const Settings& settings, HANDLE game, const 
     saver.wait();
     if (saver.busy()) report(saver.take());
     session.abandon();
+  }
+  if (sessions) {
+    sessions->stop();
+    if (a.link) news->send(*a.link);
   }
   ring->delete_all();
 }
@@ -809,7 +923,7 @@ wchar_t* hex(HRESULT hr, wchar_t (&buf)[16]) {
 
 }  // namespace
 
-int run_replay(uint32_t pid, ReplayMode mode) {
+int run_replay(uint32_t pid, ReplayMode mode, uint32_t no_session_pid) {
   if ((mode == ReplayMode::Games) != (pid != 0)) return 1;  // a game's pid for GAMES alone, never with the others
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
   int rc = 0;
@@ -829,6 +943,7 @@ int run_replay(uint32_t pid, ReplayMode mode) {
       DWORD tray_pid = 0;
       if (link.tray) GetWindowThreadProcessId(link.tray, &tray_pid);
       a.tray_pid = tray_pid;
+      a.no_session_pid = no_session_pid;
       const RunResult res = run(a);
       if (res.state == kReplayNoGpu || res.state == kReplayDiskFull || res.state == kReplayCantCapture ||
           res.state == kReplayFailed) {
@@ -840,6 +955,9 @@ int run_replay(uint32_t pid, ReplayMode mode) {
         link.state(res.state);
         rc = 4;
       }
+      // The buffer and its lock are free: the tray can start the next replay while this one's session is finished.
+      link.state(kReplayFinishing);
+      if (res.sessions) res.sessions->finish();
     }
     if (link.self) DestroyWindow(link.self);
   }
@@ -866,7 +984,9 @@ std::wstring run_replay_test(const ReplayTestArgs& args, int& rc) {
   a.settings = args.settings;
   a.save_after = args.save_after;
   a.tray_pid = args.exclude_pid;
+  a.sessions_root = args.sessions_root;
   const RunResult res = run(a);
+  if (res.sessions) res.sessions->finish();
   CoUninitialize();
   if (res.saved && SUCCEEDED(res.save.hr)) {
     rc = 0;

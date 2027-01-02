@@ -588,6 +588,11 @@ void VideoSession::add_moment(int64_t qpc) {
   if (s.moments.size() >= kMostMoments) s.moments.erase(s.moments.begin());  // a replay can run for days
   s.moments.push_back((qpc - s.qpc_start) * 1000 / s.qpc_freq);
 }
+int64_t VideoSession::stream_ms() const {
+  LARGE_INTEGER now{};
+  QueryPerformanceCounter(&now);
+  return (now.QuadPart - impl_->qpc_start) * 1000 / impl_->qpc_freq;
+}
 std::vector<int64_t> VideoSession::moments() const { return impl_->moments; }
 size_t VideoSession::audio_track_count() const { return impl_->encoder.audio_streams().size(); }
 bool VideoSession::saved() const { return impl_->saved; }

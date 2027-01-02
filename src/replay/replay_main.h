@@ -17,7 +17,9 @@ namespace javil {
 // AUTO (pid 0) starts as DESKTOP, and films the window of the game the tray names with WM_JAVIL_REPLAY_TARGET (0: the
 // main monitor again) in the same replay, reporting kReplayAutoGame / kReplayAutoDesktop. It never opens the game
 // beyond a SYNCHRONIZE liveness check.
-int run_replay(uint32_t pid, ReplayMode mode = ReplayMode::Games);
+// With RECORD WHOLE SESSION the game's file is finished after everything else is let go of and kReplayFinishing is sent.
+// `no_session_pid`: a game that gets no session until it has closed.
+int run_replay(uint32_t pid, ReplayMode mode = ReplayMode::Games, uint32_t no_session_pid = 0);
 
 // Headless check: the same capture and save, without a tray. The buffer goes in `buffer` (only the ring's own files
 // in it are ever deleted), and after `save_after` seconds the last `minutes` are saved to `out`, then it stops.
@@ -32,6 +34,7 @@ struct ReplayTestArgs {
   double save_after = 0;  // seconds
   std::wstring out;       // the clip; empty: the save folder in `settings`, or its game's folder in there
   std::wstring settings;  // the settings file to read; empty: settings.ini
+  std::wstring sessions_root;  // GAMES and AUTO: record the whole session too, in this folder; empty: don't
   uint32_t exclude_pid = 0;  // desktop and AUTO: this process's sounds (and its children's) are left out, as the tray's are
 };
 // Returns `saved=<path> ms=<n> bytes=<n>` (rc 0) or `failed state=<n> hr=<hex>` (rc 3): state is a kReplay* value,

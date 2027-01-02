@@ -394,7 +394,7 @@ std::wstring settings_ini(int argc, wchar_t** argv) {
 
 // Headless instant replay (testing): --replay-test (--pid <pid> | --desktop [--monitor <i>] [--exclude-pid <pid>] |
 // --auto [--game-at <s> --pid <pid>] [--desktop-at <s>] [--exclude-pid <pid>]) --minutes <n> --buffer <dir>
-// --save-after <s> [--out <file>] [--settings <ini>]. Without --out (only with --settings) the clip goes where the
+// --save-after <s> [--out <file>] [--settings <ini>] [--sessions-root <dir>: whole sessions too, in there]. Without --out (only with --settings) the clip goes where the
 // tray's would: the ini's save folder, or its game's folder in there. --exclude-pid leaves that process's sounds (and its children's) out,
 // as a tray-started desktop replay leaves out javil's own. --auto films the main monitor as --desktop, and after
 // --game-at seconds films process <pid>'s window instead (as if the tray named that game), after --desktop-at seconds
@@ -450,6 +450,10 @@ int run_replay_headless(int argc, wchar_t** argv) {
   a.save_after = std::wcstod(save_arg, nullptr);
   a.buffer = full_path(buffer_arg);
   if (out_arg) a.out = full_path(out_arg);
+  if (const wchar_t* root = arg_value(argc, argv, L"--sessions-root")) {
+    a.sessions_root = full_path(root);
+    if (a.sessions_root.empty()) return 1;
+  }
   a.settings = settings_ini(argc, argv);
   if ((pid_arg != nullptr) != (a.pid != 0) || a.minutes < 1 || a.minutes > 60 || !(a.save_after >= 0 && a.save_after <= 4 * 3600) ||
       a.buffer.empty() || (out_arg && a.out.empty()))
@@ -532,7 +536,8 @@ int run(int argc, wchar_t** argv) {
   if (std::wcscmp(argv[1], L"--replay-test") == 0) return run_replay_headless(argc, argv);
   if (std::wcscmp(argv[1], L"--replay") == 0) {
     const auto arg = argc >= 3 ? parse_replay_arg(argv[2]) : std::nullopt;
-    return arg ? run_replay(arg->pid, arg->mode) : 1;
+    const wchar_t* none = arg_value(argc, argv, L"--no-session");
+    return arg ? run_replay(arg->pid, arg->mode, none ? uint32_t(std::wcstoul(none, nullptr, 10)) : 0) : 1;
   }
   if (std::wcscmp(argv[1], L"--record") == 0) {
     // A bare --record or an unknown mode never falls through to the tray. With --target it records headless;

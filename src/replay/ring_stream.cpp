@@ -160,8 +160,12 @@ HRESULT RingStream::finish_header() {
                 uint64_t(std::llround(piece_seconds_ * scale)));
   ring_->hold(holds_ > 0);
   header_bytes_ = header_.size();
-  header_.clear();
-  header_.shrink_to_fit();
+  if (tap_) {
+    for (const auto& [id, scale_of] : timescales_) starts_.push_back({id, 0});
+  } else {
+    header_.clear();
+    header_.shrink_to_fit();
+  }
   header_done_ = true;
   return S_OK;
 }
@@ -228,6 +232,14 @@ HRESULT RingStream::add_fragment(uint8_t* moof, uint64_t moof_size, uint64_t mda
   }
   piece_written_ += bytes;
   evict_now();
+  if (tap_) {
+    RingFragment f{moof, size_t(bytes), offset, starts_, std::vector<uint64_t>(starts_.size(), 0)};
+    for (const fmp4::TrackRun& t : frag->tracks)
+      for (size_t i = 0; i < starts_.size(); ++i)
+        if (starts_[i].track_id == t.track_id) f.lengths[i] += t.duration;
+    for (size_t i = 0; i < starts_.size(); ++i) starts_[i].start += f.lengths[i];
+    tap_(header_, f);
+  }
   return S_OK;
 }
 

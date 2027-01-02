@@ -100,8 +100,19 @@ inline constexpr uint32_t kReplayMonitorChanged = 7;
 // AUTO replay only, informational (never ends the child): which phase it films now.
 inline constexpr uint32_t kReplayAutoGame = 8;
 inline constexpr uint32_t kReplayAutoDesktop = 9;
+// The replay has stopped and let go of everything: another one can start. This process only finishes its session's file
+// now and then exits; it must not be ended. After a failure's own state.
+inline constexpr uint32_t kReplayFinishing = 10;
+inline constexpr uint32_t kReplaySessionOn = 11;  // informational: the game's whole session is being recorded, or no longer
+inline constexpr uint32_t kReplaySessionOff = 12;
 struct ReplayStateMsg {
   uint32_t state;
+};
+// payload: SessionStoppedMsg. A session ended before its game did; replay goes on, and there is none until the game closed.
+inline constexpr ULONG_PTR kCopySessionStopped = 10;
+struct SessionStoppedMsg {
+  uint32_t reason;  // replay::SessionEnd: 1 the space for sessions is used up, 2 the drive is nearly full, 3 a failed write
+  uint32_t pid;
 };
 
 struct TryHotkeyMsg {

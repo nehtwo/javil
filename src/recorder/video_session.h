@@ -119,6 +119,7 @@ class VideoSession {
   // MARK A MOMENT: the moment at `qpc` (QueryPerformanceCounter), on the thread that started the session. stop() writes a
   // recording's into its file; a replay's caller hands them to replay::join.
   void add_moment(int64_t qpc);
+  int64_t stream_ms() const;  // now, as moments() counts
   std::vector<int64_t> moments() const;  // ms from qpc_start, ascending
 
   // Warning bits: StepDown, Hdr, DiskFull, WriteFailed, WindowClosed, MonitorLost, MicBlocked, MicFallback,

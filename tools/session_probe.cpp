@@ -2,8 +2,8 @@
 // its own number, each second begins with a short tone, and the seconds that stand for the desktop hum in another one; so
 // the finished file tells which pictures and sounds got into it, and whether they are in step. Works in
 // %TEMP%\javil-tests\session-probe\ and deletes it at the end. One line a check, `ok` or FAIL; exit code 0 when all are ok.
-//   (nothing)     all of these, each also alone: --whole, --cut (with everything that is cut), --steps (stopped at every
-//                 step of the finish), --torn, --strange (too short, and what a repair must leave alone), --use, --trouble
+//   (nothing)     all of these but --recorder, each also alone: --whole, --cut (with everything that is cut), --steps (stopped at every
+//                 step of the finish), --recorder (sessions as games come and go), --torn, --strange (too short, and what a repair must leave alone), --use, --trouble
 //   --kill        20 processes killed while they write or finish, each file repaired
 //   --full <GB>   one file of that size through the writer and through the repair (needs the room, deletes it)
 #include <windows.h>
@@ -33,6 +33,7 @@
 #include "core/session_spans.h"
 #include "recorder/video_parts.h"
 #include "replay/ring_stream.h"
+#include "replay/session_recorder.h"
 #include "replay/session_writer.h"
 
 using Microsoft::WRL::ComPtr;
@@ -73,6 +74,7 @@ bool expect(bool ok, const char* what) {
 struct Fragment {
   std::vector<uint8_t> bytes;
   std::vector<TrackStart> starts;
+  std::vector<uint64_t> lengths;
   uint64_t offset = 0;
   int64_t from = 0, to = 0;  // ms, of all its tracks together
 };
@@ -106,6 +108,11 @@ HRESULT make_stream(const std::wstring& dir, int seconds, const std::vector<Stre
   for (auto& t : pool) HR(gpu.device->CreateTexture2D(&td, nullptr, &t));
   ComPtr<RingStream> ring;
   HR(create_ring_stream(dir + L"\\ring", 100'000, 10, 0, ring));
+  std::vector<Fragment> tapped;
+  ring->set_tap([&](const std::vector<uint8_t>& header, const RingFragment& f) {
+    out.header = header;
+    tapped.push_back({{f.data, f.data + f.size}, f.starts, f.lengths, f.offset});
+  });
   video::Encoder enc;
   video::EncoderTarget target;
   target.fragmented = ring.Get();
@@ -162,30 +169,27 @@ HRESULT make_stream(const std::wstring& dir, int seconds, const std::vector<Stre
   enc.abandon();
   HR(ring->error());
   const Snapshot snap = ring->begin_save();
-  out.header = read_all(snap.header_path);
+  expect(!tapped.empty() && out.header == read_all(snap.header_path), "the tap's header");
   const auto scales = fmp4::track_timescales(out.header.data(), out.header.size());
-  std::vector<TrackStart> starts;
-  for (const auto& [id, scale] : scales) starts.push_back({id, 0});
-  uint64_t offset = out.header.size();
+  std::vector<uint8_t> disk, taps;
   for (const std::wstring& p : snap.piece_paths) {
     const std::vector<uint8_t> b = read_all(p);
-    for (size_t at = 0; at < b.size();) {
-      const auto f = fmp4::parse_moof(b.data() + at, b.size() - at, at);
-      if (!f) return E_UNEXPECTED;
-      const size_t n = size_t(f->moof_size + f->mdat_size);
-      Fragment x{{b.begin() + ptrdiff_t(at), b.begin() + ptrdiff_t(at + n)}, starts, offset, INT64_MAX, 0};
-      for (const fmp4::TrackRun& run : f->tracks)
-        for (TrackStart& s : starts)
-          if (s.track_id == run.track_id && run.duration) {
-            x.from = std::min(x.from, int64_t(s.start * 1000 / scales.at(s.track_id)));
-            s.start += run.duration;
-            x.to = std::max(x.to, int64_t((s.start * 1000 + scales.at(s.track_id) - 1) / scales.at(s.track_id)));
-          }
-      out.fragments.push_back(std::move(x));
-      at += n;
-      offset += n;
-    }
+    disk.insert(disk.end(), b.begin(), b.end());
   }
+  bool places = true;
+  for (Fragment& x : tapped) {
+    places = places && x.offset == out.header.size() + taps.size() && (taps.empty() || x.starts.size() == size_t(kTracks) + 1);
+    taps.insert(taps.end(), x.bytes.begin(), x.bytes.end());
+    x.from = INT64_MAX;
+    for (size_t i = 0; i < x.starts.size(); ++i)
+      if (x.lengths[i]) {
+        const uint64_t scale = scales.at(x.starts[i].track_id), end = x.starts[i].start + x.lengths[i];
+        x.from = std::min(x.from, int64_t(x.starts[i].start * 1000 / scale));
+        x.to = std::max(x.to, int64_t((end * 1000 + scale - 1) / scale));
+      }
+  }
+  expect(places && taps == disk, "the tap's fragments");
+  out.fragments = std::move(tapped);
   ring->end_save();
   ring->delete_all();
   RemoveDirectoryW((dir + L"\\ring").c_str());
@@ -307,10 +311,10 @@ bool pictures_right(const Seen& s, const std::vector<Stretch>& desktop, int cuts
   return !s.pictures.empty() && jumps == cuts;
 }
 // The farthest any tone begins from the picture that begins its second; 1000 when one is missing. A tone in the first
-// block of sound after a start may begin a block late: AAC can't decode that one whole without the block before it.
+// blocks of sound after a start may be that much off: AAC mixes each block with the one before it.
 double out_of_step(const Seen& s, const std::vector<Stretch>& humming = {}) {
   double worst = 0;
-  std::vector<std::pair<double, double>> seconds;  // and how late its tone may be
+  std::vector<std::pair<double, double>> seconds;  // and how far off its tone may be
   size_t tones = 0;
   for (size_t i = 0; i < s.pictures.size(); ++i) {
     const auto& [at, n] = s.pictures[i];
@@ -325,7 +329,7 @@ double out_of_step(const Seen& s, const std::vector<Stretch>& humming = {}) {
     size_t heard = 0;
     for (const double t : track) {
       double near_by = 1000;
-      for (const auto& [at, late] : seconds) near_by = std::min(near_by, t > at ? std::max(t - at - late, 0.0) : at - t);
+      for (const auto& [at, late] : seconds) near_by = std::min(near_by, std::max(std::fabs(t - at) - late, 0.0));
       if (near_by >= 3) std::printf("a tone at %.2f ms is %.2f ms off\n", t, near_by);
       worst = std::max(worst, near_by);
       ++heard;
@@ -645,6 +649,237 @@ void check_trouble(const Stream& s) {
   expect(SUCCEEDED(d.hr) && pictures_right(seen, {}, 0) && std::llabs(seen.facts.ms - all[i].first->to) < 100, "what was written before is whole");
 }
 
+// --- Sessions as games come and go ---------------------------------------------------------------------------------
+
+// Replay as it would tell a recorder about `s`: what is filmed changes at the given times, in ms.
+struct Show {
+  const Stream& s;
+  SessionRecorder& r;
+  size_t next = 0;
+  // Up to `ms` in the stream; `known`: what was filmed is settled up to there.
+  void until(int64_t ms) {
+    for (; next < s.fragments.size() && s.fragments[next].to <= ms; ++next) {
+      const Fragment& f = s.fragments[next];
+      r.fragment(s.header, {f.bytes.data(), f.bytes.size(), f.offset, f.starts, f.lengths});
+      r.known_until(f.to - kSpanMarginMs);
+      if (next % 8 == 0) Sleep(5);  // no game is this fast
+    }
+    r.known_until(ms - kSpanMarginMs);
+  }
+  void game(uint32_t pid, const wchar_t* folder, int64_t at) { r.game(pid, folder, at + kSpanMarginMs); }
+  void left(int64_t at) { r.left(at - kSpanMarginMs); }
+};
+struct Told {
+  std::mutex mu;
+  std::vector<std::pair<uint32_t, SessionEnd>> stopped;
+  std::vector<bool> on;
+  size_t stops() {
+    std::lock_guard lock(mu);
+    return stopped.size();
+  }
+};
+SessionRecorder::Setup setup_for(const std::wstring& root, Told& told, std::function<uint64_t()> limit = [] { return uint64_t(1) << 50; }) {
+  SessionRecorder::Setup x;
+  x.root = root;
+  x.limit = std::move(limit);
+  x.check_ms = 100;
+  x.on_recording = [&told](bool on) {
+    std::lock_guard lock(told.mu);
+    told.on.push_back(on);
+  };
+  x.on_stopped = [&told](uint32_t pid, SessionEnd why) {
+    std::lock_guard lock(told.mu);
+    told.stopped.push_back({pid, why});
+  };
+  return x;
+}
+std::wstring new_root(const wchar_t* name) { return probe_dir() + L"\\" + name; }
+std::vector<std::wstring> made(const std::wstring& root, const wchar_t* game) {
+  std::vector<std::wstring> v;
+  for (const SessionFile& f : find_sessions(root))
+    if (f.game == game) v.push_back(f.path);
+  std::sort(v.begin(), v.end());
+  return v;
+}
+bool wait_for_stop(Told& told, size_t n) {
+  for (int i = 0; i < 300 && told.stops() < n; ++i) Sleep(10);
+  return told.stops() == n;
+}
+int64_t picture_ms(const Seen& s, size_t i) { return s.pictures.empty() ? -1 : int64_t(s.pictures[i].second) * 1000 / kFps; }
+
+// `s` is 136 s long, as far as the pictures' numbers go, and hums like the desktop from 62 to 70.
+void check_comings_and_goings(const Stream& s, const std::vector<Stretch>& desktop) {
+  {
+    const std::wstring root = new_root(L"back");
+    Told told;
+    SessionRecorder r(setup_for(root, told));
+    Show show{s, r};
+    r.tracks(kNames);
+    r.game(7, L"Game A", 0);
+    r.mark(5000);
+    show.until(62'000);
+    show.left(62'000);
+    r.mark(65'000);
+    show.until(70'000);
+    show.game(7, L"Game A", 70'000);
+    r.mark(80'000);
+    show.until(136'000);
+    r.stop();
+    r.finish();
+    const auto files = made(root, L"Game A");
+    expect(files.size() == 1 && files_in(root + L"\\Game A") == 1, "back from the desktop: one file");
+    const Seen seen = files.empty() ? Seen{} : look(files[0], kTracks);
+    expect(pictures_right(seen, desktop, 1) && seen.hum < 0.01 && out_of_step(seen) < 3, "no desktop in it, and in step");
+    expect(seen.facts.tracks == kNames && seen.facts.moments.size() == 2 && seen.facts.moments[0] == 5000, "names and the marks of the game");
+    int64_t at = -1;
+    for (const auto& [ms, n] : seen.pictures)
+      if (n == 80 * kFps) at = std::lround(ms);
+    expect(seen.facts.moments.size() == 2 && std::llabs(seen.facts.moments[1] - at) <= 1, "the second part's mark at its picture");
+    expect(told.on == std::vector<bool>{true, false} && told.stops() == 0, "told on and off");
+  }
+  {
+    const std::wstring root = new_root(L"two");
+    Told told;
+    SessionRecorder r(setup_for(root, told));
+    Show show{s, r};
+    r.game(7, L"Game A", 0);
+    show.until(66'000);
+    show.left(66'000);
+    show.game(8, L"Game B", 66'000);
+    show.until(136'000);
+    r.stop();
+    r.finish();
+    const auto a = made(root, L"Game A"), b = made(root, L"Game B");
+    expect(a.size() == 1 && b.size() == 1, "another game: two files");
+    const Seen sa = a.empty() ? Seen{} : look(a[0]), sb = b.empty() ? Seen{} : look(b[0]);
+    expect(pictures_right(sa, {{66, 999}}, 0) && pictures_right(sb, {{0, 66}}, 0), "each with its own pictures only");
+    std::printf("A until %lld ms, B from %lld ms\n", sa.pictures.empty() ? -1 : picture_ms(sa, sa.pictures.size() - 1), picture_ms(sb, 0));
+    expect(picture_ms(sb, 0) <= 67'500 && !sa.pictures.empty() && picture_ms(sa, sa.pictures.size() - 1) > 65'000, "and nearly all of them");
+  }
+  {
+    const std::wstring root = new_root(L"closed");
+    Told told;
+    SessionRecorder r(setup_for(root, told));
+    Show show{s, r};
+    r.game(7, L"Game A", 0);
+    show.until(62'000);
+    show.left(62'000);
+    show.until(66'000);
+    r.closed(7);
+    show.until(70'000);
+    show.game(7, L"Game A", 70'000);  // another process with the same number
+    show.until(136'000);
+    r.stop();
+    r.finish();
+    const auto files = made(root, L"Game A");
+    expect(files.size() == 2, "closed on the desktop: the next start is a new session");
+    if (files.size() == 2) expect(pictures_right(look(files[0]), desktop, 0) && pictures_right(look(files[1]), desktop, 0), "both whole");
+  }
+}
+
+// One finished session of 66 s in `root`.
+uint64_t older_session(const Stream& s, const std::wstring& root) {
+  Told told;
+  SessionRecorder r(setup_for(root, told));
+  Show show{s, r};
+  r.game(5, L"Old", 0);
+  show.until(66'000);
+  r.stop();
+  r.finish();
+  const auto old = made(root, L"Old");
+  return old.size() == 1 ? size_of(old[0]) : 0;
+}
+
+void check_space_rules(const Stream& s) {
+  {
+    const std::wstring root = new_root(L"limit");
+    const uint64_t old = older_session(s, root);
+    Told told;
+    SessionRecorder r(setup_for(root, told, [old] { return old + 1'000'000; }));
+    Show show{s, r};
+    r.game(7, L"Game A", 0);
+    show.until(62'000);
+    for (int i = 0; i < 300 && !made(root, L"Old").empty(); ++i) Sleep(10);
+    expect(old > 0 && made(root, L"Old").empty() && told.stops() == 0, "over the limit: the older one goes");
+    r.stop();
+    r.finish();
+    expect(made(root, L"Game A").size() == 1, "and the new one stays");
+  }
+  for (const SessionEnd why : {SessionEnd::Limit, SessionEnd::DriveFull, SessionEnd::Failed}) {
+    const int n = int(why);
+    const std::wstring root = new_root((L"end" + std::to_wstring(n)).c_str());
+    const uint64_t old = why == SessionEnd::DriveFull ? older_session(s, root) : 0;
+    Told told;
+    std::atomic<uint64_t> limit{uint64_t(1) << 50};
+    auto setup = setup_for(root, told, [&limit] { return limit.load(); });
+    if (why == SessionEnd::DriveFull) setup.drive_floor = UINT64_MAX;
+    if (why == SessionEnd::Failed) {  // a file where the game's folder should be
+      CreateDirectoryW(root.c_str(), nullptr);
+      put_bytes(root + L"\\Game A", "x", 1);
+    }
+    SessionRecorder r(std::move(setup));
+    Show show{s, r};
+    r.game(7, L"Game A", 0);
+    show.until(65'000);
+    limit = 1'000'000;
+    expect(wait_for_stop(told, 1) && told.stopped[0] == std::pair{7u, why}, "stopped for the right reason");
+    limit = uint64_t(1) << 50;
+    for (int i = 0; i < 5; ++i) {  // to the desktop and back
+      show.left(65'000 + i * 1000);
+      show.until(65'500 + i * 1000);
+      show.game(7, L"Game A", 65'500 + i * 1000);
+      show.until(66'000 + i * 1000);
+    }
+    show.left(70'000);
+    show.game(8, L"Game B", 70'000);
+    show.until(136'000);
+    Sleep(200);
+    if (why != SessionEnd::DriveFull) expect(told.stops() == 1, "told once");
+    r.stop();
+    r.finish();
+    if (why == SessionEnd::Limit) expect(made(root, L"Game A").size() == 1 && made(root, L"Game B").size() == 1, "what there was is kept, and another game records");
+    if (why == SessionEnd::Failed) expect(made(root, L"Game B").size() == 1, "another game records");
+    if (why == SessionEnd::DriveFull) expect(old > 0 && made(root, L"Old").size() == 1 && told.stops() == 2, "nothing is deleted for a full drive");
+  }
+  const std::wstring root = new_root(L"blocked");
+  Told told;
+  auto setup = setup_for(root, told);
+  setup.blocked_pid = 7;
+  SessionRecorder r(std::move(setup));
+  Show show{s, r};
+  r.game(7, L"Game A", 0);
+  show.until(62'000);
+  show.left(62'000);
+  r.closed(7);
+  show.until(70'000);
+  show.game(7, L"Game A", 70'000);
+  show.until(136'000);
+  r.stop();
+  r.finish();
+  const auto files = made(root, L"Game A");
+  expect(files.size() == 1 && told.stops() == 0 && picture_ms(look(files[0]), 0) >= 70'000, "a blocked game: only once it was closed");
+}
+
+void check_stuck(const Stream& s) {  // what is filmed is never settled: memory stays within bounds, and replay never waits
+  const std::wstring root = new_root(L"stuck");
+  Told told;
+  SessionRecorder r(setup_for(root, told));
+  r.game(7, L"Game A", 0);
+  double slowest = 0;
+  LARGE_INTEGER hz, a, b;
+  QueryPerformanceFrequency(&hz);
+  for (const Fragment& f : s.fragments) {
+    QueryPerformanceCounter(&a);
+    r.fragment(s.header, {f.bytes.data(), f.bytes.size(), f.offset, f.starts, f.lengths});
+    QueryPerformanceCounter(&b);
+    slowest = std::max(slowest, double(b.QuadPart - a.QuadPart) * 1000 / double(hz.QuadPart));
+  }
+  std::printf("the tap takes %.2f ms at most\n", slowest);
+  r.stop();
+  r.finish();
+  expect(slowest < 50, "the tap never waits");
+}
+
 // --- --kill ------------------------------------------------------------------------------------------------------
 
 void save_stream(const Stream& s, const std::wstring& path) {
@@ -682,14 +917,14 @@ Stream load_stream(const std::wstring& path) {
   fclose(f);
   return s;
 }
-struct Told {  // by the process that is killed
+struct Progress {  // of the process that is killed
   volatile LONG64 written_ms;
   volatile LONG going;  // 1: over a minute is written, 2: finishing, 3: finished
 };
 int child(const std::wstring& stream, const std::wstring& file, const std::wstring& shared) {
   const Stream s = load_stream(stream);
   const HANDLE m = OpenFileMappingW(FILE_MAP_WRITE, FALSE, shared.c_str());
-  Told* told = m ? static_cast<Told*>(MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, sizeof(Told))) : nullptr;
+  Progress* told = m ? static_cast<Progress*>(MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, sizeof(Progress))) : nullptr;
   SessionWriter w;
   if (!told || FAILED(w.open(file, s.header, kNames))) return 1;
   w.mark(5000);
@@ -723,8 +958,8 @@ void kill_runs(const Stream& s) {
       for (int i; (i = next++) < 20;) {
         const Place p((L"kill" + std::to_wstring(i)).c_str());
         const std::wstring shared = L"Local\\javil-session-probe-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(i);
-        const HANDLE m = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Told), shared.c_str());
-        Told* told = static_cast<Told*>(MapViewOfFile(m, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Told)));
+        const HANDLE m = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Progress), shared.c_str());
+        Progress* told = static_cast<Progress*>(MapViewOfFile(m, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Progress)));
         std::wstring line = L"\"" + std::wstring(self) + L"\" --child \"" + stream + L"\" \"" + p.file + L"\" " + shared;
         STARTUPINFOW si{sizeof si};
         PROCESS_INFORMATION pi{};
@@ -820,14 +1055,19 @@ int wmain(int argc, wchar_t** argv) {
   const std::wstring dir = probe_dir();
   CreateDirectoryW(dir.c_str(), nullptr);
   empty_dir(dir);
-  const std::vector<Stretch> desktop{{30, 70}};
+  const bool games = mode == L"--recorder";
+  const std::vector<Stretch> desktop{games ? Stretch{62, 70} : Stretch{30, 70}};
   Stream s;
   const ULONGLONG t = GetTickCount64();
   const bool plain = mode == L"--kill" || mode == L"--full";
-  if (SUCCEEDED(make_stream(dir, plain ? 75 : 110, plain ? std::vector<Stretch>{} : desktop, s))) {
+  if (SUCCEEDED(make_stream(dir, plain ? 75 : games ? 136 : 110, plain ? std::vector<Stretch>{} : desktop, s))) {
     std::printf("made %zu fragments in %llu ms\n", s.fragments.size(), GetTickCount64() - t);
     if (mode == L"--kill") {
       kill_runs(s);
+    } else if (games) {
+      check_comings_and_goings(s, desktop);
+      check_space_rules(s);
+      check_stuck(s);
     } else if (mode == L"--full") {
       full_size(s, argc > 2 ? _wtof(argv[2]) : 35);
     } else {
