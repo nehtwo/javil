@@ -1,12 +1,13 @@
 // javil_clip_probe: makes test clips for the clip player, and checks it on them. Synthetic pictures and sounds only.
 //
 // make <out.mp4> --seconds <n> [--size <w>x<h>] [--fps <n>] [--tracks <n>] [--gop <frames>] [--rate <hz>] [--mono]
-//      [--quiet <k>] [--gap <n>]
+//      [--quiet <k>] [--gap <n>] [--hole <from>,<to>]
 //   A dark picture with a moving bar; the first frame of every second is white. A row of 16 black or white squares at
 //   the top left gives the frame's number, the lowest bit first. The first 20 ms of every second are a 3 kHz beep in
 //   every sound track. Between beeps track k (from 2) is a quiet tone of 400 Hz x k, and track 1 is the sum of the
 //   others; a single track is a 400 Hz tone. --tracks 0: no sound. Two or more tracks get names.
 //   --quiet: nothing on track k (from 2). --gap: no pictures 11 to 10 + n of every second.
+//   --hole: no pictures from one second to another; up to the last one the sound goes on alone.
 //   Prints `made frames=<n> tracks=<n> bytes=<n>`.
 // check <clip.mp4> <the arguments it was made with> [--fit <w>x<h>]: its facts and pictures. --broken: expects errors.
 // play <clip.mp4> <the same arguments> [--only <part>]: plays it at volume 0 and checks the pictures against the sound.
@@ -66,6 +67,11 @@ struct MakeArgs {
   std::wstring out;
   int seconds = 5, w = 1280, h = 720, fps = 60, tracks = 6, gop = 60, rate = 48000, channels = 2, quiet = 0, gap = 0;
   int noise = 0;  // see noise()
+  int hole_from = 0, hole_to = 0;  // seconds
+  bool has(int64_t n) const {  // picture n
+    const int64_t i = n % fps;
+    return (i <= 10 || i > 10 + gap) && (n < int64_t(hole_from) * fps || n >= int64_t(hole_to) * fps);
+  }
 };
 
 const wchar_t* arg(int argc, wchar_t** argv, const wchar_t* name) {
@@ -168,7 +174,7 @@ HRESULT make(const MakeArgs& a) {
   ComPtr<IMFAttributes> at;
   HR(MFCreateAttributes(&at, 2));
   at->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
-  at->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, FALSE);
+  at->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, a.hole_to > 0);
   ComPtr<IMFSinkWriter> w;
   HR(MFCreateSinkWriterFromURL(a.out.c_str(), nullptr, at.Get(), &w));
   ComPtr<IMFMediaType> out, in;
@@ -202,7 +208,7 @@ HRESULT make(const MakeArgs& a) {
     draw(a, n, px.data());
     if (a.noise) noise(a, n, px.data());
     const LONGLONG t0 = n * 10'000'000 / a.fps, t1 = (n + 1) * 10'000'000 / a.fps;
-    if (const int64_t i = n % a.fps; i <= 10 || i > 10 + a.gap) HR(put(w.Get(), video, px.data(), px.size(), t0, t1 - t0));
+    if (a.has(n)) HR(put(w.Get(), video, px.data(), px.size(), t0, t1 - t0));
     const int64_t i0 = n * a.rate / a.fps, i1 = (n + 1) * a.rate / a.fps;
     for (int t = 0; t < a.tracks; ++t) {
       pcm.clear();
@@ -856,9 +862,9 @@ int save(const MakeArgs& a, int argc, wchar_t** argv) {
   expect(SUCCEEDED(javil::read_facts(to, f)), "facts");
   const int fps = e.fps && e.fps < a.fps ? e.fps : a.fps;
   const double frame = 1000.0 / a.fps;
-  expect(f.w == e.size.w && f.h == e.size.h && (f.fps == fps || a.gap), "size and frame rate");
+  expect(f.w == e.size.w && f.h == e.size.h && (f.fps == fps || a.gap || a.hole_to), "size and frame rate");
   // The new clip starts where the picture on screen at --from does.
-  auto made = [&](int n) { return n % a.fps <= 10 || n % a.fps > 10 + a.gap; };
+  auto made = [&](int n) { return a.has(n); };
   int first = int((double(e.from_ms) + 0.1) / frame);
   while (!made(first)) --first;
   // In a gap it starts one picture before the time asked for, by the clip's own rate.
@@ -1001,6 +1007,7 @@ int run(int argc, wchar_t** argv) {
     a.quiet = number(argc, argv, L"--quiet", 0);
     a.gap = number(argc, argv, L"--gap", 0);
     a.noise = number(argc, argv, L"--noise", 0);
+    if (const wchar_t* h = arg(argc, argv, L"--hole"); h && swscanf_s(h, L"%d,%d", &a.hole_from, &a.hole_to) != 2) return 2;
     if (flag(argc, argv, L"--mono")) a.channels = 1;
     if (a.seconds < 1 || a.fps < 1 || a.tracks < 0 || a.w < 64 || a.h < 64 || a.w % 2 || a.h % 2) return 2;
     if (argv[1][0] == L'm') return FAILED(make(a)) ? 1 : 0;

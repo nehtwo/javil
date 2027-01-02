@@ -26,6 +26,7 @@ namespace {
 
 constexpr int64_t kNear = kHns / 10000;  // times are rounded: a picture that ends this close to the start is over
 constexpr int kKeySeconds = 2;
+constexpr int64_t kLongPicture = kHns / 4;  // a picture shown longer than this is a pause
 
 #define TRY(x)                        \
   do {                                \
@@ -266,34 +267,41 @@ class Job {
       // The sound can go on after the last picture, which then keeps its own length: a longer one is shown twice.
       if (LONGLONG own = 0; hr == S_FALSE && SUCCEEDED(held->GetSampleDuration(&own)) && own > 0)
         until = std::min(until, held_at + std::max<int64_t>(own, every_));
-      TRY(write(tracks, until - start_));
       ComPtr<IMFSample> made;
       TRY(scaler_.run(held.Get(), made));
       made->SetSampleTime(held_at - start_);
       made->SetSampleDuration(until - held_at);
       TRY(writer_->WriteSample(video_, made.Get()));
+      pictured_ = held_at - start_;
+      TRY(write(tracks, until - start_));
       held = std::move(next);
       held_at = at;
-      progress_(int(std::min<int64_t>((until - start_) * 1000 / (end_ - start_), 1000)));
+      tell(until - start_);
     }
     return write(tracks, end_ - start_);
   }
 
-  // The sound up to `until`, a tenth of a second at most at a time.
+  // The sound up to `until`, a tenth of a second at most at a time. The writer holds a stream back until the others have
+  // come as far, so where the pictures have a long pause, or are over, it is told that none comes: it would wait forever.
   HRESULT write(ClipTracks& tracks, int64_t until) {
     if (!plan_.any) return S_OK;
     const int64_t origin = frames_of(start_);
     while (tracks.at() - origin < frames_of(until)) {
+      if (stop_()) return E_ABORT;
       const int64_t at = tracks.at() - origin;
+      if (const int64_t t = at * kHns / kClipRate; t >= pictured_ + kLongPicture) TRY(writer_->SendStreamTick(video_, t));
       const size_t n = size_t(std::min<int64_t>(frames_of(until) - at, kClipRate / 10));
       TRY(tracks.take(n, run_));
       mixed_.resize(n * 2);
       mixer_.mix(run_, e_.on, n, mixed_.data());
       for (size_t i = 0; i < heard_.size(); ++i)
         TRY(put(heard_[i], i == 0 ? mixed_.data() : run_[size_t(plan_.after[i - 1])], n, at));
+      tell((at + int64_t(n)) * kHns / kClipRate);
     }
     return S_OK;
   }
+
+  void tell(int64_t until) { progress_(int(std::min<int64_t>(until * 1000 / (end_ - start_), 1000))); }
 
   HRESULT put(DWORD stream, const float* sound, size_t frames, int64_t at) {
     ComPtr<IMFMediaBuffer> buf;
@@ -327,6 +335,7 @@ class Job {
   DWORD video_ = 0;
   std::vector<DWORD> heard_;
   int64_t start_ = 0, end_ = 0, every_ = 0;
+  int64_t pictured_ = 0;  // where the last picture written begins in the new clip
   TrackMixer mixer_;
   std::vector<const float*> run_;
   std::vector<float> mixed_;
