@@ -46,7 +46,7 @@ bool each_child(const uint8_t* data, uint64_t begin, uint64_t end, F fn) {
 }
 
 struct Tfhd {
-  uint32_t track_id = 0, flags = 0, default_duration = 0;
+  uint32_t track_id = 0, flags = 0, default_duration = 0, default_flags = 0;
   bool has_base = false;
   uint64_t base_offset_pos = 0;  // absolute position of the 8-byte base_data_offset
   uint64_t base = 0;
@@ -75,6 +75,15 @@ bool parse_tfhd(const uint8_t* d, const Box& b, Tfhd& t) {
     t.default_duration = rd32(d + p);
     p += 4;
   }
+  if (t.flags & 0x10) {
+    if (!need(4)) return false;
+    p += 4;
+  }
+  if (t.flags & 0x20) {
+    if (!need(4)) return false;
+    t.default_flags = rd32(d + p);
+    p += 4;
+  }
   return true;
 }
 
@@ -85,10 +94,14 @@ bool parse_trun(const uint8_t* d, const Box& b, const Tfhd& th, TrackRun& run) {
   p += 8;
   if (flags & 0x1) {
     if (end - p < 4) return false;
+    if (run.runs == 0) run.data_offset = int32_t(rd32(d + p));
     p += 4;
   }
+  ++run.runs;
+  uint32_t first_flags = th.default_flags;
   if (flags & 0x4) {
     if (end - p < 4) return false;
+    first_flags = rd32(d + p);
     p += 4;
   }
   const uint32_t per = 4 * (((flags & 0x100) != 0) + ((flags & 0x200) != 0) + ((flags & 0x400) != 0) +
@@ -96,13 +109,14 @@ bool parse_trun(const uint8_t* d, const Box& b, const Tfhd& th, TrackRun& run) {
   if (count > (1u << 20)) return false;  // no real fragment has a million samples; stops a runaway loop when per == 0
   if (per && (end - p) / per < count) return false;
   for (uint32_t i = 0; i < count; ++i) {
-    uint32_t dur = th.default_duration, size = 0;
+    uint32_t dur = th.default_duration, size = 0, kind = i == 0 ? first_flags : th.default_flags;
     if (flags & 0x100) { dur = rd32(d + p); p += 4; }
     if (flags & 0x200) { size = rd32(d + p); p += 4; }
-    if (flags & 0x400) p += 4;
+    if (flags & 0x400) { kind = rd32(d + p); p += 4; }
     if (flags & 0x800) p += 4;
     run.sample_durations.push_back(dur);
     run.sample_sizes.push_back(size);
+    run.sample_flags.push_back(kind);
     run.duration += dur;
   }
   return true;
@@ -136,7 +150,7 @@ std::optional<Fragment> parse_moof(const uint8_t* data, size_t n, uint64_t moof_
     if (b.type != fcc("traf")) return true;
     Tfhd th;
     bool have_tfhd = false;
-    TrackRun run{0, 0, 0, {}, {}};
+    TrackRun run{};
     bool inner = each_child(data, b.offset + b.header, b.offset + b.size, [&](const Box& c) {
       if (c.type == fcc("tfhd")) {
         have_tfhd = parse_tfhd(data, c, th);
@@ -305,6 +319,16 @@ bool sample_has_idr(const uint8_t* s, size_t n) {
       if ((s[i + 3] & 0x1f) == 5) return true;
       i += 2;
     }
+  return false;
+}
+
+bool avcc_has_idr(const uint8_t* s, size_t n) {
+  for (size_t at = 0; at < n && n - at > 4;) {
+    const uint32_t unit = rd32(s + at);
+    if (unit == 0 || unit > n - at - 4) return false;
+    if ((s[at + 4] & 0x1f) == 5) return true;
+    at += 4 + size_t(unit);
+  }
   return false;
 }
 

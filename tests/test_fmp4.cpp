@@ -3,111 +3,10 @@
 
 #include "check.h"
 #include "core/fmp4.h"
+#include "made_fragments.h"
 
 using namespace javil::fmp4;
-using Bytes = std::vector<uint8_t>;
-
-static constexpr uint32_t fcc(const char (&s)[5]) {
-  return uint32_t(uint8_t(s[0])) << 24 | uint32_t(uint8_t(s[1])) << 16 | uint32_t(uint8_t(s[2])) << 8 | uint8_t(s[3]);
-}
-static void be32(Bytes& b, uint32_t v) {
-  for (int i = 3; i >= 0; --i) b.push_back(uint8_t(v >> (8 * i)));
-}
-static void be64(Bytes& b, uint64_t v) {
-  for (int i = 7; i >= 0; --i) b.push_back(uint8_t(v >> (8 * i)));
-}
-static void cat(Bytes& a, const Bytes& b) { a.insert(a.end(), b.begin(), b.end()); }
-static Bytes put_box(const char (&type)[5], const Bytes& payload) {
-  Bytes b;
-  be32(b, uint32_t(8 + payload.size()));
-  be32(b, fcc(type));
-  cat(b, payload);
-  return b;
-}
-static Bytes mfhd() {
-  Bytes p;
-  be32(p, 0);
-  be32(p, 1);
-  return put_box("mfhd", p);
-}
-static Bytes tfhd(uint32_t track, uint64_t base) {
-  Bytes p;
-  be32(p, 0x000001);
-  be32(p, track);
-  be64(p, base);
-  return put_box("tfhd", p);
-}
-static Bytes trun(const std::vector<uint32_t>& dur, const std::vector<uint32_t>& size) {
-  Bytes p;
-  be32(p, 0x000f01);
-  be32(p, uint32_t(dur.size()));
-  be32(p, 0);  // data offset
-  for (size_t i = 0; i < dur.size(); ++i) {
-    be32(p, dur[i]);
-    be32(p, size[i]);
-    be32(p, 0x01010000);  // flags
-    be32(p, 0);           // composition offset
-  }
-  return put_box("trun", p);
-}
-static Bytes traf(uint32_t track, uint64_t base, const std::vector<uint32_t>& dur, const std::vector<uint32_t>& size) {
-  Bytes p;
-  cat(p, tfhd(track, base));
-  cat(p, trun(dur, size));
-  return put_box("traf", p);
-}
-static Bytes two_track_moof() {
-  Bytes p;
-  cat(p, mfhd());
-  cat(p, traf(1, 5000, {1000, 1000, 1000}, {10, 20, 30}));
-  cat(p, traf(2, 5000, {1024, 1024}, {7, 8}));
-  return put_box("moof", p);
-}
-static Bytes mdhd(uint32_t track_dummy, bool v1, uint32_t scale) {
-  (void)track_dummy;
-  Bytes p;
-  be32(p, v1 ? 0x01000000u : 0);
-  if (v1) {
-    be64(p, 0);
-    be64(p, 0);
-    be32(p, scale);
-    be64(p, 0);
-  } else {
-    be32(p, 0);
-    be32(p, 0);
-    be32(p, scale);
-    be32(p, 0);
-  }
-  be32(p, 0);  // language + quality
-  return put_box("mdhd", p);
-}
-static Bytes hdlr(const char (&type)[5]) {
-  Bytes p;
-  be32(p, 0);  // version/flags
-  be32(p, 0);  // pre_defined
-  be32(p, fcc(type));
-  for (int i = 0; i < 3; ++i) be32(p, 0);
-  p.push_back(0);  // empty name
-  return put_box("hdlr", p);
-}
-static Bytes trak(uint32_t id, bool v1, uint32_t scale, const char (&handler)[5] = "vide") {
-  Bytes th;
-  be32(th, 3);
-  be32(th, 0);
-  be32(th, 0);
-  be32(th, id);
-  be32(th, 0);
-  be32(th, 0);
-  Bytes tkhd = put_box("tkhd", th);
-  Bytes md = mdhd(id, v1, scale);
-  cat(md, hdlr(handler));
-  Bytes mdia = put_box("mdia", md);
-  Bytes p;
-  cat(p, tkhd);
-  cat(p, mdia);
-  return put_box("trak", p);
-}
-
+using namespace javil_test;
 TEST(fmp4_top_level_boxes_skips_partial) {
   Bytes d;
   cat(d, put_box("ftyp", Bytes(16, 0)));
@@ -292,6 +191,24 @@ TEST(fmp4_handlers) {
   CHECK_EQ(track_timescales(d.data(), d.size())[2], 48000u);
   Bytes none = put_box("ftyp", Bytes(16, 0));
   CHECK(track_handlers(none.data(), none.size()).empty());
+}
+TEST(fmp4_run_places_and_flags) {
+  const Bytes d = fragment({{1, {{1000, 9, true}, {1000, 20, false}}}, {2, {{1024, 7, true}}}});
+  const auto f = parse_moof(d.data(), d.size(), 0);
+  CHECK(f.has_value());
+  if (!f) return;
+  CHECK_EQ(f->tracks[0].runs, 1);
+  CHECK_EQ(f->tracks[0].data_offset, int32_t(f->moof_size + 8));
+  CHECK_EQ(f->tracks[1].data_offset, int32_t(f->moof_size + 8 + 29));
+  CHECK(f->tracks[0].sample_flags == (std::vector<uint32_t>{kKeyFlags, kOtherFlags}));
+}
+TEST(fmp4_avcc_idr) {
+  CHECK(avcc_has_idr(Bytes{0, 0, 0, 2, 0x65, 1}.data(), 6));
+  CHECK(avcc_has_idr(Bytes{0, 0, 0, 1, 0x67, 0, 0, 0, 1, 0x25}.data(), 10));  // after another unit
+  CHECK(!avcc_has_idr(Bytes{0, 0, 0, 2, 0x41, 0x65}.data(), 6));
+  CHECK(!avcc_has_idr(Bytes{0, 0, 0, 9, 0x65, 1}.data(), 6));  // longer than the sample
+  CHECK(!avcc_has_idr(Bytes{0, 0, 0, 0, 0x65}.data(), 5));
+  CHECK(!avcc_has_idr(nullptr, 0));
 }
 TEST(fmp4_idr) {
   const uint8_t a[] = {0, 0, 1, 0x65, 9, 9};

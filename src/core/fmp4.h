@@ -22,6 +22,9 @@ struct TrackRun {
   uint64_t base_data_offset;
   uint64_t duration;  // summed sample durations
   std::vector<uint32_t> sample_sizes, sample_durations;
+  std::vector<uint32_t> sample_flags;  // 0x10000: not a keyframe
+  int32_t data_offset = 0;             // the first run's, from the base
+  int runs = 0;                        // 1 in all the sink writes; the samples of more are not one after the other
 };
 struct Fragment {
   uint64_t moof_offset, moof_size, mdat_size;
@@ -52,5 +55,7 @@ std::map<uint32_t, uint32_t> track_handlers(const uint8_t* header, size_t n);
 // For Annex-B data such as Source Reader output (not the length-prefixed bytes in an mdat): true if the sample has
 // a 00 00 01 start code followed by an IDR NAL, i.e. (byte & 0x1f) == 5.
 bool sample_has_idr(const uint8_t* sample, size_t n);
+// The same for the length-prefixed bytes (4 each) in an mdat.
+bool avcc_has_idr(const uint8_t* sample, size_t n);
 
 }  // namespace javil::fmp4
