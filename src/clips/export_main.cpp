@@ -10,6 +10,7 @@
 #include "clips/clip_reader.h"
 #include "core/failure_log.h"
 #include "core/ipc.h"
+#include "core/session_files.h"
 #include "media/mf_start.h"
 
 namespace javil {
@@ -87,6 +88,11 @@ Outcome failed(ExportFailure f, const wchar_t* step, HRESULT hr = S_OK) {
 }
 
 Outcome save(const ExportRequest& r, Shared& shared) {
+  const auto name = [&] {
+    const std::wstring of_session = session_clip_name(r.clip, r.trim.from, exists);
+    return of_session.empty() ? edit_name(r.clip, exists) : of_session;
+  };
+  const SessionHold hold(r.clip);  // for a clip it does nothing
   if (!exists(r.clip)) return failed(ExportFailure::Gone, L"no clip");
   ClipFacts f;
   if (const HRESULT hr = read_facts(r.clip, f); FAILED(hr)) return failed(ExportFailure::Other, L"reading the clip", hr);
@@ -114,7 +120,8 @@ Outcome save(const ExportRequest& r, Shared& shared) {
   if (GetDiskFreeSpaceExW(dir.c_str(), &room, nullptr, nullptr) && !export_has_room(room.QuadPart, t.bytes))
     return failed(ExportFailure::NoSpace, L"no room");
 
-  std::wstring to = edit_name(r.clip, exists);
+  std::wstring to = name();
+  CreateDirectoryW(to.substr(0, to.find_last_of(L"\\/") + 1).c_str(), nullptr);  // a session's game may have none yet
   const std::wstring temp = to + kEditPart;
   ExportResult made;
   int tries = 0;
@@ -147,7 +154,7 @@ Outcome save(const ExportRequest& r, Shared& shared) {
   while (!MoveFileExW(temp.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH)) {
     const DWORD err = GetLastError();
     if ((err == ERROR_ALREADY_EXISTS || err == ERROR_FILE_EXISTS) && exists(to)) {
-      to = edit_name(r.clip, exists);
+      to = name();
       continue;
     }
     DeleteFileW(temp.c_str());

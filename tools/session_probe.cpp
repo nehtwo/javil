@@ -6,6 +6,8 @@
 //                 step of the finish), --recorder (sessions as games come and go), --torn, --strange (too short, and what a repair must leave alone), --use, --trouble
 //   --kill        20 processes killed while they write or finish, each file repaired
 //   --full <GB>   one file of that size through the writer and through the repair (needs the room, deletes it)
+//   --make <folder> <minutes> [<name>]   a finished session with a cut every 30 s or so, in <folder>\Example Game One, which stays
+//   --same <new clip> <session> <from ms> <to ms>   a clip saved from that part of a session, against the session
 #include <windows.h>
 
 #include <d3d11_4.h>
@@ -1046,12 +1048,68 @@ void full_size(const Stream& s, double gb) {
   }
 }
 
+// --- --make and --same -------------------------------------------------------------------------------------------
+
+void make_session(const Stream& s, const std::vector<Stretch>& desktop, const std::wstring& root, double minutes, const std::wstring& name) {
+  const std::wstring game = root + L"\\Example Game One";
+  CreateDirectoryW(root.c_str(), nullptr);
+  CreateDirectoryW(game.c_str(), nullptr);
+  const auto all = pick(s, desktop);
+  const auto scales = fmp4::track_timescales(s.header.data(), s.header.size());
+  const int64_t round_ms = (s.fragments.back().to / 1000 + 1) * 1000;
+  SessionWriter w;
+  if (!expect(SUCCEEDED(w.open(game + L"\\" + name, s.header, kNames)), "open")) return;
+  double ms = 0;
+  for (int round = 0; ms < minutes * 60'000; ++round) {
+    bool first = round > 0;
+    w.mark(round * round_ms + 12'000);
+    for (const auto& [f, part] : all) {
+      SessionFragment x{f->bytes, f->starts, f->offset, std::exchange(first, false) || part};
+      for (TrackStart& k : x.starts) k.start += uint64_t(round) * uint64_t(round_ms) * scales.at(k.track_id) / 1000;
+      while (w.queued() + x.bytes.size() > kSessionQueueBytes) Sleep(1);
+      if (!w.push(std::move(x))) return void(expect(false, "written"));
+      ms += double(f->to - f->from);
+    }
+  }
+  const auto d = w.finish();
+  std::printf("%lld ms, %llu bytes\n", d.ms, d.bytes);
+  expect(SUCCEEDED(d.hr) && !d.path.empty(), "made");
+}
+
+void check_same(const std::wstring& clip, const std::wstring& session, double from, double to) {
+  const Seen a = look(clip), b = look(session, 1, from, to);
+  if (!expect(SUCCEEDED(a.hr) && SUCCEEDED(b.hr) && !a.pictures.empty() && !b.pictures.empty(), "both read")) return;
+  std::vector<int> want;
+  for (const auto& [at, n] : b.pictures)
+    if (at > from - 1000.0 / kFps + 1 && at < to - 1) want.push_back(n);  // the one shown at `from`, and those after it
+  size_t same = 0;
+  while (same < want.size() && same < a.pictures.size() && a.pictures[same].second == want[same]) ++same;
+  const double off = out_of_step(a);
+  std::printf("%zu pictures, %zu wanted, the first %zu the same; from %d to %d; sound at most %.2f ms off; %lld ms, %d x %d, %zu tracks\n",
+              a.pictures.size(), want.size(), same, a.pictures.front().second, a.pictures.back().second, off, a.facts.ms, a.facts.w, a.facts.h,
+              a.facts.tracks.size());
+  expect(same == want.size() && a.pictures.size() == want.size(), "the chosen pictures");
+  expect(off < 3, "in step");
+  std::vector<int64_t> marks;
+  for (const int64_t m : b.facts.moments)
+    if (m >= int64_t(from) && m < int64_t(to)) marks.push_back(m - int64_t(from));
+  bool right = marks.size() == a.facts.moments.size();
+  for (size_t i = 0; right && i < marks.size(); ++i) right = std::llabs(marks[i] - a.facts.moments[i]) <= 1;
+  std::printf("%zu marks\n", marks.size());
+  expect(right, "marks");
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
   const std::wstring mode = argc > 1 ? argv[1] : L"";
   if (mode == L"--child" && argc == 5) return child(argv[2], argv[3], argv[4]);
   if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)) || FAILED(MFStartup(MF_VERSION))) return 1;
+  if (mode == L"--same" && argc == 6) {
+    check_same(argv[2], argv[3], _wtof(argv[4]), _wtof(argv[5]));
+    MFShutdown();
+    return g_bad ? 1 : 0;
+  }
   const std::wstring dir = probe_dir();
   CreateDirectoryW(dir.c_str(), nullptr);
   empty_dir(dir);
@@ -1062,7 +1120,9 @@ int wmain(int argc, wchar_t** argv) {
   const bool plain = mode == L"--kill" || mode == L"--full";
   if (SUCCEEDED(make_stream(dir, plain ? 75 : games ? 136 : 110, plain ? std::vector<Stretch>{} : desktop, s))) {
     std::printf("made %zu fragments in %llu ms\n", s.fragments.size(), GetTickCount64() - t);
-    if (mode == L"--kill") {
+    if (mode == L"--make" && argc >= 4) {
+      make_session(s, desktop, argv[2], _wtof(argv[3]), argc > 4 ? argv[4] : kName);
+    } else if (mode == L"--kill") {
       kill_runs(s);
     } else if (games) {
       check_comings_and_goings(s, desktop);

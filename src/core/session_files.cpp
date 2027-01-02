@@ -109,7 +109,8 @@ std::wstring hold_name(const std::wstring& path) { return L"Local\\javil-session
 
 }  // namespace
 
-std::wstring sessions_root(const std::wstring& save_dir) { return join_path(save_dir, L"Javil Sessions"); }
+static constexpr wchar_t kFolder[] = L"Javil Sessions";
+std::wstring sessions_root(const std::wstring& save_dir) { return join_path(save_dir, kFolder); }
 
 std::wstring session_name(const SYSTEMTIME& start) {
   std::wstring name = clip_filename(start);
@@ -138,6 +139,31 @@ std::optional<SYSTEMTIME> session_start(std::wstring_view n) {
   FILETIME f;
   if (!SystemTimeToFileTime(&t, &f) || !FileTimeToSystemTime(&f, &t)) return std::nullopt;  // the 31st of June
   return t;
+}
+
+std::wstring session_clip_name(const std::wstring& session, int64_t from_ms, const std::function<bool(const std::wstring&)>& exists) {
+  const size_t name = session.find_last_of(L'\\');
+  if (name == std::wstring::npos || name == 0) return {};
+  const auto began = session_start(std::wstring_view(session).substr(name + 1));
+  const size_t game = session.find_last_of(L'\\', name - 1);
+  if (!began || game == std::wstring::npos || game == 0) return {};
+  const size_t root = session.find_last_of(L'\\', game - 1);
+  if (root == std::wstring::npos || CompareStringOrdinal(session.c_str() + root + 1, int(game - root - 1), kFolder, -1, TRUE) != CSTR_EQUAL)
+    return {};
+  SYSTEMTIME t{};
+  FILETIME f{};
+  TzSpecificLocalTimeToSystemTime(nullptr, &*began, &t);
+  SystemTimeToFileTime(&t, &f);
+  const uint64_t ticks = (uint64_t(f.dwHighDateTime) << 32 | f.dwLowDateTime) + uint64_t(std::max<int64_t>(from_ms, 0)) * 10'000;
+  f = {DWORD(ticks), DWORD(ticks >> 32)};
+  FileTimeToSystemTime(&f, &t);
+  SystemTimeToTzSpecificLocalTime(nullptr, &t, &t);
+  std::wstring stem = session.substr(0, root) + session.substr(game, name - game + 1) + clip_filename(t);
+  stem.resize(stem.size() - 4);  // .mp4
+  for (int n = 1;; ++n) {
+    const std::wstring path = stem + (n > 1 ? L" " + std::to_wstring(n) : L"") + L".mp4";
+    if (!exists(path)) return path;
+  }
 }
 
 bool is_session_part(std::wstring_view n) {

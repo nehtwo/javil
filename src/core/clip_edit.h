@@ -71,7 +71,8 @@ SoundPlan sound_plan(size_t tracks, const std::vector<bool>& on, bool separate);
 
 // `<name> edit.mp4` beside the clip, then ` edit 2`, ` edit 3`... An edited clip's name is not lengthened again.
 std::wstring edit_name(const std::wstring& path, const std::function<bool(const std::wstring&)>& exists);
-// An unfinished one: `<name> edit.mp4.javil-part` or `<name> edit 2.mp4.javil-part`, in any case.
+// An unfinished one: `<name> edit.mp4.javil-part` or `<name> edit 2.mp4.javil-part`, in any case, or the same with
+// session_clip_name's names.
 inline constexpr wchar_t kEditPart[] = L".javil-part";
 bool is_edit_part_name(const std::wstring& name);
 

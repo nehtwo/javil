@@ -8,6 +8,8 @@
 #include <cwctype>
 #include <string_view>
 
+#include "core/session_files.h"
+
 namespace javil {
 namespace {
 
@@ -188,7 +190,7 @@ bool is_edit_part_name(const std::wstring& name) {
   const size_t digits = n.find_last_not_of(L"0123456789");
   if (digits != std::wstring::npos && digits + 1 < n.size() && n[digits] == L' ') n.resize(digits);
   constexpr std::wstring_view kTag = L" edit";
-  return n.size() > kTag.size() && n.ends_with(kTag);
+  return (n.size() > kTag.size() && n.ends_with(kTag)) || session_start(n + L" session.mp4").has_value();
 }
 
 ClipEdits no_edits(const ClipShape& clip) {

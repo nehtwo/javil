@@ -1,5 +1,6 @@
 #include <windows.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -188,4 +189,24 @@ TEST(session_bytes_count_the_running_one) {
   put_session(game + L"\\javil_2027-01-02_19-00-00 session.mp4.part");
   put_session(game + L"\\holiday.mp4");
   CHECK_EQ(sessions_bytes(root), 2 * one);
+}
+
+TEST(session_clip_names) {
+  std::vector<std::wstring> taken;
+  const auto name = [&](const std::wstring& session, int64_t ms) {
+    return session_clip_name(session, ms, [&](const std::wstring& p) { return std::find(taken.begin(), taken.end(), p) != taken.end(); });
+  };
+  const std::wstring at = L"D:\\Clips\\Javil Sessions\\Game\\", game = L"D:\\Clips\\Game\\";
+  const std::wstring late = at + L"javil_2027-01-02_23-59-50 session.mp4";
+  CHECK_EQ(name(late, 0), game + L"javil_2027-01-02_23-59-50.mp4");
+  CHECK_EQ(name(late, 20'000), game + L"javil_2027-01-03_00-00-10.mp4");
+  CHECK_EQ(name(late, 20'999), game + L"javil_2027-01-03_00-00-10.mp4");
+  CHECK_EQ(name(at + L"javil_2027-01-02_23-59-50 session_2.mp4", 20'000), game + L"javil_2027-01-03_00-00-10.mp4");
+  taken = {game + L"javil_2027-01-03_00-00-10.mp4"};
+  CHECK_EQ(name(late, 20'000), game + L"javil_2027-01-03_00-00-10 2.mp4");
+  taken.push_back(game + L"javil_2027-01-03_00-00-10 2.mp4");
+  CHECK_EQ(name(late, 20'000), game + L"javil_2027-01-03_00-00-10 3.mp4");
+  CHECK_EQ(name(L"D:\\Javil Sessions\\Game\\" + kName, 0), std::wstring(L"D:\\Game\\javil_2027-01-02_18-02-11.mp4"));
+  for (const std::wstring& p : {game + kName, at + L"holiday.mp4", L"D:\\Clips\\Javil Sessions\\" + kName, kName, game + L"javil_2027-01-02_18-02-11 replay.mp4"})
+    CHECK(name(p, 0).empty());
 }

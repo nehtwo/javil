@@ -249,6 +249,8 @@ TEST(clip_save_size_text) {
 
 TEST(clip_edit_leftovers) {
   CHECK(is_edit_part_name(L"a clip edit.mp4.javil-part") && is_edit_part_name(L"x EDIT 12.MP4.JAVIL-PART"));
+  CHECK(is_edit_part_name(L"javil_2027-01-03_00-00-10.mp4.javil-part") && is_edit_part_name(L"javil_2027-01-03_00-00-10 2.mp4.javil-part"));  // from a session
+  CHECK(!is_edit_part_name(L"javil_2027-01-03.mp4.javil-part"));
   CHECK(!is_edit_part_name(L"a clip edit.mp4.part") && !is_edit_part_name(L"a clip edit.mp4"));
   CHECK(!is_edit_part_name(L"a clip.mp4.javil-part") && !is_edit_part_name(L" edit.mp4.javil-part"));
   CHECK(!is_edit_part_name(L"a edit 2x.mp4.javil-part") && !is_edit_part_name(L"a edit .mp4.javil-part"));

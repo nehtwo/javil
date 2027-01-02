@@ -19,6 +19,9 @@ std::wstring sessions_root(const std::wstring& save_dir);  // Javil Sessions, in
 std::wstring session_name(const SYSTEMTIME& start);        // "javil_<date>_<time> session.mp4"
 // The time in such a name. Nothing unless it is exactly that, or that with _2, _3 and so on before its ending.
 std::optional<SYSTEMTIME> session_start(std::wstring_view file_name);
+// What a clip from `from_ms` of a session is saved as: in the game's folder of the save folder, by its own time, then 2, 3
+// and so on. Empty when `session` is not where and called what a session is.
+std::wstring session_clip_name(const std::wstring& session, int64_t from_ms, const std::function<bool(const std::wstring&)>& exists);
 bool is_session_part(std::wstring_view file_name);  // the same with .part after it: still being recorded, or cut short
 bool has_session_part(const std::wstring& root);     // one is in a game's folder there
 
