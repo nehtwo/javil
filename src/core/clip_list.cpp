@@ -6,6 +6,7 @@
 #include <unordered_map>
 
 #include "core/format.h"
+#include "core/session_files.h"
 
 namespace javil {
 namespace {
@@ -47,6 +48,8 @@ void each_entry(const std::wstring& dir, F&& f) {
   FindClose(h);
 }
 
+bool newer(const ClipFile& a, const ClipFile& b) { return a.written != b.written ? a.written > b.written : a.path > b.path; }
+
 int64_t day_of(SYSTEMTIME t) {
   t.wHour = t.wMinute = t.wSecond = t.wMilliseconds = 0;
   FILETIME f{};
@@ -57,6 +60,7 @@ int64_t day_of(SYSTEMTIME t) {
 }  // namespace
 
 ClipKind clip_kind(const ClipFile& c) {
+  if (c.session) return ClipKind::Session;
   if (!c.folder.empty()) return ClipKind::Game;
   const std::wstring name = upper(c.name);
   constexpr std::wstring_view kTag = L" REPLAY";
@@ -68,7 +72,7 @@ ClipKind clip_kind(const ClipFile& c) {
 
 std::wstring clip_label(const ClipFile& c) {
   const ClipKind k = clip_kind(c);
-  return k == ClipKind::Game ? upper(c.folder) : k == ClipKind::Desktop ? L"DESKTOP" : L"RECORDING";
+  return k == ClipKind::Game || k == ClipKind::Session ? upper(c.folder) : k == ClipKind::Desktop ? L"DESKTOP" : L"RECORDING";
 }
 
 std::vector<ClipFile> scan_files(const std::vector<ClipFolder>& folders, const std::function<bool(std::wstring_view)>& wanted,
@@ -92,9 +96,7 @@ std::vector<ClipFile> scan_files(const std::vector<ClipFolder>& folders, const s
       }
       files.push_back(std::move(c));
     });
-  std::sort(files.begin(), files.end(), [](const ClipFile& a, const ClipFile& b) {
-    return a.written != b.written ? a.written > b.written : a.path > b.path;
-  });
+  std::sort(files.begin(), files.end(), newer);
   return files;
 }
 
@@ -110,13 +112,31 @@ std::vector<ClipFile> scan_clips(const std::wstring& dir, const std::vector<Clip
   return scan_files(folders, is_mp4, before);
 }
 
+std::vector<ClipFile> scan_sessions(const std::wstring& root) {
+  std::vector<ClipFile> v;
+  for (SessionFile& s : find_sessions(root)) {
+    SYSTEMTIME utc{};
+    FILETIME began{};
+    TzSpecificLocalTimeToSystemTime(nullptr, &s.start, &utc);
+    SystemTimeToFileTime(&utc, &began);
+    const std::wstring name = s.path.substr(s.path.find_last_of(L'\\') + 1);
+    v.push_back({std::move(s.path), std::move(s.game), name, s.bytes, ticks(began), true});
+  }
+  std::sort(v.begin(), v.end(), newer);
+  return v;
+}
+
+size_t clip_count(const std::vector<ClipFile>& clips) {
+  return size_t(std::partition_point(clips.begin(), clips.end(), [](const ClipFile& c) { return !c.session; }) - clips.begin());
+}
+
 std::vector<ClipGroup> clip_groups(const std::vector<ClipFile>& clips) {
   std::vector<ClipGroup> games;
-  ClipGroup desktop{ClipKind::Desktop, L"", 0}, recordings{ClipKind::Recording, L"", 0};
+  ClipGroup desktop{ClipKind::Desktop, L"", 0}, recordings{ClipKind::Recording, L"", 0}, sessions{ClipKind::Session, L"", 0};
   for (const ClipFile& c : clips) {
     const ClipKind k = clip_kind(c);
     if (k != ClipKind::Game) {
-      ++(k == ClipKind::Desktop ? desktop : recordings).count;
+      ++(k == ClipKind::Desktop ? desktop : k == ClipKind::Session ? sessions : recordings).count;
       continue;
     }
     auto g = std::find_if(games.begin(), games.end(), [&](const ClipGroup& x) { return x.folder == c.folder; });
@@ -125,9 +145,10 @@ std::vector<ClipGroup> clip_groups(const std::vector<ClipFile>& clips) {
   }
   std::sort(games.begin(), games.end(),
             [](const ClipGroup& a, const ClipGroup& b) { return compare(a.folder, b.folder) < 0; });
-  games.insert(games.begin(), {ClipKind::All, L"", int(clips.size())});
+  games.insert(games.begin(), {ClipKind::All, L"", int(clip_count(clips))});
   if (desktop.count) games.push_back(desktop);
   if (recordings.count) games.push_back(recordings);
+  if (sessions.count) games.push_back(sessions);
   return games;
 }
 
@@ -136,6 +157,7 @@ std::wstring clip_group_label(const ClipGroup& g) {
     case ClipKind::All: return L"ALL CLIPS";
     case ClipKind::Desktop: return L"DESKTOP";
     case ClipKind::Recording: return L"RECORDINGS";
+    case ClipKind::Session: return L"SESSIONS";
     case ClipKind::Game: break;
   }
   return upper(g.folder);
@@ -144,7 +166,9 @@ std::wstring clip_group_label(const ClipGroup& g) {
 std::vector<size_t> clips_of(const std::vector<ClipFile>& clips, const ClipGroup& g) {
   std::vector<size_t> v;
   for (size_t i = 0; i < clips.size(); ++i)
-    if (g.kind == ClipKind::All || (clip_kind(clips[i]) == g.kind && clips[i].folder == g.folder)) v.push_back(i);
+    if (const ClipKind k = clip_kind(clips[i]); k == ClipKind::Session || g.kind == ClipKind::Session ? k == g.kind
+                                                : g.kind == ClipKind::All || (k == g.kind && clips[i].folder == g.folder))
+      v.push_back(i);
   return v;
 }
 
@@ -199,7 +223,7 @@ int follow(const std::vector<ClipFile>& before, const std::vector<size_t>& was, 
 ClipPlace clamp_place(ClipPlace p, const std::vector<ClipFile>& clips) {
   const int groups = int(clip_groups(clips).size());
   p.group = std::clamp(p.group, 0, groups - 1);
-  const int all = int(clips.size()), shown = int(members(clips, p.group).size());
+  const int all = int(clip_count(clips)), shown = int(members(clips, p.group).size());
   p.group_top = clamp_top(p.group_top, groups, kClipGroupRows);
   p.recent_top = clamp_top(p.recent_top, all, kClipRecentRows);
   p.grid_top = clamp_top(p.grid_top, (shown + kClipCols - 1) / kClipCols, kClipGridRows);
@@ -217,7 +241,7 @@ ClipPlace move_selection(ClipPlace p, const std::vector<ClipFile>& clips, int de
 }
 
 ClipPlace move_recent(ClipPlace p, const std::vector<ClipFile>& clips, int delta) {
-  p.recent_sel = std::clamp(p.recent_sel + delta, 0, std::max(0, int(clips.size()) - 1));
+  p.recent_sel = std::clamp(p.recent_sel + delta, 0, std::max(0, int(clip_count(clips)) - 1));
   p.recent_top = into_view(p.recent_top, p.recent_sel, kClipRecentRows);
   return clamp_place(p, clips);
 }
@@ -241,7 +265,7 @@ ClipPlace keep_place(const ClipPlace& was, const std::vector<ClipFile>& before, 
     p.sel = follow(before, old_shown, was.sel, now, shown);
     if (was.grid_top > 0) p.grid_top = follow(before, old_shown, was.grid_top * kClipCols, now, shown) / kClipCols;
   }
-  std::vector<size_t> old_all(before.size()), all(now.size());
+  std::vector<size_t> old_all(clip_count(before)), all(clip_count(now));
   std::iota(old_all.begin(), old_all.end(), size_t(0));
   std::iota(all.begin(), all.end(), size_t(0));
   p.recent_sel = follow(before, old_all, was.recent_sel, now, all);

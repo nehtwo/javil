@@ -1,5 +1,6 @@
 #pragma once
-// The clips in the save folder: every .mp4 in it and one folder down, grouped by game.
+// The clips in the save folder: every .mp4 in it and one folder down, grouped by game. Then the sessions, in a list with
+// them but after the last clip, and a group of their own.
 #include <windows.h>
 
 #include <cstddef>
@@ -13,11 +14,12 @@ namespace javil {
 
 struct ClipFile {
   std::wstring path, folder, name;     // folder: empty for the save folder itself
-  uint64_t bytes = 0, written = 0;     // written: the last write, as a FILETIME
+  uint64_t bytes = 0, written = 0;     // written: the last write, as a FILETIME; a session's: when it began
+  bool session = false;
   bool operator==(const ClipFile&) const = default;
 };
 
-enum class ClipKind { All, Game, Desktop, Recording };
+enum class ClipKind { All, Game, Desktop, Recording, Session };
 struct ClipGroup {
   ClipKind kind = ClipKind::All;
   std::wstring folder;  // a game's
@@ -41,7 +43,12 @@ std::vector<ClipFile> scan_files(const std::vector<ClipFolder>& folders, const s
 // last second, is left out until a later scan. `before`, the last scan's result, saves opening the files it lists again.
 std::vector<ClipFile> scan_clips(const std::wstring& dir, const std::vector<ClipFile>& before);
 
-// ALL CLIPS, the games by name, DESKTOP, RECORDINGS. Empty ones are left out, but ALL CLIPS is always there.
+// The finished sessions in `root`, newest first.
+std::vector<ClipFile> scan_sessions(const std::wstring& root);
+size_t clip_count(const std::vector<ClipFile>& clips);  // without the sessions at its end
+
+// ALL CLIPS, the games by name, DESKTOP, RECORDINGS, SESSIONS. Empty ones are left out, but ALL CLIPS is always there.
+// A session is in the last one only.
 std::vector<ClipGroup> clip_groups(const std::vector<ClipFile>& clips);
 std::wstring clip_group_label(const ClipGroup& g);  // upper case
 std::vector<size_t> clips_of(const std::vector<ClipFile>& clips, const ClipGroup& g);

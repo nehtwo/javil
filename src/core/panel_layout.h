@@ -64,7 +64,7 @@ struct Layout {
   std::array<ClipRects, kRecentClips> recent{};
 
   // CLIPS, the grid; SCREENSHOTS has the same one, with three groups and KEEP COPIED ONES
-  RectI games_list_head, games_list, games_rule, disk_lines, open_folder, grid_title, grid_range, grid, keep_copied;
+  RectI games_list_head, games_list, games_rule, sessions_rule, disk_lines, open_folder, grid_title, grid_range, grid, keep_copied;
   std::array<RectI, kGroupRows> group{};
   std::array<ClipRects, kGridCells> cell{};
   // CLIPS, a clip open
@@ -124,6 +124,7 @@ RectI moment_cross(const Layout& l, float share);
 int moment_under(const Layout& l, const std::vector<int64_t>& moments, int64_t length, int x);
 // With every theme's arch open, the tabs move left of them, over the quote.
 void make_room_for_themes(Layout& l);
+void make_room_for_sessions(Layout& l, int row);  // SESSIONS is the groups' visible row `row`: it goes lower, under a line
 
 // The window's scale: the monitor's, or less where the window would be wider than the work area. It scrolls when it is
 // too tall, but never sideways.

@@ -12,6 +12,7 @@
 #include "clips/clip_pictures.h"
 #include "clips/clip_player.h"
 #include "clips/export_watch.h"
+#include "core/session_files.h"
 #include "settings_app/panel_view.h"
 
 namespace javil {
@@ -113,6 +114,7 @@ class ClipsPane {
   std::shared_ptr<Quiet> quiet_;  // looks for silent tracks of the open clip
   std::unique_ptr<ClipPictures> pictures_;
   std::unique_ptr<ClipPlayer> player_, preview_;
+  std::unique_ptr<SessionHold> hold_;  // the open session: not deleted to make room
   panel::Page from_ = panel::Page::Clips;  // where the open clip was opened
   panel::CtlRef under_;                    // the mouse
   Drag drag_ = Drag::None;

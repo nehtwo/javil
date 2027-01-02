@@ -319,6 +319,14 @@ int moment_under(const Layout& l, const std::vector<int64_t>& moments, int64_t l
   return found;
 }
 
+void make_room_for_sessions(Layout& l, int row) {
+  constexpr int kGap = 11;
+  RectI& r = l.group[size_t(row)];
+  l.sessions_rule = {r.l + 2, r.t + 4, r.r, r.t + 5};
+  r.t += kGap, r.b += kGap;
+  l.games_list.b = std::max(l.games_list.b, r.b);
+}
+
 void make_room_for_themes(Layout& l) {
   const int by = l.theme_button.l - l.theme[0].l;
   for (RectI& r : l.pages) r.l -= by, r.r -= by;

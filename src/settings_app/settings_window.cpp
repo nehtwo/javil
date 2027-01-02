@@ -1955,7 +1955,7 @@ int run_settings(bool intro, int line, std::optional<IntroScene> scene, int symb
 }
 
 bool render_settings_png(const std::wstring& path, ThemeId theme, float scale, int symbol, int page, int focus, int popup, bool sample,
-                         bool themes, bool clip_open, double art_s, int fools_ms, Size large) {
+                         bool themes, bool clip_open, double art_s, int fools_ms, Size large, bool sessions) {
   View v;
   v.fools = fools_ms >= 0;
   v.fools_ms = uint64_t(std::max(0, fools_ms));
@@ -1988,6 +1988,7 @@ bool render_settings_png(const std::wstring& path, ThemeId theme, float scale, i
     v.saved_visible = true;
     v.keys_in_use = 1u << int(HotkeyAction::Window);
     sample_clips(v, scale);
+    if (sessions) sample_sessions(v);
     sample_shots(v, scale);
   }
   show_clips(v);

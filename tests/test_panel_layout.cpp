@@ -452,3 +452,15 @@ TEST(panel_layout_moments_on_the_bar) {
   CHECK_EQ(p::moment_under(l, {}, 10'000, mid(5000)), -1);
   CHECK_EQ(p::moment_under(l, at, 0, mid(5000)), -1);
 }
+
+TEST(panel_layout_sessions_group) {
+  const p::Layout was = lay(p::Page::Clips);
+  p::Layout l = was;
+  CHECK_EQ(l.sessions_rule.w(), 0);
+  p::make_room_for_sessions(l, 6);
+  CHECK(l.group[5] == was.group[5]);
+  CHECK(l.sessions_rule.t > l.group[5].b && l.sessions_rule.b < l.group[6].t && l.sessions_rule.h() == 1);
+  CHECK(l.group[6].h() == was.group[6].h() && l.group[6].l == was.group[6].l);
+  p::make_room_for_sessions(l = was, p::kGroupRows - 1);  // the lowest place
+  CHECK(l.group[p::kGroupRows - 1].b < l.disk_lines.t && l.games_list.b >= l.group[p::kGroupRows - 1].b);
+}

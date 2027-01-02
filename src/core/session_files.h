@@ -57,6 +57,7 @@ std::vector<SessionFile> find_sessions(const std::wstring& root);  // the finish
 uint64_t sessions_bytes(const std::wstring& root);   // of those, and of the ones not finished yet
 std::wstring session_hours_text(uint64_t limit, uint64_t bytes_per_hour);  // ABOUT 7 HOURS, UNDER 1 HOUR
 std::wstring session_used_text(uint64_t bytes);                            // 31 GB USED
+std::wstring session_space_text(uint64_t bytes, int limit_gb);             // 31 OF 50 GB
 struct SpaceStep {
   enum What { Fine, Delete, End } what;
   size_t which;  // to delete

@@ -205,7 +205,7 @@ void Painter::screen() const {
     }
   }
   push(kCtlLastClip, l.last_clip, L"LAST CLIP", scr);
-  if (v.clips.clips.empty()) grey(l.last_clip, scr);
+  if (clip_count(v.clips.clips) == 0) grey(l.last_clip, scr);
   push(kCtlSaveReplay, l.save_replay, v.capture.saving ? L"SAVING" : L"SAVE REPLAY", scr);
   if (!can_save_replay(v.capture)) grey(l.save_replay, scr);
   record();
@@ -473,6 +473,9 @@ void relayout(View& v) {
   v.layout = layout(v.page, v.fps_values, chars, v.page == Page::Shots ? v.shown.shot : v.shown.open,
                     v.shown.large ? v.room : Size{});
   if (v.shown.edits) v.layout.clip_larger = larger_icon(v.layout.video, v.clips.open.shape.size);
+  if (const int last = int(v.clips.groups.size()) - 1 - v.clips.at.group_top;
+      v.page == Page::Clips && !v.shown.open && last >= 0 && last < kGroupRows && v.clips.groups.back().kind == ClipKind::Session)
+    make_room_for_sessions(v.layout, last);
   if (v.themes_open) make_room_for_themes(v.layout);
 }
 

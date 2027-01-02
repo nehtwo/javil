@@ -1,8 +1,14 @@
 #pragma once
 // Made-up boxes and fragments, as the fragmented MP4 sink writes them.
+#include <windows.h>
+
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
+
+#include "check.h"
+#include "core/session_files.h"
 
 namespace javil_test {
 
@@ -174,6 +180,18 @@ inline Bytes stream_header(uint32_t video_scale = 30000, int sounds = 1) {
   Bytes out = put_box("ftyp", Bytes(16));
   cat(out, put_box("moov", moov));
   return out;
+}
+
+// A made-up finished MP4, with the box that says it is a session.
+inline void put_session(const std::wstring& path, bool box = true) {
+  Bytes b = put_box("ftyp", Bytes(16));
+  cat(b, put_box("mdat", Bytes(100)));
+  if (box) cat(b, javil::session_box(61'000, 1));
+  const HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+  CHECK(h != INVALID_HANDLE_VALUE);
+  DWORD n = 0;
+  WriteFile(h, b.data(), DWORD(b.size()), &n, nullptr);
+  CloseHandle(h);
 }
 
 }  // namespace javil_test

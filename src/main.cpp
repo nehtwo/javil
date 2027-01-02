@@ -61,7 +61,7 @@ int symbol_arg(int argc, wchar_t** argv) {
   return s ? parse_symbol(s) : -1;
 }
 
-// --render-settings <png> --theme <key> --scale <f> [--page capture|replay|clips|screenshots] [--open [--large <w>x<h>]] [--focus <n>] [--popup <n>] [--sample] [--themes] [--ms <n>]
+// --render-settings <png> --theme <key> --scale <f> [--page capture|replay|clips|screenshots] [--open [--large <w>x<h>]] [--focus <n>] [--popup <n>] [--sample [--sessions]] [--themes] [--ms <n>]
 int run_render_settings(int argc, wchar_t** argv) {
   const wchar_t* png = arg_value(argc, argv, L"--render-settings");
   const wchar_t* theme_arg = arg_value(argc, argv, L"--theme");
@@ -85,7 +85,7 @@ int run_render_settings(int argc, wchar_t** argv) {
   const bool ok = render_settings_png(png, *theme, scale, std::max(0, symbol_arg(argc, argv)), shown, focus ? _wtoi(focus) : -1,
                                       popup ? std::clamp(_wtoi(popup), 0, 10) : 0, has_arg(argc, argv, L"--sample"),
                                       has_arg(argc, argv, L"--themes"), has_arg(argc, argv, L"--open"), ms ? _wtoi(ms) / 1000.0 : 0.0,
-                                      fools ? std::max(0, _wtoi(fools)) : -1, large);
+                                      fools ? std::max(0, _wtoi(fools)) : -1, large, has_arg(argc, argv, L"--sessions"));
   CoUninitialize();
   return ok ? 0 : 3;
 }

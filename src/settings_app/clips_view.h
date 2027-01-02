@@ -73,5 +73,6 @@ RectI clip_focus_rect(const View& v, int ctl);  // empty for the other controls
 
 ClipFrame sample_scene(int n, Size size);  // a made-up picture, another for each `n`
 void sample_clips(View& v, float scale);  // made-up clips, for --render-settings --sample
+void sample_sessions(View& v);            // after those: sessions, of which the grid shows the group
 
 }  // namespace javil::panel

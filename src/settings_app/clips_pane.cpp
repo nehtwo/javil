@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <thread>
 #include <utility>
 
@@ -29,6 +30,7 @@ static_assert(kSaveTimer == ClipsPane::kLastTimer);
 constexpr UINT kLookMs = 2000, kHoverMs = 300, kSureMs = 3000, kGoneMs = 2000, kSaveMs = 200;
 constexpr ULONGLONG kDoubleClickMs = 400;
 constexpr int64_t kLastMs = 2000;
+constexpr int64_t kQuietMs = 10 * 60 * 1000;  // a longer session's sound is not read through for silent tracks
 constexpr int kCellW = 136, kCellH = 78;  // a picture in the grid; RECENT CLIPS shrinks the same one
 
 bool there(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
@@ -112,9 +114,11 @@ void ClipsPane::look() {
   scan_ = std::make_shared<Scan>();
   scan_->hwnd = hwnd_;
   scan_->dir = dir_;
-  scan_->before = v_.clips.clips;
+  scan_->before.assign(v_.clips.clips.begin(), v_.clips.clips.begin() + ptrdiff_t(clip_count(v_.clips.clips)));
   std::thread([s = scan_] {
     s->found = scan_clips(s->dir, s->before);
+    std::vector<ClipFile> sessions = scan_sessions(sessions_root(s->dir));
+    s->found.insert(s->found.end(), std::make_move_iterator(sessions.begin()), std::make_move_iterator(sessions.end()));
     s->free_bytes = drive_room(s->dir);
     s->done = true;
     PostMessageW(s->hwnd, kMsgScan, 0, 0);
@@ -206,7 +210,7 @@ void ClipsPane::know() {
   o.silent.assign(o.facts.tracks.size(), false);
   if (o.facts.w == 0) o.note = L"NO PICTURE";
   show_clips(v_);
-  if (o.ticks.empty()) return;
+  if (o.ticks.empty() || (o.file.session && o.facts.ms > kQuietMs)) return;
   quiet_ = std::make_shared<Quiet>();
   quiet_->hwnd = hwnd_;
   quiet_->path = o.file.path;
@@ -325,7 +329,7 @@ void ClipsPane::open(const ClipFile& c, Page from) {
 }
 
 void ClipsPane::open_last() {
-  if (!hwnd_ || v_.clips.clips.empty() || v_.shown.open) return;
+  if (!hwnd_ || clip_count(v_.clips.clips) == 0 || v_.shown.open) return;
   forget_question();
   begin(ClipFile(v_.clips.clips.front()));
 }
@@ -334,6 +338,7 @@ void ClipsPane::begin(const ClipFile& file) {
   v_.shown.open = true;
   v_.clips.open = {};
   v_.clips.open.file = file;
+  hold_ = file.session ? std::make_unique<SessionHold>(file.path) : nullptr;
   v_.clips.open.playing = true;
   v_.focus = kCtlPlay;
   changed();
@@ -354,6 +359,7 @@ void ClipsPane::leave() {
   if (!v_.shown.open) return;
   if (GetCapture() == hwnd_) ReleaseCapture();
   player_->close(false);
+  hold_.reset();
   ClipsView& c = v_.clips;
   if (!c.save.running && c.save.clip == c.open.file.path) c.save = {};  // how its save went has been read
   v_.shown.open = v_.shown.large = false;
@@ -593,9 +599,10 @@ void ClipsPane::remove(const ClipFile& c) {
     if (it != v.clips.end()) {
       const std::vector<ClipFile> before = v.clips;
       const ClipFile* sel = grid_clip(v_, v.at.sel - v.at.grid_top * kGridCols);
-      if (!sel || sel->path != file.path) {  // opened from RECENT CLIPS
-        v.at.group = v.at.group_top = 0;
-        v.at.sel = int(it - v.clips.begin());
+      if (!sel || sel->path != file.path) {  // opened from RECENT CLIPS, or scrolled away
+        v.at.group = file.session ? int(v.groups.size()) - 1 : 0;
+        v.at.group_top = 0;
+        v.at.sel = int(it - v.clips.begin()) - (file.session ? int(clip_count(v.clips)) : 0);
       }
       v.clips.erase(it);
       v.at = move_selection(keep_place(v.at, before, v.clips), v.clips, 0);
@@ -929,7 +936,7 @@ bool ClipsPane::on_key(UINT vk, bool by_mouse, bool again) {
 
 bool ClipsPane::scrolls(int x, int y, const Metrics& m) const {
   const Layout& l = v_.layout;
-  const int clips = int(v_.clips.clips.size());
+  const int clips = int(clip_count(v_.clips.clips));
   return (inside(m.at(l.recent_all), x, y) && clips > kRecentClips) ||
          (inside(m.at(l.games_list), x, y) && int(v_.clips.groups.size()) > kGroupRows) ||
          (inside(m.at(l.grid), x, y) && int(v_.clips.members.size()) > kGridCells);

@@ -15,17 +15,6 @@ using namespace javil;
 using namespace javil_test;
 
 static bool there(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
-// A made-up finished MP4, with the box that says it is a session.
-static void put_session(const std::wstring& path, bool box = true) {
-  Bytes b = put_box("ftyp", Bytes(16));
-  cat(b, put_box("mdat", Bytes(100)));
-  if (box) cat(b, session_box(61'000, 1));
-  const HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
-  CHECK(h != INVALID_HANDLE_VALUE);
-  DWORD n = 0;
-  WriteFile(h, b.data(), DWORD(b.size()), &n, nullptr);
-  CloseHandle(h);
-}
 static const std::wstring kName = L"javil_2027-01-02_18-02-11 session.mp4";
 
 TEST(session_names) {
@@ -184,6 +173,8 @@ TEST(session_space_texts) {
   CHECK_EQ(session_used_text(31 * GB + GB / 3), std::wstring(L"31 GB USED"));
   CHECK_EQ(session_used_text(GB - 1), std::wstring(L"UNDER 1 GB USED"));
   CHECK_EQ(session_used_text(0), std::wstring(L"0 GB USED"));
+  CHECK_EQ(session_space_text(31 * GB + GB / 3, 50), std::wstring(L"31 OF 50 GB"));
+  CHECK_EQ(session_space_text(GB / 2, 500), std::wstring(L"UNDER 1 OF 500 GB"));
 }
 TEST(session_bytes_count_the_running_one) {
   Folder f(L"sessionbytes");

@@ -5,7 +5,9 @@
 
 #include "check.h"
 #include "core/clip_list.h"
+#include "core/session_files.h"
 #include "made_files.h"
+#include "made_fragments.h"
 
 using namespace javil;
 using javil_test::Folder;
@@ -256,4 +258,79 @@ TEST(track_ticks_without_parts) {
   CHECK(track_ticks({L"Track 1"}) == (V{{L"ONE SOUND TRACK", 0}}));
   CHECK(track_ticks({L"Mix", L"Mic"}) == (V{{L"ONE SOUND TRACK", 0}}));  // one part cannot make up its mix
   CHECK_EQ(track_ticks(std::vector<std::wstring>(14, L"Track 1")).size(), size_t(9));
+}
+
+namespace {
+// `named` clips and then sessions, newest first, all of game g.
+std::vector<ClipFile> with_sessions(const char* clips, const char* sessions) {
+  std::vector<ClipFile> v = named(clips);
+  for (const char* c = sessions; *c; ++c) {
+    const std::wstring n(1, wchar_t(*c));
+    v.push_back({L"s\\" + n + L".mp4", L"g", n + L".mp4", 1, 1, true});
+  }
+  return v;
+}
+}  // namespace
+
+TEST(sessions_are_a_group_of_their_own) {
+  const auto c = with_sessions("Abc", "xy");
+  CHECK_EQ(clip_count(c), size_t(3));
+  const auto g = clip_groups(c);
+  CHECK_EQ(g.size(), size_t(4));
+  CHECK(g[0] == (ClipGroup{ClipKind::All, L"", 3}) && g[1] == (ClipGroup{ClipKind::Game, L"g", 1}));
+  CHECK(g.back() == (ClipGroup{ClipKind::Session, L"", 2}));
+  CHECK(clip_group_label(g.back()) == L"SESSIONS");
+  CHECK(clips_of(c, g[0]) == (std::vector<size_t>{0, 1, 2}));
+  CHECK(clips_of(c, g[1]) == (std::vector<size_t>{0}));
+  CHECK(clips_of(c, g.back()) == (std::vector<size_t>{3, 4}));
+  CHECK(clip_kind(c[3]) == ClipKind::Session && clip_label(c[3]) == L"G");
+  CHECK(clip_groups(named("Abc")).back().kind == ClipKind::Recording);
+  const auto only = with_sessions("", "x");
+  CHECK_EQ(clip_count(only), size_t(0));
+  CHECK_EQ(clip_groups(only).size(), size_t(2));
+}
+
+TEST(sessions_are_not_recent_clips) {
+  const auto c = with_sessions("abcdef", "xyz");
+  CHECK_EQ(move_recent({}, c, 20).recent_sel, 5);
+  CHECK_EQ(clamp_place({0, 0, 9, 9, 0, 0}, c).recent_top, 2);
+  CHECK_EQ(clamp_place({0, 0, 0, 0, 0, 20}, c).sel, 5);
+  CHECK_EQ(keep_place({0, 0, 0, 5, 0, 0}, c, with_sessions("abcde", "xyz")).recent_sel, 4);
+}
+
+TEST(keep_place_when_the_oldest_session_goes) {
+  const auto before = with_sessions("ab", "xyz");
+  const int group = int(clip_groups(before).size()) - 1;
+  const ClipPlace p = keep_place({group, 0, 0, 0, 0, 1}, before, with_sessions("ab", "xy"));
+  CHECK(p.group == group && p.sel == 1);
+  CHECK_EQ(keep_place({group, 0, 0, 0, 0, 2}, before, with_sessions("ab", "xy")).sel, 1);
+  CHECK_EQ(keep_place({group, 0, 0, 0, 0, 1}, before, with_sessions("ab", "wxyz")).sel, 2);
+  CHECK_EQ(keep_place({group, 0, 0, 0, 0, 1}, before, with_sessions("ab", "")).group, 0);
+}
+
+TEST(scan_sessions_newest_first) {
+  Folder f(L"scan_sessions");
+  const std::wstring root = sessions_root(f.dir);
+  CHECK(scan_sessions(root).empty());
+  CreateDirectoryW(root.c_str(), nullptr);
+  const auto add = [&](const wchar_t* game, const wchar_t* name, bool box) {
+    CreateDirectoryW((root + L"\\" + game).c_str(), nullptr);
+    javil_test::put_session(root + L"\\" + game + L"\\" + name, box);
+  };
+  add(L"One", L"javil_2027-01-01_10-00-00 session.mp4", true);
+  add(L"Two", L"javil_2027-01-02_10-00-00 session.mp4", true);
+  add(L"One", L"javil_2027-01-01_12-00-00 session.mp4", true);
+  add(L"One", L"javil_2027-01-03_12-00-00 session.mp4", false);        // no session's mark
+  add(L"One", L"javil_2027-01-04_12-00-00 session.mp4.part", true);  // still recorded
+  const auto v = scan_sessions(root);
+  CHECK_EQ(v.size(), size_t(3));
+  CHECK(v[0].folder == L"Two" && v[1].name == L"javil_2027-01-01_12-00-00 session.mp4" && v[2].name == L"javil_2027-01-01_10-00-00 session.mp4");
+  CHECK(v[0].session && v[0].bytes > 0);
+  // Its time is when it began, whenever the file was last written.
+  const FILETIME t{DWORD(v[0].written), DWORD(v[0].written >> 32)};
+  SYSTEMTIME utc{}, local{};
+  FileTimeToSystemTime(&t, &utc);
+  SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local);
+  CHECK(local.wDay == 2 && local.wHour == 10 && local.wMinute == 0);
+  CHECK(scan_clips(f.dir, {}).empty());  // none of them is a clip
 }

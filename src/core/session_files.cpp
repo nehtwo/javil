@@ -262,9 +262,9 @@ std::wstring session_hours_text(uint64_t limit, uint64_t bytes_per_hour) {
   return hours == 0 ? L"UNDER 1 HOUR" : L"ABOUT " + std::to_wstring(hours) + (hours == 1 ? L" HOUR" : L" HOURS");
 }
 
-std::wstring session_used_text(uint64_t bytes) {
-  return (bytes > 0 && bytes < kGB ? std::wstring(L"UNDER 1") : std::to_wstring(bytes / kGB)) + L" GB USED";
-}
+static std::wstring whole_gb(uint64_t bytes) { return bytes > 0 && bytes < kGB ? L"UNDER 1" : std::to_wstring(bytes / kGB); }
+std::wstring session_used_text(uint64_t bytes) { return whole_gb(bytes) + L" GB USED"; }
+std::wstring session_space_text(uint64_t bytes, int limit_gb) { return whole_gb(bytes) + L" OF " + std::to_wstring(limit_gb) + L" GB"; }
 
 SpaceStep space_step(const std::vector<SessionFile>& sessions, uint64_t running, uint64_t limit,
                      const std::function<bool(const std::wstring&)>& held) {

@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "core/replay_logic.h"
+#include "core/session_files.h"
 #include "settings_app/panel_painter.h"
 #include "settings_app/picture_cell.h"
 
@@ -68,13 +69,20 @@ void paint_grid(const PaintKit& k) {
   RectI rule = k.m.at(l.games_rule);
   rule.r = rule.l + design_px(1, k.sc);
   k.g.fill(rule, k.pc.screen_ink);
+  if (l.sessions_rule.w() > 0) {
+    RectI over = k.m.at(l.sessions_rule);
+    over.b = over.t + design_px(1, k.sc);
+    k.g.fill(over, k.pc.screen_ink);
+  }
+  const bool sessions = c.groups[size_t(c.at.group)].kind == ClipKind::Session;
+  const size_t clips = clip_count(c.clips), from = sessions ? clips : 0, to = sessions ? c.clips.size() : clips;
   uint64_t bytes = 0;
-  for (const ClipFile& f : c.clips) bytes += f.bytes;
+  for (size_t i = from; i < to; ++i) bytes += c.clips[i].bytes;
   RectI line{l.disk_lines.l, l.disk_lines.t, l.disk_lines.r, l.disk_lines.t + kLine};
-  if (!c.clips.empty()) {
-    label(k.g, std::to_wstring(c.clips.size()) + (c.clips.size() == 1 ? L" CLIP" : L" CLIPS"), k.m.at(line), k.scr, k.sc);
+  if (to > from) {
+    label(k.g, std::to_wstring(to - from) + (sessions ? L" SESSION" : L" CLIP") + (to - from == 1 ? L"" : L"S"), k.m.at(line), k.scr, k.sc);
     line.t += kLine, line.b += kLine;
-    label(k.g, size_of(bytes) + L" ON DISK", k.m.at(line), k.scr, k.sc);
+    label(k.g, sessions ? session_space_text(bytes, v.s.sessions_gb) : size_of(bytes) + L" ON DISK", k.m.at(line), k.scr, k.sc);
   }
   k.push(kCtlOpenFolder, l.open_folder, L"OPEN FOLDER", k.scr);
 
@@ -336,7 +344,7 @@ std::wstring last_line(const View& v) {
   }
   if (v.saved_visible) return L"SETTINGS SAVED";
   const bool newest = !c.clips.empty() && c.clips.front().path == o.file.path;
-  std::wstring line = (newest ? L"LAST CLIP   " : L"CLIP   ") + when_of(o.file, c.now) + L"   ";
+  std::wstring line = (o.file.session ? L"SESSION   " : newest ? L"LAST CLIP   " : L"CLIP   ") + when_of(o.file, c.now) + L"   ";
   if (!v.shown.edits || !anything_changed(o.edits, o.shape)) return line + size_of(o.file.bytes);
   const SaveTarget t = edit_target(o.edits, o.shape);
   return t.refused ? L"TOO LONG FOR 20 MB. TRIM IT SHORTER." : line + L"NEW " + save_size_text(t.bytes);
@@ -458,7 +466,7 @@ void show_clips(View& v) {
   c.at = clamp_place(c.at, c.clips);
   c.members = clips_of(c.clips, c.groups[size_t(c.at.group)]);
   ClipsShown& s = v.shown;
-  s.recent = std::clamp(int(c.clips.size()) - c.at.recent_top, 0, kRecentClips);
+  s.recent = std::clamp(int(clip_count(c.clips)) - c.at.recent_top, 0, kRecentClips);
   s.groups = std::clamp(int(c.groups.size()) - c.at.group_top, 0, kGroupRows);
   s.cells = std::clamp(int(c.members.size()) - c.at.grid_top * kGridCols, 0, kGridCells);
   s.tracks = s.open ? std::min(int(c.open.ticks.size()), kTrackRows) : 0;
@@ -499,7 +507,7 @@ RectI picture_rect(const View& v, const Metrics& m) {
 
 const ClipFile* recent_clip(const View& v, int row) {
   const size_t i = size_t(v.clips.at.recent_top + row);
-  return row >= 0 && i < v.clips.clips.size() ? &v.clips.clips[i] : nullptr;
+  return row >= 0 && i < clip_count(v.clips.clips) ? &v.clips.clips[i] : nullptr;
 }
 
 const ClipFile* grid_clip(const View& v, int cell) {
@@ -601,6 +609,37 @@ void sample_clips(View& v, float scale) {
   c.open.edits.crop = crop_start(CropShape::Tall, c.open.shape.size);
   c.open.edits.size = SaveSize::Share;
   c.open.silent[5] = true;
+}
+
+void sample_sessions(View& v) {
+  constexpr struct {
+    const wchar_t* game;
+    int megabytes, minutes_ago, seconds;
+  } kSessions[] = {{L"Example Game One", 19'000, 238, 9667},          {L"Example Game Two", 6'200, 1600, 3130},
+                   {L"Example Game Three and More", 2'400, 3100, 1231}, {L"Example Game Two", 1'800, 4500, 895},
+                   {L"Example Game One", 860, 5900, 432},             {L"Example Game Three and More", 720, 7300, 363}};
+  ClipsView& c = v.clips;
+  const uint64_t now = c.clips[0].written;
+  for (size_t i = 0; i < std::size(kSessions); ++i) {
+    const auto& s = kSessions[i];
+    c.clips.push_back({L"s" + std::to_wstring(i), s.game, L"session.mp4", uint64_t(s.megabytes) * 1'000'000,
+                       now - uint64_t(s.minutes_ago) * 600'000'000, true});
+    auto e = std::make_shared<ClipPictures::Entry>(*c.cell[i]);
+    e->facts.ms = s.seconds * 1000ll;
+    c.cell[i] = e;
+  }
+  c.at.group = int(clip_groups(c.clips).size()) - 1;
+  c.at.sel = 0;
+  c.playing_cell = -1;
+  OpenClip& o = c.open;
+  o.file = c.clips[clip_count(c.clips)];
+  o.facts.ms = o.shape.ms = 9667'000;
+  o.shape.bytes = o.file.bytes;
+  o.facts.moments.clear();
+  for (const int at : {610, 1480, 1495, 3900, 5230, 5236, 7800, 9000}) o.facts.moments.push_back(at * 1000ll);
+  o.at_ms = 5'212'000;
+  o.edits = no_edits(o.shape);
+  o.silent.assign(o.silent.size(), false);
 }
 
 }  // namespace javil::panel
