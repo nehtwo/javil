@@ -30,4 +30,13 @@ Verdict GameSpans::judge(int64_t from, int64_t to) const {
   return {from >= known_ && !later ? Fate::Wait : Fate::Drop, 0, -1};
 }
 
+bool GameSpans::over(uint32_t pid, int span, int closed, int64_t at) const {
+  const int n = int(spans_.size());
+  for (int i = span + 1; i < n && spans_[size_t(i)].from <= at; ++i)
+    if (spans_[size_t(i)].pid != pid) return true;
+  if (closed <= span || closed > n) return false;
+  const Span& last = spans_[size_t(closed) - 1];
+  return !last.open && last.to <= at;
+}
+
 }  // namespace javil

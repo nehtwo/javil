@@ -21,6 +21,9 @@ class GameSpans {  // all times: ms in replay's stream
   void known_until(int64_t at);  // what is filmed is certain up to here; an earlier time changes nothing
   // For a fragment whose pictures and sounds are all within [from, to).
   Verdict judge(int64_t from, int64_t to) const;
+  // Whether a session of `pid` that has nothing after the stretch `span` is over by `at`: another game is filmed, or its
+  // process ended before the stretch `closed` (-1: it has not) and every stretch until then is behind.
+  bool over(uint32_t pid, int span, int closed, int64_t at) const;
 
  private:
   struct Span {

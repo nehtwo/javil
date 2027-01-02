@@ -445,9 +445,10 @@ std::optional<TrayEvent> apply(Tray& t, const TrayAction& a) {
         } else if constexpr (std::is_same_v<T, NotifyReplaySaved>) {
           show_balloon(t, replay_saved_title(), saved_body(x.info), x.info.path);  // the child played the sound
         } else if constexpr (std::is_same_v<T, FinishSessions>) {
-          const std::wstring& dir = t.settings.save_dir;
-          if (has_session_part(sessions_root(default_save_dir())) || (!dir.empty() && has_session_part(sessions_root(dir))))
-            if (const HANDLE h = start_background_process(own_exe_path(), L"--finish-sessions")) CloseHandle(h);  // it ends on its own
+          std::thread([dir = t.settings.save_dir] {  // the drive may be asleep, or far away: nothing waits for it
+            if (has_session_part(sessions_root(default_save_dir())) || (!dir.empty() && has_session_part(sessions_root(dir))))
+              if (const HANDLE h = start_background_process(own_exe_path(), L"--finish-sessions")) CloseHandle(h);  // it ends on its own
+          }).detach();
         } else if constexpr (std::is_same_v<T, NotifySessionStopped>) {
           log_failure(L"session: stopped, reason " + std::to_wstring(x.reason));
           show_balloon(t, session_stopped_title(), session_stopped_body(x.reason), L"");

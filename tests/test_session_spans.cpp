@@ -38,6 +38,29 @@ TEST(session_spans_not_certain_yet) {
   s.known_until(1000);
   CHECK(s.judge(1000, 1200) == (Verdict{Fate::Keep, 7, 0}));
 }
+TEST(session_spans_over) {
+  GameSpans s;
+  s.open(7, 1000);
+  s.close(5000);
+  CHECK(!s.over(7, 0, -1, 6000));  // on the desktop: it may come back
+  CHECK(s.over(7, 0, 1, 5000));    // its process ended there
+  CHECK(!s.over(7, 0, 1, 4900));
+  s.open(7, 9000);
+  s.close(9100);  // too short for anything to be written
+  CHECK(!s.over(7, 0, 2, 8000));
+  CHECK(s.over(7, 0, 2, 9100));
+  CHECK(!s.over(7, 0, -1, 9500));
+  s.open(7, 20000);  // the same number again, for another process
+  CHECK(!s.over(7, 2, 2, 21000));
+  GameSpans t;
+  t.open(7, 0);
+  t.open(8, 1000);
+  CHECK(!t.over(7, 0, -1, 900));
+  CHECK(t.over(7, 0, -1, 1000));  // another game is filmed
+  t.close(1100);
+  CHECK(t.over(7, 0, -1, 5000));
+  CHECK(!t.over(8, 1, -1, 5000));
+}
 TEST(session_spans_closed_before_it_opened) {
   GameSpans s;
   s.close(50);

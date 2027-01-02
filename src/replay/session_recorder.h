@@ -29,6 +29,7 @@ enum class SessionEnd : uint32_t { Limit = 1, DriveFull = 2, Failed = 3 };
 // already in memory to be sorted.
 class SessionRecorder {
  public:
+  enum class At { Finish, Finished, Look };  // a file is about to be finished; it is, but that is not noted; the space is looked at
   struct Setup {
     std::wstring root;                // the Javil Sessions folder; made when the first session starts
     std::function<uint64_t()> limit;  // bytes for all sessions; asked at every check
@@ -38,6 +39,7 @@ class SessionRecorder {
     // From a thread of the recorder's.
     std::function<void(bool)> on_recording;
     std::function<void(uint32_t pid, SessionEnd)> on_stopped;  // once a game at most
+    std::function<void(At)> pause;                             // for tests
   };
   explicit SessionRecorder(Setup s);
   ~SessionRecorder();
@@ -62,11 +64,13 @@ class SessionRecorder {
     int64_t from, to;
   };
   struct Session {
+    std::wstring path;  // once it is finished
     std::unique_ptr<SessionWriter> writer;
     uint32_t pid;
     int span;  // the last one written
   };
   struct Finishing {
+    std::wstring path;
     std::shared_ptr<SessionWriter> writer;
     std::shared_ptr<std::atomic<bool>> done;
     std::thread thread;

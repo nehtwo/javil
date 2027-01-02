@@ -696,7 +696,7 @@ Measured on one Windows 11 desktop with an NVIDIA graphics card, a 1440p monitor
 
 | | Measured |
 |---|---|
-| Executable size | 15.7 MB (16,415,232 bytes), 11.3 MB of it the noise filters' data |
+| Executable size | 15.7 MB (16,418,304 bytes), 11.3 MB of it the noise filters' data |
 | Noise suppression, while the microphone is recorded | about 20 % of one CPU core and 50 MB of private bytes |
 | Idle: CPU time used over 60 s | none (the total does not change) |
 | Idle: private bytes | about 2 MB (1.8 to 2.3 MB) |

@@ -161,7 +161,14 @@ void SessionRecorder::sort(Waiting& w, const Verdict& v) {
     return c == closed_.end() ? -1 : c->second;
   };
   if (v.fate != Fate::Keep) {
-    if (now_ && closed_before(now_->pid) == now_->span + 1) end_session({});  // what was the last of it is written
+    if (!now_) return;
+    const int closed = closed_before(now_->pid);
+    bool over = false;
+    {
+      std::lock_guard lock(mu_);
+      over = spans_.over(now_->pid, now_->span, closed, w.from);
+    }
+    if (over) end_session({});  // what was the last of it is written
     return;
   }
   const int ended = closed_before(v.pid);
@@ -192,13 +199,13 @@ void SessionRecorder::start(uint32_t pid, int span) {
     folder = join_path(setup_.root, folders_[size_t(span)]);
     tracks = tracks_;
   }
-  Session s{std::make_unique<SessionWriter>(), pid, span};
+  Session s{{}, std::make_unique<SessionWriter>(), pid, span};
   HRESULT hr = ensure_dir(folder) ? S_OK : HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
   if (SUCCEEDED(hr)) {
     SYSTEMTIME t{};
     GetLocalTime(&t);
-    const std::wstring path = unique_file(folder, session_name(t), [](const std::wstring& p) { return there(p) || there(p + L".part"); });
-    hr = s.writer->open(path, header_, tracks);  // the header is set once, before any fragment got here
+    s.path = unique_file(folder, session_name(t), [](const std::wstring& p) { return there(p) || there(p + L".part"); });
+    hr = s.writer->open(s.path, header_, tracks);  // the header is set once, before any fragment got here
   }
   now_ = std::move(s);
   if (FAILED(hr)) {
@@ -223,11 +230,13 @@ void SessionRecorder::end_session(std::optional<SessionEnd> why) {
   if (s.writer) {
     std::shared_ptr<SessionWriter> writer = std::move(s.writer);
     auto done = std::make_shared<std::atomic<bool>>(false);
-    std::thread t([writer, done] {
+    std::thread t([writer, done, pause = setup_.pause] {
+      if (pause) pause(At::Finish);
       if (const auto d = writer->finish(); FAILED(d.hr)) log_hr(L"its file could not be finished", d.hr);
+      if (pause) pause(At::Finished);
       *done = true;
     });
-    finishing_.push_back({std::move(writer), std::move(done), std::move(t)});
+    finishing_.push_back({std::move(s.path), std::move(writer), std::move(done), std::move(t)});
     if (setup_.on_recording) setup_.on_recording(false);
   }
   if (!why) return;
@@ -264,18 +273,9 @@ void SessionRecorder::watch_space() {
 
 void SessionRecorder::check_space() {
   const SessionWriter* checked = nullptr;
-  const auto running = [&](uint64_t& bytes, bool& others) {  // under files_
-    bytes = now_ ? now_->writer->bytes() : 0;
-    others = false;
-    for (const Finishing& f : finishing_)
-      if (!*f.done) bytes += f.writer->bytes(), others = true;
-    return now_ ? now_->writer.get() : nullptr;
-  };
-  uint64_t bytes = 0;
-  bool others = false;
   {
     std::lock_guard files(files_);
-    checked = running(bytes, others);
+    if (now_) checked = now_->writer.get();
   }
   if (!checked) return;
   const auto end = [&](SessionEnd why) {
@@ -286,7 +286,22 @@ void SessionRecorder::check_space() {
   if (GetDiskFreeSpaceExW(setup_.root.c_str(), &free, nullptr, nullptr) && free.QuadPart < setup_.drive_floor)
     return end(SessionEnd::DriveFull);
   // Looking through the folders takes its time, so nothing waits for it.
+  if (setup_.pause) setup_.pause(At::Look);
   std::vector<SessionFile> sessions = find_sessions(setup_.root);
+  // Only then what is running, and one that is being finished counts as that, even if it was among them already.
+  uint64_t bytes = 0;
+  bool others = false;
+  {
+    std::lock_guard files(files_);
+    if (!now_ || now_->writer.get() != checked) return;  // the next look is at the one that runs now
+    bytes = now_->writer->bytes();
+    for (const Finishing& f : finishing_) {
+      if (*f.done) continue;
+      bytes += f.writer->bytes();
+      others = true;
+      std::erase_if(sessions, [&](const SessionFile& s) { return _wcsicmp(s.path.c_str(), f.path.c_str()) == 0; });
+    }
+  }
   std::vector<std::wstring> failed;  // open in another program: the next oldest goes, and this one is tried again next time
   const auto kept = [&](const std::wstring& path) {
     return session_held(path) || std::find(failed.begin(), failed.end(), path) != failed.end();

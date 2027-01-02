@@ -777,6 +777,31 @@ void check_comings_and_goings(const Stream& s, const std::vector<Stretch>& deskt
     expect(files.size() == 2, "closed on the desktop: the next start is a new session");
     if (files.size() == 2) expect(pictures_right(look(files[0]), desktop, 0) && pictures_right(look(files[1]), desktop, 0), "both whole");
   }
+  for (const bool other : {false, true}) {  // a last look at the game, or at another one, too short for a fragment of its own
+    const std::wstring root = new_root(other ? L"glance" : L"short");
+    Told told;
+    SessionRecorder r(setup_for(root, told));
+    Show show{s, r};
+    r.game(7, L"Game A", 0);
+    show.until(62'000);
+    show.left(62'000);
+    show.until(70'000);
+    show.game(other ? 8 : 7, other ? L"Game B" : L"Game A", 70'000);
+    show.until(70'450);
+    show.left(70'450);
+    if (!other) r.closed(7);
+    show.until(80'000);
+    bool over = false;
+    for (int i = 0; i < 300 && !over; ++i) {
+      Sleep(10);
+      std::lock_guard lock(told.mu);
+      over = told.on == std::vector<bool>{true, false};
+    }
+    expect(over && made(root, L"Game B").empty(), other ? "a glance at another game: the session is over" : "closed after a short visit: the session is over");
+    r.stop();
+    r.finish();
+    expect(made(root, L"Game A").size() == 1, "and there is one");
+  }
 }
 
 // One finished session of 66 s in `root`.
@@ -806,6 +831,35 @@ void check_space_rules(const Stream& s) {
     r.stop();
     r.finish();
     expect(made(root, L"Game A").size() == 1, "and the new one stays");
+  }
+  {  // one is finished just as the folders are looked through: it counts once
+    const std::wstring root = new_root(L"once");
+    const uint64_t old = older_session(s, root);
+    Told told;
+    std::atomic<bool> ready{false}, go{false}, finished{false}, looked{false};
+    const auto wait = [](const std::atomic<bool>& x) {
+      for (int i = 0; i < 1000 && !x; ++i) Sleep(10);
+    };
+    auto setup = setup_for(root, told, [old] { return old * 5 / 2; });
+    setup.pause = [&](SessionRecorder::At at) {
+      if (at == SessionRecorder::At::Finish && !ready.exchange(true)) wait(go);
+      if (at == SessionRecorder::At::Finished && !finished.exchange(true)) wait(looked);
+      if (at == SessionRecorder::At::Look && ready) {
+        if (go.exchange(true)) looked = true;  // the look after that one
+        else wait(finished);
+      }
+    };
+    SessionRecorder r(std::move(setup));
+    Show show{s, r};
+    r.game(7, L"Game A", 0);
+    show.until(66'000);
+    show.left(66'000);
+    show.game(8, L"Game B", 66'000);
+    show.until(68'000);
+    wait(looked);
+    expect(old > 0 && looked && made(root, L"Old").size() == 1 && made(root, L"Game A").size() == 1, "one that is just finished counts once");
+    r.stop();
+    r.finish();
   }
   for (const SessionEnd why : {SessionEnd::Limit, SessionEnd::DriveFull, SessionEnd::Failed}) {
     const int n = int(why);
