@@ -627,7 +627,7 @@ Each track adds about 1.4 MB a minute.
 While a game is in front (or, with DESKTOP or AUTO below, as long as replay is on), javil keeps the last 5, 10 or 20 minutes on disk, or a custom 1 to 60 minutes. Press
 **SAVE REPLAY** (**Alt+Shift+F10** by default) and the kept part is saved as an MP4 in your save folder, in the [game's own folder](#where-clips-go).
 
-Games are recognised from their Steam, Epic, GOG, Xbox, Battle.net and Riot (League of Legends, VALORANT) installs.
+Games are recognised from their Steam, Epic, GOG, Xbox, Battle.net and Riot (League of Legends, VALORANT) installs. Roblox is recognised too.
 Games can be added or removed in Settings, under GAMES on the REPLAY + KEYS page. It is off by default. **REFRESH**, beside **ADD GAME**, looks for games again, so
 a game you just installed or ran shows up without restarting javil. The list also refreshes when you come back to
 the Settings window.

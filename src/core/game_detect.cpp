@@ -40,6 +40,8 @@ bool is_launcher_name(std::wstring_view n, std::wstring_view full) {
   return false;
 }
 
+bool is_roblox(std::wstring_view n) { return n == L"robloxplayerbeta.exe"; }
+
 bool has_redist_segment(std::wstring_view full) {
   size_t i = 0;
   while (i < full.size()) {
@@ -98,12 +100,19 @@ std::wstring_view game_source_label(GameSource s) {
     case GameSource::Xbox: return L"XBOX";
     case GameSource::BattleNet: return L"BATTLE.NET";
     case GameSource::Riot: return L"RIOT";
+    case GameSource::Roblox: return L"ROBLOX";
     case GameSource::Added: return L"ADDED";
   }
   return L"";
 }
 
 std::wstring normalize_exe(std::wstring_view path) { return slashes(path); }
+
+std::wstring game_key(std::wstring_view exe_path) {
+  std::wstring e = normalize_exe(exe_path);
+  const std::wstring_view n = file_name(e);
+  return is_roblox(n) ? std::wstring(n) : e;
+}
 
 std::wstring normalize_dir(std::wstring_view path) {
   std::wstring o = slashes(path);
@@ -166,10 +175,12 @@ std::optional<GameSource> classify_game(const GameRules& r, std::wstring_view ex
   std::wstring e = normalize_exe(exe_path);
   if (e.empty()) return std::nullopt;
   if (is_launcher_name(file_name(e), e)) return std::nullopt;
+  const std::wstring key = game_key(e);
   for (auto& a : r.added)
-    if (normalize_exe(a) == e) return GameSource::Added;
+    if (game_key(a) == key) return GameSource::Added;
   for (auto& x : r.excluded)
-    if (normalize_exe(x) == e) return std::nullopt;
+    if (game_key(x) == key) return std::nullopt;
+  if (is_roblox(file_name(e))) return GameSource::Roblox;
   const LibraryFolder* f = match_folder(r, e);
   if (!f) return std::nullopt;
   if (has_redist_segment(std::wstring_view(e).substr(f->path.size()))) return std::nullopt;
@@ -178,6 +189,7 @@ std::optional<GameSource> classify_game(const GameRules& r, std::wstring_view ex
 
 std::wstring game_display_name(const GameRules& r, std::wstring_view exe_path) {
   std::wstring e = normalize_exe(exe_path);
+  if (is_roblox(file_name(e))) return L"Roblox";
   std::wstring orig(exe_path);
   for (auto& c : orig)
     if (c == L'/') c = L'\\';

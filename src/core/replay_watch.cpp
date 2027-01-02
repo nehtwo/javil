@@ -47,7 +47,7 @@ SeenGames::SeenGames(std::wstring_view file_text) {
 }
 
 bool SeenGames::add(std::wstring_view exe_path) {
-  std::wstring k = normalize_exe(exe_path);
+  std::wstring k = game_key(exe_path);
   if (k.empty()) return false;
   for (const std::wstring& x : keys_)
     if (x == k) return false;
@@ -96,11 +96,11 @@ std::wstring replay_seen_path() {
 
 bool tracked_game_dropped(const std::vector<std::wstring>& added, const std::vector<std::wstring>& excluded,
                           std::wstring_view exe, bool in_library) {
-  const std::wstring e = normalize_exe(exe);
+  const std::wstring e = game_key(exe);
   for (const std::wstring& a : added)
-    if (normalize_exe(a) == e) return false;
+    if (game_key(a) == e) return false;
   for (const std::wstring& x : excluded)
-    if (normalize_exe(x) == e) return true;
+    if (game_key(x) == e) return true;
   return !in_library;
 }
 

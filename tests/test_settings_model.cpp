@@ -466,3 +466,16 @@ TEST(keys_not_held_counts_mark_as_save_replay) {
   CHECK_EQ(keys_not_held(k, LRESULT(0x8000007F), true), 1u << int(HotkeyAction::Mark));  // Alt+Shift+M taken
   CHECK_EQ(keys_not_held(k, LRESULT(0x8000007F), false), 0u);  // held only while a recording runs: no telling
 }
+
+TEST(replay_rows_roblox_is_one_row_after_updates) {
+  const std::vector<std::wstring> seen = {L"C:\\Roblox\\Versions\\version-1\\RobloxPlayerBeta.exe",
+                                          L"C:\\Roblox\\Versions\\version-2\\RobloxPlayerBeta.exe"};
+  const auto rows = replay_game_rows({}, seen, {}, {});
+  CHECK_EQ(rows.size(), size_t(1));
+  CHECK(rows[0].name == L"Roblox" && rows[0].source == GameSource::Roblox);
+  Settings s;
+  remove_replay_game(s, rows[0]);
+  CHECK(replay_game_rows({}, seen, s.replay_games, s.replay_excluded).empty());
+  add_replay_game(s, seen[1]);
+  CHECK(s.replay_excluded.empty());
+}

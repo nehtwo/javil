@@ -860,9 +860,9 @@ void add_game(App& a) {
   CoTaskMemFree(path);
   add_replay_game(a.v.s, exe);
   rebuild_replay_rows(a.v);
-  const std::wstring key = normalize_exe(exe);
+  const std::wstring key = game_key(exe);
   for (size_t i = 0; i < a.v.replay_rows.size(); ++i)
-    if (normalize_exe(a.v.replay_rows[i].path) == key) {
+    if (game_key(a.v.replay_rows[i].path) == key) {
       a.v.replay_sel = int(i);
       replay_select(a.v, 0);
     }

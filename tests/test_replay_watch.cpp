@@ -299,3 +299,13 @@ TEST(session_stopped_texts) {
   CHECK(session_stopped_body(2) == L"The drive is nearly full. Instant replay carries on.");
   CHECK(session_stopped_body(3) == L"Its file can't be written. Instant replay carries on.");
 }
+
+TEST(replay_watch_roblox_is_the_same_game_after_an_update) {
+  const wchar_t* before = L"C:\\Roblox\\Versions\\version-1\\RobloxPlayerBeta.exe";
+  const wchar_t* after = L"C:\\Roblox\\Versions\\version-2\\RobloxPlayerBeta.exe";
+  SeenGames g;
+  CHECK(g.add(before));
+  CHECK(!g.add(after));
+  CHECK(tracked_game_dropped({}, {before}, after, true));
+  CHECK(!tracked_game_dropped({before}, {}, after, false));
+}

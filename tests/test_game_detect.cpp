@@ -224,3 +224,31 @@ TEST(playing_game_is_the_tracked_or_the_front_one) {
   CHECK(playing_game(r, {{10, L"C:\\Windows\\explorer.exe"}}, 0).empty());
   CHECK(playing_game(r, {}, 0).empty());
 }
+
+// Every update of Roblox moves it to a new folder.
+TEST(roblox_is_a_game_in_any_folder) {
+  const GameRules r = rules();
+  for (const wchar_t* p : {L"D:\\Apps\\Roblox\\Versions\\version-0123456789abcdef\\RobloxPlayerBeta.exe",
+                           L"c:/program files (x86)/roblox/versions/version-1/ROBLOXPLAYERBETA.EXE"}) {
+    const auto s = classify_game(r, p);
+    CHECK(s.has_value() && *s == GameSource::Roblox);
+    CHECK(game_display_name(r, p) == L"Roblox");
+  }
+  CHECK(game_source_label(GameSource::Roblox) == L"ROBLOX");
+  for (const wchar_t* p : {L"c:\\roblox\\versions\\version-1\\RobloxStudioBeta.exe", L"c:\\roblox\\versions\\version-1\\RobloxCrashHandler.exe",
+                           L"c:\\roblox\\versions\\version-1\\RobloxPlayerInstaller.exe"})
+    CHECK(!classify_game(r, p).has_value());
+}
+
+TEST(roblox_choices_outlast_an_update) {
+  const wchar_t* before = L"C:\\Roblox\\Versions\\version-1\\RobloxPlayerBeta.exe";
+  const wchar_t* after = L"C:\\Roblox\\Versions\\version-2\\RobloxPlayerBeta.exe";
+  GameRules r = rules();
+  r.excluded = {before};
+  CHECK(!classify_game(r, after).has_value());
+  r.added = {before};
+  CHECK(classify_game(r, after) == GameSource::Added);
+  CHECK(game_display_name(r, after) == L"Roblox");
+  CHECK(game_key(before) == game_key(after));
+  CHECK(game_key(L"D:/Games/A.exe") == L"d:\\games\\a.exe");  // any other game is its full path
+}

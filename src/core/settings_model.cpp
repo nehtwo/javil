@@ -212,9 +212,9 @@ std::vector<ReplayGameRow> replay_game_rows(const GameRules& rules, const std::v
   all.added = added;
   std::vector<ReplayGameRow> rows;
   auto find = [&](const std::wstring& path) -> ReplayGameRow* {
-    const std::wstring key = normalize_exe(path);
+    const std::wstring key = game_key(path);
     for (ReplayGameRow& r : rows)
-      if (normalize_exe(r.path) == key) return &r;
+      if (game_key(r.path) == key) return &r;
     return nullptr;
   };
   for (const std::wstring& a : added) {
@@ -246,14 +246,14 @@ std::vector<ReplayGameRow> replay_game_rows(const GameRules& rules, const std::v
   };
   std::sort(rows.begin(), rows.end(), [&](const ReplayGameRow& a, const ReplayGameRow& b) {
     const std::wstring an = lower(a.name), bn = lower(b.name);
-    return an != bn ? an < bn : normalize_exe(a.path) < normalize_exe(b.path);
+    return an != bn ? an < bn : game_key(a.path) < game_key(b.path);
   });
   return rows;
 }
 
 void remove_replay_game(Settings& s, const ReplayGameRow& row) {
-  const std::wstring key = normalize_exe(row.path);
-  auto same = [&](const std::wstring& p) { return normalize_exe(p) == key; };
+  const std::wstring key = game_key(row.path);
+  auto same = [&](const std::wstring& p) { return game_key(p) == key; };
   if (row.added)
     s.replay_games.erase(std::remove_if(s.replay_games.begin(), s.replay_games.end(), same), s.replay_games.end());
   if (row.detected && std::none_of(s.replay_excluded.begin(), s.replay_excluded.end(), same))
@@ -261,8 +261,8 @@ void remove_replay_game(Settings& s, const ReplayGameRow& row) {
 }
 
 void add_replay_game(Settings& s, const std::wstring& path) {
-  const std::wstring key = normalize_exe(path);
-  auto same = [&](const std::wstring& p) { return normalize_exe(p) == key; };
+  const std::wstring key = game_key(path);
+  auto same = [&](const std::wstring& p) { return game_key(p) == key; };
   s.replay_excluded.erase(std::remove_if(s.replay_excluded.begin(), s.replay_excluded.end(), same),
                           s.replay_excluded.end());
   if (std::none_of(s.replay_games.begin(), s.replay_games.end(), same)) s.replay_games.push_back(path);
@@ -287,9 +287,9 @@ ReplayListPos replay_list_after_rebuild(const std::vector<ReplayGameRow>& old_ro
                                         const std::vector<ReplayGameRow>& new_rows, ReplayListPos old, int rows) {
   const auto find = [&](size_t old_index) -> int {
     if (old_index >= old_rows.size()) return -1;
-    const std::wstring key = normalize_exe(old_rows[old_index].path);
+    const std::wstring key = game_key(old_rows[old_index].path);
     for (size_t i = 0; i < new_rows.size(); ++i)
-      if (normalize_exe(new_rows[i].path) == key) return int(i);
+      if (game_key(new_rows[i].path) == key) return int(i);
     return -1;
   };
   ReplayListPos p = old;
