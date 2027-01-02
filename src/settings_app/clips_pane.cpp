@@ -372,7 +372,7 @@ void ClipsPane::rest() {
 void ClipsPane::hide() {
   leave();
   v_.hover = {};
-  if (v_.focus >= kCtlClipLarger && v_.focus <= kCtlClipLast) v_.focus = kCtlLastClip;
+  if (v_.focus >= kCtlClipCopy && v_.focus <= kCtlClipLast) v_.focus = kCtlLastClip;
   changed();
 }
 
@@ -826,7 +826,7 @@ bool ClipsPane::on_key(UINT vk, bool by_mouse, bool again) {
     changed();
     return true;
   }
-  if (v_.shown.open && (!on_picture() || (v_.focus >= kCtlClipLarger && v_.focus <= kCtlClipLast))) {
+  if (v_.shown.open && (!on_picture() || (v_.focus >= kCtlClipCopy && v_.focus <= kCtlClipLast))) {
     if (!by_mouse && (v_.focus == kCtlLastCrop || v_.focus == kCtlLastSize) && (along || (pressed && !again))) return false;  // the window steps them
     if (vk == VK_SPACE && (by_mouse || v_.focus == kCtlPlay || v_.focus == kCtlSeek)) {
       forget_question();

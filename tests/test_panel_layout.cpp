@@ -20,6 +20,20 @@ bool inside(RectI in, RectI out) { return in.l >= out.l && in.t >= out.t && in.r
 bool overlap(RectI a, RectI b) { return a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b; }
 p::Layout lay(p::Page page, bool clip_open = false) { return p::layout(page, kFps, kKeys, clip_open); }
 p::Layout large(p::Page page, Size room) { return p::layout(page, kFps, kKeys, true, room); }
+TEST(panel_layout_larger_icon_is_over_the_picture) {
+  const RectI video{32, 85, 634, 393};
+  CHECK(p::larger_icon(video, {2560, 1440}) == (RectI{576, 93, 599, 116}));  // 548 wide, in the middle
+  CHECK(p::larger_icon(video, {1080, 1920}) == (RectI{389, 93, 412, 116}));
+  CHECK(p::larger_icon(video, {3440, 1440}) == (RectI{603, 121, 626, 144}));  // 252 high
+  // Not known yet, or too narrow to hold it: the place for the picture.
+  for (Size s : {Size{}, Size{100, 2000}}) CHECK(p::larger_icon(video, s) == (RectI{603, 93, 626, 116}));
+}
+
+// Over the picture's top right corner, and clear of the crop box's own corner there.
+bool in_the_corner(const p::Layout& l) {
+  const RectI r = l.clip_larger;
+  return r.w() == r.h() && r.w() >= 20 && inside(r, l.video) && l.video.r - r.r == 8 && r.t - l.video.t == 8;
+}
 constexpr p::ClipsShown kGrid{false, 0, p::kGroupRows, p::kGridCells, 0}, kPlayer{true, p::kRecentClips, 0, 0, p::kTrackRows, true, true, 0.25f, 0.75f},
     kBeside{false, p::kRecentClips, 0, 0, 0}, kShots{.shots = p::kGridCells}, kShot{.shot = true},
     kLast{.open = true, .recent = p::kRecentClips, .tracks = p::kTrackRows, .edits = true, .crop = true, .from = 0.25f, .to = 0.75f, .custom = true};
@@ -125,9 +139,9 @@ TEST(panel_layout_player) {
       CHECK_EQ(end ? h.l : h.r, l.seek.l + int(float(l.seek.w()) * at));
     }
   CHECK(l.play.w() >= p::text_w(5) + 6 && l.clip_folder.w() >= p::text_w(6) + 6 && l.clip_delete.w() >= p::text_w(6) + 6);
-  CHECK(l.clip_line.r < l.clip_larger.l && l.clip_larger.r < l.clip_copy.l && l.clip_larger.w() >= p::text_w(6) + 6 && l.clip_line.w() >= p::text_w(42));
+  CHECK(in_the_corner(l) && l.clip_line.r < l.clip_copy.l);
   CHECK(l.clip_copy.r < l.clip_folder.l && l.clip_copy.w() >= p::text_w(4) + 6 && l.clip_folder.r < l.clip_delete.l && l.clip_delete.r < l.clip_close.l);
-  for (RectI r : {l.clip_line, l.clip_larger, l.clip_copy, l.clip_folder, l.clip_delete, l.clip_close}) CHECK(inside(r, l.screen) && r.b < l.stage.t);
+  for (RectI r : {l.clip_line, l.clip_copy, l.clip_folder, l.clip_delete, l.clip_close}) CHECK(inside(r, l.screen) && r.b < l.stage.t);
   for (int i = 0; i < p::kTrackRows; ++i) {
     const RectI r = l.track[size_t(i)];
     CHECK(inside(r, kFrame) && r.t > l.tracks_head.b && r.w() >= 16 + p::text_w(p::kTrackChars) + 6 + p::text_w(6));
@@ -143,12 +157,12 @@ TEST(panel_layout_last_clip) {
     CHECK(l.res.all == closed.res.all && l.key_box[3] == closed.key_box[3] && l.recent[2].all == closed.recent[2].all);  // the rest stays
     const RectI room{31, 58, 636, 452};
     CHECK(inside(l.video, l.stage) && l.video.h() >= 300);
-    for (RectI r : {l.clip_line, l.clip_larger, l.clip_delete, l.clip_close, l.size_slider}) CHECK(inside(r, room) && r.b < l.stage.t);
+    for (RectI r : {l.clip_line, l.clip_delete, l.clip_close, l.size_slider}) CHECK(inside(r, room) && r.b < l.stage.t);
     for (RectI r : {l.play, l.clip_time, l.seek, l.keeps}) CHECK(inside(r, room) && r.t > l.stage.b && r.b < l.last_crop.all.t);
     const RectI tools[] = {l.last_crop_label, l.last_crop.all, l.last_size_label, l.last_size.all, l.last_sound, l.save_undo, l.save_clip};
     for (size_t i = 0; i < std::size(tools); ++i) CHECK(inside(tools[i], room) && (!i || tools[i - 1].r < tools[i].l));
-    CHECK(l.clip_line.r < l.clip_larger.l && l.clip_larger.r < l.clip_delete.l && l.clip_delete.r < l.clip_close.l && l.size_slider.r < l.clip_larger.l);
-    CHECK(l.clip_larger.w() >= p::text_w(6) + 6);
+    CHECK(l.clip_line.r < l.clip_delete.l && l.clip_delete.r < l.clip_close.l && l.size_slider.r < l.clip_delete.l);
+    CHECK(in_the_corner(l));
     CHECK(l.size_slider.l - l.clip_line.l >= p::text_w(44));  // LAST CLIP   24 DEC 2026 21:14   NEW 19.2 MB
     CHECK(l.last_crop.name.w() >= p::text_w(4) && l.last_size.name.w() >= p::text_w(11));
     CHECK(l.last_sound.w() >= p::text_w(9) + 6 && l.save_undo.w() >= p::text_w(6) + 6 && l.save_clip.w() >= p::text_w(13) + 6);
@@ -205,8 +219,9 @@ TEST(panel_layout_controls_inside_and_apart) {
                           (rects[i].ref.ctl == p::kCtlCellDelete && rects[j].ref.ctl == p::kCtlClipGrid) ||
                           (rects[i].ref.ctl == p::kCtlShotCellDelete && rects[j].ref.ctl == p::kCtlShotGrid) ||
                           ((rects[i].ref.ctl == p::kCtlTrimFrom || rects[i].ref.ctl == p::kCtlTrimTo) &&
-                           rects[j].ref.ctl == p::kCtlSeek);
-        if (!list) CHECK(!overlap(rects[i].rect, rects[j].rect));  // a row or a clip lies under its own X or DELETE, the bar under the handles
+                           rects[j].ref.ctl == p::kCtlSeek) ||
+                          (rects[i].ref.ctl == p::kCtlClipLarger && rects[j].ref.ctl == p::kCtlCropBox);
+        if (!list) CHECK(!overlap(rects[i].rect, rects[j].rect));  // a row or a clip lies under its own X or DELETE, the bar under the handles, the crop box under the icon
       }
     }
   }
@@ -224,9 +239,9 @@ TEST(panel_layout_large_player) {
       CHECK(inside(l.stage, l.screen) && inside(l.video, l.stage) && l.video.w() >= room.w - 64 && l.video.h() > 200);
       CHECK(l.seek.w() >= room.w - 80 && l.seek.h() > was.seek.h());
       for (bool end : {false, true}) CHECK(inside(p::trim_handle(l, end ? 1.0f : 0.0f, end), l.screen));
-      const RectI top[] = {l.clip_line, l.clip_larger, l.clip_copy, l.clip_folder, l.clip_delete, l.clip_close};
+      const RectI top[] = {l.clip_line, l.clip_copy, l.clip_folder, l.clip_delete, l.clip_close};
       for (size_t i = 0; i < std::size(top); ++i) CHECK(inside(top[i], l.screen) && top[i].b < l.stage.t && (!i || top[i - 1].r < top[i].l));
-      CHECK(l.clip_line.w() >= p::text_w(44) && l.clip_larger.w() >= p::text_w(7) + 6);
+      CHECK(l.clip_line.w() >= p::text_w(44) && in_the_corner(l));
       const RectI under[] = {l.play, l.clip_time, l.keeps, l.save_undo, l.save_clip};
       for (size_t i = 0; i < std::size(under); ++i)
         CHECK(inside(under[i], l.screen) && under[i].t >= p::trim_handle(l, 0, false).b && (!i || under[i - 1].r < under[i].l));
@@ -242,7 +257,8 @@ TEST(panel_layout_large_player) {
       for (size_t i = 0; i < rects.size(); ++i) {
         CHECK(inside(rects[i].rect, frame));
         for (size_t j = i + 1; j < rects.size(); ++j)
-          CHECK(!overlap(rects[i].rect, rects[j].rect) || rects[j].ref.ctl == p::kCtlSeek);
+          CHECK(!overlap(rects[i].rect, rects[j].rect) || rects[j].ref.ctl == p::kCtlSeek ||
+                (rects[i].ref.ctl == p::kCtlClipLarger && rects[j].ref.ctl == p::kCtlCropBox));
       }
     }
   // Two moments a second apart in a minute: one blot on the small bar, two crosses on the large one.

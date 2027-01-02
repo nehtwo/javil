@@ -68,7 +68,7 @@ struct Layout {
   std::array<RectI, kGroupRows> group{};
   std::array<ClipRects, kGridCells> cell{};
   // CLIPS, a clip open
-  RectI clip_line, clip_larger, clip_copy, clip_folder, clip_delete, clip_close, video, play, clip_time, seek, keeps, tracks_head;
+  RectI clip_line, clip_copy, clip_folder, clip_delete, clip_close, video, clip_larger, play, clip_time, seek, keeps, tracks_head;
   std::array<RectI, kTrackRows> track{};
   RectI crop_head, crop_size, size_head, size_bytes, size_slider, size_picture, save_head, save_length, save_tracks,
       save_size, save_clip, save_undo;
@@ -114,6 +114,8 @@ Layout layout(Page page, const std::vector<int>& fps_values, const std::array<si
               bool open = false, Size large = {});
 // The window for a large clip: a work area in design px, unless that is smaller than can be laid out.
 Size large_room(float scale, int work_w, int work_h);
+// LARGER, over the top right corner of a clip of this size shown in `video`; {}: not known yet.
+RectI larger_icon(RectI video, Size clip);
 // The handle on the bar where the kept part begins or ends; `share` of the whole clip.
 RectI trim_handle(const Layout& l, float share, bool end);
 // The cross on the bar of a moment that is `share` of the clip in, and which of them is at x (-1: none).

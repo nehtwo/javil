@@ -59,10 +59,10 @@ TEST(panel_clip_stops) {
   CHECK(p::focus_stops(p::Page::Clips, false, ReplayMode::Games, {false, 0, 1, 0, 0}) ==
         (V{p::kCtlPage, p::kCtlTheme, p::kCtlClipGroup, p::kCtlOpenFolder}));  // no clips
   CHECK(p::focus_stops(p::Page::Clips, false, ReplayMode::Games, {true, 2, 0, 0, 2}) ==
-        (V{p::kCtlPage, p::kCtlTheme, p::kCtlRecent, p::kCtlAllClips, p::kCtlClipLarger, p::kCtlClipCopy, p::kCtlClipFolder, p::kCtlClipDelete, p::kCtlClipClose,
+        (V{p::kCtlPage, p::kCtlTheme, p::kCtlRecent, p::kCtlAllClips, p::kCtlClipCopy, p::kCtlClipFolder, p::kCtlClipDelete, p::kCtlClipClose, p::kCtlClipLarger,
            p::kCtlPlay, p::kCtlSeek, p::kCtlTrack0, p::kCtlTrack0 + 1}));  // one that cannot be edited
   CHECK(p::focus_stops(p::Page::Clips, false, ReplayMode::Games, {true, 2, 0, 0, 1, true, false}) ==
-        (V{p::kCtlPage, p::kCtlTheme, p::kCtlRecent, p::kCtlAllClips, p::kCtlClipLarger, p::kCtlClipCopy, p::kCtlClipFolder, p::kCtlClipDelete, p::kCtlClipClose,
+        (V{p::kCtlPage, p::kCtlTheme, p::kCtlRecent, p::kCtlAllClips, p::kCtlClipCopy, p::kCtlClipFolder, p::kCtlClipDelete, p::kCtlClipClose, p::kCtlClipLarger,
            p::kCtlPlay, p::kCtlTrimFrom, p::kCtlSeek, p::kCtlTrimTo, p::kCtlTrack0, p::kCtlCrop, p::kCtlSaveAs, p::kCtlSaveBytes,
            p::kCtlSaveClip, p::kCtlSaveUndo}));
   const Screen open{p::Page::Clips, {true, 0, 0, 0, 0, true, false, 0.25f, 0.75f}};
@@ -92,14 +92,14 @@ TEST(panel_last_clip_stops) {
     return V(v.begin(), v.begin() + std::min(n, v.size()));
   };
   // Its controls come right after the themes, then the settings under it.
-  CHECK(first(kLast, 17) == (V{p::kCtlPage, p::kCtlTheme, p::kCtlClipLarger, p::kCtlClipDelete, p::kCtlClipClose, p::kCtlCropBox, p::kCtlPlay, p::kCtlTrimFrom,
+  CHECK(first(kLast, 17) == (V{p::kCtlPage, p::kCtlTheme, p::kCtlClipDelete, p::kCtlClipClose, p::kCtlClipLarger, p::kCtlCropBox, p::kCtlPlay, p::kCtlTrimFrom,
                                p::kCtlSeek, p::kCtlTrimTo, p::kCtlSaveBytes, p::kCtlLastCrop, p::kCtlLastSize, p::kCtlLastSound, p::kCtlSaveClip,
                                p::kCtlSaveUndo, p::kCtlRes}));
   CHECK(first({.open = true, .edits = true}, 13) ==  // no sound, no box, not CUSTOM
-        (V{p::kCtlPage, p::kCtlTheme, p::kCtlClipLarger, p::kCtlClipDelete, p::kCtlClipClose, p::kCtlPlay, p::kCtlTrimFrom, p::kCtlSeek, p::kCtlTrimTo, p::kCtlLastCrop,
+        (V{p::kCtlPage, p::kCtlTheme, p::kCtlClipDelete, p::kCtlClipClose, p::kCtlClipLarger, p::kCtlPlay, p::kCtlTrimFrom, p::kCtlSeek, p::kCtlTrimTo, p::kCtlLastCrop,
            p::kCtlLastSize, p::kCtlSaveClip, p::kCtlSaveUndo}));
   CHECK(first({.open = true}, 8) ==  // not read yet
-        (V{p::kCtlPage, p::kCtlTheme, p::kCtlClipLarger, p::kCtlClipDelete, p::kCtlClipClose, p::kCtlPlay, p::kCtlSeek, p::kCtlRes}));
+        (V{p::kCtlPage, p::kCtlTheme, p::kCtlClipDelete, p::kCtlClipClose, p::kCtlClipLarger, p::kCtlPlay, p::kCtlSeek, p::kCtlRes}));
   const Screen plain{p::Page::Capture, {.open = true, .edits = true}};
   const auto rects = p::control_rects(lay(plain), 0, ReplayMode::Games, -1, plain.clips);
   CHECK(count(rects, p::kCtlSaveBytes) == 0 && count(rects, p::kCtlLastSound) == 0 && count(rects, p::kCtlLastCrop) == 3);
@@ -109,10 +109,10 @@ TEST(panel_large_clip_stops) {
   using V = std::vector<int>;
   for (p::Page page : {p::Page::Clips, p::Page::Capture, p::Page::ReplayKeys}) {  // the same wherever it was opened
     CHECK(p::focus_stops(page, true, ReplayMode::Games, kLarge) ==
-          (V{p::kCtlPage, p::kCtlTheme, p::kCtlClipLarger, p::kCtlClipCopy, p::kCtlClipFolder, p::kCtlClipDelete, p::kCtlClipClose, p::kCtlCropBox,
+          (V{p::kCtlPage, p::kCtlTheme, p::kCtlClipCopy, p::kCtlClipFolder, p::kCtlClipDelete, p::kCtlClipClose, p::kCtlClipLarger, p::kCtlCropBox,
              p::kCtlPlay, p::kCtlTrimFrom, p::kCtlSeek, p::kCtlTrimTo, p::kCtlSaveClip, p::kCtlSaveUndo}));
     CHECK(p::focus_stops(page, true, ReplayMode::Games, {.open = true, .recent = 4, .large = true}) ==  // not read yet
-          (V{p::kCtlPage, p::kCtlTheme, p::kCtlClipLarger, p::kCtlClipCopy, p::kCtlClipFolder, p::kCtlClipDelete, p::kCtlClipClose, p::kCtlPlay,
+          (V{p::kCtlPage, p::kCtlTheme, p::kCtlClipCopy, p::kCtlClipFolder, p::kCtlClipDelete, p::kCtlClipClose, p::kCtlClipLarger, p::kCtlPlay,
              p::kCtlSeek}));
   }
 }

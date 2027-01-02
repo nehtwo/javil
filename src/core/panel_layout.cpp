@@ -144,12 +144,12 @@ void controls(Layout& l) {
 
 void last_clip_view(Layout& l) {
   l.stage = {31, 84, 635, 394};
-  l.clip_line = line(34, 64, 479);
-  l.size_slider = {352, 65, 479, 65 + kSliderH};
-  l.clip_larger = button(485, 63, 540);
+  l.clip_line = line(34, 64, 540);
+  l.size_slider = {352, 65, 534, 65 + kSliderH};
   l.clip_delete = button(546, 63, 602);
   l.clip_close = button(609, 63, 635);
   l.video = {32, 85, 634, 393};
+  l.clip_larger = larger_icon(l.video, {});
   l.play = button(34, 401, 80);
   l.clip_time = line(88, 403, 185);
   l.seek = {192, 403, 528, 403 + kSliderH};
@@ -199,13 +199,13 @@ void shot_page(Layout& l) {
 }
 
 void player_page(Layout& l) {
-  l.clip_line = line(33, 64, 343);
-  l.clip_larger = button(349, 63, 404);
+  l.clip_line = line(33, 64, 402);
   l.clip_copy = button(410, 63, 454);
   l.clip_folder = button(460, 63, 515);
   l.clip_delete = button(521, 63, 576);
   l.clip_close = button(582, 63, 632);
   l.video = {32, 85, 634, 423};
+  l.clip_larger = larger_icon(l.video, {});
   l.play = button(36, 427, 82);
   l.clip_time = line(88, 428, 185);
   l.seek = {192, 428, 528, 428 + kSliderH};
@@ -245,14 +245,14 @@ void large_page(Layout& l, Size room) {
   l.header.r += by;
   l.rules.back().r += by;
   l.screen = {22, 55, r - 22, b - 20};
-  l.clip_line = line(33, 64, r - 359);
-  l.clip_larger = button(r - 353, 63, r - 291);
+  l.clip_line = line(33, 64, r - 293);
   l.clip_copy = button(r - 285, 63, r - 235);
   l.clip_folder = button(r - 229, 63, r - 168);
   l.clip_delete = button(r - 162, 63, r - 101);
   l.clip_close = button(r - 95, 63, r - 34);
   l.stage = {31, 84, r - 31, b - 80};
   l.video = {32, 85, r - 32, b - 81};
+  l.clip_larger = larger_icon(l.video, {});
   l.seek = {34, b - 75, r - 34, b - 53};
   l.play = button(34, b - 45, 88);
   l.clip_time = line(98, b - 44, 217);
@@ -280,6 +280,18 @@ Popup place(RectI button, int left, int w, int fixed, int rows, bool over = fals
 int text_w(size_t chars) { return int(chars) * 7; }
 
 RectI cell_delete(const ClipRects& c) { return button(c.picture.r - 58, c.picture.t + 3, c.picture.r - 3); }
+
+RectI larger_icon(RectI video, Size clip) {
+  constexpr int kSide = 23, kOff = 8;  // the corner itself is the crop box's
+  if (clip.w > 0 && clip.h > 0) {
+    const double by = std::min(double(video.w()) / clip.w, double(video.h()) / clip.h);
+    // As fitted() does: a few pixels short of an edge reach it.
+    auto spare = [](int room, double want) { return want * 20 >= room * 19 ? 0 : int(std::lround((room - want) / 2)); };
+    const int x = spare(video.w(), clip.w * by), y = spare(video.h(), clip.h * by);
+    if (video.w() - 2 * x >= kSide + 2 * kOff && video.h() - 2 * y >= kSide + 2 * kOff) video.r -= x, video.t += y;
+  }
+  return {video.r - kOff - kSide, video.t + kOff, video.r - kOff, video.t + kOff + kSide};
+}
 
 RectI trim_handle(const Layout& l, float share, bool end) {
   const int x = l.seek.l + int(float(l.seek.w()) * std::clamp(share, 0.0f, 1.0f));

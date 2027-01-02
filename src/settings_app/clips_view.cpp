@@ -292,6 +292,21 @@ void paint_save(const PaintKit& k, Ink ink, std::wstring_view undo) {
   }
 }
 
+// On the picture's corner: two arrows that point apart, or at each other where the clip is large already.
+void paint_larger(const PaintKit& k) {
+  constexpr const wchar_t *kApart[] = {L"........#####", L"...........##", L"..........#.#", L".........#..#", L"........#...#", L"", L"", L"",
+                                       L"#...#........", L"#..#.........", L"#.#..........", L"##...........", L"#####........"},
+                          *kTogether[] = {L"........#...#", L"........#..#.", L"........#.#..", L"........##...", L"........#####", L"", L"", L"",
+                                          L"#####........", L"...##........", L"..#.#........", L".#..#........", L"#...#........"};
+  const State st = k.state(kCtlClipLarger);
+  const RectI d = k.v.layout.clip_larger;
+  button(k.g, k.m.at(d), L"", st, k.scr, k.sc);
+  const wchar_t* const* rows = k.v.shown.large ? kTogether : kApart;
+  for (int y = 0; y < 13; ++y)
+    for (int x = 0; rows[y][x]; ++x)
+      if (rows[y][x] == L'#') k.g.fill(k.m.at({d.l + 5 + x, d.t + 5 + y, d.l + 6 + x, d.t + 6 + y}), st.hover ? k.pc.screen : k.pc.screen_ink);
+}
+
 // The picture, the bar under it and what the trim keeps.
 void paint_player(const PaintKit& k) {
   const View& v = k.v;
@@ -300,6 +315,7 @@ void paint_player(const PaintKit& k) {
   if (o.picture) picture(k, kOpenSlot, l.video, *o.picture);
   if (v.shown.crop && o.picture) paint_box(k);
   if (!o.note.empty()) centred(k, o.note, l.video);
+  paint_larger(k);
   k.g.frame(k.m.at(l.stage), k.pc.screen_ink, design_px(1, k.sc));
   std::wstring at = clip_length(o.at_ms) + L" / " + clip_length(o.facts.ms);
   if (text_w(at.size()) > l.clip_time.w()) at = clip_length(o.at_ms);  // an hour or more
@@ -348,7 +364,6 @@ void paint_last(const PaintKit& k) {
   if (k.plates) return k.g.fill(k.m.at(kLastGround), k.pc.screen);
   const int room = v.shown.custom ? l.size_slider.l - 8 - l.clip_line.l : l.clip_line.w();
   label(k.g, device_label(last_line(v), size_t(room / text_w(1))), k.m.at(l.clip_line), k.scr, k.sc);
-  k.push(kCtlClipLarger, l.clip_larger, L"LARGER", k.scr);
   k.push(kCtlClipDelete, l.clip_delete, c.sure ? L"SURE?" : L"DELETE", k.scr);
   paint_eye(k, l.clip_close);
   paint_player(k);
@@ -383,7 +398,6 @@ void paint_large(const PaintKit& k) {
   const Layout& l = v.layout;
   if (k.plates) return;
   label(k.g, device_label(last_line(v), size_t(l.clip_line.w() / text_w(1))), k.m.at(l.clip_line), k.scr, k.sc);
-  k.push(kCtlClipLarger, l.clip_larger, L"SMALLER", k.scr);
   k.push(kCtlClipCopy, l.clip_copy, L"COPY", k.scr);
   k.push(kCtlClipFolder, l.clip_folder, L"FOLDER", k.scr);
   k.push(kCtlClipDelete, l.clip_delete, c.sure ? L"SURE?" : L"DELETE", k.scr);
@@ -409,7 +423,6 @@ void paint_open(const PaintKit& k) {
     label(k.g, c.warning.empty() ? line : c.warning, k.m.at(l.clip_line), k.scr, k.sc);
     paint_player(k);
   }
-  k.push(kCtlClipLarger, l.clip_larger, L"LARGER", k.scr);
   k.push(kCtlClipCopy, l.clip_copy, L"COPY", k.scr);
   k.push(kCtlClipFolder, l.clip_folder, L"FOLDER", k.scr);
   k.push(kCtlClipDelete, l.clip_delete, c.sure ? L"SURE?" : L"DELETE", k.scr);

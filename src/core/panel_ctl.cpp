@@ -113,11 +113,11 @@ std::vector<CtlRect> control_rects(const Layout& l, int replay_rows, ReplayMode 
     one(kCtlClipGrid, l.cell[size_t(i)].all, i);
   }
   one(kCtlOpenFolder, l.open_folder);
-  one(kCtlClipLarger, l.clip_larger);
   one(kCtlClipCopy, l.clip_copy);
   one(kCtlClipFolder, l.clip_folder);
   one(kCtlClipDelete, l.clip_delete);
   one(kCtlClipClose, l.clip_close);
+  one(kCtlClipLarger, l.clip_larger);
   one(kCtlPlay, l.play);
   if (clips.edits && l.seek.w() > 0) {
     one(kCtlTrimFrom, trim_handle(l, clips.from, false));
@@ -155,7 +155,7 @@ std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, c
   const bool last = controls && clips.open;
   std::vector<int> v;
   if (clips.open && clips.large) {
-    v = {kCtlPage, kCtlTheme, kCtlClipLarger, kCtlClipCopy, kCtlClipFolder, kCtlClipDelete, kCtlClipClose};
+    v = {kCtlPage, kCtlTheme, kCtlClipCopy, kCtlClipFolder, kCtlClipDelete, kCtlClipClose, kCtlClipLarger};
     if (clips.edits && clips.crop) v.push_back(kCtlCropBox);
     v.push_back(kCtlPlay);
     if (clips.edits) v.push_back(kCtlTrimFrom);
@@ -172,7 +172,7 @@ std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, c
              : c >= kCtlLastCrop && c <= kCtlLastSound)
       continue;
     if ((grid || clips.recent == 0) && c == kCtlRecent) continue;
-    if (grid && (c == kCtlAllClips || (c >= kCtlClipLarger && c <= kCtlClipLast))) continue;
+    if (grid && (c == kCtlAllClips || (c >= kCtlClipCopy && c <= kCtlClipLast))) continue;
     if (!grid && c >= kCtlClipGroup && c <= kCtlOpenFolder) continue;
     if (c == kCtlClipGrid && clips.cells == 0) continue;
     if (c == kCtlShotCellDelete || (c == kCtlShotGrid && clips.shots == 0)) continue;
@@ -183,7 +183,7 @@ std::vector<int> focus_stops(Page page, bool replay_has_rows, ReplayMode mode, c
     if (!games && (c == kCtlReplayRefresh || c == kCtlReplayAdd)) continue;
     v.push_back(c);
   }
-  if (last) std::stable_partition(v.begin(), v.end(), [](int c) { return c <= kCtlTheme || (c >= kCtlClipLarger && c <= kCtlClipLast); });
+  if (last) std::stable_partition(v.begin(), v.end(), [](int c) { return c <= kCtlTheme || (c >= kCtlClipCopy && c <= kCtlClipLast); });
   return v;
 }
 

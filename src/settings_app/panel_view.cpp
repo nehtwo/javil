@@ -463,6 +463,7 @@ void relayout(View& v) {
   for (size_t i = 0; i < chars.size(); ++i) chars[i] = key_text(v.s.hotkeys[i], kKeyChars).size();
   v.layout = layout(v.page, v.fps_values, chars, v.page == Page::Shots ? v.shown.shot : v.shown.open,
                     v.shown.large ? v.room : Size{});
+  if (v.shown.edits) v.layout.clip_larger = larger_icon(v.layout.video, v.clips.open.shape.size);
   if (v.themes_open) make_room_for_themes(v.layout);
 }
 

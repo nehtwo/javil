@@ -493,9 +493,9 @@ that are links to other places are not opened.
   sound. **OPEN FOLDER** opens the save folder.
 - **Watch:** click a clip, here or under **RECENT CLIPS** on the other pages. Click or drag on the bar to go elsewhere in
   it. **CLOSE** goes back to where you were. Minimising Settings closes the clip too.
-- **LARGER**, or F, makes the clip and its bar as large as the screen, so that marked moments close together come apart.
-  Trimming, **COPY** and **SAVE NEW CLIP** work there too; **SMALLER**, F or Esc brings the other tools back, and your
-  changes stay.
+- **Larger:** the icon with two arrows in the top right corner of the picture, or F, makes the clip and its bar as large as
+  the screen, so that marked moments close together come apart. Trimming, **COPY** and **SAVE NEW CLIP** work there too.
+  The same icon, F or Esc brings the other tools back, and your changes stay.
 - **Sound tracks:** a clip with [several sound tracks](#sound-tracks) has a tick box for each. You hear the ticked ones; the
   file stays as it is, and [SAVE NEW CLIP](#save-a-copy-without-a-sound-or-shorter-or-smaller) makes a copy with only those. SILENT means there is nothing to hear on that track. A clip with one sound, or with a mix and a
   single other track, has one box.
@@ -552,7 +552,7 @@ The other tools work together with that:
 
 **LAST CLIP** on **CAPTURE** and **REPLAY + KEYS** shows the newest clip where the picture was, and the settings stay under
 it. **CROP** and **SIZE** step through the same choices as above, or open as a list when you click the name; **SOUND** opens
-the list of tracks to tick. Trimming, the marked moments, the box on the picture, **LARGER**, **DELETE**,
+the list of tracks to tick. Trimming, the marked moments, the box on the picture, the larger view, **DELETE**,
 **SAVE NEW CLIP** and Ctrl+C work as on **CLIPS**. The eye
 at the top right hides the clip and shows the picture and its buttons again; so does Esc.
 
