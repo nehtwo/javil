@@ -79,7 +79,11 @@ bool is_own_box(const uint8_t* box, size_t n, const BoxId& id) {
 
 bool append_own_box(const std::wstring& path, const std::vector<uint8_t>& box) {
   const File f(path, GENERIC_READ | GENERIC_WRITE);
-  if (!f.ok()) return false;
+  return f.ok() && append_own_box(f.h, box);
+}
+
+bool append_own_box(void* file, const std::vector<uint8_t>& box) {
+  const View f{file};
   const uint64_t length = length_of(f);
   if (!walk_boxes(f, length, [](uint64_t, uint64_t, uint32_t) {}) || !f.seek(length)) return false;
   DWORD done = 0;

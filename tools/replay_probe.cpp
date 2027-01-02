@@ -257,6 +257,16 @@ HRESULT write_tracks(javil::video::Encoder& enc, uint32_t f, int audio_tracks, i
   return S_OK;
 }
 
+// Until all that was written has come out of the encoder, and the sink has had a moment to pass it on.
+void wait_for_encoder(javil::video::Encoder& enc) {
+  for (int waited = 0; waited < 20'000; waited += 5) {
+    MF_SINK_WRITER_STATISTICS st{sizeof st};
+    if (FAILED(enc.writer()->GetStatistics(0, &st)) || st.qwNumSamplesEncoded >= st.qwNumSamplesReceived) break;
+    Sleep(5);
+  }
+  Sleep(200);
+}
+
 // Runs `seconds` of content into `ring` through the product Encoder (fragmented sink, hardware only, GOP = fps). At
 // `hold_at` seconds (if > 0) takes a snapshot, keeps writing for 10 s while held, checks no snapshot file went away,
 // then ends the save and checks eviction caught up.
@@ -286,6 +296,7 @@ HRESULT run(Source& e, RingStream* ring, uint32_t seconds, uint32_t hold_at, int
       check_snapshot(held, false);
     }
     if (holding && f == (hold_at + 10) * kFps) {
+      wait_for_encoder(enc);
       for (const auto& p : held.piece_paths) check(exists(p), "held piece kept until end_save");
       ring->end_save();
       holding = false;
@@ -309,11 +320,7 @@ HRESULT run(Source& e, RingStream* ring, uint32_t seconds, uint32_t hold_at, int
   }
   if (holding) ring->end_save();
   // The frames come faster than in real time: let a busy card finish them, or an unknown part of the end is missing.
-  for (int waited = 0; waited < 10'000; waited += 5) {
-    MF_SINK_WRITER_STATISTICS st{sizeof st};
-    if (FAILED(enc.writer()->GetStatistics(0, &st)) || st.qwNumSamplesEncoded >= st.qwNumSamplesReceived) break;
-    Sleep(5);
-  }
+  wait_for_encoder(enc);
   // No finalize: replay never finalizes (it would seek back). Release the writer and the sink.
   enc.abandon();
   return ring->failed() ? ring->error() : S_OK;
@@ -1088,7 +1095,7 @@ HRESULT failed_save(Source& e, const std::wstring& dir) {
 }
 
 // --save: (1) 60 s, keep 20 s, pieces 10 s, save the last 20 s (a cut of 25 s); (2) keep 20 s, save everything
-// kept after 25 s (nothing is evicted yet with 10 s pieces, so the clip is the whole ~25 s); (3) the same after 31 s,
+// kept after 25 s (nothing is evicted yet with 10 s pieces, so the clip is the whole ~25 s); (3) the same after 33 s,
 // when the first piece has been evicted and the cut starts after evicted history. Also: an empty snapshot is refused.
 HRESULT save_probe() {
   const std::wstring dir = probe_dir();
@@ -1104,7 +1111,7 @@ HRESULT save_probe() {
   }
   HR(save_run(e, dir, 60, 10.0, 20, 19966, 21100, true, "last 20s of 60s"));
   HR(save_run(e, dir, 25, 10.0, 0, 23500, 25500, false, "all kept after 25s"));
-  HR(save_run(e, dir, 31, 10.0, 0, 19000, 22000, true, "all kept after 31s"));
+  HR(save_run(e, dir, 33, 10.0, 0, 21000, 24000, true, "all kept after 33s"));
   HR(failed_save(e, dir));
   HR(check_three_tracks(e, dir));
   HR(check_plain_order(e, dir));

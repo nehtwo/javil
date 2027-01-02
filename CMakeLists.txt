@@ -105,6 +105,11 @@ add_executable(javil_replay_probe tools/replay_probe.cpp src/replay/ring_stream.
   src/recorder/encoder.cpp)
 target_link_libraries(javil_replay_probe PRIVATE javil_core d3d11 mf mfplat mfreadwrite mfuuid ole32 runtimeobject)
 
+# Writes, cuts, breaks and repairs session files made of synthetic frames and tones; not shipped.
+add_executable(javil_session_probe tools/session_probe.cpp src/replay/session_writer.cpp src/replay/ring_stream.cpp
+  src/recorder/encoder.cpp src/media/mf_start.cpp src/clips/clip_reader.cpp)
+target_link_libraries(javil_session_probe PRIVATE javil_core d3d11 mf mfplat mfreadwrite mfuuid ole32 runtimeobject)
+
 # Makes test clips (synthetic pictures and sounds) and checks the clip player on them; not shipped.
 add_executable(javil_clip_probe tools/clip_probe.cpp src/media/mf_start.cpp src/clips/clip_reader.cpp
   src/clips/clip_pictures.cpp src/clips/clip_player.cpp src/clips/clip_export.cpp)
@@ -180,6 +185,7 @@ add_executable(javil WIN32
   src/recorder/audio_capture.cpp
   src/replay/ring_stream.cpp
   src/replay/joiner.cpp
+  src/replay/session_writer.cpp
   src/replay/replay_main.cpp
   src/media/audio_devices.cpp
   src/media/mic_model.cpp

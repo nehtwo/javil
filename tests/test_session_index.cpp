@@ -73,6 +73,10 @@ static uint64_t starts_at(const Tables& t, uint32_t sample) {  // 0 is the first
   return at;
 }
 
+// The fragment written at `at` in the file; only its first `n` bytes are given.
+static bool add_at(SessionIndex& x, Bytes f, uint64_t at, const std::vector<TrackStart>& starts, bool trust = false, size_t n = 0) {
+  return fmp4::shift_offsets(f.data(), f.size(), int64_t(at)) && x.add(f.data(), n ? n : f.size(), at, starts, trust);
+}
 static std::vector<MadeSample> pictures(int count, int key = 0) {  // the key'th is a keyframe; -1: none
   std::vector<MadeSample> v;
   for (int i = 0; i < count; ++i) v.push_back({1000, uint32_t(20 + i), i == key});
@@ -89,7 +93,7 @@ TEST(session_index_plain) {
   uint64_t at = h.size(), video = 0, sound = 0;
   V64 places;
   for (int i = 0; i < 3; ++i) {
-    CHECK(x.add(f.data(), f.size(), at, {{1, video}, {2, sound}}));
+    CHECK(add_at(x, f, at, {{1, video}, {2, sound}}));
     places.push_back(at + data_at(f));
     at += f.size();
     video += 30000;
@@ -132,7 +136,7 @@ TEST(session_index_starts_at_keyframe) {
   const Bytes h = stream_header();
   x.begin(h.data(), h.size());
   const Bytes f = fragment({{1, pictures(10, 4)}});
-  CHECK(x.add(f.data(), f.size(), 1000, {{1, 0}}));
+  CHECK(add_at(x, f, 1000, {{1, 0}}));
   CHECK_EQ(x.ms(), int64_t(200));
   const Tables v = tables(x.moov(), 0);
   CHECK(v.stts == (Pairs{{6, 1000}}));
@@ -145,10 +149,10 @@ TEST(session_index_waits_for_keyframe) {
   const Bytes h = stream_header();
   x.begin(h.data(), h.size());
   const Bytes none = fragment({{1, pictures(10, -1)}, {2, blocks(16)}}), f = fragment({{1, pictures(10)}});
-  CHECK(x.add(none.data(), none.size(), 1000, {{1, 0}, {2, 0}}));
+  CHECK(add_at(x, none, 1000, {{1, 0}, {2, 0}}));
   CHECK_EQ(x.ms(), int64_t(0));
   CHECK(tables(x.moov(), 1).stsz.empty());
-  CHECK(x.add(f.data(), f.size(), 5000, {{1, 10000}}));
+  CHECK(add_at(x, f, 5000, {{1, 10000}}));
   CHECK_EQ(x.ms(), int64_t(333));
   CHECK(tables(x.moov(), 0).co64 == V64{5000 + data_at(f)});
 }
@@ -157,7 +161,7 @@ TEST(session_index_first_sound) {
   const Bytes h = stream_header();
   x.begin(h.data(), h.size());
   const Bytes f = fragment({{1, pictures(10)}, {2, blocks(3)}});
-  CHECK(x.add(f.data(), f.size(), 1000, {{1, 30000}, {2, 48300}}));
+  CHECK(add_at(x, f, 1000, {{1, 30000}, {2, 48300}}));
   CHECK(tables(x.moov(), 1).stts == (Pairs{{1, 1324}, {2, 1024}}));
 }
 TEST(session_index_cut) {
@@ -165,10 +169,10 @@ TEST(session_index_cut) {
   const Bytes h = stream_header();
   x.begin(h.data(), h.size());
   const Bytes f = fragment({{1, pictures(30)}, {2, blocks(46)}});
-  CHECK(x.add(f.data(), f.size(), 1000, {{1, 0}, {2, 0}}));
+  CHECK(add_at(x, f, 1000, {{1, 0}, {2, 0}}));
   x.begin_part();
   // 41 s in: the sound begins 700 units after the picture. In the session the picture is at 1 s, so the sound at 48700.
-  CHECK(x.add(f.data(), f.size(), 90000, {{1, 41 * 30000}, {2, 41 * 48000 + 700}}));
+  CHECK(add_at(x, f, 90000, {{1, 41 * 30000}, {2, 41 * 48000 + 700}}));
   const Tables v = tables(x.moov(), 0), s = tables(x.moov(), 1);
   CHECK(v.stts == (Pairs{{60, 1000}}));
   CHECK(v.stss == (V{1, 31}));
@@ -181,9 +185,9 @@ TEST(session_index_cut_overlap) {
   const Bytes h = stream_header();
   x.begin(h.data(), h.size());
   const Bytes one = fragment({{1, pictures(30)}, {2, blocks(47)}}), two = fragment({{1, pictures(30)}, {2, blocks(46)}});
-  CHECK(x.add(one.data(), one.size(), 1000, {{1, 0}, {2, 0}}));  // the sound ends at 48128, the picture at 48000
+  CHECK(add_at(x, one, 1000, {{1, 0}, {2, 0}}));  // the sound ends at 48128, the picture at 48000
   x.begin_part();
-  CHECK(x.add(two.data(), two.size(), 90000, {{1, 41 * 30000}, {2, 41 * 48000 - 100}}));
+  CHECK(add_at(x, two, 90000, {{1, 41 * 30000}, {2, 41 * 48000 - 100}}));
   const Tables s = tables(x.moov(), 1);
   CHECK_EQ(s.stsz.size(), size_t(47 + 45));  // the first would start at 47900
   CHECK_EQ(starts_at(s, 47), uint64_t(48000 - 100 + 1024));
@@ -195,7 +199,7 @@ TEST(session_index_block_mostly_before_the_cut) {
   x.begin(h.data(), h.size());
   const Bytes f = fragment({{1, pictures(30)}, {2, blocks(3)}});
   // The first block starts more than half its length before the picture, the second after it.
-  CHECK(x.add(f.data(), f.size(), 1000, {{1, 30000}, {2, 48000 - 600}}));
+  CHECK(add_at(x, f, 1000, {{1, 30000}, {2, 48000 - 600}}));
   CHECK(tables(x.moov(), 1).stts == (Pairs{{1, 1024 + 424}, {1, 1024}}));
 }
 TEST(session_index_track_without_run) {
@@ -203,9 +207,9 @@ TEST(session_index_track_without_run) {
   const Bytes h = stream_header(30000, 2);
   x.begin(h.data(), h.size());
   const Bytes both = fragment({{1, pictures(30)}, {2, blocks(4)}}), none = fragment({{1, pictures(30)}});
-  CHECK(x.add(both.data(), both.size(), 1000, {{1, 0}, {2, 0}, {3, 0}}));
-  CHECK(x.add(none.data(), none.size(), 9000, {{1, 30000}, {2, 4096}, {3, 0}}));
-  CHECK(x.add(both.data(), both.size(), 20000, {{1, 60000}, {2, 4096}, {3, 0}}));
+  CHECK(add_at(x, both, 1000, {{1, 0}, {2, 0}, {3, 0}}));
+  CHECK(add_at(x, none, 9000, {{1, 30000}, {2, 4096}, {3, 0}}));
+  CHECK(add_at(x, both, 20000, {{1, 60000}, {2, 4096}, {3, 0}}));
   const Bytes m = x.moov();
   const Tables s = tables(m, 1), e = tables(m, 2);
   CHECK(s.stts == (Pairs{{8, 1024}}));
@@ -223,11 +227,11 @@ TEST(session_index_bytes_over_flags) {
   const Bytes f = fragment({{1, p}});
   SessionIndex x, trusting;
   x.begin(h.data(), h.size());
-  CHECK(x.add(f.data(), f.size(), 1000, {{1, 0}}));
+  CHECK(add_at(x, f, 1000, {{1, 0}}));
   CHECK(tables(x.moov(), 0).stss == V{1});
   CHECK(x.flags_wrong());
   trusting.begin(h.data(), h.size());
-  CHECK(trusting.add(f.data(), f.size(), 1000, {{1, 0}}, true));
+  CHECK(add_at(trusting, f, 1000, {{1, 0}}, true));
   CHECK(tables(trusting.moov(), 0).stss == (V{1, 4}));
   CHECK(!trusting.flags_wrong());
 }
@@ -236,9 +240,9 @@ TEST(session_index_marks) {
   const Bytes h = stream_header();
   x.begin(h.data(), h.size());
   const Bytes f = fragment({{1, pictures(30)}});
-  for (int s = 10; s < 20; ++s) CHECK(x.add(f.data(), f.size(), 1000, {{1, uint64_t(s) * 30000}}));
+  for (int s = 10; s < 20; ++s) CHECK(add_at(x, f, 1000, {{1, uint64_t(s) * 30000}}));
   x.begin_part();
-  for (int s = 60; s < 70; ++s) CHECK(x.add(f.data(), f.size(), 1000, {{1, uint64_t(s) * 30000}}));
+  for (int s = 60; s < 70; ++s) CHECK(add_at(x, f, 1000, {{1, uint64_t(s) * 30000}}));
   CHECK(x.session_ms(15000) == 5000);
   CHECK(x.session_ms(10000) == 0);
   CHECK(!x.session_ms(9999));
@@ -252,7 +256,7 @@ TEST(session_index_past_4gb) {
   const Bytes h = stream_header();
   x.begin(h.data(), h.size());
   const Bytes f = fragment({{1, pictures(30)}});
-  CHECK(x.add(f.data(), f.size(), 5'000'000'000, {{1, 0}}));
+  CHECK(add_at(x, f, 5'000'000'000, {{1, 0}}));
   CHECK(tables(x.moov(), 0).co64 == V64{5'000'000'000 + data_at(f)});
 }
 TEST(session_index_refuses) {
@@ -261,19 +265,20 @@ TEST(session_index_refuses) {
   CHECK(!x.begin(h.data(), 24));  // no moov
   CHECK(x.begin(h.data(), h.size()));
   const Bytes f = fragment({{1, pictures(30)}, {2, blocks(4)}});
-  CHECK(x.add(f.data(), f.size(), 1000, {{1, 0}, {2, 0}}));
+  CHECK(add_at(x, f, 1000, {{1, 0}, {2, 0}}));
   const Bytes before = x.moov();
   const std::vector<TrackStart> next{{1, 30000}, {2, 4096}};
-  CHECK(!x.add(f.data(), 40, 9000, next));            // in the middle of the moof
-  CHECK(!x.add(f.data(), f.size() - 1, 9000, next));  // and of the mdat
+  CHECK(!add_at(x, f, 9000, next, false, 40));            // in the middle of the moof
+  CHECK(!add_at(x, f, 9000, next, false, f.size() - 1));  // and of the mdat
   Bytes past = f;
   past[8 + 16 + 8 + 24 + 20 + 29 * 16 + 4 + 1] = 1;  // the last picture's size, 64 KB more
-  CHECK(!x.add(past.data(), past.size(), 9000, next));
+  CHECK(!add_at(x, past, 9000, next));
   const Bytes other = fragment({{1, pictures(30)}, {9, blocks(4)}});
-  CHECK(!x.add(other.data(), other.size(), 9000, {{1, 30000}, {9, 0}}));
-  CHECK(!x.add(f.data(), f.size(), 9000, {{1, 30000}}));  // the sound's start is missing
+  CHECK(!add_at(x, other, 9000, {{1, 30000}, {9, 0}}));
+  CHECK(!add_at(x, f, 9000, {{1, 30000}}));  // the sound's start is missing
+  CHECK(!x.add(f.data(), f.size(), 9000, next));   // it points to another place in the file
   CHECK(x.moov() == before);
-  CHECK(x.add(f.data(), f.size(), 9000, next));
+  CHECK(add_at(x, f, 9000, next));
 }
 TEST(session_index_memory) {
   const auto used = [] {
@@ -291,7 +296,7 @@ TEST(session_index_memory) {
   std::vector<TrackStart> starts;
   for (uint32_t t = 1; t <= 7; ++t) starts.push_back({t, 0});
   for (int i = 0; i < 49020; ++i) {  // 5 million
-    if (!x.add(f.data(), f.size(), uint64_t(i) * f.size(), starts)) break;  // ms() below says so
+    if (!add_at(x, f, uint64_t(i) * f.size(), starts)) break;  // ms() below says so
     for (TrackStart& s : starts) s.start += s.track_id == 1 ? 18000 : 14 * 1024;
   }
   const size_t after = used();

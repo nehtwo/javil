@@ -198,8 +198,9 @@ TEST(fmp4_run_places_and_flags) {
   CHECK(f.has_value());
   if (!f) return;
   CHECK_EQ(f->tracks[0].runs, 1);
-  CHECK_EQ(f->tracks[0].data_offset, int32_t(f->moof_size + 8));
-  CHECK_EQ(f->tracks[1].data_offset, int32_t(f->moof_size + 8 + 29));
+  CHECK_EQ(f->tracks[0].data_offset, 8);
+  CHECK_EQ(f->tracks[0].base_data_offset + 8, f->moof_size + 8);
+  CHECK_EQ(f->tracks[1].base_data_offset + 8, f->moof_size + 8 + 29);
   CHECK(f->tracks[0].sample_flags == (std::vector<uint32_t>{kKeyFlags, kOtherFlags}));
 }
 TEST(fmp4_avcc_idr) {

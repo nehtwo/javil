@@ -12,17 +12,20 @@
 #include <vector>
 
 #include "clips/export_main.h"
+#include "core/format.h"
 #include "core/gabriel.h"
 #include "core/intro_logic.h"
 #include "core/os.h"
 #include "core/picker_logic.h"
 #include "core/replay_logic.h"
+#include "core/session_files.h"
 #include "core/settings.h"
 #include "core/symbols.h"
 #include "core/video_logic.h"
 #include "recorder/recorder_main.h"
 #include "recorder/video_session.h"
 #include "replay/replay_main.h"
+#include "replay/session_writer.h"
 #include "settings_app/intro_window.h"
 #include "settings_app/settings_window.h"
 #include "shot/shot_window.h"
@@ -472,6 +475,21 @@ int run_export_args(int argc, wchar_t** argv) {
   return rc;
 }
 
+// --finish-sessions [<folder>]: finishes the sessions a crash left unfinished, in that Javil Sessions folder, or in the one
+// of the save folder and the one of the default save folder. Exits 0 when none is left.
+int run_finish_sessions(int argc, wchar_t** argv) {
+  std::vector<std::wstring> roots;
+  if (argc > 2) {
+    roots.push_back(full_path(argv[2]));
+    if (roots[0].empty()) return 1;
+  } else {
+    const std::wstring save_dir = load_settings(settings_path()).save_dir;
+    roots.push_back(sessions_root(default_save_dir()));
+    if (!save_dir.empty() && _wcsicmp(save_dir.c_str(), default_save_dir().c_str()) != 0) roots.push_back(sessions_root(save_dir));
+  }
+  return replay::finish_sessions(roots) == 0 ? 0 : 3;
+}
+
 bool read_os_version(unsigned& major, unsigned& build) {
   using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
   HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
@@ -509,6 +527,7 @@ int run(int argc, wchar_t** argv) {
   if (std::wcscmp(argv[1], L"--settings") == 0) return run_settings_args(argc, argv);
   if (std::wcscmp(argv[1], L"--autostart") == 0) return run_tray(true);
   if (std::wcscmp(argv[1], L"--export") == 0) return run_export_args(argc, argv);
+  if (std::wcscmp(argv[1], L"--finish-sessions") == 0) return run_finish_sessions(argc, argv);
   if (std::wcscmp(argv[1], L"--pick") == 0) return run_pick(argc, argv);
   if (std::wcscmp(argv[1], L"--replay-test") == 0) return run_replay_headless(argc, argv);
   if (std::wcscmp(argv[1], L"--replay") == 0) {

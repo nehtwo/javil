@@ -119,7 +119,8 @@ struct MadeRun {
   uint32_t track;
   std::vector<MadeSample> samples;
 };
-// A moof and its mdat, one run a track, each sample one length-prefixed unit. Samples are at least 5 bytes.
+// A moof and its mdat, one run a track, each sample one length-prefixed unit. Samples are at least 5 bytes. Each track's
+// base is 8 before its data, in a file that begins with the fragment.
 inline Bytes fragment(const std::vector<MadeRun>& runs) {
   uint32_t data = 8 + 16 + 8;  // moof, mfhd and the mdat's header
   for (const MadeRun& r : runs) data += 8 + 24 + 20 + 16 * uint32_t(r.samples.size());
@@ -128,7 +129,8 @@ inline Bytes fragment(const std::vector<MadeRun>& runs) {
     Bytes t;
     be32(t, 0x000f01);
     be32(t, uint32_t(r.samples.size()));
-    be32(t, data + uint32_t(mdat.size()));
+    be32(t, 8);  // from the track's base
+    const uint32_t base = data - 8 + uint32_t(mdat.size());
     for (const MadeSample& s : r.samples) {
       be32(t, s.length);
       be32(t, s.size);
@@ -138,7 +140,7 @@ inline Bytes fragment(const std::vector<MadeRun>& runs) {
       mdat.push_back(s.idr ? 0x65 : 0x41);
       mdat.resize(mdat.size() + s.size - 5);
     }
-    Bytes traf = tfhd(r.track, 777);  // where the fragment was in replay's stream
+    Bytes traf = tfhd(r.track, base);
     cat(traf, put_box("trun", t));
     cat(moof, put_box("traf", traf));
   }

@@ -38,10 +38,11 @@ class ClipTracks {
           r.ended = true;
           break;
         }
-        // Pieces follow each other; only the first one's place, or a real gap, counts.
+        // Pieces follow each other; only the first one's place, or a real gap, counts. A session has gaps of up to a block,
+        // 21 ms, where it was cut.
         const int64_t have = next_ + int64_t(r.sound.size() / 2);
         int64_t from = frames_of(t);
-        if (r.begun && std::abs(from - r.expected) < kClipRate / 50) from = r.expected;
+        if (r.begun && std::abs(from - r.expected) < kClipRate / 400) from = r.expected;
         r.begun = true;
         r.expected = from + int64_t(piece_.size() / 2);
         if (from > have) r.sound.resize(r.sound.size() + size_t(std::min<int64_t>(from - have, kClipRate * 10)) * 2);

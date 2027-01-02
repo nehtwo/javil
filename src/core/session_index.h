@@ -21,9 +21,9 @@ class SessionIndex {
   // Everything before the first moof. False without a video track in it.
   bool begin(const uint8_t* header, size_t n);
   void begin_part();  // the next fragment is the first one after a cut
-  // One whole fragment (moof and mdat). `at`: where it is in the session's file; the place it names itself is the one in
-  // replay's stream. `trust_flags`: keyframes from the flags, else from the pictures. False, with the index as it was,
-  // when it is malformed or has a track that is not in the header or in `starts`.
+  // One whole fragment (moof and mdat), as it is at `at` in the session's file: its offsets are places there.
+  // `trust_flags`: keyframes from the flags, and the mdat's first 8 bytes are enough; else from the pictures. False, with
+  // the index as it was, when it is malformed or has a track that is not in the header or in `starts`.
   bool add(const uint8_t* fragment, size_t n, uint64_t at, const std::vector<TrackStart>& starts, bool trust_flags = false);
   bool flags_wrong() const { return flags_wrong_; }  // a picture and its flag did not agree
   int64_t ms() const;                                // of the video so far

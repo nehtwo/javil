@@ -154,12 +154,17 @@ bool SessionIndex::add(const uint8_t* fragment, size_t n, uint64_t at, const std
                        bool trust_flags) {
   // Everything is checked before anything is changed.
   const auto f = fmp4::parse_moof(fragment, n, 0);
-  if (!f || f->mdat_size < 8 || f->mdat_size > n - f->moof_size) return false;
+  if (!f || f->mdat_size < 8 || (!trust_flags && f->mdat_size > n - f->moof_size)) return false;
   const uint64_t end = f->moof_size + f->mdat_size;
   struct Piece {
     Track* track;
     const fmp4::TrackRun* run;
     uint64_t start;
+  };
+  // Where a track's first sample is in the fragment; 0, which is never right, when that is not in here.
+  const auto data_of = [&](const fmp4::TrackRun& run) -> uint64_t {
+    const uint64_t from = run.base_data_offset - at + uint64_t(int64_t(run.data_offset));
+    return run.base_data_offset >= at && from <= end ? from : 0;
   };
   std::vector<Piece> pieces;
   const fmp4::TrackRun* pictures = nullptr;
@@ -168,8 +173,8 @@ bool SessionIndex::add(const uint8_t* fragment, size_t n, uint64_t at, const std
     if (run.sample_sizes.empty()) continue;
     Track* t = track(run.track_id);
     const auto s = std::find_if(starts.begin(), starts.end(), [&](const TrackStart& x) { return x.track_id == run.track_id; });
-    if (!t || s == starts.end() || run.runs != 1 || run.data_offset < 0) return false;
-    uint64_t data = uint64_t(run.data_offset);
+    if (!t || s == starts.end() || run.runs != 1) return false;
+    uint64_t data = data_of(run);
     if (data < f->moof_size + 8) return false;
     for (uint32_t size : run.sample_sizes) data += size;
     if (data > end) return false;
@@ -184,7 +189,7 @@ bool SessionIndex::add(const uint8_t* fragment, size_t n, uint64_t at, const std
 
   std::vector<uint32_t> keys;  // of the pictures in here
   if (pictures) {
-    uint64_t data = uint64_t(pictures->data_offset);
+    uint64_t data = data_of(*pictures);
     for (size_t i = 0; i < pictures->sample_sizes.size(); ++i) {
       const bool flag = !(pictures->sample_flags[i] & 0x10000);
       const bool key = trust_flags ? flag : fmp4::avcc_has_idr(fragment + data, pictures->sample_sizes[i]);
@@ -208,7 +213,7 @@ bool SessionIndex::add(const uint8_t* fragment, size_t n, uint64_t at, const std
   for (const Piece& p : pieces) {
     Track& t = *p.track;
     const fmp4::TrackRun& run = *p.run;
-    uint64_t data = uint64_t(run.data_offset);
+    uint64_t data = data_of(run);
     int64_t start = int64_t(p.start);
     uint32_t taken = 0;
     for (size_t i = 0; i < run.sample_sizes.size(); ++i) {
